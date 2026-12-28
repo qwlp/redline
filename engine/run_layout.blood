@@ -144,12 +144,26 @@ pub fn Editor.insert_object(mut e: Editor, move o: doc.Object, base: doc.CharPro
     e.join_steps(steps)
 }
 
+/// The header or footer that the caret's own page shows: a section can have another one for its first
+/// page and for even pages. Made if there is none.
+pub fn Editor.head_here(mut e: Editor, footer: bool) -> u32 {
+    e.open_story(0u32)
+    let at = e.caret
+    e.head_page = e.page_index(at)
+    let p = e.l.pages[e.head_page]
+    let gi = e.l.geo_at(at.para.to_u32())
+    let slot: u64 = if p.first && e.l.geos[gi].title { 1u64 } else if e.d.even_heads && p.number % 2i32 == 0i32 { 2u64 } else { 0u64 }
+    e.head_at(footer, slot)
+}
+
 /// The header or footer of the caret's section, made if it has none.
-pub fn Editor.head(mut e: Editor, footer: bool) -> u32 {
+pub fn Editor.head(mut e: Editor, footer: bool) -> u32 { e.head_at(footer, 0u64) }
+
+priv fn Editor.head_at(mut e: Editor, footer: bool, slot: u64) -> u32 {
     e.open_story(0u32)
     let at = e.caret
     let gi = e.l.geo_at(at.para.to_u32())
-    let base: u64 = if footer { 3u64 } else { 0u64 }
+    let base: u64 = slot + if footer { 3u64 } else { 0u64 }
     let now = e.l.geos[gi].heads[base]
     if now != 0u32 { return now }
     let style = e.d.usual_style(if footer { "footer" } else { "header" })
@@ -268,7 +282,7 @@ pub fn Editor.run_insert(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             o.label = e.field_value(o.code, 0u64) ?? ""
             e.insert_object(move o, base)
         }
-        "insert.editHeader" | "insert.editFooter" => { let ix = e.head(id == "insert.editFooter"); e.open_story(ix) }
+        "insert.editHeader" | "insert.editFooter" => { let ix = e.head_here(id == "insert.editFooter"); e.open_story(ix) }
         "insert.closeHeader" => { if e.active == 0u32 { return done() }; e.open_story(0u32) }
         "insert.removeHeader" | "insert.removeFooter" => {
             e.open_story(0u32)

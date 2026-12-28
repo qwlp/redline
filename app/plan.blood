@@ -1,0 +1,120 @@
+/// Which buttons each tab shows, in which order and size.
+namespace app
+
+/// One group: tab, name, rank, buttons, and the groups of the command table that its full list
+/// also takes in. A button with ! is large; the others stand in columns of three, so what belongs
+/// together shares a column. In a window that is too narrow, groups of low rank fold into one
+/// button first; rank 0 is always folded.
+priv const PLAN: str = "Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.formatPainter|Home/Clipboard Home/Undo
+Home|Font|8||Home/Font
+Home|Paragraph|7||Home/Paragraph
+Home|Styles|9||Home/Styles
+Home|Editing|2|edit.find! edit.replace edit.goto select.all|Home/Editing
+Insert|Pages|3|insert.pageBreak! insert.blankPage insert.coverPage|Insert/Pages
+Insert|Table|9|insert.table!|Insert/Tables
+Insert|Pictures|8|insert.picture! insert.shape! insert.chart! insert.onlinePicture insert.icon insert.smartArt|Insert/Illustrations
+Insert|Links|4|insert.link! insert.bookmark insert.crossReference|Insert/Links
+Insert|Comment|7|review.newComment!|
+Insert|Header and footer|6|insert.editHeader! insert.editFooter! insert.pageNumber!|Insert/Header_&_footer
+Insert|Text|5|insert.textBox! insert.wordArt insert.dropCap insert.dateTime insert.signatureLine insert.quickParts insert.field|Insert/Text
+Insert|Symbols|6|insert.equation! insert.symbol!|Insert/Equations
+Insert|Form fields|0|developer.richText developer.plainText developer.checkBox developer.dropDown developer.datePicker developer.properties|Insert/Controls
+Layout|Page setup|8|layout.margins! layout.orientation! layout.size! layout.columns! layout.break layout.lineNumbers layout.hyphenation|Layout/Page_setup Layout/Page
+Layout|Paragraph|4|para.indents para.spacing|Layout/Paragraph
+Layout|Arrange|5|arrange.position! arrange.wrap! arrange.bringForward arrange.sendBackward arrange.align arrange.rotate arrange.group arrange.selectionPane|Layout/Arrange
+Design|Theme|6|design.theme! design.styleSet! design.themeColors! design.themeFonts! design.paragraphSpacing design.effects design.setDefault|Design/Look Design/Document
+Design|Page|7|design.watermark! design.pageColor! design.pageBorders!|Design/Page_background
+References|Contents|8|references.toc! references.updateToc references.addText references.removeToc|References/Contents
+References|Notes|7|references.footnote! references.endnote! references.nextFootnote references.notes references.noteOptions|References/Notes
+References|Citations|6|references.citation! references.bibliography! references.sources references.citationStyle references.researcher|References/Citations References/Research
+References|Captions|5|references.caption! references.tableOfFigures references.updateFigures|References/Captions
+References|Index|3|references.markEntry! references.index references.updateIndex|References/Index
+References|Authorities|0|references.markCitation references.tableOfAuthorities references.updateAuthorities|References/Authorities
+References|Fields|0|references.updateFields fields.toggleCode fields.next|References/Fields
+Review|Check|6|review.spelling! review.editor! review.wordCount review.thesaurus review.language|Review/Proofing
+Review|Comments|5|review.newComment! review.previousComment review.nextComment review.deleteComment review.reply review.resolveComment review.commentsPane|Review/Comments
+Review|Track changes|8|review.trackChanges! review.markup review.changes review.trackingOptions|Review/Tracking
+Review|Accept or reject|7|review.accept! review.reject! review.previousChange review.nextChange review.acceptAll review.rejectAll|Review/Changes
+Review|More|3|review.compare review.readAloud review.restrict|Review/Compare Review/Speech Review/Protect
+View|Views|7|view.printLayout! view.readMode! view.webLayout! view.outline view.draft view.immersive|View/Views
+View|Reading|8|view.readColumnWidth view.readPageColor|View/Reading
+View|Outline|8|outline.promote outline.demote outline.moveUp outline.moveDown outline.expand outline.collapse outline.close|View/Outline
+View|Zoom|6|view.zoom100! view.pageWidth! view.onePage! view.zoomIn view.zoomOut view.multiplePages|View/Zoom
+View|Show|5|view.ruler view.gridlines view.navigationPane|View/Show
+View|Window|4|view.darkMode! view.focus! view.newWindow view.split view.sideBySide view.switchWindows view.fullScreenView|View/Window
+View|Macros|0|tools.macros tools.recordMacro|View/Macros
+Draw|Tools|8|draw.select! draw.pen! draw.pencil! draw.highlighter! draw.eraser! draw.lasso! draw.addPen|Draw/Tools
+Draw|Turn into|5|draw.inkToShape draw.inkToMath insert.canvas|Draw/Turn_into
+Draw|Look|4|draw.replay review.hideInk|Draw/Look
+Mailings|Start|8|mailings.start! mailings.recipients! mailings.editRecipients|Mailings/Start
+Mailings|Fields|7|mailings.insertField! mailings.addressBlock mailings.greetingLine mailings.rules mailings.matchFields|Mailings/Fields
+Mailings|Preview|5|mailings.preview! mailings.previous mailings.next mailings.findRecipient mailings.checkErrors|Mailings/Preview
+Mailings|Finish|6|mailings.finish! mailings.printDocuments|Mailings/Finish
+Mailings|Envelopes and labels|3|mailings.envelopes! mailings.labels!|Mailings/Create
+Table|Rows and columns|9|table.insertRowAbove! table.insertRowBelow! table.insertColumnLeft! table.insertColumnRight! table.deleteRow table.deleteColumn table.deleteTable|Table/Rows_and_columns
+Table|Merge|7|table.merge! table.split table.splitTable|Table/Merge
+Table|Style|8|table.style! table.shading table.borders table.look|Table/Style Table/Look
+Table|Alignment|6|table.cellAlign! table.align table.textDirection|Table/Alignment
+Table|Size|4|table.rowHeight table.columnWidth table.autofit table.distributeRows table.distributeColumns table.properties|Table/Size
+Table|Data|3|table.sort table.formula table.repeatHeader|Table/Data
+Table|Select|2|table.selectRow table.selectColumn table.selectTable|Table/Select
+Picture|Adjust|7|picture.corrections! picture.color! picture.effects picture.transparency picture.removeBackground picture.change picture.reset|Picture/Adjust
+Picture|Look|8|picture.style! picture.border object.altText|Picture/Look
+Picture|Arrange|6|arrange.position! arrange.wrap! arrange.bringForward arrange.sendBackward arrange.align arrange.rotate arrange.group arrange.selectionPane|Layout/Arrange
+Picture|Size|9|picture.crop! picture.size!|Picture/Size
+Shape|Look|9|shape.change! shape.fill! shape.outline shape.effects view.formatShapePane|Shape/Look Shape/Style
+Shape|Text|6|shape.textDirection shape.alignText shape.link|Shape/Text
+Shape|Lettering|4|wordArt.style! wordArt.textFill wordArt.textOutline wordArt.transform|Shape/Lettering
+Shape|Arrange|7|arrange.position! arrange.wrap! arrange.bringForward arrange.sendBackward arrange.align arrange.rotate arrange.group arrange.selectionPane|Layout/Arrange
+Chart|Chart|9|chart.type! chart.editData!|Insert/Chart
+Chart|Parts|8|chart.title chart.legend chart.dataLabels|
+Chart|Arrange|7|arrange.position! arrange.wrap! arrange.align arrange.bringForward arrange.sendBackward|Layout/Arrange
+Diagram|Diagram|9|smartArt.layout! smartArt.textPane! smartArt.colors smartArt.reset|Insert/Diagram
+Diagram|Items|8|smartArt.addShape smartArt.promote smartArt.demote|
+Diagram|Arrange|7|arrange.position! arrange.wrap! arrange.align arrange.bringForward arrange.sendBackward|Layout/Arrange
+Equation|Write|9|equation.insertStructure! equation.insertSymbol! equation.structure|Insert/Equations
+Equation|Place|8|equation.display equation.justify equation.number|
+Equation|Form|7|equation.convert equation.normalText equation.inputFormat|
+Header & footer|Close|9|insert.closeHeader!|
+Header & footer|Go to|8|hf.previous hf.next|
+Header & footer|Pages|7|layout.differentFirstPage layout.differentOddEven layout.linkToPrevious|Insert/Header_&_footer
+Header & footer|Insert|6|insert.pageNumber! insert.picture! insert.dateTime insert.docProperty layout.pageNumberFormat|
+Header & footer|Place|5|hf.position insert.removeHeader insert.removeFooter|"
+
+pub struct Group { pub tab: str, pub name: str, pub rank: u32
+    /// Commands shown, and whether each is large.
+    pub tools: Vec<(u64, bool)>
+    /// Everything its full list has.
+    pub all: Vec<u64> }
+
+pub fn plan_of(commands: Vec<engine.Command>) -> Vec<Group> {
+    let at: Map<str, u64> = Map.new()
+    for i in 0..commands.len() { at.insert(commands[i].id.clone(), i) }
+    let out: Vec<Group> = []
+    for l in PLAN.split("\n") {
+        let f = l.split("|")
+        if f.len() < 5u64 { continue }
+        let g = Group { tab: f[0u64].clone(), name: f[1u64].clone(), rank: ((try std.num.parse_u64(f[2u64])).ok() ?? 5u64).to_u32(), tools: [], all: [] }
+        for t in f[3u64].split(" ") {
+            if t.is_empty() { continue }
+            let big = t.ends_with("!")
+            let id = if big { t[0u64..t.len() - 1u64].clone() } else { t.clone() }
+            if at.lookup(id) is .Some(i) { g.tools.push((i, big)); g.all.push(i) }
+        }
+        for from in f[4u64].split(" ") {
+            let k = from.replace("_", " ").split("/")
+            if k.len() < 2u64 { continue }
+            for i in 0..commands.len() { if commands[i].tab == k[0u64] && commands[i].group == k[1u64] && !g.all.contains(i) { g.all.push(i) } }
+        }
+        out.push(move g)
+    }
+    out
+}
+
+/// Where the ribbon has a command: tab and group.
+pub fn State.place_of(s: State, i: u64) -> str {
+    let c: view engine.Command = s.commands[i]
+    for g in s.bar.plan { for t in g.tools { if t.0 == i { return "${g.tab} › ${g.name}" } } }
+    for g in s.bar.plan { if g.all.contains(i) { return "${g.tab} › ${g.name}" } }
+    if c.tab.is_empty() || c.tab == c.group { c.tab.clone() } else { "${c.tab} › ${c.group}" }
+}

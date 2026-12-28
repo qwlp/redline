@@ -156,7 +156,7 @@ priv fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) 
 priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
     for i in 0..l.arts.len() {
         let a: view paper.Art = l.arts[i]
-        if s.plates.lookup(a.key(s.fine)) is .Some(id) { show_image(mut v, n * 10000u64 + i, a.x, a.y, a.w, a.h, id) }
+        if s.plate_of(a) is .Some(id) { show_image(mut v, n * 10000u64 + i, a.x, a.y, a.w, a.h, id) }
     }
     for i in 0..l.pics.len() {
         let p = l.pics[i]
@@ -167,7 +167,7 @@ priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
 priv fn show_late(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
     for i in 0..l.late.len() {
         let a: view paper.Art = l.late[i]
-        if s.plates.lookup(a.key(s.fine)) is .Some(id) { show_image(mut v, n * 10000u64 + 8000u64 + i, a.x, a.y, a.w, a.h, id) }
+        if s.plate_of(a) is .Some(id) { show_image(mut v, n * 10000u64 + 8000u64 + i, a.x, a.y, a.w, a.h, id) }
     }
 }
 
@@ -184,23 +184,32 @@ pub fn State.missing_finished(s: State) -> Vec<paper.Pic> {
     let out: Vec<paper.Pic> = []
     if s.e.d.finishes.len() < 2u64 { return out }
     let ink = view_ink(s)
+    let turning = s.turn is .Some(_)
     for n in 0..2u64 + ink.behind.len() + ink.front.len() { for p in ink.layer(n).pics { if p.finish != 0u32 && s.pics.lookup(p.key()) is .None { out.push(p) } } }
     out
 }
 
 /// Drawings on the pages in view whose pixels aren't in the window yet, with their keys.
+/// The picture of a shape; one of another size will do while the size changes.
+priv fn State.plate_of(s: State, a: paper.Art) -> Option<ui.ImageId> {
+    if s.plates.lookup(a.key(s.fine)) is .Some(id) { return .Some(id) }
+    if a.tag != 0u64 { if s.lasts.lookup(a.tag) is .Some(id) { return .Some(id) } }
+    .None
+}
+
 pub fn State.missing_plates(s: State) -> Vec<(u64, paper.Art)> {
     let out: Vec<(u64, paper.Art)> = []
     if s.e.d.drawings.len() < 2u64 && !s.stretches() { return out }
     let ink = view_ink(s)
+    let turning = s.turn is .Some(_)
     for n in 0..2u64 + ink.behind.len() + ink.front.len() {
         for a in ink.layer(n).arts {
             let k = a.key(s.fine)
-            if s.plates.lookup(k) is .None { out.push((k, a.clone())) }
+            if s.plates.lookup(k) is .None && !(turning && a.tag != 0u64 && s.lasts.lookup(a.tag) is .Some(_)) { out.push((k, a.clone())) }
         }
         for a in ink.layer(n).late {
             let k = a.key(s.fine)
-            if s.plates.lookup(k) is .None { out.push((k, a.clone())) }
+            if s.plates.lookup(k) is .None && !(turning && a.tag != 0u64 && s.lasts.lookup(a.tag) is .Some(_)) { out.push((k, a.clone())) }
         }
     }
     out
@@ -216,10 +225,19 @@ priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run) {
     let face: view font.Face = s.e.book.faces[r.face.to_u64()]
     // Room for marks stacked above and below, which it cuts off outside the box. Taller than 2.2
     // times the letters' size, it would wrap the text from the top instead.
-    let h = r.size * 2.15
-    let drop = (std.f32.ceil(face.draw_ascent.to_f32() * r.size / face.units.to_f32()) - std.f32.ceil(face.draw_descent.to_f32() * r.size / face.units.to_f32()) + h) / 2.0
-    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x, r.base - drop, r.w + r.size, h), color: rgb(s.toned(r.color)), font: ui.Font.sized(r.size, (SLOT_BASE + r.face).to_u8()) })
+    // While the pages change size, letters are taken from the next of a few sizes and shrunk a little:
+    // drawing every letter anew for every frame would take longer than the frame.
+    let size = if s.turn is .Some(_) { rung(r.size) } else { r.size }
+    let c = r.size / size
+    let h = size * 2.15
+    let drop = (std.f32.ceil(face.draw_ascent.to_f32() * size / face.units.to_f32()) - std.f32.ceil(face.draw_descent.to_f32() * size / face.units.to_f32()) + h) / 2.0
+    let w = (r.w + r.size) / c
+    // Shrinking is around the middle of the box; the text's start and base line stay.
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x + (w * c - w) / 2.0, r.base - (drop - h / 2.0) * c - h / 2.0, w, h), scale: c, color: rgb(s.toned(r.color)), font: ui.Font.sized(size, (SLOT_BASE + r.face).to_u8()) })
 }
+
+/// The next of the sizes letters are kept in, each a quarter larger than the one before.
+priv fn rung(size: f32) -> f32 { std.f32.exp(std.f32.ceil(std.f32.ln(std.num.max(size, 1.0)) / 0.2231435 - 0.001) * 0.2231435) }
 
 /// Draws one page where `State.sheet` puts it.
 pub fn paint_sheet(s: State, mut v: paper.Ink, n: u64) {

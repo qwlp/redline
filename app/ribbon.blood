@@ -129,7 +129,7 @@ pub struct Form { pub command: engine.Command, pub values: Vec<ui.TextField>, pu
 
 pub fn State.tool_style(s: State, mut v: ui.View<Msg>, on: bool) -> ui.StyleId {
     v.style(ui.Style {
-        pad: ui.Insets.xy(7.0, 3.0), radius: 4.0, color: .Some(if on { s.accent() } else { s.ink() }), font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+        pad: ui.Insets.xy(7.0, 3.0), radius: 4.0, color: .Some(if on { s.accent() } else { s.ink() }), font: ui.Font.sized(12.5, THIN)
         bg: .Some(if on { s.tint() } else { s.surface() })
         hover_bg: .Some(if on { s.tint() } else { s.over() }), pressed_bg: .Some(s.press())
     })
@@ -138,12 +138,11 @@ pub fn State.tool_style(s: State, mut v: ui.View<Msg>, on: bool) -> ui.StyleId {
 /// Whatever sits over the page: the palette, a question, or a command's settings.
 pub fn forms(s: State, mut v: ui.View<Msg>) {
     if s.leaving {
-        ui.kit.dialog(mut v, "leave", true, "Save changes to ${title_of(s.e).replace(" *", "")}?", s.theme(), .Part { how: "stay" }) { mut v =>
+        s.dialog(mut v, "leave", "Save changes to ${title_of(s.e).replace(" *", "")}?", .Part { how: "stay" }) { mut v =>
             v.row("answers", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
-                let go = v.style(ui.Style { pad: ui.Insets.xy(16.0, 7.0), radius: 6.0, color: .Some(rgb(0xffffffu32)), bg: .Some(rgb(0xb0122bu32)), hover_bg: .Some(rgb(0x960e23u32)), pressed_bg: .Some(rgb(0x7c0b1du32)) })
-                v.button_styled("save", "Save", go, .Part { how: "save" })
-                ui.kit.button(mut v, "drop", "Don't save", ui.kit.ButtonStyle {}, s.theme(), .Part { how: "drop" })
-                ui.kit.button(mut v, "stay", "Cancel", ui.kit.ButtonStyle {}, s.theme(), .Part { how: "stay" })
+                s.answer(mut v, "save", "Save", true, .Part { how: "save" })
+                s.answer(mut v, "drop", "Don't save", false, .Part { how: "drop" })
+                s.answer(mut v, "stay", "Cancel", false, .Part { how: "stay" })
             }
             v.key(.Enter, ui.Mods {}, .Part { how: "save" })
         }
@@ -151,21 +150,21 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
     }
     if !s.report.is_empty() {
         let lines = s.report.split("\n")
-        ui.kit.dialog(mut v, "report", true, lines[0u64], s.theme(), .CloseReport) { mut v =>
+        s.dialog(mut v, "report", lines[0u64], .CloseReport) { mut v =>
             v.scroll("list", ui.Box { h: .Fixed { pt: std.num.clamp(lines.len().to_f32() * 22.0, 60.0, 380.0) } }) { mut v =>
-                let st = v.style(ui.Style { color: .Some(s.ink()) })
+                let st = v.style(ui.Style { color: .Some(s.ink()), font: ui.Font.sized(13.0, THIN) })
                 for i in 1..std.num.min(lines.len(), 201u64) { v.text("l$i", if lines[i].is_empty() { " " } else { lines[i].clone() }, st) }
             }
-            ui.kit.button(mut v, "close", "Close", ui.kit.ButtonStyle {}, s.theme(), .CloseReport)
+            s.answer(mut v, "close", "Close", false, .CloseReport)
         }
         return
     }
     if s.hunting { palette(s, mut v); return }
     if s.asking {
         let f: view Form = s.form
-        ui.kit.dialog(mut v, "form", true, f.command.label, s.theme(), .Close) { mut v =>
+        s.dialog(mut v, "form", f.command.label, .Close) { mut v =>
             v.key(.Enter, ui.Mods {}, .Submit)
-            let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+            let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
             for i in 0..f.command.fields.len() {
                 let x: view engine.Field = f.command.fields[i]
                 v.col("field$i", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
@@ -185,7 +184,8 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
                             at += 4u64
                         }
                     } else {
-                        ui.kit.field(mut v, "value", "", f.values[i], s.theme(), { move e => .Change { ix: i, edit: move e } })
+                        let own = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, bg: .Some(s.chrome()), color: .Some(s.ink()), border_w: 1.0, border: .Some(s.hair()), font: ui.Font.sized(13.0, THIN) })
+                        v.text_field("value", "", f.values[i], .{ style: own }, { move e => .Change { ix: i, edit: move e } })
                         if i == 0u64 && !f.hints.is_empty() {
                             v.row("hints", ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
                                 for k in 0..std.num.min(f.hints.len(), 12u64) { let st = s.tool_style(mut v, f.values[0u64].value == f.hints[k]); v.button_styled("h$k", f.hints[k], st, .Pick { ix: 0u64, value: f.hints[k].clone() }) }
@@ -203,11 +203,10 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            if !f.error.is_empty() { let bad = v.style(ui.Style { color: .Some(rgb(if s.dark { 0xff9a8au32 } else { 0xb3261eu32 })) }); v.text("error", f.error, bad) }
+            if !f.error.is_empty() { let bad = v.style(ui.Style { color: .Some(rgb(if s.dark { 0xff9a8au32 } else { 0xb3261eu32 })), font: ui.Font.sized(13.0, THIN) }); v.text("error", f.error, bad) }
             v.row("buttons", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
-                let go = v.style(ui.Style { pad: ui.Insets.xy(16.0, 7.0), radius: 6.0, color: .Some(rgb(0xffffffu32)), bg: .Some(rgb(0xb0122bu32)), hover_bg: .Some(rgb(0x960e23u32)), pressed_bg: .Some(rgb(0x7c0b1du32)) })
-                v.button_styled("ok", "OK", go, .Submit)
-                ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, s.theme(), .Close)
+                s.answer(mut v, "ok", "OK", true, .Submit)
+                s.answer(mut v, "cancel", "Cancel", false, .Close)
             }
         }
     }
@@ -272,6 +271,12 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
     let quiet = m_quiet(s)
     // Anything done elsewhere closes the menu.
     if m is .Do { .. } | .Tab { .. } | .Drop { .. } | .Wheel { .. } | .Text { .. } { s.touch.menu = [] }
+    if !s.bar.drop.is_empty() && m is .Text { text } {
+        // Letters go to the line that starts with them.
+        let c = text.trim().clone()
+        if !c.is_empty() { s.seek_line(std.text.scalar_at(c, 0u64)) }
+        return
+    }
     if m is .Do { .. } | .Tab { .. } | .Wheel { .. } | .Text { .. } | .Down { .. } | .Menu { .. } | .Run { .. } { s.bar.drop = ""; s.bar.tip = false }
     handle(mut s, move m, mut cmds, host)
     if !m_quiet(s) {
@@ -300,6 +305,19 @@ priv fn State.leave(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// Nothing to check while a panel is open.
+/// Goes to the caret after something was done, but not when that only opened something.
+priv fn State.follow(mut s: State) {
+    // A header or footer is worked on at a page that shows it.
+    if s.e.active != 0u32 && s.e.active != s.story_was && s.e.d.stories[s.e.active.to_u64()].kind is .Header | .Footer {
+        let foot = s.e.d.stories[s.e.active.to_u64()].kind is .Footer
+        let n = std.num.min(s.e.head_page, s.page_count() - 1u64)
+        if s.head_story(n, foot) != s.e.active { for i in 0..s.page_count() { if s.head_story(i, foot) == s.e.active { n = i; break } } }
+        s.story_page = n
+    }
+    s.story_was = s.e.active
+    if !m_quiet(s) && s.bar.drop.is_empty() { s.reveal() }
+}
+
 priv fn m_quiet(s: State) -> bool { s.leaving || s.asking || s.hunting || !s.page.part.is_empty() }
 
 priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
@@ -319,7 +337,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Go { para } => { s.e.open_story(0u32); s.e.set_caret(doc.Pos { para, at: 0u64 }, false); let (_, _, y, _) = s.caret_box(); s.scroll = std.num.clamp(s.scroll + y - 40.0, 0.0, s.max_scroll()); if s.panes.sideways { s.reveal() }; cmds.focus(pages_id()) }
         .Text { text } => { s.touch.composing = ""; if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }; if s.e.held_shut() is .Some(why) { s.status = move why; return }; s.e.type_text(text); s.typed.push(text); s.reveal() }
         .Key { key, .. } if !s.page.part.is_empty() => if key is .Escape { s.page.part = ""; s.going = false }
-        .Key { key, mods } => if on_key(mut s, key, mods, host, mut cmds) { s.reveal() }
+        .Key { key, mods } => { let was = m_quiet(s); if on_key(mut s, key, mods, host, mut cmds) && !was { s.follow() } }
         .Leave => s.leave(mut cmds)
         .Part { how } => {
             s.leaving = false
@@ -414,7 +432,14 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Over { on } => { s.touch.over = on; let _ = ui.WindowHost.set_cursor(host, (if on { ui.PointerCursor.Text } else { ui.PointerCursor.Default }).raw()) }
         .Compose { text } => s.touch.composing = if s.mode() is .Read || s.e.locked("text.insert") is .Some(_) { "" } else { s.typed.push(text); move text }
         .Settle => { s.touch.told = (-1.0, -1.0, -1.0) }
-        .Wheel { dy, zoom, low } => if s.panes.split && low != s.panes.low { let was = std.mem.replace(mut s.scroll, s.panes.other); s.panes.other = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()); s.scroll = was } else if zoom { s.set_zoom(s.zoom + if dy < 0.0 { 0.1 } else { -0.1 }) } else if (dy / 36.0).round() == dy / 36.0 && !s.shows_beside() { s.glide += dy * 2.0; s.roll_on(5.0) } else { s.glide = 0.0; s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()); if s.shows_beside() && s.beside.sync { s.roll_beside(dy) } }
+        .Wheel { dy, zoom, aside, low, x, y } => {
+            if s.panes.split && low != s.panes.low && !zoom { let was = std.mem.replace(mut s.scroll, s.panes.other); s.panes.other = std.num.clamp(s.scroll + dy * 2.0, 0.0, s.max_scroll()); s.scroll = was } else if s.shows_beside() && !zoom {
+                s.hold()
+                s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll())
+                if s.beside.sync { s.roll_beside(dy) }
+            } else { s.wheel(dy, zoom, aside, x, y) }
+        }
+        .Zoom { to, held } => { s.sliding = held; if held { s.set_zoom(to) } }
         // A second press on the tab that is open hides its commands, or shows them again.
         .Tab { name } => { if s.tab == name || s.bar.thin { s.bar.thin = !s.bar.thin }; s.tab = move name; cmds.focus(pages_id()) }
         .Near { x, y } => {
@@ -460,7 +485,12 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         }
         .Back => cmds.focus(pages_id())
         .Leafing { on } => { let n = std.num.max(s.page_count(), 1u64); s.page.sheet = if on { std.num.min(s.page.sheet + 1u64, n - 1u64) } else if s.page.sheet > 0u64 { s.page.sheet - 1u64 } else { 0u64 } }
-        .Do { id } => { start_command(mut s, id, host, mut cmds); s.reveal() }
+        .Do { id } => {
+            // Changing how pages are looked at isn't a reason to go to the caret.
+            let look = id.starts_with("view.") || id.starts_with("group:")
+            start_command(mut s, id, host, mut cmds)
+            if !look { s.follow() }
+        }
         .Change { ix, edit } => { let _ = s.form.values[ix].apply_change(edit); s.form.error = "" }
         .Pick { ix, value } => { s.form.values[ix].set(value); s.form.error = "" }
         .Hunt { edit } => { let _ = s.hunt.apply_change(edit); s.bar.on = .None; s.bar.first = 0u64 }
@@ -622,13 +652,6 @@ pub fn State.now(s: State, id: str, x: engine.Field) -> str {
     }
 }
 
-pub fn State.set_zoom(mut s: State, z: f32) {
-    // Keep the same place at the top of the window.
-    let at = s.scroll / s.zoom
-    s.zoom = std.num.clamp(z, 0.1, 5.0)
-    s.scroll = std.num.clamp(at * s.zoom, 0.0, s.max_scroll())
-}
-
 /// Carries out a command of the window or the editor.
 priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result<str, str> needs { ui.WindowHost } {
     if id == "view.numeral" { s.typed.push("٠١٢٣٤٥٦٧٨٩") }
@@ -692,12 +715,12 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
         }
         "view.marks" => s.marks = !s.marks
         "view.darkMode" => s.dark = !s.dark
-        "view.zoomIn" => s.set_zoom(s.zoom + 0.1)
-        "view.zoomOut" => s.set_zoom(s.zoom - 0.1)
+        "view.zoomIn" => s.step_zoom(true)
+        "view.zoomOut" => s.step_zoom(false)
         "view.zoom100" => s.set_zoom(1.0)
         "view.zoom" => s.set_zoom((a.num("percent", 100.0) / 100.0).to_f32())
-        "view.pageWidth" => s.set_zoom((s.view_w - 32.0) / (page.page_w * 96.0 / 72.0))
-        "view.onePage" => s.set_zoom((s.view_h - 32.0) / (page.page_h * 96.0 / 72.0))
+        "view.pageWidth" => s.fit_zoom((s.view_w - 32.0) / (page.page_w * 96.0 / 72.0), false)
+        "view.onePage" => s.fit_zoom((s.view_h - 32.0) / (page.page_h * 96.0 / 72.0), true)
         _ => {
             let r = s.e.run(id, a)
             if r is .Ok(_) { for f in ["text", "with", "title", "subtitle", "label"] { s.typed.push(a.text(f)) } }
@@ -790,7 +813,7 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: 
     }
     if !word && !mods.opt && key is .Char { .. } { return false }
     let .Some(id) = s.keys.lookup(combo(key, mods)) else {
-        if key is .Char { ch: 45u32 } && word && !shift { s.set_zoom(s.zoom - 0.1); return true }
+        if key is .Char { ch: 45u32 } && word && !shift { s.step_zoom(false); return true }
         return false
     }
     let run = id.clone()

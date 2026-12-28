@@ -20,6 +20,12 @@ pub fn State.press(s: State) -> ui.Color { s.pick(0xdfdce2u32, 0x47454bu32) }
 
 pub fn State.theme(s: State) -> ui.tokens.Theme { if s.dark { .Dark } else { .Light } }
 
+/// Where the window's own font is, in four weights. The toolkit's first faces can't be changed.
+pub const THIN: u8 = 251u8
+pub const FIRM: u8 = 252u8
+pub const STRONG: u8 = 253u8
+pub const HEAVY: u8 = 254u8
+
 /// The icon table and font, taken out of the program's own text.
 pub fn read_icons() -> Map<str, (u32, u32)> {
     let out: Map<str, (u32, u32)> = Map.new()
@@ -54,7 +60,7 @@ pub fn words(mut v: ui.View<Msg>, t: str, x: f32, y: f32, w: f32, h: f32, size: 
     let _ = v.paint_text(t, ui.PaintText { at: ui.Rect.new(x, y + (h - tall) / 2.0, w, tall), color, font: ui.Font { align: side, ..ui.Font.sized(size, face) } })
 }
 
-pub fn wide(mut v: ui.View<Msg>, t: str, size: f32) -> f32 { v.measure_text(t, ui.Font.sized(size, ui.FACE_REGULAR)) }
+pub fn wide(mut v: ui.View<Msg>, t: str, size: f32) -> f32 { v.measure_text(t, ui.Font.sized(size, THIN)) }
 
 /// Opens room for a control at a place in the group that is open. End it with `v.end`.
 pub fn at(mut v: ui.View<Msg>, key: str, x: f32, y: f32) -> ui.Group {
@@ -82,4 +88,42 @@ pub fn first_large(t: str) -> str {
     if t.is_empty() { return "" }
     let n = std.text.decode_char(t, 0u64).len
     "${t[0u64..n].upper()}${t[n..t.len()]}"
+}
+
+/// Something asked over the pages; clicking beside it or Escape sends `out`.
+pub fn State.dialog(s: State, mut v: ui.View<Msg>, key: str, title: str, move out: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.56 } else { 0.32 })) })
+    v.stack(key, ui.Box { style: veil, w: .Fill, h: .Fill }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("backdrop", ui.Box { style: clear, w: .Fill, h: .Fill })
+        v.on_click(out.clone())
+        v.decorative()
+        v.col("center", ui.Box.fill()) { mut v =>
+            v.spacer("top", .Fixed { pt: 0.0 }, .Fill)
+            v.row("middle", ui.Box { h: .Hug }) { mut v =>
+                v.spacer("left", .Fill, .Fixed { pt: 0.0 })
+                let st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), radius: 12.0, pad: ui.Insets.all(20.0) })
+                v.col("panel", ui.Box { style: st, w: .Fixed { pt: 440.0 }, h: .Hug, gap: 14.0 }) { mut v =>
+                    v.describe_dialog()
+                    v.key(.Escape, ui.Mods {}, out.clone())
+                    let big = v.style(ui.Style { font: ui.Font.sized(16.0, STRONG), color: .Some(s.ink()) })
+                    if !title.is_empty() { v.text("title", title, big) }
+                    body(mut v)
+                }
+                v.spacer("right", .Fill, .Fixed { pt: 0.0 })
+            }
+            v.spacer("bottom", .Fixed { pt: 0.0 }, .Fill)
+        }
+    }
+}
+
+/// A button of a dialog; the first one is filled.
+pub fn State.answer(s: State, mut v: ui.View<Msg>, key: str, label: str, first: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(16.0, 7.0), radius: 6.0, font: ui.Font.sized(13.0, FIRM), border_w: 1.0
+        border: .Some(if first { rgb(0xb0122bu32) } else { s.hair() })
+        color: .Some(if first { rgb(0xffffffu32) } else { s.ink() }), bg: .Some(if first { rgb(0xb0122bu32) } else { s.surface() })
+        hover_bg: .Some(if first { rgb(0x960e23u32) } else { s.over() }), pressed_bg: .Some(if first { rgb(0x7c0b1du32) } else { s.press() })
+    })
+    v.button_styled(key, label, st, move msg)
 }

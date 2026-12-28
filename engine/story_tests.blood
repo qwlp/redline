@@ -24,6 +24,27 @@ test "editing a header leaves the body alone, and undo finds its way back" {
     assert e.l.pages[0u64].top == top
 }
 
+test "a header is opened for the page the caret is on" {
+    let e = editor_with_table(1u64, 1u64)
+    e.travel(.DocEnd, false)
+    for _ in 0..90 { e.insert("line\n") }
+    let _ = e.run("layout.differentFirstPage", Args.none())
+    let end = e.caret
+    let _ = e.run("insert.editHeader", Args.none())
+    let later = e.active
+    assert e.head_page > 0u64
+    e.insert("later pages")
+    e.open_story(0u32)
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    let _ = e.run("insert.editHeader", Args.none())
+    assert e.active != 0u32 && e.active != later && e.head_page == 0u64
+    e.insert("first page")
+    e.open_story(0u32)
+    e.set_caret(end, false)
+    let _ = e.run("insert.editHeader", Args.none())
+    assert e.active == later && e.d.paras[0u64].text == "later pages"
+}
+
 test "a footnote takes room on the page of its mark" {
     let e = editor_with_table(1u64, 1u64)
     e.travel(.DocEnd, false)

@@ -52,7 +52,7 @@ pub fn State.lines(s: State) -> Vec<Line> {
     let out: Vec<Line> = []
     if s.bar.drop.starts_with("group:") {
         let name = s.bar.drop[6u64..s.bar.drop.len()].clone()
-        for c in s.commands { if c.tab == s.tab && c.group == name { out.push(Line { label: c.label.clone(), key: c.key.clone(), icon: s.icon(c.id), id: c.id.clone() }) } }
+        for i in s.whole_group(name) { let c: view engine.Command = s.commands[i]; { out.push(Line { label: c.label.clone(), key: c.key.clone(), icon: s.icon(c.id), id: c.id.clone() }) } }
         return out
     }
     let i = s.dropped() ?? return out
@@ -120,18 +120,22 @@ pub fn drop_box(s: State, mut v: ui.View<Msg>) {
     let fits = std.num.max((high - y - extra - 20.0) / LINE_H, 1.0).to_u64()
     let n = std.num.min(std.num.min(all.len(), MOST_LINES), fits)
     let from = std.num.min(s.bar.first, all.len() - n)
-    let shut = v.style(ui.Style { overlay: true })
-    let g = v.open_stack("drop", ui.Box { style: shut, ..ui.Box.fill() })
-    v.rect("away", ui.Box.fill())
+    let shut = v.style(ui.Style { overlay: true, blocks_input: false })
+    let g = v.open_stack("drop", ui.Box.fill())
+    // Below the bar only: its buttons do what they always do while a list is open.
+    let below = at(mut v, "below", 0.0, s.bar_height())
+    v.rect("away", ui.Box { style: shut, ..ui.Box.fill() })
     v.on_click(.Drop { what: "" })
     v.decorative()
-    let look = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(s.surface()), radius: 8.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.22, pad: ui.Insets.xy(8.0, 6.0) })
+    v.end(move below)
+    // Not `blocks_input`, as overlays are if nothing is said: that would take the keys away from the page, which steps through the lines.
+    let look = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(s.surface()), radius: 8.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.22, pad: ui.Insets.xy(8.0, 6.0) })
     let h = at(mut v, "place", std.num.max(std.num.min(x, room - across - 8.0), 4.0), y + 2.0)
     let b = v.open_col("panel", ui.Box { style: look, ..ui.Box.fixed(across, extra + n.to_f32() * LINE_H + 12.0) })
     if cells {
         let k = v.open_stack("cells", ui.Box.fixed(10.0 * SWATCH, 8.0 * SWATCH + 26.0))
         let (r, c) = (s.bar.rows, s.bar.cols)
-        words(mut v, if r == 0u64 { "Choose rows and columns" } else { "$r by $c table" }, 2.0, 0.0, 200.0, 22.0, 12.5, s.ink(), ui.FACE_MEDIUM, .Left)
+        words(mut v, if r == 0u64 { "Choose rows and columns" } else { "$r by $c table" }, 2.0, 0.0, 200.0, 22.0, 12.5, s.ink(), FIRM, .Left)
         for i in 0..8u64 { for j in 0..10u64 {
             let on = i < r && j < c
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(j.to_f32() * SWATCH + 2.0, i.to_f32() * SWATCH + 26.0, SWATCH - 4.0, SWATCH - 4.0), fill: if on { s.tint() } else { s.surface() }, radius: 3.0, border_w: 1.0, border_color: if on { s.accent() } else { s.hair() } })
@@ -165,7 +169,7 @@ pub fn drop_box(s: State, mut v: ui.View<Msg>) {
     }
     for i in from..from + n { one_line(s, mut v, all[i], i, across - 16.0) }
     v.end(move b)
-    v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.Slide { by: if dy > 0.0 { 3i64 } else { -3i64 } }), _ => .Pass } }
+    v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.Slide { by: if dy > 0.0 { 3i64 } else { -3i64 } }), .Down { .. } => .Take, _ => .Pass } }
     v.end(move h)
     v.end(move g)
 }
@@ -173,15 +177,15 @@ pub fn drop_box(s: State, mut v: ui.View<Msg>) {
 priv fn one_line(s: State, mut v: ui.View<Msg>, x: Line, i: u64, across: f32) {
     if x.id.is_empty() {
         let g = v.open_stack_at("line", i, ui.Box.fixed(across, LINE_H))
-        words(mut v, x.label, 6.0, 4.0, across - 10.0, LINE_H - 4.0, 11.0, s.quiet(), ui.FACE_MEDIUM, .Left)
+        words(mut v, x.label, 6.0, 4.0, across - 10.0, LINE_H - 4.0, 11.0, s.quiet(), FIRM, .Left)
         v.end(move g)
         return
     }
     let st = s.press_style(mut v, s.bar.on == .Some(i), 5.0)
     let g = v.open_stack_at("line", i, ui.Box { style: st, ..ui.Box.fixed(across, LINE_H) })
     if x.on { glyph(mut v, s.icon("=check"), 7.0, 6.0, 17.0, s.accent()) } else { glyph(mut v, x.icon, 6.0, 5.0, 18.0, s.ink()) }
-    words(mut v, x.label, 32.0, 0.0, across - 36.0, LINE_H, 13.0, s.ink(), ui.FACE_REGULAR, .Left)
-    if !x.key.is_empty() { words(mut v, x.key, across - 130.0, 0.0, 122.0, LINE_H, 11.5, s.quiet(), ui.FACE_REGULAR, .Right) }
+    words(mut v, x.label, 32.0, 0.0, across - 36.0, LINE_H, 13.0, s.ink(), THIN, .Left)
+    if !x.key.is_empty() { words(mut v, x.key, across - 130.0, 0.0, 122.0, LINE_H, 11.5, s.quiet(), THIN, .Right) }
     v.end(move g)
     v.on_click(.Take { ix: i })
     v.describe(if x.on { 1u8 } else { 0u8 }, x.label)
@@ -249,12 +253,12 @@ pub fn palette(s: State, mut v: ui.View<Msg>) {
     let k = v.open_stack("lens", ui.Box.fixed(30.0, 30.0))
     glyph(mut v, s.icon("tools.search"), 7.0, 5.0, 20.0, s.accent())
     v.end(move k)
-    let own = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_REGULAR), color: .Some(s.ink()), pad: ui.Insets.xy(6.0, 7.0), bg: .Some(s.surface()) })
+    let own = v.style(ui.Style { font: ui.Font.sized(16.0, THIN), color: .Some(s.ink()), pad: ui.Insets.xy(6.0, 7.0), bg: .Some(s.surface()) })
     v.text_field("text", "Type what you want to do", s.hunt, .{ style: own }, { move e => .Hunt { edit: move e } })
     v.end(move top)
     let line = v.style(ui.Style { bg: .Some(s.hair()) })
     v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
-    let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(11.0, ui.FACE_MEDIUM), pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 4.0 } })
+    let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(11.0, FIRM), pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 4.0 } })
     v.text("what", if !typed { "Used lately and often" } else if all.is_empty() { "Nothing has that name. Try another word" } else if all.len() == 1u64 { "1 command" } else { "${all.len()} commands" }, small)
     for i in from..from + n {
         let c: view engine.Command = s.commands[all[i]]
@@ -263,8 +267,8 @@ pub fn palette(s: State, mut v: ui.View<Msg>) {
         let q = v.open_stack_at("row", i, ui.Box { h: .Fixed { pt: row }, style: st })
         glyph(mut v, s.icon(c.id), 11.0, 9.0, 20.0, if on { s.accent() } else { s.ink() })
         let w = wide(mut v, c.label, 14.0)
-        words(mut v, c.label, 42.0, 0.0, across - 200.0, row, 14.0, s.ink(), ui.FACE_REGULAR, .Left)
-        if !c.tab.is_empty() { words(mut v, if c.group == c.tab { c.tab.clone() } else { "${c.tab} › ${c.group}" }, 54.0 + w, 0.0, across - w - 220.0, row, 11.5, s.quiet(), ui.FACE_REGULAR, .Left) }
+        words(mut v, c.label, 42.0, 0.0, across - 200.0, row, 14.0, s.ink(), THIN, .Left)
+        if !c.tab.is_empty() { words(mut v, s.place_of(all[i]), 54.0 + w, 0.0, across - w - 220.0, row, 11.5, s.quiet(), THIN, .Left) }
         keys_at(s, mut v, c.key, across - 26.0, (row - 20.0) / 2.0)
         v.end(move q)
         v.on_click(.Do { id: c.id.clone() })
@@ -288,7 +292,7 @@ priv fn keys_at(s: State, mut v: ui.View<Msg>, key: str, right: f32, y: f32) {
         let w = std.num.max(wide(mut v, t, 11.0) + 12.0, 20.0)
         x -= w
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, 20.0), fill: s.chrome(), radius: 4.0, border_w: 1.0, border_color: s.hair() })
-        words(mut v, t, x, y, w, 20.0, 11.0, s.quiet(), ui.FACE_REGULAR, .Center)
+        words(mut v, t, x, y, w, 20.0, 11.0, s.quiet(), THIN, .Center)
         x -= 4.0
     }
 }

@@ -174,11 +174,14 @@ priv fn quoted(code: str, after: str) -> str {
 }
 
 /// The number of the page a place is on.
-pub fn Editor.page_at(e: Editor, p: doc.Pos) -> i32 {
+pub fn Editor.page_at(e: Editor, p: doc.Pos) -> i32 { e.l.pages[e.page_index(p)].number }
+
+/// Which page that is, counted from 0.
+pub fn Editor.page_index(e: Editor, p: doc.Pos) -> u64 {
     let q: view layout.Lines = e.l.lines[p.para]
     let line: u32 = 0u32
     for i in 0..q.lines.len() { if q.lines[i].from.to_u64() <= p.at { line = i.to_u32() } }
-    e.l.pages[e.l.page_of(e.d, p.para.to_u32(), line)].number
+    e.l.page_of(e.d, p.para.to_u32(), line)
 }
 
 priv struct Mark { pub key: str, pub main: str, pub sub: str, pub see: str, pub pages: Vec<i32>, pub strong: bool }

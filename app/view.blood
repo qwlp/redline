@@ -9,7 +9,9 @@ pub enum Msg {
     Down { x: f32, y: f32, clicks: u32, shift: bool, block: bool, low: bool, follow: bool }
     Drag { x: f32, y: f32 }
     Up { copy: bool }
-    Wheel { dy: f32, zoom: bool, low: bool }
+    Wheel { dy: f32, zoom: bool, aside: bool, low: bool, x: f32, y: f32 }
+    /// The zoom slider is dragged to a size, or let go.
+    Zoom { to: f32, held: bool }
     /// Puts the caret at a heading.
     Go { para: u64 }
     /// Runs a command, asking for its settings first if it has any.
@@ -90,6 +92,20 @@ pub struct State {
     pub shut: bool = false
     /// How far the pages still have to roll, and when they last did.
     pub glide: f32 = 0.0
+    /// Its speed, how strongly it is pulled, and the time between frames.
+    pub speed: f32 = 0.0
+    pub pull: f32 = 0.02
+    pub beat: f32 = 5.0
+    pub was_moving: bool = false
+    /// How far wide pages are moved to the left, and what of that is still to come.
+    pub pan: f32 = 0.0
+    pub pan_left: f32 = 0.0
+    pub pan_speed: f32 = 0.0
+    pub turn: Option<Turn> = Option.None
+    pub sliding: bool = false
+    /// When something last moved, and the place, size and page count for which everything near is ready.
+    pub stirred: u64 = 0u64
+    pub ready: (f32, f32, u64)
     pub glided: u64 = 0u64
     pub view_h: f32
     pub status: str
@@ -117,6 +133,8 @@ pub struct State {
     pub dark: bool
     /// Page showing the header or note being edited.
     pub story_page: u64
+    /// The story that was open after the last command.
+    pub story_was: u32 = 0u32
     /// Uploaded pictures, by `paper.Pic.key`; 0 marks one that can't be shown.
     pub pics: Map<u64, ui.ImageId>
     pub hopeless: Vec<u32>
@@ -124,6 +142,8 @@ pub struct State {
     pub drawable: Vec<u32>
     /// Drawings turned into pixels and uploaded, by `paper.Art.key`.
     pub plates: Map<u64, ui.ImageId>
+    /// The latest picture of each shape at any size, for while the size changes.
+    pub lasts: Map<u64, ui.ImageId>
     /// Font files whose outlines drawings use, by face slot.
     pub files: Map<u32, Vec<u8>>
     /// Device pixels a window point.
@@ -179,11 +199,12 @@ priv fn sheet_of(l: layout.Layout, s: State, i: u64) -> Sheet {
     let p: view layout.Page = l.pages[i]
     let g = l.geos[std.num.min(p.geo.to_u64(), l.geos.len() - 1u64)]
     let k = s.k()
+    let (scroll, pan) = (s.snap(s.scroll), s.snap(s.pan))
     let base = Sheet { x: 0.0, y: 0.0, w: g.page_w * k, h: g.page_h * k, geo: g, top: p.top, height: p.height, area: p.top, tall: p.height, number: p.number, first: p.first }
     if g.turn != 0u32 && !l.mode.seamless() { base.height = std.num.max(g.page_h - p.top - std.f32.abs(g.bottom), 12.0); base.tall = base.height }
     if l.mode.seamless() {
         let end = if i + 1u64 < l.pages.len() { l.pages[i + 1u64].offset } else { p.offset + l.depth_of(i) + 60.0 }
-        return Sheet { y: 12.0 + p.offset * k - s.scroll, w: s.view_w, h: (end - p.offset) * k, ..base }
+        return Sheet { y: 12.0 + p.offset * k - scroll, w: s.view_w, h: (end - p.offset) * k, ..base }
     }
     // Text not set from the top is moved down, which leaves the foot of the area where it was.
     let rise = s.e.d.sections[g.section.to_u64()].rise
@@ -192,15 +213,18 @@ priv fn sheet_of(l: layout.Layout, s: State, i: u64) -> Sheet {
     let n = s.across()
     if s.panes.sideways {
         let (w, _) = s.largest()
-        return Sheet { x: GAP + i.to_f32() * (w * k + GAP) - s.scroll, y: std.num.max((s.view_h - put.h) / 2.0, GAP), ..put }
+        return Sheet { x: GAP + i.to_f32() * (w * k + GAP) - scroll, y: std.num.max((s.view_h - put.h) / 2.0, GAP), ..put }
     }
     if n > 1u64 {
         let (w, h) = s.largest()
-        let side = std.num.max((s.view_w - n.to_f32() * w * k - (n - 1u64).to_f32() * GAP) / 2.0, GAP)
-        return Sheet { x: side + (i % n).to_f32() * (w * k + GAP), y: GAP + (i / n).to_f32() * (h * k + GAP) - s.scroll, ..put }
+        let spare = (s.view_w - n.to_f32() * w * k - (n - 1u64).to_f32() * GAP) / 2.0
+        let side = if spare >= GAP { spare } else { GAP - pan }
+        return Sheet { x: side + (i % n).to_f32() * (w * k + GAP), y: GAP + (i / n).to_f32() * (h * k + GAP) - scroll, ..put }
     }
+    // A page wider than the window can be moved sideways, as far as it is too wide.
+    let spare = (s.view_w - g.page_w * k) / 2.0
     Sheet {
-        x: std.num.max((s.view_w - g.page_w * k) / 2.0, GAP), y: GAP + p.offset * k + i.to_f32() * GAP - s.scroll
+        x: if spare >= GAP { s.snap(spare) } else { GAP - std.num.min(pan, (GAP - spare) * 2.0) }, y: GAP + p.offset * k + i.to_f32() * GAP - scroll
         w: g.page_w * k, h: g.page_h * k, geo: g, top: p.top + drop, height: base.height - drop, area: p.top, tall: base.tall, number: p.number, first: p.first
     }
 }
@@ -209,8 +233,8 @@ pub fn State.sheet(s: State, i: u64) -> Sheet { if s.e.active == 0u32 { sheet_of
 
 pub fn State.max_scroll(s: State) -> f32 {
     let last = s.sheet(s.page_count() - 1u64)
-    if s.panes.sideways { return std.num.max(last.x + s.scroll + last.w + GAP - s.view_w, 0.0) }
-    std.num.max(last.y + s.scroll + last.h + GAP - s.view_h, 0.0)
+    if s.panes.sideways { return std.num.max(last.x + s.snap(s.scroll) + last.w + GAP - s.view_w, 0.0) }
+    std.num.max(last.y + s.snap(s.scroll) + last.h + GAP - s.view_h, 0.0)
 }
 
 /// Page under a point of the window.
@@ -248,17 +272,6 @@ pub fn State.head_story(s: State, i: u64, footer: bool) -> u32 {
 pub fn State.story_height(s: State, ix: u32) -> f32 {
     let h: view Vec<f32> = if s.e.active == 0u32 { s.e.l.stories } else { s.e.aside.l.stories }
     if ix.to_u64() < h.len() { h[ix.to_u64()] } else { 0.0 }
-}
-
-/// Rolls the pages part of the way they still have to go: most of it at once, the rest ever slower.
-pub fn State.roll_on(mut s: State, ms: f32) {
-    if s.glide == 0.0 { return }
-    let step = s.glide * (1.0 - std.f32.exp(0.0 - ms / 22.0))
-    if std.f32.abs(s.glide) < 0.7 { step = s.glide }
-    s.glide -= step
-    let was = s.scroll
-    s.scroll = std.num.clamp(s.scroll + step, 0.0, s.max_scroll())
-    if s.scroll == was { s.glide = 0.0 }
 }
 
 /// Where a page's header or footer starts, in window points.
@@ -407,13 +420,16 @@ pub fn State.click_box(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) 
 
 /// Scrolls just enough to show the caret.
 pub fn State.reveal(mut s: State) {
-    s.glide = 0.0
+    if s.turn is .Some(_) { return }
+    s.hold()
     let (page, x, y, h) = s.caret_box()
     if s.panes.sideways {
         if x < 24.0 || x + 24.0 > s.view_w { s.scroll += s.sheet(page).x - GAP }
         s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
         return
     }
+    if x < 24.0 { s.pan += x - 24.0 } else if x + 48.0 > s.view_w { s.pan += x + 48.0 - s.view_w }
+    s.pan = std.num.clamp(s.pan, 0.0, s.max_pan())
     if y - 24.0 < 0.0 { s.scroll += y - 24.0 }
     if y + h + 24.0 > s.view_h { s.scroll += y + h + 24.0 - s.view_h }
     s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
@@ -444,11 +460,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             if s.panes.focus { return }
             let foot = v.style(ui.Style { bg: .Some(s.chrome()), pad: ui.Insets.xy(12.0, 4.0) })
             v.row("foot", ui.Box { h: .Fixed { pt: FOOT }, gap: 18.0, align: .Center, style: foot }) { mut v =>
-                let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+                let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
                 let (page, _, _, _) = s.caret_box()
                 v.text("page", match s.mode() { .Web => "Web page", .Draft => "Draft", .Outline => "Outline", _ => "Page ${page + 1u64} of ${s.page_count()}" }, small)
-                v.text("zoom", "${(s.zoom * 100.0 + 0.5).to_u64()}%", small)
-                v.text("status", s.status, small)
+                v.col("said", ui.Box { w: .Fill, h: .Hug }) { mut v => v.text("status", s.status, small) }
+                zoom_bar(s, mut v)
             }
         }
         tip_box(s, mut v)
@@ -479,7 +495,7 @@ priv fn route(e: ui.InputEvent, pressed: bool, low: bool, over: bool) -> ui.Repl
         .Up { button: .Left } => .Send(.Up { copy: e.mods.ctrl || e.mods.cmd })
         .Cancel => .Send(.Up { copy: false })
         .Composing { text, .. } => .Send(.Compose { text: text.clone() })
-        .Wheel { dy, .. } => .Send(.Wheel { dy, zoom: e.mods.cmd, low })
+        .Wheel { dy, .. } => .Send(.Wheel { dy, zoom: e.mods.cmd || e.mods.ctrl, aside: e.mods.shift, low, x: e.x, y: e.y })
         .Key { key, .. } => .Send(.Key { key, mods: e.mods })
         // Alt with a letter comes as the letter it would type.
         .Text { text } if e.mods.opt => {

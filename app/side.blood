@@ -59,7 +59,7 @@ pub fn side_pane(s: State, mut v: ui.View<Msg>) {
     let look = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(8.0, 8.0) })
     v.col("side", ui.Box { w: .Fixed { pt: SIDE_W }, h: .Fill, gap: 4.0, style: look }) { mut v =>
         let (title, none, all) = s.rows()
-        let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+        let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
         v.row("top", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
             v.text("title", title, small)
             let st = s.tool_style(mut v, false)

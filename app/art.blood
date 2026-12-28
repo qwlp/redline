@@ -19,6 +19,7 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
     let o: view doc.Object = s.e.d.objects[ix.to_u64()]
     let k = b.k
     if s.unseen(ix) { return }
+    v.tag = (ix.to_u64() + 1u64) * 4096u64
     if s.window { v.spots.push(paper.Spot { object: ix, x, y, w, h, page: b.page, floats: o.place != 0u32 }) }
     if o.drawing != 0u32 {
         let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
@@ -26,6 +27,7 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
         a.x += x
         a.y += y
         if !a.paths.is_empty() { v.art(move a) }
+        v.tag = 0u64
         let (story, n) = s.e.shows(g)
         if story != 0u32 {
             let at = s.box_corner(g, w / k, h / k)

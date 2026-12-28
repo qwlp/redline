@@ -1,0 +1,204 @@
+/// Moving over the pages: scrolling that starts and stops softly, and zooming that holds on to the
+/// place under the pointer.
+namespace app
+
+pub const SMALLEST: f32 = 0.1
+pub const LARGEST: f32 = 20.0
+
+/// A change of size under way: where it ends, and the place that stays put meanwhile, on its page in
+/// points (`off` is for the gap below a page) and in the window.
+@derive(Copy)
+pub struct Turn { pub to: f32, pub page: u64, pub fx: f32, pub fy: f32, pub off: f32, pub px: f32, pub py: f32 }
+
+/// A whole number of the screen's dots, so that everything on a page moves by the same amount.
+pub fn State.snap(s: State, v: f32) -> f32 { if s.window { std.f32.round(v * s.fine) / s.fine } else { v } }
+
+/// How far a spring at rest at 0 has come back after `ms`: what is left and its speed.
+priv fn spring(left: f32, speed: f32, pull: f32, ms: f32) -> (f32, f32) {
+    let b = speed + pull * left
+    let e = std.f32.exp(0.0 - pull * ms)
+    ((left + b * ms) * e, (speed - pull * b * ms) * e)
+}
+
+/// Moves on what is under way, `ms` after the last frame.
+pub fn State.move_on(mut s: State, ms: f32) {
+    if s.glide != 0.0 {
+        let (left, speed) = spring(s.glide, s.speed, s.pull, ms)
+        if std.f32.abs(left) < 0.4 && std.f32.abs(speed) < 0.03 { left = 0.0; speed = 0.0 }
+        let to = s.scroll + s.glide - left
+        s.scroll = std.num.clamp(to, 0.0, s.max_scroll())
+        s.glide = if s.scroll == to { left } else { 0.0 }
+        s.speed = if s.scroll == to { speed } else { 0.0 }
+    }
+    if s.pan_left != 0.0 {
+        let (left, speed) = spring(s.pan_left, s.pan_speed, s.pull, ms)
+        if std.f32.abs(left) < 0.4 && std.f32.abs(speed) < 0.03 { left = 0.0; speed = 0.0 }
+        s.pan = std.num.clamp(s.pan + s.pan_left - left, 0.0, s.max_pan())
+        s.pan_left = left
+        s.pan_speed = speed
+    }
+    if s.turn is .Some(t) {
+        // Sizes change by equal shares, which looks even to the eye.
+        let far = std.f32.ln(t.to / s.zoom)
+        let near = std.f32.abs(far) < 0.003
+        s.zoom = if near { t.to } else { s.zoom * std.f32.exp(far * (1.0 - std.f32.exp(0.0 - ms / 48.0))) }
+        s.pin(t)
+        if near { s.turn = .None }
+    }
+}
+
+pub fn State.moving(s: State) -> bool { s.glide != 0.0 || s.pan_left != 0.0 || s.turn is .Some(_) }
+
+/// One drawing or picture that a scroll up or down would bring into view and that isn't ready,
+/// so that it can be made while nothing moves instead of in the middle of the scroll.
+pub fn State.ahead(mut s: State) -> (Vec<(u64, paper.Art)>, Vec<u32>) {
+    let was = s.scroll
+    let arts: Vec<(u64, paper.Art)> = []
+    let pics: Vec<u32> = []
+    for by in [1.0f32, -1.0, 2.0, 3.0, -2.0] {
+        s.scroll = std.num.clamp(was + by * s.view_h, 0.0, s.max_scroll())
+        for m in s.missing_pictures() { pics.push(m); break }
+        if pics.is_empty() { for a in s.missing_plates() { arts.push(a.clone()); break } }
+        if !pics.is_empty() || !arts.is_empty() { break }
+    }
+    s.scroll = was
+    (arts, pics)
+}
+
+/// Lets nothing glide any further.
+pub fn State.hold(mut s: State) { s.glide = 0.0; s.speed = 0.0; s.pan_left = 0.0; s.pan_speed = 0.0 }
+
+/// Scrolls so that a place on a page is at its point of the window.
+priv fn State.pin(mut s: State, t: Turn) {
+    if t.page >= s.page_count() { return }
+    let p = s.sheet(t.page)
+    let (x, y) = (p.x + t.fx * s.k(), p.y + t.fy * s.k() + t.off)
+    if s.panes.sideways { s.scroll = std.num.clamp(s.snap(s.scroll) + x - t.px, 0.0, s.max_scroll()); return }
+    s.pan = std.num.clamp(s.snap(s.pan) + x - t.px, 0.0, s.max_pan())
+    s.scroll = std.num.clamp(s.snap(s.scroll) + y - t.py, 0.0, s.max_scroll())
+}
+
+/// How much of the widest row of pages doesn't fit in the window.
+pub fn State.max_pan(s: State) -> f32 {
+    if s.mode().seamless() || s.panes.sideways { return 0.0 }
+    let (w, _) = s.largest()
+    let n = s.across().to_f32()
+    std.num.max(n * w * s.k() + (n + 1.0) * GAP - s.view_w, 0.0)
+}
+
+/// Zooms and keeps what is at a point of the window there.
+pub fn State.zoom_at(mut s: State, z: f32, px: f32, py: f32) {
+    let page = s.page_at(px, py)
+    let p = s.sheet(page)
+    let off = if py > p.y + p.h { py - p.y - p.h } else if py < p.y { py - p.y } else { 0.0 }
+    s.zoom_to(z, Turn { to: 0.0, page, fx: (px - p.x) / s.k(), fy: (py - off - p.y) / s.k(), off, px, py })
+}
+
+priv fn State.zoom_to(mut s: State, z: f32, at: Turn) {
+    let to = std.num.clamp(z, SMALLEST, LARGEST)
+    s.hold()
+    if s.panes.split { s.panes.other *= to / s.zoom }
+    let t = Turn { to, ..at }
+    // Text that follows the window's width is laid out anew for each size, so there it jumps.
+    if s.window && !s.mode().seamless() && !(s.mode() is .Read) { s.turn = .Some(t); return }
+    s.turn = .None
+    s.zoom = to
+    if s.mode() is .Print { s.pin(t) } else { s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll()) }
+}
+
+/// Zooms around the middle of the window.
+pub fn State.set_zoom(mut s: State, z: f32) {
+    if s.mode().seamless() || s.mode() is .Read {
+        let was = s.zoom
+        s.turn = .None
+        s.zoom = std.num.clamp(z, SMALLEST, LARGEST)
+        s.scroll = std.num.clamp(s.scroll / was * s.zoom, 0.0, s.max_scroll())
+        return
+    }
+    s.zoom_at(z, s.view_w / 2.0, s.view_h / 2.0)
+}
+
+/// Zooms so that a page fits, and brings that page's top, or what is at the window's top, along.
+pub fn State.fit_zoom(mut s: State, z: f32, whole: bool) {
+    let page = s.page_at(s.view_w / 2.0, s.view_h / 2.0)
+    let p = s.sheet(page)
+    let fy = if whole { 0.0 } else { std.num.max((GAP - p.y) / s.k(), 0.0) }
+    s.zoom_to(z, Turn { to: 0.0, page, fx: p.w / 2.0 / s.k(), fy, off: 0.0, px: s.view_w / 2.0, py: GAP })
+}
+
+priv const STEPS: [f32; 22] = [0.1f32, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0, 6.5, 8.0, 10.0, 14.0, 20.0]
+
+/// The next usual size, counted from where a zoom under way will end.
+pub fn State.step_zoom(mut s: State, up: bool) {
+    let now = s.aim()
+    let to = now
+    if up { for z in STEPS { if z > now * 1.01 { to = z; break } } } else { for i in 0..STEPS.len() { let z = STEPS[STEPS.len() - 1u64 - i]; if z < now * 0.99 { to = z; break } } }
+    s.set_zoom(to)
+}
+
+/// The size the pages have or are getting.
+pub fn State.aim(s: State) -> f32 { if s.turn is .Some(t) { t.to } else { s.zoom } }
+
+/// A turn of the wheel. A notch is 36; anything else comes from a touchpad, which is followed closely.
+pub fn State.wheel(mut s: State, dy: f32, zoom: bool, aside: bool, x: f32, y: f32) {
+    let notch = (dy / 36.0).round() == dy / 36.0
+    if zoom {
+        s.zoom_at(s.aim() * std.f32.exp(0.0 - dy * (if notch { 0.0048 } else { 0.008 })), x, y)
+        return
+    }
+    s.turn = .None
+    s.pull = if notch { 0.021 } else { 0.06 }
+    let by = if notch { dy * 2.6 } else { dy }
+    if aside && s.max_pan() > 0.0 { s.pan_left += by } else { s.glide += by }
+    s.move_on(4.0)
+}
+
+// The slider in the corner
+
+priv const TRACK: f32 = 110.0
+
+/// 100% is in the middle; each half goes by equal shares.
+priv fn slide_of(z: f32) -> f32 { if z < 1.0 { 0.5 - 0.5 * std.f32.ln(z) / std.f32.ln(SMALLEST) } else { 0.5 + 0.5 * std.f32.ln(z) / std.f32.ln(LARGEST) } }
+
+priv fn slide_to(x: f32) -> f32 {
+    let u = std.num.clamp(x, 0.0, 1.0)
+    if std.f32.abs(u - 0.5) < 0.025 { 1.0 } else if u < 0.5 { std.f32.exp(std.f32.ln(SMALLEST) * (1.0 - u * 2.0)) } else { std.f32.exp(std.f32.ln(LARGEST) * (u * 2.0 - 1.0)) }
+}
+
+pub fn zoom_bar(s: State, mut v: ui.View<Msg>) {
+    let g = v.open_row("zoom", ui.Box { w: .Hug, h: .Fill, gap: 4.0, align: .Center })
+    for i in 0..3u64 {
+        if i == 1u64 {
+            let k = v.open_stack("track", ui.Box.fixed(TRACK, 20.0))
+            let at = slide_of(s.zoom) * (TRACK - 12.0)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(6.0, 9.0, TRACK - 12.0, 2.0), fill: s.press(), radius: 1.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(TRACK / 2.0 - 0.5, 6.0, 1.0, 8.0), fill: s.press() })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at, 4.0, 12.0, 12.0), fill: s.accent(), radius: 6.0 })
+            v.end(move k)
+            let held = s.sliding
+            v.on_input() { move e => match e.kind {
+                .Down { button: .Left, .. } => .Send(.Zoom { to: slide_to((e.x - 6.0) / (TRACK - 12.0)), held: true })
+                .Move if held => .Send(.Zoom { to: slide_to((e.x - 6.0) / (TRACK - 12.0)), held: true })
+                .Up { .. } | .Cancel => .Send(.Zoom { to: 0.0, held: false })
+                _ => .Pass
+            } }
+            continue
+        }
+        let st = s.press_style(mut v, false, 4.0)
+        let k = v.open_stack_at("step", i, ui.Box { style: st, ..ui.Box.fixed(22.0, 20.0) })
+        // Drawn, as a minus and a plus this small are only a line or two.
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(6.0, 9.0, 10.0, 1.5), fill: s.ink() })
+        if i == 2u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(10.25, 5.0, 1.5, 10.0), fill: s.ink() }) }
+        v.end(move k)
+        v.on_click(.Do { id: if i == 0u64 { "view.zoomOut" } else { "view.zoomIn" } })
+        v.describe(0u8, if i == 0u64 { "Zoom out" } else { "Zoom in" })
+    }
+    let st = s.press_style(mut v, false, 4.0)
+    let k = v.open_stack("size", ui.Box { style: st, ..ui.Box.fixed(48.0, 20.0) })
+    let t = "${(s.zoom * 100.0 + 0.5).to_u64()}%"
+    words(mut v, t, 0.0, 0.0, 48.0, 20.0, 12.0, s.ink(), THIN, .Center)
+    v.end(move k)
+    v.on_click(.Do { id: "view.zoom" })
+    v.describe(0u8, "Zoom, $t")
+    v.end(move g)
+}

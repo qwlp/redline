@@ -9,6 +9,9 @@ priv const DEEP: f32 = 70.0
 priv const THIRD: f32 = 23.0
 
 pub struct Bar {
+    pub plan: Vec<Group> = []
+    /// A header or footer is being edited.
+    pub inside: bool = false
     /// Icons by command: the small one and the large one.
     pub art: Map<str, (u32, u32)>
     /// Only the tabs show, not their commands.
@@ -35,9 +38,6 @@ pub struct Bar {
     pub tip: bool = false
 }
 
-/// What each group shows without its full list.
-priv const SHOWN: str = " insert.chart insert.smartArt chart.type chart.editData smartArt.textPane smartArt.layout developer.richText developer.plainText developer.checkBox developer.dropDown developer.datePicker developer.properties insert.equation equation.insertStructure equation.insertSymbol equation.structure edit.paste edit.cut edit.copy edit.formatPainter edit.find edit.replace select.all insert.coverPage insert.blankPage insert.pageBreak insert.table insert.picture insert.shape insert.icon insert.screenshot insert.onlinePicture insert.textBox insert.wordArt insert.dropCap insert.signatureLine insert.quickParts select.objects arrange.position arrange.wrap arrange.align arrange.bringForward arrange.sendBackward arrange.selectionPane arrange.group arrange.rotate picture.size picture.crop picture.corrections picture.color picture.effects picture.transparency picture.removeBackground picture.change picture.reset picture.style picture.border object.altText shape.fill shape.outline shape.effects shape.change insert.link insert.bookmark insert.crossReference review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader layout.differentFirstPage insert.field insert.dateTime insert.symbol design.watermark design.pageColor design.pageBorders layout.margins layout.orientation layout.size layout.columns layout.break layout.lineNumbers layout.hyphenation para.indents para.spacing references.toc references.updateToc references.addText references.footnote references.endnote references.nextFootnote references.notes references.caption references.tableOfFigures references.updateFigures references.updateFields fields.toggleCode fields.next review.wordCount review.thesaurus review.nextComment review.previousComment review.deleteComment review.reply review.commentsPane review.trackChanges review.markup review.trackingOptions review.accept review.reject review.acceptAll review.rejectAll review.nextChange review.previousChange review.spelling review.editor review.language review.readAloud review.compare review.combine review.restrict review.changes view.zoomIn view.zoomOut view.zoom100 view.onePage view.multiplePages view.pageWidth view.darkMode view.printLayout view.webLayout view.draft view.outline view.readMode view.ruler view.gridlines view.navigationPane view.focus view.split view.newWindow view.sideBySide view.switchWindows tools.macros tools.recordMacro outline.promote outline.demote outline.moveUp outline.moveDown outline.expand outline.collapse table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.deleteTable table.selectTable table.selectRow table.selectColumn table.merge table.split table.splitTable table.columnWidth table.rowHeight table.distributeColumns table.distributeRows table.properties table.cellAlign table.align table.textDirection table.shading table.borders table.sort table.formula table.repeatHeader table.style table.look table.newStyle draw.select draw.lasso draw.eraser draw.pen draw.pencil draw.highlighter draw.addPen insert.canvas draw.inkToShape draw.inkToMath draw.replay review.hideInk design.theme design.themeColors design.themeFonts design.styleSet design.paragraphSpacing design.setDefault design.effects layout.textDirection references.citation references.sources references.citationStyle references.bibliography references.markEntry references.index references.updateIndex references.markCitation references.tableOfAuthorities references.updateAuthorities shape.textDirection shape.link shape.alignText wordArt.style wordArt.textFill wordArt.textOutline wordArt.transform mailings.start mailings.recipients mailings.editRecipients mailings.insertField mailings.addressBlock mailings.greetingLine mailings.rules mailings.matchFields mailings.preview mailings.previous mailings.next mailings.findRecipient mailings.checkErrors mailings.envelopes mailings.labels mailings.finish mailings.printDocuments view.formatShapePane references.researcher view.readColumnWidth view.readPageColor "
-
 /// Groups laid out as two rows of icons; `|` leaves a small gap.
 priv const ROWS: [(str, str, str); 2] = [
     ("Font", "format.font format.size format.growFont format.shrinkFont | format.changeCase format.clear", "format.bold format.italic format.underline format.strikethrough format.subscript format.superscript | format.textEffects format.highlight format.color")
@@ -54,6 +54,10 @@ pub struct Part { pub name: str, pub x: f32, pub w: f32, pub tools: Vec<Knob>, p
 /// Names cut down to fit; the full one is what screen readers say.
 priv fn short(id: str, label: str) -> str {
     match id {
+        "review.previousComment" | "review.previousChange" | "hf.previous" | "mailings.previous" => "Previous", "review.nextComment" | "review.nextChange" | "hf.next" | "mailings.next" => "Next"
+        "review.deleteComment" => "Delete", "review.commentsPane" => "Show all", "review.newComment" => "New comment", "review.changes" => "List changes", "fields.next" => "Next field"
+        "references.updateToc" => "Update", "references.updateIndex" => "Update", "references.addText" => "Add heading", "references.removeToc" => "Remove", "references.nextFootnote" => "Next note"
+        "view.zoom100" => "100%", "view.multiplePages" => "Several pages", "view.darkMode" => "Dark mode", "view.focus" => "Focus", "view.switchWindows" => "Switch", "table.look" => "Parts"
         "edit.formatPainter" => "Copy look", "table.insertRowAbove" => "Row above", "table.insertRowBelow" => "Row below", "insert.onlinePicture" => "From the web", "insert.screenshot" => "Screen"
         "insert.icon" => "Icon", "insert.wordArt" => "Lettering", "references.updateFigures" => "Update figures", "references.updateAuthorities" => "Update", "review.trackingOptions" => "Your name"
         "insert.closeHeader" => "Close", "layout.differentFirstPage" => "Other first page", "layout.orientation" => "Orientation", "picture.removeBackground" => "Clear background", "references.toc" => "Contents"
@@ -63,14 +67,18 @@ priv fn short(id: str, label: str) -> str {
 
 priv fn State.find_command(s: State, id: str) -> Option<u64> { for i in 0..s.commands.len() { if s.commands[i].id == id { return .Some(i) } }; .None }
 
-priv fn State.shown_in(s: State, name: str) -> Vec<u64> {
-    let out: Vec<u64> = []
-    for i in 0..s.commands.len() {
-        if s.commands[i].tab != s.tab || s.commands[i].group != name { continue }
-        let own = s.prefs.get("show ${s.commands[i].id}")
-        if own == "yes" || (own.is_empty() && SHOWN.contains(" ${s.commands[i].id} ")) { out.push(i) }
-    }
+/// What a group shows: its own buttons, without those put away and with those asked for.
+priv fn State.shown_in(s: State, g: Group) -> Vec<(u64, bool)> {
+    let out: Vec<(u64, bool)> = []
+    for t in g.tools { if s.prefs.get("show ${s.commands[t.0].id}") != "no" { out.push(t) } }
+    for i in g.all { if s.prefs.get("show ${s.commands[i].id}") == "yes" { let has = false; for t in out { if t.0 == i { has = true } }; if !has { out.push((i, false)) } } }
     out
+}
+
+/// Everything in a group's full list.
+pub fn State.whole_group(s: State, name: str) -> Vec<u64> {
+    for g in s.bar.plan { if g.tab == s.tab && g.name == name { return g.all.clone() } }
+    []
 }
 
 priv fn far(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
@@ -85,13 +93,12 @@ priv fn halves(t: str) -> (str, str) {
 }
 
 /// Lays out a group with full names (0), icons only (1), or as one button (2).
-priv fn State.fit_part(s: State, mut v: ui.View<Msg>, name: str, squeeze: u32) -> Part {
-    let shown = s.shown_in(name)
-    let total: u64 = 0u64
-    for x in s.commands { if x.tab == s.tab && x.group == name { total += 1u64 } }
-    let p = Part { name: name.clone(), x: 0.0, w: 0.0, tools: [], more: total > shown.len() }
+priv fn State.fit_part(s: State, mut v: ui.View<Msg>, g: Group, squeeze: u32) -> Part {
+    let name = g.name.clone()
+    let shown = s.shown_in(g)
+    let p = Part { name: name.clone(), x: 0.0, w: 0.0, tools: [], more: g.all.len() > shown.len() }
     let title = wide(mut v, name, 11.0) + 30.0
-    if squeeze >= 2u32 { p.w = std.num.max(title, 56.0); let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" => "para.alignLeft", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64] }); p.tools.push(Knob { ix: face, look: .Whole, x: 0.0, y: 0.0, w: p.w, h: DEEP }); return p }
+    if squeeze >= 2u32 { p.w = std.num.max(title, 56.0); let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" => "para.alignLeft", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64].0 }); p.tools.push(Knob { ix: face, look: .Whole, x: 0.0, y: 0.0, w: p.w, h: DEEP }); return p }
     if s.tab == "Home" { for r in ROWS { if r.0 == name {
         let line: f32 = 0.0
         for t in [r.1.clone(), r.2.clone()] {
@@ -111,10 +118,15 @@ priv fn State.fit_part(s: State, mut v: ui.View<Msg>, name: str, squeeze: u32) -
     } } }
     let (x, y): (f32, f32) = (0.0, 0.0)
     let col: f32 = 0.0
-    for i in shown {
+    let any = false
+    for t in shown { if t.1 { any = true } }
+    for t in shown {
+        // Short of room, the small buttons go into the group's list: every button keeps its name.
+        if squeeze == 1u32 && any && !t.1 { p.more = true; continue }
+        let i = t.0
         let c: view engine.Command = s.commands[i]
         let label = short(c.id, c.label)
-        let big = match s.bar.art.lookup(c.id) { .Some(a) => a.1 != 0u32, .None => false }
+        let big = t.1 && match s.bar.art.lookup(c.id) { .Some(a) => a.1 != 0u32, .None => false }
         if big {
             if y > 0.0 { x += col + 2.0; y = 0.0; col = 0.0 }
             let (a, b) = halves(label)
@@ -122,9 +134,9 @@ priv fn State.fit_part(s: State, mut v: ui.View<Msg>, name: str, squeeze: u32) -
             p.tools.push(Knob { ix: i, look: .Large, x, y: 0.0, w, h: DEEP })
             x += w + 2.0
         } else {
-            let w = if squeeze == 1u32 { 30.0 } else { wide(mut v, label, 12.0) + 38.0 }
+            let w = wide(mut v, label, 12.0) + 38.0
             let w = if s.drops(i) { w + 13.0 } else { w }
-            p.tools.push(Knob { ix: i, look: if squeeze == 1u32 { .Bare } else { .Line }, x, y: y * THIRD + 0.5, w, h: THIRD - 1.0 })
+            p.tools.push(Knob { ix: i, look: .Line, x, y: y * THIRD + 0.5, w, h: THIRD - 1.0 })
             col = std.num.max(col, w)
             y += 1.0
             if y >= 3.0 { x += col + 2.0; y = 0.0; col = 0.0 }
@@ -137,34 +149,40 @@ priv fn State.fit_part(s: State, mut v: ui.View<Msg>, name: str, squeeze: u32) -
 
 /// Where every button of the tab goes in a window this wide.
 pub fn State.parts(s: State, mut v: ui.View<Msg>, room: f32) -> Vec<Part> {
-    let names: Vec<str> = []
-    for x in s.commands { if x.tab == s.tab && !x.group.is_empty() && !(s.tab == "Home" && x.group == "Undo") && !names.contains(x.group) { names.push(x.group.clone()) } }
-    if s.tab == "Home" { names = ["Clipboard", "Font", "Paragraph", "Styles", "Editing"] }
     let out: Vec<Part> = []
     let tight: Vec<u32> = []
+    let from: Vec<u64> = []
     let sum: f32 = 0.0
-    for n in names {
-        let p = if n == "Styles" && s.tab == "Home" { Part { name: n.clone(), x: 0.0, w: 2.0 * TILE, tools: [], more: true } } else { s.fit_part(mut v, n, 0u32) }
+    let read = s.mode() is .Read
+    let outline = s.mode() is .Outline
+    for i in 0..s.bar.plan.len() {
+        let g: view Group = s.bar.plan[i]
+        if g.tab != s.tab || (g.tab == "View" && ((g.name == "Reading" && !read) || (g.name == "Outline" && !outline))) { continue }
+        let step: u32 = if g.rank == 0u32 { 2u32 } else { 0u32 }
+        let p = if g.name == "Styles" { Part { name: g.name.clone(), x: 0.0, w: 2.0 * TILE, tools: [], more: true } } else { s.fit_part(mut v, g, step) }
         sum += p.w + GAPS
         out.push(move p)
-        tight.push(0u32)
+        tight.push(step)
+        from.push(i)
     }
     let room = room - 12.0
-    // Names go first, from the widest, and then whole groups, from the right.
-    for step in 1..3u32 {
-        while sum > room {
-            let k: Option<u64> = .None
-            for i in 0..out.len() { if tight[i] < step && !(out[i].name == "Styles" && s.tab == "Home") { if k is .Some(b) { if step == 2u32 || out[i].w > out[b].w { k = .Some(i) } } else { k = .Some(i) } } }
-            let i = k ?? break
-            tight[i] = step
-            let p = s.fit_part(mut v, out[i].name, step)
-            if p.w < out[i].w { sum += p.w - out[i].w; out[i] = move p }
+    // The least important groups fold into one button first, then the others put their small
+    // buttons into their lists, and at last whatever still can folds.
+    for step in [(4u32, 2u32), (9u32, 1u32), (9u32, 2u32)] {
+        for rank in 1..step.0 + 1u32 {
+            for k in 0..out.len() {
+                let i = out.len() - 1u64 - k
+                let g: view Group = s.bar.plan[from[i]]
+                if sum <= room || g.rank != rank || tight[i] >= step.1 || g.name == "Styles" { continue }
+                let p = s.fit_part(mut v, g, step.1)
+                if p.w < out[i].w { tight[i] = step.1; sum += p.w - out[i].w; out[i] = move p }
+            }
         }
     }
     let x: f32 = 8.0
     for i in 0..out.len() {
         out[i].x = x
-        if out[i].name == "Styles" && s.tab == "Home" {
+        if out[i].name == "Styles" {
             // The looks of paragraphs take whatever room is left.
             let n = std.num.clamp((out[i].w + room - sum) / TILE, 1.0, 9.0).to_u64()
             let all = s.ready_styles()
@@ -209,9 +227,28 @@ priv fn is_on(id: str, c: doc.CharProps, p: doc.ParaProps, s: State) -> bool {
     }
 }
 
+priv const USUAL: str = " Home Insert Layout Design References Review View Draw Mailings "
+
+/// Leaves a tab that has gone, and goes to the header's own when one is opened.
+pub fn State.keep_tab(mut s: State) -> bool {
+    let all = s.tabs()
+    let was = s.tab.clone()
+    let inside = all.contains("Header & footer")
+    if inside && !s.bar.inside { s.tab = "Header & footer" }
+    s.bar.inside = inside
+    if !all.contains(s.tab) { s.tab = "Home" }
+    s.tab != was
+}
+
 pub fn State.tabs(s: State) -> Vec<str> {
-    let tabs: Vec<str> = ["Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View"]
-    if s.e.d.stories[s.e.active.to_u64()].kind is .Box && s.e.active != 0u32 { tabs.push("Shape") } else if s.e.has_selection() && s.e.object_here() is .Some(o) { if s.e.d.objects[o.1.to_u64()].media != 0u32 { tabs.push("Picture") } else if s.e.d.objects[o.1.to_u64()].drawing != 0u32 { tabs.push("Shape") } }
+    let tabs: Vec<str> = ["Home", "Insert", "Layout", "Design", "References", "Review", "View", "Draw", "Mailings"]
+    let kind = s.e.d.stories[s.e.active.to_u64()].kind
+    if s.e.active != 0u32 && kind is .Box { tabs.push("Shape") }
+    if s.e.active != 0u32 && kind is .Header | .Footer { tabs.push("Header & footer") }
+    if s.e.has_selection() && s.e.object_here() is .Some(o) {
+        let x: view doc.Object = s.e.d.objects[o.1.to_u64()]
+        if x.media != 0u32 { tabs.push("Picture") } else if x.chart != 0u32 { tabs.push("Chart") } else if x.diagram != 0u32 { tabs.push("Diagram") } else if x.sum != 0u32 { tabs.push("Equation") } else if x.drawing != 0u32 && !tabs.contains("Shape") { tabs.push("Shape") }
+    }
     if s.e.in_table() { tabs.push("Table") }
     tabs
 }
@@ -266,11 +303,11 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
     if say.is_empty() { return }
     let (w, k) = (wide(mut v, say, 12.0), if key.is_empty() { 0.0 } else { wide(mut v, key, 11.5) + 12.0 })
     let all = w + k + 20.0
-    let look = v.style(ui.Style { overlay: true, bg: .Some(s.pick(0x2a272eu32, 0x47424eu32)), radius: 5.0, shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.2 })
+    let look = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(s.pick(0x2a272eu32, 0x47424eu32)), radius: 5.0, shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.2 })
     let g = at(mut v, "tip", std.num.max(std.num.min(x, room - all - 6.0), 4.0), y)
     let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(all, 25.0) })
-    words(mut v, say, 10.0, 0.0, w + 4.0, 25.0, 12.0, rgb(0xffffffu32), ui.FACE_REGULAR, .Left)
-    if !key.is_empty() { words(mut v, key, 22.0 + w, 0.0, k, 25.0, 11.5, rgb(0xc9c3d1u32), ui.FACE_REGULAR, .Left) }
+    words(mut v, say, 10.0, 0.0, w + 4.0, 25.0, 12.0, rgb(0xffffffu32), THIN, .Left)
+    if !key.is_empty() { words(mut v, key, 22.0 + w, 0.0, k, 25.0, 11.5, rgb(0xc9c3d1u32), THIN, .Left) }
     v.end(move b)
     v.end(move g)
 }
@@ -282,8 +319,8 @@ priv fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
     let pill = std.num.clamp(room * 0.32, 200.0, 440.0)
     let from = (room - pill) / 2.0
     let n = std.num.min(wide(mut v, name, 13.0) + 8.0, std.num.max(from - x - 100.0, 40.0))
-    words(mut v, name, x + 10.0, 6.0, n, 28.0, 13.0, s.ink(), ui.FACE_MEDIUM, .Left)
-    if from - x - n > 90.0 { words(mut v, if s.e.changed { "Not saved" } else if s.e.path.is_empty() { "" } else { "Saved" }, x + 14.0 + n, 6.0, 80.0, 28.0, 12.0, s.quiet(), ui.FACE_REGULAR, .Left) }
+    words(mut v, name, x + 10.0, 6.0, n, 28.0, 13.0, s.ink(), FIRM, .Left)
+    if from - x - n > 90.0 { words(mut v, if s.e.changed { "Not saved" } else if s.e.path.is_empty() { "" } else { "Saved" }, x + 14.0 + n, 6.0, 80.0, 28.0, 12.0, s.quiet(), THIN, .Left) }
     let x: f32 = 10.0
     for id in ["file.save", "edit.undo", "edit.redo"] {
         s.icon_button(mut v, id, s.icon(id), x, 6.0, 28.0, false, match id { "file.save" => "Save (Ctrl+S)", "edit.undo" => "Undo (Ctrl+Z)", _ => "Redo (Ctrl+Y)" }, .Do { id: id.clone() })
@@ -293,8 +330,8 @@ priv fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
     let g = at(mut v, "find", from, 6.0)
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(pill, 28.0) })
     glyph(mut v, s.icon("tools.search"), 9.0, 5.0, 18.0, s.quiet())
-    words(mut v, "Search commands", 34.0, 0.0, pill - 130.0, 28.0, 12.5, s.quiet(), ui.FACE_REGULAR, .Left)
-    if pill > 260.0 { words(mut v, "Ctrl+Shift+P", pill - 100.0, 0.0, 90.0, 28.0, 11.0, s.quiet(), ui.FACE_REGULAR, .Right) }
+    words(mut v, "Search commands", 34.0, 0.0, pill - 130.0, 28.0, 12.5, s.quiet(), THIN, .Left)
+    if pill > 260.0 { words(mut v, "Ctrl+Shift+P", pill - 100.0, 0.0, 90.0, 28.0, 11.0, s.quiet(), THIN, .Right) }
     v.end(move b)
     v.on_click(.Do { id: "tools.search" })
     v.describe(0u8, "Search commands (Ctrl+Shift+P)")
@@ -313,7 +350,7 @@ priv fn tab_row(s: State, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { radius: 5.0, bg: .Some(s.pick(0xb0122bu32, 0x9c1a30u32)), hover_bg: .Some(rgb(0x8f0f23u32)), pressed_bg: .Some(rgb(0x780c1du32)) })
     let g = at(mut v, "File", x, 2.0)
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 24.0) })
-    words(mut v, "File", 0.0, 0.0, w, 24.0, 13.0, rgb(0xffffffu32), ui.FACE_MEDIUM, .Center)
+    words(mut v, "File", 0.0, 0.0, w, 24.0, 13.0, rgb(0xffffffu32), FIRM, .Center)
     v.end(move b)
     v.on_click(.Page { part: "Home" })
     v.describe(0u8, "File")
@@ -321,12 +358,12 @@ priv fn tab_row(s: State, mut v: ui.View<Msg>) {
     x += w + 6.0
     for t in s.tabs() {
         let on = t == s.tab
-        let own = t == "Shape" || t == "Picture" || t == "Table"
+        let own = !USUAL.contains(" $t ")
         let w = wide(mut v, t, 13.0) + 20.0
         let st = s.press_style(mut v, false, 5.0)
         let g = at(mut v, t, x, 2.0)
         let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
-        words(mut v, t, 0.0, 0.0, w, 24.0, 13.0, if on || own { s.accent() } else { s.ink() }, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center)
+        words(mut v, t, 0.0, 0.0, w, 24.0, 13.0, if on || own { s.accent() } else { s.ink() }, if on { STRONG } else { THIN }, .Center)
         if on { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(9.0, 23.0, w - 18.0, 2.5), fill: s.accent(), radius: 1.2 }) }
         v.end(move b)
         v.on_click(.Tab { name: t.clone() })
@@ -340,7 +377,7 @@ priv fn one_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: do
     let g = at(mut v, p.name, p.x, 5.0)
     let b = v.open_stack("tools", ui.Box.fixed(p.w + 9.0, CARD - 14.0))
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w + 8.0, 3.0, 1.0, CARD - 22.0), fill: s.hair() })
-    if !p.more && !(p.tools.len() == 1u64 && p.tools[0u64].look is .Whole) { words(mut v, p.name, 0.0, DEEP + 0.5, p.w, 15.0, 11.0, s.quiet(), ui.FACE_REGULAR, .Center) }
+    if !p.more && !(p.tools.len() == 1u64 && p.tools[0u64].look is .Whole) { words(mut v, p.name, 0.0, DEEP + 0.5, p.w, 15.0, 11.0, s.quiet(), THIN, .Center) }
     for t in p.tools { one_tool(s, mut v, p, t, c, q) }
     if !(p.tools.len() == 1u64 && p.tools[0u64].look is .Whole) {
         if p.more {
@@ -350,7 +387,7 @@ priv fn one_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: do
             let w = wide(mut v, p.name, 11.0)
             let h = at(mut v, "more", (p.w - w - 24.0) / 2.0, DEEP + 0.5)
             let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w + 24.0, 15.0) })
-            words(mut v, p.name, 5.0, 0.0, w + 4.0, 15.0, 11.0, s.quiet(), ui.FACE_REGULAR, .Left)
+            words(mut v, p.name, 5.0, 0.0, w + 4.0, 15.0, 11.0, s.quiet(), THIN, .Left)
             glyph(mut v, s.icon("=down"), w + 9.0, 2.0, 11.0, s.quiet())
             v.end(move k)
             v.on_click(.Drop { what: "group:${p.name}" })
@@ -377,20 +414,20 @@ priv fn one_tool(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, c: doc.CharPro
         .Large | .Whole => {
             glyph(mut v, s.icon_large(x.id), (t.w - 26.0) / 2.0, 5.0, 26.0, ink)
             let (a, d) = halves(if whole { p.name.clone() } else { short(x.id, x.label) })
-            words(mut v, a, 0.0, 34.0, t.w, 16.0, 12.0, ink, ui.FACE_REGULAR, .Center)
+            words(mut v, a, 0.0, 34.0, t.w, 16.0, 12.0, ink, THIN, .Center)
             if d.is_empty() { if drops { glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 52.0, 12.0, s.quiet()) } } else {
-                words(mut v, d, 0.0, 49.0, if drops { t.w - 14.0 } else { t.w }, 16.0, 12.0, ink, ui.FACE_REGULAR, .Center)
+                words(mut v, d, 0.0, 49.0, if drops { t.w - 14.0 } else { t.w }, 16.0, 12.0, ink, THIN, .Center)
                 if drops { let w = wide(mut v, d, 12.0); glyph(mut v, s.icon("=down"), (t.w - 14.0 + w) / 2.0 + 2.0, 52.0, 12.0, s.quiet()) }
             }
         }
         .Line => {
             glyph(mut v, s.icon(x.id), 6.0, (t.h - 18.0) / 2.0, 18.0, ink)
-            words(mut v, short(x.id, x.label), 29.0, 0.0, t.w - 30.0, t.h, 12.0, ink, ui.FACE_REGULAR, .Left)
+            words(mut v, short(x.id, x.label), 29.0, 0.0, t.w - 30.0, t.h, 12.0, ink, THIN, .Left)
             if drops { glyph(mut v, s.icon("=down"), t.w - 16.0, (t.h - 12.0) / 2.0, 12.0, s.quiet()) }
         }
         .Box => {
             let label = if x.id == "format.font" { if c.font == 0u32 { "Font" } else { s.e.d.fonts[c.font.to_u64()].clone() } } else if c.size % 2u32 == 0u32 { "${c.size / 2u32}" } else { "${c.size / 2u32}.5" }
-            words(mut v, label, 8.0, 0.0, t.w - 28.0, t.h, 12.5, s.ink(), ui.FACE_REGULAR, .Left)
+            words(mut v, label, 8.0, 0.0, t.w - 28.0, t.h, 12.5, s.ink(), THIN, .Left)
             glyph(mut v, s.icon("=down"), t.w - 17.0, 8.0, 12.0, s.quiet())
         }
         _ => {
@@ -422,7 +459,7 @@ priv fn style_tile(s: State, mut v: ui.View<Msg>, t: Knob) {
     let size = std.num.clamp(c.size.to_f32() / 2.0 * 1.05, 11.0, 21.0)
     let ink = if c.color & doc.COLOR_SET != 0u32 { rgb(if s.dark { blend(c.color & 0xffffffu32, 0xffffffu32, 0.5) } else { c.color & 0xffffffu32 }) } else { s.ink() }
     words(mut v, "AaBbCc", 8.0, 3.0, t.w - 10.0, 34.0, size, ink, (SLOT_BASE + s.e.faces.slot(c)).to_u8(), .Left)
-    words(mut v, first_large(y.name), 8.0, t.h - 20.0, t.w - 12.0, 16.0, 11.0, s.quiet(), ui.FACE_REGULAR, .Left)
+    words(mut v, first_large(y.name), 8.0, t.h - 20.0, t.w - 12.0, 16.0, 11.0, s.quiet(), THIN, .Left)
     v.end(move b)
     v.on_click(.Run { id: "styles.apply", name: "name", value: y.name.clone() })
     v.describe(if on { 1u8 } else { 0u8 }, "Style ${y.name}")

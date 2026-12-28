@@ -68,6 +68,8 @@ pub struct Editor {
     pub lead: Option<doc.CharProps> = .None
     /// Story being edited; 0 is the body.
     pub active: u32
+    /// The page whose header or footer was asked for last.
+    pub head_page: u64 = 0u64
     pub aside: Aside
     pub story_l: Vec<layout.Layout>
     /// Text boxes whose text goes on in others.

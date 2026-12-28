@@ -3,7 +3,7 @@ namespace app
 
 /// Window face slots below this belong to the toolkit.
 pub const SLOT_BASE: u32 = 16u32
-priv const MAX_FACES: u64 = 239u64
+priv const MAX_FACES: u64 = 235u64
 
 pub struct Loaded {
     pub book: font.Book
@@ -157,5 +157,40 @@ pub fn families() -> Vec<str> needs { std.sys.Process } {
         out.push(move n)
     }
     out.sort_by_key() { x => x.lower() }
+    out
+}
+
+/// The faces the window itself is written in: SF Pro Text or, where that isn't installed, Inter.
+/// Neither is part of Redline; without them it is the system's own.
+pub fn window_fonts() -> Vec<(u8, str)> needs { std.sys.Process } {
+    let faces = [(THIN, "Regular", "80"), (FIRM, "Medium", "100"), (STRONG, "Semibold", "180"), (HEAVY, "Bold", "200")]
+    let cmds: Vec<std.sys.Command> = []
+    for name in ["SF Pro Text", "Inter"] {
+        let cmd = std.sys.command("fc-list")
+        cmd.args = [":family=$name", "style", "file"]
+        cmds.push(move cmd)
+    }
+    for f in faces {
+        let cmd = std.sys.command("fc-match")
+        cmd.args = ["-f", "%{file}", "sans-serif:weight=${f.2}"]
+        cmds.push(move cmd)
+    }
+    let got = std.sys.run_batch(cmds, 6u64) catch { std.sys.IoError { .. } => return [] }
+    for g in 0..2u64 {
+        let out: Vec<(u8, str)> = []
+        for f in faces {
+            for l in got[g].stdout.split("
+") {
+                // "/path/File.otf: :style=Regular"
+                let k = l.split(": ")
+                if k.len() < 2u64 || !k[1u64].ends_with("style=${f.1}") { continue }
+                out.push((f.0, k[0u64].clone()))
+                break
+            }
+        }
+        if out.len() == 4u64 { return out }
+    }
+    let out: Vec<(u8, str)> = []
+    for i in 0..4u64 { if got.len() == 6u64 { out.push((faces[i].0, got[i + 2u64].stdout.clone())) } }
     out
 }

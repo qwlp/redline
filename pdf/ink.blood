@@ -42,14 +42,16 @@ pub struct Hot { pub object: u32, pub para: u64, pub x: f32, pub y: f32, pub w: 
 
 pub struct Ink { pub spots: Vec<Spot>, pub hot: Vec<Hot>, pub sheet: Layer, pub behind: Vec<Layer>, pub body: Layer, pub front: Vec<Layer>, pub text: str, pub at: Depth
     /// Faces whose outlines were needed but aren't loaded.
-    pub wants: Vec<u32> }
+    pub wants: Vec<u32> 
+    /// The name the next shape gets, if not 0.
+    pub tag: u64}
 
 @derive(Copy, Eq, Show)
 pub enum Depth { Sheet, Behind, Body, Front }
 
 pub fn Layer.new() -> Layer { Layer { arts: [], pics: [], ops: [], late: [] } }
 
-pub fn Ink.new() -> Ink { Ink { spots: [], hot: [], sheet: Layer.new(), behind: [], body: Layer.new(), front: [], text: "", at: .Body, wants: [] } }
+pub fn Ink.new() -> Ink { Ink { spots: [], hot: [], sheet: Layer.new(), behind: [], body: Layer.new(), front: [], text: "", at: .Body, wants: [], tag: 0u64 } }
 
 /// What is drawn next goes here, in a layer of its own if behind or before the text.
 pub fn Ink.go(mut i: Ink, d: Depth) {
@@ -86,6 +88,7 @@ pub fn Ink.pic(mut i: Ink, p: Pic) {
 }
 
 pub fn Ink.art(mut i: Ink, move a: Art) {
+    if i.tag != 0u64 { a.tag = i.tag; i.tag += 1u64 }
     match i.at {
         .Body => i.body.arts.push(move a)
         .Sheet => i.sheet.arts.push(move a)

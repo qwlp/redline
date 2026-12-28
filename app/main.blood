@@ -140,6 +140,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     defer r.close()
     for i in 0..files.len() { if !files[i].is_empty() { r.font((SLOT_BASE + i.to_u32()).to_u8(), files[i]) } }
     if icon_font() is .Some(f) { r.font(ICONS, f) }
+    for x in window_fonts() { r.font(x.0, x.1) }
     let spec = ui.app.WindowSpec { theme: .Light, capacity: 512u64, ..ui.app.WindowSpec.standard(1200.0, 800.0) }
     let first = true
     let shoot_at: u64 = 0u64
@@ -183,9 +184,27 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
         }
         if s.bar.drop == "do:format.font" && s.bar.families.is_empty() { s.bar.families = families(); r.invalidate(ui.app.MAIN) }
         // A turn of the wheel glides to its end, a step for every frame.
-        if s.glide != 0.0 { s.roll_on(std.num.clamp((now - std.num.min(s.glided, now)).to_f32() / 1000000.0, 0.5, 12.0)); r.invalidate(ui.app.MAIN) }
+        if s.keep_tab() { r.invalidate(ui.app.MAIN) }
+        let going = s.moving()
+        if going {
+            // Frames come evenly, but the clock is read at odd moments; the average is what is seen.
+            let gone = std.num.clamp((now - std.num.min(s.glided, now)).to_f32() / 1000000.0, 0.5, 40.0)
+            s.beat = if s.was_moving { s.beat * 0.75 + gone * 0.25 } else { std.num.min(gone, 6.0) }
+            s.move_on(s.beat)
+            r.invalidate(ui.app.MAIN)
+        }
+        s.was_moving = going
+        if going { s.stirred = now }
+        let here = (s.scroll, s.zoom, s.page_count())
+        let near: (Vec<(u64, paper.Art)>, Vec<u32>) = ([], [])
+        let rest = !s.moving() && s.ready != here && !s.mode().seamless()
+        if rest && now - std.num.min(s.stirred, now) > 120000000u64 {
+            s.load_outlines()
+            near = s.ahead()
+            if near.0.is_empty() && near.1.is_empty() { s.ready = here; rest = false }
+        }
         s.glided = now
-        r.set_idle_wait_ms(if s.glide != 0.0 { 1u64 } else if s.e.changed { 5000u64 } else { 60000u64 })
+        r.set_idle_wait_ms(if s.moving() { 1u64 } else if rest { 30u64 } else if s.e.changed { 5000u64 } else { 60000u64 })
         if s.e.d.fonts.len() > fonts {
             for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             fonts = s.e.d.fonts.len()
@@ -205,16 +224,21 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             s.load_outlines()
             let fresh = s.missing_plates()
             // Zooming leaves many sizes behind; drop them all once in a while.
-            if !fresh.is_empty() && s.plates.len() > 300u64 {
+            if !fresh.is_empty() && s.plates.len() > 300u64 && s.turn is .None {
+                s.lasts = Map.new()
                 let old = std.mem.replace(mut s.plates, Map.new())
                 let _ = r.with_window(ui.app.MAIN) { mut w => for k in old.keys_view() { if old.lookup(k) is .Some(id) { w.release_image(id) } } }
                 fresh = s.missing_plates()
             }
+            if fresh.is_empty() { fresh = near.0.clone() }
             for x in fresh {
-                let (w, h) = ((x.1.w * s.fine).to_u64(), (x.1.h * s.fine).to_u64())
+                // Very large ones are drawn coarser, as the screen's memory has its limits.
+                let fine = std.num.min(s.fine, 6000.0 / std.num.max(std.num.max(x.1.w, x.1.h), 1.0))
+                let (w, h) = ((x.1.w * fine).to_u64(), (x.1.h * fine).to_u64())
                 let id = ui.ImageId.none()
-                if w > 0u64 && h > 0u64 && w * h < 60000000u64 { let px = paper.raster(x.1, s.fine, w, h); let _ = r.with_window(ui.app.MAIN) { mut q => id = q.upload_image(px.view_of(), w, h) } }
+                if w > 0u64 && h > 0u64 && w * h < 60000000u64 { let px = paper.raster(x.1, fine, w, h); let _ = r.with_window(ui.app.MAIN) { mut q => id = q.upload_image(px.view_of(), w, h) } }
                 s.plates.insert(x.0, id)
+                if x.1.tag != 0u64 { s.lasts.insert(x.1.tag, id) }
                 r.invalidate(ui.app.MAIN)
             }
         }
@@ -226,7 +250,9 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             } else { s.beside.failed.push(x.0) }
             r.invalidate(ui.app.MAIN)
         }
-        for m in s.missing_pictures() {
+        let shown = s.missing_pictures()
+        if shown.is_empty() { shown = near.1.clone() }
+        for m in shown {
             let id = ui.ImageId.none()
             if picture(s.e.d, m) is .Some(p) {
                 let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
@@ -526,6 +552,15 @@ priv fn click(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) {
         for n in s.page_notes(page) { if y >= n.1 { over = n.0; top = n.1 } }
     }
     if s.mode().seamless() { over = 0u32 }
+    // An empty margin above or below the text gets its header or footer by a double click.
+    if clicks == 2u32 && !extend && over == 0u32 && s.mode() is .Print && s.e.active == 0u32 && s.e.locked("insert.editHeader") is .None && y >= t.y && y <= t.y + t.h && (inside < t.top || inside > t.top + t.height) {
+        let foot = inside > t.top
+        s.e.click(page, tx, if foot { t.height } else { 0.0 }, false, 1u32)
+        s.status = match s.e.run(if foot { "insert.editFooter" } else { "insert.editHeader" }, engine.Args.none()) { .Ok(m) => m, .Err(m) => m }
+        s.story_page = page
+        s.story_was = s.e.active
+        return
+    }
     let body = over == 0u32 && inside >= t.top && inside <= t.top + t.height
     let note = s.e.active != 0u32 && s.e.d.stories[s.e.active.to_u64()].kind is .Footnote | .Endnote | .Box
     if over != s.e.active && !extend {
@@ -569,9 +604,9 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
-        scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
-        commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons() }, page: Page.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
+        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
+        ready: (0.0, 0.0, 0u64), scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
+        commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), plan: plan_of(all_commands()) }, page: Page.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }
 }
 

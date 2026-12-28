@@ -141,7 +141,7 @@ pub fn file_page(s: State, mut v: ui.View<Msg>) {
         let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(SIDE - 20.0, 36.0) })
         if on { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 9.0, 3.0, 18.0), fill: white, radius: 1.5 }) }
         glyph(mut v, s.icon(icon), 13.0, 8.0, 20.0, white)
-        if i > 0u64 { words(mut v, name, 44.0, 0.0, 120.0, 36.0, 13.5, white, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Left) }
+        if i > 0u64 { words(mut v, name, 44.0, 0.0, 120.0, 36.0, 13.5, white, if on { STRONG } else { THIN }, .Left) }
         v.end(move b)
         v.on_click(match name { "Back" => Msg.Page { part: "" }, "Save" => Msg.Do { id: "file.save" }, "Close" => Msg.Do { id: "file.close" }, _ => Msg.Page { part: name.clone() } })
         v.describe(if on { 1u8 } else { 0u8 }, name)
@@ -151,7 +151,7 @@ pub fn file_page(s: State, mut v: ui.View<Msg>) {
     v.end(move side)
     let inside = v.style(ui.Style { pad: ui.Insets { left: 40.0, top: 30.0, right: 36.0, bottom: 20.0 } })
     let b = v.open_col("body", ui.Box { style: inside, gap: 14.0, ..ui.Box.fill() })
-    let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD), color: .Some(s.ink()) })
+    let title = v.style(ui.Style { font: ui.Font.sized(26.0, STRONG), color: .Some(s.ink()) })
     v.text("title", s.page.part, title)
     match s.page.part {
         "Home" | "New" => part_new(s, mut v)
@@ -166,7 +166,7 @@ pub fn file_page(s: State, mut v: ui.View<Msg>) {
     v.end(move g)
 }
 
-priv fn heading(s: State, mut v: ui.View<Msg>, t: str) { let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(s.quiet()) }); v.text(t, t, st) }
+priv fn heading(s: State, mut v: ui.View<Msg>, t: str) { let st = v.style(ui.Style { font: ui.Font.sized(13.0, STRONG), color: .Some(s.quiet()) }); v.text(t, t, st) }
 
 priv fn State.card_style(s: State, mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { radius: 9.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), hover_border: .Some(s.accent()), pressed_bg: .Some(s.press()) }) }
 
@@ -176,9 +176,9 @@ priv fn wide_row(s: State, mut v: ui.View<Msg>, i: u64, icon: str, name: str, un
     let tall: f32 = if under.is_empty() { 36.0 } else { 52.0 }
     let g = v.open_stack_at("row", i, ui.Box { h: .Fixed { pt: tall }, style: st })
     glyph(mut v, s.icon(icon), 13.0, (tall - 22.0) / 2.0, 22.0, if icon == "=folder" { s.quiet() } else { s.accent() })
-    words(mut v, name, 48.0, if under.is_empty() { 0.0 } else { 6.0 }, 420.0, if under.is_empty() { tall } else { 22.0 }, 13.5, s.ink(), ui.FACE_MEDIUM, .Left)
-    words(mut v, under, 48.0, 27.0, 620.0, 18.0, 12.0, s.quiet(), ui.FACE_REGULAR, .Left)
-    if !right.is_empty() { let _ = v.paint_text(right, ui.PaintText { at: ui.Rect.new(-14.0, 0.0, 130.0, std.num.min(tall, 25.0)), pin_x: .End, pin_y: .Center, color: s.quiet(), font: ui.Font { align: .Right, ..ui.Font.sized(12.0, ui.FACE_REGULAR) } }) }
+    words(mut v, name, 48.0, if under.is_empty() { 0.0 } else { 6.0 }, 420.0, if under.is_empty() { tall } else { 22.0 }, 13.5, s.ink(), FIRM, .Left)
+    words(mut v, under, 48.0, 27.0, 620.0, 18.0, 12.0, s.quiet(), THIN, .Left)
+    if !right.is_empty() { let _ = v.paint_text(right, ui.PaintText { at: ui.Rect.new(-14.0, 0.0, 130.0, std.num.min(tall, 25.0)), pin_x: .End, pin_y: .Center, color: s.quiet(), font: ui.Font { align: .Right, ..ui.Font.sized(12.0, THIN) } }) }
     v.end(move g)
     v.on_click(move msg)
     v.describe(0u8, if under.is_empty() { name.clone() } else { "$name. $under" })
@@ -194,7 +194,7 @@ priv fn part_new(s: State, mut v: ui.View<Msg>) {
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(26.0, 14.0, 80.0, 108.0), fill: rgb(0xffffffu32), radius: 2.0, border_w: 1.0, border_color: s.hair() })
             if i > 0u64 { for k in 0..7u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(36.0, 28.0 + k.to_f32() * 11.0, if k == 0u64 { 34.0 } else if k == 6u64 { 40.0 } else { 60.0 }, if k == 0u64 { 5.0 } else { 3.0 }), fill: rgb(if k == 0u64 { 0xb0122bu32 } else { 0xd9d6ddu32 }), radius: 1.5 }) } } else { glyph(mut v, s.icon("styles.create"), 54.0, 56.0, 24.0, rgb(0xb0122bu32)) }
             let name = if i == 0u64 { "Blank document" } else { s.page.models[i - 1u64].clone() }
-            words(mut v, name, 6.0, 134.0, 120.0, 22.0, 12.5, s.ink(), ui.FACE_REGULAR, .Center)
+            words(mut v, name, 6.0, 134.0, 120.0, 22.0, 12.5, s.ink(), THIN, .Center)
             v.end(move g)
             v.on_click(if i == 0u64 { Msg.Do { id: "file.new" } } else { Msg.Run { id: "file.newFromTemplate", name: "name", value: name.clone() } })
             v.describe(0u8, name)
@@ -206,7 +206,7 @@ priv fn part_new(s: State, mut v: ui.View<Msg>) {
     recent_list(s, mut v)
 }
 
-priv fn note(s: State, mut v: ui.View<Msg>, t: str) { let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(s.quiet()) }); v.text("note", t, st) }
+priv fn note(s: State, mut v: ui.View<Msg>, t: str) { let st = v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.quiet()) }); v.text("note", t, st) }
 
 priv fn recent_list(s: State, mut v: ui.View<Msg>) {
     v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
@@ -226,7 +226,7 @@ priv fn part_files(s: State, mut v: ui.View<Msg>) {
                 let g = v.open_stack_ix(i, ui.Box { h: .Fixed { pt: 36.0 }, style: st })
                 let name = if recent { "Recent" } else { s.page.places[i - 1u64].name.clone() }
                 glyph(mut v, s.icon(if recent { "=recent" } else { s.page.places[i - 1u64].when.clone() }), 10.0, 8.0, 20.0, if on { s.accent() } else { s.ink() })
-                words(mut v, name, 40.0, 0.0, 126.0, 36.0, 13.0, s.ink(), if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Left)
+                words(mut v, name, 40.0, 0.0, 126.0, 36.0, 13.0, s.ink(), if on { STRONG } else { THIN }, .Left)
                 v.end(move g)
                 v.on_click(.Folder { path: if recent { "=recent" } else { s.page.places[i - 1u64].path.clone() } })
                 v.describe(if on { 1u8 } else { 0u8 }, name)
@@ -241,11 +241,11 @@ priv fn part_files(s: State, mut v: ui.View<Msg>) {
                 v.end(move g)
                 v.on_click(.Folder { path: folder_of(s.page.dir) })
                 v.describe(0u8, "The folder above")
-                let path = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(s.ink()) })
+                let path = v.style(ui.Style { font: ui.Font.sized(13.0, FIRM), color: .Some(s.ink()) })
                 v.text("path", s.page.dir, path)
             }
             v.row("name", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                let own = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(s.ink()), bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) })
+                let own = v.style(ui.Style { font: ui.Font.sized(14.0, THIN), color: .Some(s.ink()), bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) })
                 v.text_field("text", if saving { "File name" } else { "A file name or address" }, s.page.name, .{ style: own }, { move e => .Named { edit: move e } })
                 go_button(s, mut v, if !saving { "Open" } else if s.page.over.is_empty() { "Save" } else { "Replace" }, .SaveHere)
             }
@@ -253,12 +253,12 @@ priv fn part_files(s: State, mut v: ui.View<Msg>) {
                 v.row("kinds", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
                     for k in KINDS {
                         let on = s.page.kind == k.0
-                        let st = v.style(ui.Style { pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if on { s.accent() } else { s.ink() }), bg: .Some(if on { s.tint() } else { s.surface() }), hover_bg: .Some(s.over()) })
+                        let st = v.style(ui.Style { pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, font: ui.Font.sized(12.0, THIN), color: .Some(if on { s.accent() } else { s.ink() }), bg: .Some(if on { s.tint() } else { s.surface() }), hover_bg: .Some(s.over()) })
                         v.button_styled(k.0, k.1, st, .Kind { ending: k.0.clone() })
                     }
                 }
             }
-            if !s.page.note.is_empty() { let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(s.accent()) }); v.text("said", s.page.note, st) }
+            if !s.page.note.is_empty() { let st = v.style(ui.Style { font: ui.Font.sized(13.0, FIRM), color: .Some(s.accent()) }); v.text("said", s.page.note, st) }
             v.scroll("list", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
                 if s.page.leaves.is_empty() && s.page.note.is_empty() { note(s, mut v, "No folders or documents here") }
                 for i in 0..std.num.min(s.page.leaves.len(), 400u64) {
@@ -273,7 +273,7 @@ priv fn part_files(s: State, mut v: ui.View<Msg>) {
 
 pub fn go_button(s: State, mut v: ui.View<Msg>, t: str, move msg: Msg) {
     let _ = s
-    let go = v.style(ui.Style { pad: ui.Insets.xy(18.0, 8.0), radius: 7.0, font: ui.Font.sized(13.5, ui.FACE_MEDIUM), color: .Some(rgb(0xffffffu32)), bg: .Some(rgb(0xb0122bu32)), hover_bg: .Some(rgb(0x960e23u32)), pressed_bg: .Some(rgb(0x7c0b1du32)) })
+    let go = v.style(ui.Style { pad: ui.Insets.xy(18.0, 8.0), radius: 7.0, font: ui.Font.sized(13.5, FIRM), color: .Some(rgb(0xffffffu32)), bg: .Some(rgb(0xb0122bu32)), hover_bg: .Some(rgb(0x960e23u32)), pressed_bg: .Some(rgb(0x7c0b1du32)) })
     v.button_styled(t, t, go, move msg)
 }
 
@@ -292,7 +292,7 @@ priv fn part_info(s: State, mut v: ui.View<Msg>) {
         let st = v.style(ui.Style { radius: 9.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets.xy(18.0, 14.0) })
         v.col("facts", ui.Box { w: .Fixed { pt: 290.0 }, h: .Hug, gap: 7.0, style: st }) { mut v =>
             heading(s, mut v, "About this document")
-            let ink = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(s.ink()) })
+            let ink = v.style(ui.Style { font: ui.Font.sized(12.5, THIN), color: .Some(s.ink()) })
             let all = s.about_file().split("\n")
             for i in 0..all.len() { v.text("f$i", all[i], ink) }
         }
@@ -321,7 +321,7 @@ priv fn part_print(s: State, mut v: ui.View<Msg>) {
                     v.end(move g)
                     v.on_click(.Leafing { on: i == 1u64 })
                     v.describe(0u8, if i == 0u64 { "Page before" } else { "Page after" })
-                    if i == 0u64 { let ink = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(s.ink()) }); v.text("at", "Page ${s.page.sheet + 1u64} of $n", ink) }
+                    if i == 0u64 { let ink = v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.ink()) }); v.text("at", "Page ${s.page.sheet + 1u64} of $n", ink) }
                 }
             }
         }
