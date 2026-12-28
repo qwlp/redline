@@ -20,7 +20,7 @@ pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { 
     let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
     match kind_of(path) {
         "txt" => return .Ok(formats.read_text(bytes.view_of()))
-        "md" => return .Ok(formats.read_markdown(bytes.view_of()))
+        "md" => { let x = beside(path, formats.markdown_sources(bytes.view_of())); return .Ok(formats.read_markdown_with(bytes.view_of(), x)) }
         "html" => {
             if formats.is_archive(bytes.view_of()) { return .Ok(formats.read_archive(bytes.view_of())) }
             let x = beside(path, formats.html_sources(bytes.view_of()))

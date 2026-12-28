@@ -624,6 +624,22 @@ priv fn Layout.note_room(l: Layout, d: doc.Document, page: Page, para: u32, line
     if h > 0.0 && page.notes.is_empty() { h + NOTE_GAP } else { h }
 }
 
+/// Notes referred to in the slices from `from` on, with the room they need.
+priv fn Layout.notes_from(l: Layout, d: doc.Document, page: Page, from: u64) -> (f32, Vec<u32>) {
+    let out: Vec<u32> = []
+    let h: f32 = 0.0
+    for k in from..page.slices.len() {
+        let s = page.slices[k]
+        let q: view Lines = l.lines[s.para.to_u64()]
+        for i in s.first..s.last {
+            if q.lines[i.to_u64()].notes == 0u32 { continue }
+            for n in l.notes_on(d, s.para, i) { h += l.story(n); out.push(n) }
+        }
+    }
+    if h > 0.0 && page.notes.is_empty() { h += NOTE_GAP }
+    (h, move out)
+}
+
 /// Footnotes referred to on a line.
 priv fn Layout.notes_on(l: Layout, d: doc.Document, para: u32, line: u32) -> Vec<u32> {
     let out: Vec<u32> = []
@@ -654,7 +670,25 @@ priv fn Layout.column(l: Layout, d: doc.Document, mut page: Page, g: Geo, move a
         if para == l.hold && line == 0u32 && !fresh { stop = .Page; break }
         if d.paras[para.to_u64()].cell != 0u32 {
             let top = if above >= 0i64 { y + l.lines[above.to_u64()].after } else { y }
-            match l.place_rows(d, mut page, g, x, para, top, limit, resume) {
+            let was = (page.slices.len(), page.rows.len())
+            let placed = l.place_rows(d, mut page, g, x, para, top, limit, resume)
+            // Notes these rows refer to need room at the foot of the page, so the rows may have to stop sooner.
+            let (need, coming) = l.notes_from(d, page, was.0)
+            if need > 0.0 {
+                let low = match placed { .Fit { bottom, .. } => bottom, .Moved => top, .Split { .. } => limit }
+                if low + need > limit + 0.01 {
+                    if fresh { page.repeat = [] }
+                    page.slices.truncate(was.0)
+                    page.rows.truncate(was.1)
+                    placed = l.place_rows(d, mut page, g, x, para, top, std.num.max(limit - need, top), resume)
+                    let again = l.notes_from(d, page, was.0)
+                    need = again.0
+                    coming = again.1.clone()
+                }
+                limit -= need
+                page.notes.append_move(move coming)
+            }
+            match placed {
                 .Fit { bottom, next } => { y = bottom; para = next; line = 0u32; above = -1i64; resume.clear() }
                 .Moved => { return (Start { para, line: 0u32, text: 0u32, resume: move resume }, y, .Full) }
                 .Split { rest } => { return (Start { para, line: 0u32, text: 0u32, resume: move rest }, limit, .Full) }

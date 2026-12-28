@@ -28,10 +28,94 @@ priv fn row_of(t: str) -> Vec<str> {
 
 priv fn is_divider(t: str) -> bool { t.contains("-") && t.contains("|") && t.replace("-", "").replace("|", "").replace(":", "").trim().is_empty() }
 
-pub fn read_markdown(bytes: [u8]) -> doc.Document {
+pub fn read_markdown(bytes: [u8]) -> doc.Document { read_markdown_with(bytes, no_extras()) }
+
+/// Names of the pictures a file shows.
+pub fn markdown_sources(bytes: [u8]) -> Vec<str> {
+    let t = decode(bytes)
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while seek(t, "![", i) is .Some(k) {
+        i = k + 2u64
+        let m = seek(t, "](", i) ?? break
+        let e = seek(t, ")", m + 2u64) ?? break
+        let n = target(t[m + 2u64..e])
+        if !n.is_empty() && !out.contains(n) { out.push(move n) }
+    }
+    out
+}
+
+/// Where a link goes, without the title that may follow.
+priv fn target(t: str) -> str {
+    let s = t.trim().clone()
+    if s.starts_with("<") { if (try s.find(">")).ok() is .Some(k) { return s[1u64..k].clone() } }
+    s.split(" ")[0u64].clone()
+}
+
+/// Takes notes and link targets, `[^1]: words` and `[name]: address`, out of the lines.
+priv fn set_apart(mut b: Build, all: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    let fenced = false
+    while i < all.len() {
+        let t = all[i].trim().clone()
+        i += 1u64
+        if t.starts_with("```") || t.starts_with("~~~") { fenced = !fenced }
+        let end: Option<u64> = if !fenced && t.starts_with("[") && lead(all[i - 1u64]) < 4u64 { seek(t, "]:", 1u64) } else { .None }
+        let k = end ?? { out.push(all[i - 1u64].clone()); continue }
+        let name = t[1u64..k].lower()
+        let words = t[k + 2u64..t.len()].trim().clone()
+        if !name.starts_with("^") {
+            if words.is_empty() { out.push(all[i - 1u64].clone()) } else { b.asides.push((move name, target(words))) }
+            continue
+        }
+        // A note goes on until an empty line, and after one as long as the lines are set in.
+        while i < all.len() {
+            let n = all[i].trim().clone()
+            if n.is_empty() {
+                if i + 1u64 >= all.len() || lead(all[i + 1u64]) < 2u64 || all[i + 1u64].trim().is_empty() { break }
+                words.push("\n")
+            } else { if n.starts_with("[") && seek(n, "]:", 1u64) is .Some(_) { break }; if !words.ends_with("\n") { words.push(" ") }; words.push(n) }
+            i += 1u64
+        }
+        b.asides.push((move name, move words))
+    }
+    out
+}
+
+priv fn Build.aside_of(b: Build, name: str) -> Option<str> {
+    let want = name.lower()
+    for a in b.asides { if a.0 == want { return .Some(a.1.clone()) } }
+    .None
+}
+
+/// Puts in a note with these words.
+priv fn noted(mut b: Build, words: str, look: doc.CharProps, code: doc.CharProps) {
+    let paras = std.mem.take(mut b.d.paras)
+    let text = std.mem.take(mut b.text)
+    let spans = std.mem.take(mut b.spans)
+    // A note can't hold notes, so one that names itself ends here.
+    let asides = std.mem.take(mut b.asides)
+    let (props, cell) = (b.props, b.cell)
+    b.props = doc.ParaProps {}
+    b.cell = 0u32
+    for p in words.split("\n") { inline(mut b, p.trim(), doc.CharProps {}, code); b.finish() }
+    let made = std.mem.replace(mut b.d.paras, move paras)
+    b.text = move text
+    b.spans = move spans
+    b.asides = move asides
+    b.props = props
+    b.cell = cell
+    b.footnote(move made, look)
+}
+
+pub fn read_markdown_with(bytes: [u8], extras: Extras) -> doc.Document {
     let b = Build.new()
+    for f in extras.files { b.files.push((f.0.clone(), f.1.clone())) }
     let whole = decode(bytes).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
-    let lines = whole.split("\n")
+    let all: Vec<str> = []
+    for l in whole.split("\n") { all.push(l.clone()) }
+    let lines = set_apart(mut b, all)
     let mono = b.d.font_index("Courier New")
     let code = doc.CharProps { font: mono, size: 20u32 }
     // One list record per run of items, so numbering starts over after other text.
@@ -106,12 +190,15 @@ pub fn read_markdown(bytes: [u8]) -> doc.Document {
         let quote = t.starts_with(">")
         let body = ""
         let line = move t
+        // A line of equals signs or dashes under the words makes them a heading.
+        let under: u32 = 0u32
         loop {
             let hard = i > 0u64 && lines[i - 1u64].ends_with("  ")
             let s = if quote && line.starts_with(">") { line[1u64..line.len()].trim().clone() } else { line.clone() }
             body.push(s)
             if i >= lines.len() { break }
             let next = lines[i].trim().clone()
+            if !quote && next.len() > 1u64 { under = if next.replace("=", "").is_empty() { 1u32 } else if next.replace("-", "").is_empty() { 2u32 } else { 0u32 }; if under != 0u32 { i += 1u64; break } }
             if next.is_empty() || next.starts_with("#") || next.starts_with("```") || bullet(next) is .Some(_) || is_rule(next) || (next.starts_with(">") != quote) { break }
             body.push(if hard { "\u{b}" } else { " " })
             line = move next
@@ -119,6 +206,7 @@ pub fn read_markdown(bytes: [u8]) -> doc.Document {
         }
         inline(mut b, body, doc.CharProps {}, code)
         if quote { let s = b.d.usual_style("quote"); b.props = doc.ParaProps { style: s } }
+        if under != 0u32 { let s = b.d.usual_style("heading $under"); b.props = doc.ParaProps { style: s } }
         b.finish()
     }
     b.done()
@@ -181,19 +269,44 @@ priv fn inline(mut b: Build, t: str, c: doc.CharProps, code: doc.CharProps) {
                     }
                 }
             }
+        } else if x == '<' {
+            if seek(t, ">", i) is .Some(e) {
+                let q = t[i + 1u64..e].clone()
+                let low = q.lower().replace(" ", "").replace("/", "")
+                let web = !q.contains(" ") && (q.starts_with("http://") || q.starts_with("https://") || q.starts_with("mailto:"))
+                if low == "br" || web { b.add(t[from..i], c); took = e + 1u64 }
+                if low == "br" { b.add("\u{b}", c) } else if web { let s = b.d.usual_style("hyperlink"); b.link(q); b.add(q, doc.CharProps { style: s, ..c }); b.unlink() }
+            }
         } else if x == '[' || (x == '!' && i + 1u64 < t.len() && t.byte(i + 1u64) == '[') {
             let open = if x == '[' { i + 1u64 } else { i + 2u64 }
-            if seek(t, "](", open) is .Some(m) {
-                if seek(t, ")", m + 2u64) is .Some(e) {
+            if x == '[' && open < t.len() && t.byte(open) == '^' {
+                if seek(t, "]", open) is .Some(e) { if b.aside_of(t[open..e]) is .Some(words) { b.add(t[from..i], c); noted(mut b, words, c, code); took = e + 1u64 } }
+            } else if seek(t, "]", open) is .Some(shut) {
+                // The words may hold a picture with brackets of its own.
+                let m = shut
+                if x == '[' && t[open..m].contains("![") { m = seek(t, "]", m + 1u64) ?? shut }
+                let after = m + 1u64
+                let to = ""
+                let end: u64 = 0u64
+                if after < t.len() && t.byte(after) == '(' {
+                    if seek(t, ")", after + 1u64) is .Some(e) { to = target(t[after + 1u64..e]); end = e + 1u64 }
+                } else if after < t.len() && t.byte(after) == '[' {
+                    if seek(t, "]", after + 1u64) is .Some(e) { if b.aside_of(if e == after + 1u64 { t[open..m] } else { t[after + 1u64..e] }) is .Some(a) { to = move a; end = e + 1u64 } }
+                } else if b.aside_of(t[open..m]) is .Some(a) { to = move a; end = after }
+                if end > 0u64 {
                     b.add(t[from..i], c)
-                    let to = t[m + 2u64..e].trim().split(" ")[0u64].clone()
                     if x == '[' {
                         let s = b.d.usual_style("hyperlink")
                         b.link(to)
                         inline(mut b, t[open..m], doc.CharProps { style: s, ..c }, code)
                         b.unlink()
-                    } else { b.add(t[open..m], doc.CharProps { italic: .On, ..c }) }
-                    took = e + 1u64
+                    } else {
+                        let bytes: Vec<u8> = []
+                        for f in b.files { if f.0 == to { bytes = f.1.clone() } }
+                        let done = !bytes.is_empty() && b.picture(move bytes, 0.0, 0.0, t[open..m], c)
+                        if !done { b.add(t[open..m], doc.CharProps { italic: .On, ..c }) }
+                    }
+                    took = end
                 }
             }
         }
@@ -202,16 +315,29 @@ priv fn inline(mut b: Build, t: str, c: doc.CharProps, code: doc.CharProps) {
     b.add(t[from..t.len()], c)
 }
 
-priv fn guard(t: str) -> str { t.replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("`", "\\`").replace("[", "\\[").replace("\u{24}", "\\\u{24}") }
+priv fn guard(t: str) -> str { t.replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("`", "\\`").replace("[", "\\[").replace("<", "\\<").replace("\u{24}", "\\\u{24}") }
+
+/// What the text refers to: notes to write after it, and pictures to save beside the file.
+priv struct Mentioned { notes: Vec<u32>, pictures: Vec<(u32, str)>, stem: str }
 
 /// One paragraph's text with its marks. Marks sit against the letters, not the spaces around.
-priv fn marked(d: doc.Document, p: doc.Para, heading: bool) -> str {
+priv fn marked(d: doc.Document, p: doc.Para, heading: bool, mut m: Mentioned) -> str {
     let out = ""
     let link = ""
     for x in pieces(d, p) {
         if x.object != 0u64 {
             let o: view doc.Object = d.objects[x.object]
-            if o.sum != 0u32 { out.push(if d.sums[o.sum.to_u64()].display && p.text.trim().len() == 3u64 { "\u{24}\u{24}${o.code}\u{24}\u{24}" } else { "\u{24}${o.code}\u{24}" }) } else if o.kind is .Open && o.raw.starts_with("<w:hyperlink") { link = o.label.clone(); out.push("[") } else if o.kind is .Close && !link.is_empty() { out.push("]($link)"); link = "" } else { out.push(guard(object_text(d, x.object))) }
+            if o.sum != 0u32 { out.push(if d.sums[o.sum.to_u64()].display && p.text.trim().len() == 3u64 { "\u{24}\u{24}${o.code}\u{24}\u{24}" } else { "\u{24}${o.code}\u{24}" }) } else if o.kind is .Open && o.raw.starts_with("<w:hyperlink") { link = o.label.clone(); out.push("[") } else if o.kind is .Close && !link.is_empty() { out.push("]($link)"); link = "" } else if o.kind is .Note {
+                m.notes.push(o.story)
+                out.push("[^${m.notes.len()}]")
+            } else if o.kind is .Inline && o.media != 0u32 {
+                let name = picture_name(d, o.media, m.stem, mut m.pictures)
+                if !name.is_empty() { out.push("![${guard(o.label).replace("\n", " ")}]($name)") }
+            } else if o.kind is .Inline && o.drawing != 0u32 && !d.drawings[o.drawing.to_u64()].table {
+                // The words in a box go on in the line.
+                let k = d.drawings[o.drawing.to_u64()].story.to_u64()
+                if k != 0u64 { for q in d.stories[k].paras { let t = q.text.replace("\u{fffc}", ""); if !t.trim().is_empty() { out.push(guard(t.trim())); out.push(" ") } } }
+            } else if !o.code.ends_with("noteRef") { out.push(guard(object_text(d, x.object))) }
             continue
         }
         if x.look.hidden is .On { continue }
@@ -234,7 +360,11 @@ priv fn marked(d: doc.Document, p: doc.Para, heading: bool) -> str {
     out.replace("****", "").replace("\u{1}", "  \n")
 }
 
-pub fn write_markdown(d: doc.Document) -> str {
+pub fn write_markdown(d: doc.Document) -> str { write_markdown_with(d, "document").0 }
+
+/// The text, and the pictures it names, which the caller saves beside it.
+pub fn write_markdown_with(d: doc.Document, stem: str) -> (str, Vec<(u32, str)>) {
+    let m = Mentioned { notes: [], pictures: [], stem: plain_name(stem) }
     let out = ""
     let i: u64 = 0u64
     let listed = false
@@ -246,7 +376,7 @@ pub fn write_markdown(d: doc.Document) -> str {
             let rows = table_cells(d, a)
             for r in 0..rows.len() {
                 out.push("|")
-                for c in rows[r] { out.push(" "); for k in c.0..c.1 { if k > c.0 { out.push("<br>") }; out.push(marked(d, d.paras[k], false).replace("|", "\\|").replace("  \n", "<br>")) }; out.push(" |") }
+                for c in rows[r] { out.push(" "); for k in c.0..c.1 { if k > c.0 { out.push("<br>") }; out.push(marked(d, d.paras[k], false, mut m).replace("|", "\\|").replace("  \n", "<br>")) }; out.push(" |") }
                 out.push("\n")
                 if r == 0u64 { out.push("|"); for _ in rows[0u64] { out.push(" --- |") }; out.push("\n") }
             }
@@ -256,7 +386,7 @@ pub fn write_markdown(d: doc.Document) -> str {
         }
         let q = d.resolve_at(i)
         let level = heading_of(d, i)
-        let t = marked(d, p, level != 0u32)
+        let t = marked(d, p, level != 0u32, mut m)
         i += 1u64
         if d.level_of(q) is .Some(at) {
             for _ in 0..at.1 { out.push("    ") }
@@ -272,5 +402,21 @@ pub fn write_markdown(d: doc.Document) -> str {
         out.push(t)
         out.push("\n\n")
     }
-    out
+    if listed && !m.notes.is_empty() { out.push("\n") }
+    let k: u64 = 0u64
+    while k < m.notes.len() {
+        let n = m.notes[k].to_u64()
+        k += 1u64
+        out.push("[^$k]: ")
+        let first = true
+        for p in d.stories[n].paras {
+            let t = marked(d, p, false, mut m)
+            if t.trim().is_empty() { continue }
+            if !first { out.push("\n\n    ") }
+            first = false
+            out.push(t.trim().replace("\n", "\n    "))
+        }
+        out.push("\n\n")
+    }
+    (move out, move m.pictures)
 }

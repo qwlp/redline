@@ -74,3 +74,35 @@ test "a section that asks for an odd page skips a number, with an empty page on 
     assert l.pages.len() == 3u64 && l.pages[1u64].number == 3i32 && l.pages[2u64].number == 4i32
     assert l.blank_before(1u64) && !l.blank_before(2u64) && !l.blank_before(0u64)
 }
+
+test "notes inside a table have room at the foot of the page their row is on" {
+    let d = doc_of("x")
+    d.paras.clear()
+    let (table, first) = (d.tables.len().to_u32(), d.cells.len().to_u32())
+    let rows: Vec<doc.Row> = []
+    for i in 0..30u32 {
+        d.cells.push(doc.Cell { table, row: i, col: 0u32, span: 1u32, merge: .None, props: doc.TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: true })
+        rows.push(doc.Row { cells: [first + i], height: 0i32, exact: false, header: false, whole: false, raw: "", trail: "" })
+        d.stories.push(doc.Story { kind: .Footnote, paras: [], part: "", root: "", changed: true, id: i.to_i32() + 1i32, author: "", date: "", width: 0.0, parent: 0u32, settled: false })
+        let o = doc.Object.plain(.Note, "", "1")
+        o.story = (d.stories.len() - 1u64).to_u32()
+        d.objects.push(move o)
+        let f = d.intern(doc.CharProps { object: (d.objects.len() - 1u64).to_u32() })
+        let rev = d.stamp()
+        d.paras.push(doc.Para { text: "\u{fffc}", spans: [doc.Span { end: 3u32, format: f }], props: doc.ParaProps {}, cell: first + i, rev })
+    }
+    d.tables.push(doc.Table { rows: move rows, grid: [5000i32], style: 0u32, raw: "", props: doc.TABLE_BASE, own: doc.TableProps {} })
+    let rev = d.stamp()
+    d.paras.push(doc.Para { text: "", spans: [doc.Span { end: 0u32, format: 0u32 }], props: doc.ParaProps {}, cell: 0u32, rev })
+    let l = Layout.empty()
+    for _ in 0..d.stories.len() { l.stories.push(60.0) }
+    l.full(d, even_book(), none())
+    let seen: u64 = 0u64
+    for p in l.pages {
+        seen += p.notes.len()
+        let low: f32 = 0.0
+        for r in p.rows { low = std.num.max(low, r.y + r.height) }
+        assert low + 60.0 * p.notes.len().to_f32() <= p.height
+    }
+    assert seen == 30u64 && l.pages.len() > 2u64
+}

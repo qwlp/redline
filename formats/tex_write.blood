@@ -45,10 +45,8 @@ priv fn TexOut.words(mut o: TexOut, mut d: doc.Document, p: doc.Para) -> str {
                 let t = d.sums[sum.to_u64()].node.line(true)
                 if !t.trim().is_empty() { out.push(if whole { "\\[$t\\]" } else { "\u{24}$t\u{24}" }) }
             } else if kind is .Inline && media != 0u32 {
-                let name = ""
-                for q in o.pictures { if q.0 == media { name = q.1.clone() } }
-                if name.is_empty() && picture_bytes(d, media.to_u64()).is_empty() { continue }
-                if name.is_empty() { name = "${o.stem}-picture${o.pictures.len() + 1u64}.${if ending(d.media[media.to_u64()].part) == "jpg" { "jpg" } else { "png" }}"; o.pictures.push((media, name.clone())) }
+                let name = picture_name(d, media, o.stem, mut o.pictures)
+                if name.is_empty() { continue }
                 out.push("\\includegraphics[width=${d.objects[x.object].w}bp,height=${d.objects[x.object].h}bp]{$name}")
             } else if kind is .Note {
                 out.push("\\footnote{")
@@ -169,10 +167,7 @@ priv fn TexOut.table(mut o: TexOut, mut d: doc.Document, a: u64) -> str {
 
 /// The text, and the pictures it names: which one, and what its file is called.
 pub fn write_tex(mut d: doc.Document, stem: str) -> (str, Vec<(u32, str)>) {
-    let o = TexOut { stem: "", pictures: [], inner: 0u32, room: 0.0 }
-    // Names in LaTeX can't hold everything a file name can.
-    for i in 0..stem.len() { let c = stem.byte(i); if c < 128u8 && engine.is_word(c) && c != '_' && c != 39u8 || c == '-' { o.stem.push(stem[i..i + 1u64]) } }
-    if o.stem.is_empty() { o.stem = "document" }
+    let o = TexOut { stem: plain_name(stem), pictures: [], inner: 0u32, room: 0.0 }
     let size = d.resolve_chars(0u32, doc.ParaProps {}).size
     let s = d.section_at(0u64)
     let out = "\\documentclass[${if size <= 20u32 { "10pt" } else if size <= 22u32 { "11pt" } else { "12pt" }}]{article}\n\\usepackage[paperwidth=${s.width.to_f32() / 20.0}bp,paperheight=${s.height.to_f32() / 20.0}bp,left=${s.left.to_f32() / 20.0}bp,right=${s.right.to_f32() / 20.0}bp,top=${std.num.max(s.top, 0i32).to_f32() / 20.0}bp,bottom=${std.num.max(s.bottom, 0i32).to_f32() / 20.0}bp]{geometry}\n$HEAD"

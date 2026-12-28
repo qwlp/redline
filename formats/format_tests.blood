@@ -209,3 +209,18 @@ test "tracked changes come back from RTF and OpenDocument" {
         if turn == 0u32 { d = read_rtf(std.bytes.of_str(write_rtf(mut d, []))) } else if turn == 1u32 { match read_odt(write_odt(move d)) { .Ok(q) => d = move q, .Err(_) => { assert false; return } } }
     }
 }
+
+test "Markdown notes, references, underlined headings and breaks in cells are read, and notes come back" {
+    let d = read_markdown(std.bytes.of_str("Title\n=====\n\nA word[^a], [one][x] and [x].\n\n| a | b |\n|---|---|\n| 1<br>2 | 3[^b] |\n\n[x]: https://example.org\n[^a]: First *note*\nruns on\n\n    and has more\n[^b]: Second [^b]\n"))
+    for turn in 0..2u32 {
+        assert heading_of(d, 0u64) == 1u32
+        assert d.paras[1u64].text.starts_with("A word\u{fffc}, \u{fffc}one\u{fffc} and")
+        let notes: Vec<str> = []
+        for s in d.stories { if s.kind is .Footnote { for p in s.paras { notes.push(p.text.replace("\u{fffc}", "").trim().clone()) } } }
+        assert notes == ["First note runs on", "and has more", "Second [^b]"]
+        let broken = false
+        for p in d.paras { if p.text == "1\u{b}2" { broken = true } }
+        assert broken
+        if turn == 0u32 { d = read_markdown(std.bytes.of_str(write_markdown(d))) }
+    }
+}

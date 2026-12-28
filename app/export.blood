@@ -10,7 +10,7 @@ pub fn kind_of(path: str) -> str {
 }
 
 /// What a format can't hold, said whenever something is saved in it.
-pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "tex" => " Pictures are saved as files beside it. Headers, comments, shapes, charts, columns and tracked changes are left out, and endnotes become footnotes.", "odt" => " Charts, diagrams, unusual shapes and picture effects are left out, sections that ask for an even or odd page start on the next one, and tracked paragraph ends are saved as accepted.", "rtf" => " Shapes, charts and equations' layout aren't kept in this format.", "html" => " This format doesn't keep headers, footers, comments, shapes or charts.", _ => " This format doesn't keep pictures, headers, footers, notes or comments, and tables inside tables become lines of text." } }
+pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "tex" => " Pictures are saved as files beside it. Headers, comments, shapes, charts, columns and tracked changes are left out, and endnotes become footnotes.", "odt" => " Charts, diagrams, unusual shapes and picture effects are left out, sections that ask for an even or odd page start on the next one, and tracked paragraph ends are saved as accepted.", "rtf" => " Shapes, charts and equations' layout aren't kept in this format.", "html" => " This format doesn't keep headers, footers, comments, shapes or charts.", _ => " Pictures are saved as files beside it. Headers, footers, comments and shapes are left out, endnotes become footnotes, and tables inside tables become lines of text." } }
 
 /// Saves in the format the name asks for. Returns what went wrong.
 pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
@@ -24,6 +24,20 @@ pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.F
     e.anchor = anchor
     e.caret = caret
     r
+}
+
+/// Saves the pictures a text names beside it.
+priv fn save_pictures(d: doc.Document, pictures: Vec<(u32, str)>, path: str) -> Option<str> needs { std.sys.Fs } {
+    for p in pictures {
+        let m: view doc.Media = d.media[p.0.to_u64()]
+        let name = "${path[0u64..path.len() - docx.leaf(path).len()]}${p.1}"
+        let bytes = formats.picture_bytes(d, p.0.to_u64())
+        if bytes.is_empty() { continue }
+        // LaTeX and most readers of Markdown take only these two kinds.
+        if !p.1.ends_with(".jpg") && !m.part.lower().ends_with(".png") { if picture(d, p.0) is .Some(q) { bytes = image.png_encode(image.Image { w: q.w, h: q.h, pixels: q.pixels.clone() }) catch { _ => return .Some("A picture can't be made") } } }
+        std.sys.Fs.write_atomic(name, bytes.view_of()) catch { std.sys.IoError { .. } => return .Some("$name can't be written") }
+    }
+    .None
 }
 
 priv fn save_other(mut e: engine.Editor, path: str, kind: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
@@ -48,21 +62,14 @@ priv fn save_other(mut e: engine.Editor, path: str, kind: str) -> Option<str> ne
                 whole = .Some(std.mem.replace(mut e.d.paras, move copy))
                 e.d.flatten(mut labels)
             }
-            let t = if kind == "txt" { formats.write_text(e.d, labels) } else { formats.write_markdown(e.d) }
+            let (t, pictures): (str, Vec<(u32, str)>) = if kind == "txt" { (formats.write_text(e.d, labels), []) } else { formats.write_markdown_with(e.d, docx.leaf(stem(path))) }
             if move whole is .Some(old) { e.d.paras = move old }
+            if save_pictures(e.d, pictures, path) is .Some(m) { return .Some(m) }
             t
         }
         "tex" => {
             let (t, pictures) = formats.write_tex(mut e.d, docx.leaf(stem(path)))
-            for p in pictures {
-                let m: view doc.Media = e.d.media[p.0.to_u64()]
-                let name = "${path[0u64..path.len() - docx.leaf(path).len()]}${p.1}"
-                let bytes = formats.picture_bytes(e.d, p.0.to_u64())
-                if bytes.is_empty() { continue }
-                // LaTeX takes only these two kinds.
-                if !p.1.ends_with(".jpg") && !m.part.lower().ends_with(".png") { if picture(e.d, p.0) is .Some(q) { bytes = image.png_encode(image.Image { w: q.w, h: q.h, pixels: q.pixels.clone() }) catch { _ => return .Some("A picture can't be made") } } }
-                std.sys.Fs.write_atomic(name, bytes.view_of()) catch { std.sys.IoError { .. } => return .Some("$name can't be written") }
-            }
+            if save_pictures(e.d, pictures, path) is .Some(m) { return .Some(m) }
             t
         }
         "mht" => return .Some("Web archives can be opened but not saved. Save it as .html, which holds its pictures")

@@ -191,3 +191,27 @@ pub fn Build.take(mut b: Build, from: u64) -> Vec<doc.Para> {
     b.d.paras.truncate(from)
     made
 }
+
+/// A file name's letters, digits and dashes: LaTeX and Markdown can't hold everything a name can.
+fn plain_name(stem: str) -> str {
+    let out = ""
+    for i in 0..stem.len() { let c = stem.byte(i); if c < 128u8 && engine.is_word(c) && c != '_' && c != 39u8 || c == '-' { out.push(stem[i..i + 1u64]) } }
+    if out.is_empty() { "document" } else { out }
+}
+
+/// What a picture saved beside the text is called, the same each time it is shown. Nothing if it is missing.
+fn picture_name(d: doc.Document, media: u32, stem: str, mut all: Vec<(u32, str)>) -> str {
+    for q in all { if q.0 == media { return q.1.clone() } }
+    if picture_bytes(d, media.to_u64()).is_empty() { return "" }
+    let name = "$stem-picture${all.len() + 1u64}.${if ending(d.media[media.to_u64()].part) == "jpg" { "jpg" } else { "png" }}"
+    all.push((media, name.clone()))
+    name
+}
+
+/// Puts in a footnote holding these paragraphs.
+fn Build.footnote(mut b: Build, move made: Vec<doc.Para>, look: doc.CharProps) {
+    let id: i32 = 0i32
+    for s in b.d.stories { if s.kind is .Footnote { id = std.num.max(id, s.id) } }
+    b.d.stories.push(doc.Story { kind: .Footnote, paras: move made, part: "", root: "", changed: true, id: id + 1i32, author: "", date: "", width: 0.0, parent: 0u32, settled: false })
+    b.note((b.d.stories.len() - 1u64).to_u32(), true, look)
+}

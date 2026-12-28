@@ -525,10 +525,7 @@ priv fn Tex.note(mut x: Tex, t: str) {
     x.b.text = move text
     x.b.spans = move spans
     x.look = look; x.block = block; x.lists = move lists; x.item = item; x.any = any; x.space = space
-    let id: i32 = 0i32
-    for s in x.b.d.stories { if s.kind is .Footnote { id = std.num.max(id, s.id) } }
-    x.b.d.stories.push(doc.Story { kind: .Footnote, paras: move made, part: "", root: "", changed: true, id: id + 1i32, author: "", date: "", width: 0.0, parent: 0u32, settled: false })
-    x.b.note((x.b.d.stories.len() - 1u64).to_u32(), true, x.look)
+    x.b.footnote(move made, x.look)
     x.any = true
     x.space = false
 }

@@ -10,12 +10,14 @@ pub struct Build {
     pub cell: u32
     /// The tracked changes whatever is put in belongs to.
     pub ins: u32 = 0u32, pub del: u32 = 0u32
+    /// Notes and link targets a Markdown file gives apart from the text, and its pictures.
+    pub asides: Vec<(str, str)>, pub files: Vec<(str, Vec<u8>)>
 }
 
 pub fn Build.new() -> Build {
     let d = doc.Document.blank()
     d.paras.clear()
-    Build { d: move d, text: "", spans: [], props: doc.ParaProps {}, cell: 0u32 }
+    Build { d: move d, text: "", spans: [], props: doc.ParaProps {}, cell: 0u32, asides: [], files: [] }
 }
 
 pub fn Build.add(mut b: Build, text: str, c: doc.CharProps) {
