@@ -47,6 +47,7 @@ pub fn State.open_page(mut s: State, part: str) {
         if part == "Export PDF" { s.page.kind = "pdf"; s.page.name = ui.TextField { value: "${stem(s.page.name.value)}.pdf" } }
         s.page.name.select(0u64, stem(s.page.name.value).len())
     } else { s.page.name = ui.TextField {} }
+    if part == "Settings" { s.setup.name = ui.TextField { value: s.e.author.clone() }; s.setup.seek = ui.TextField {} }
     if part == "Print" { s.page.sheet = std.num.min(s.caret_box().0, std.num.max(s.page_count(), 1u64) - 1u64); s.page.shot_of = .None }
 }
 
@@ -119,22 +120,22 @@ pub fn State.save_typed(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     s.want = .Some((if kind_of(path) == "pdf" { "file.exportPdf" } else { "file.save" }, path))
 }
 
-priv const PARTS: [(str, str); 11] = [("Home", "=home"), ("New", "file.new"), ("Open", "file.open"), ("Info", "file.info"), ("Save", "file.save"), ("Save as", "file.saveAs"), ("Print", "file.print"), ("Share", "=share"), ("Export", "=export"), ("Close", "=close"), ("Options", "file.options")]
+priv const PARTS: [(str, str); 11] = [("Home", "=home"), ("New", "file.new"), ("Open", "file.open"), ("Info", "file.info"), ("Save", "file.save"), ("Save as", "file.saveAs"), ("Print", "file.print"), ("Share", "=share"), ("Export", "=export"), ("Close", "=close"), ("Settings", "file.options")]
 
 pub fn file_page(s: State, mut v: ui.View<Msg>) {
     if s.page.part.is_empty() { return }
     let high = v.height()
-    let sheet = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(s.chrome()) })
+    let sheet = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(s.chrome()), fade_enter: true, fade_exit: true })
     let g = v.open_row("page", ui.Box { style: sheet, ..ui.Box.fill() })
     v.key(.Escape, ui.Mods {}, .Page { part: "" })
     if s.page.part == "Save as" || s.page.part == "Open" { v.key(.Enter, ui.Mods {}, .SaveHere) }
-    let red = v.style(ui.Style { bg: .Some(s.pick(0x8f1226u32, 0x3a1219u32)) })
+    let red = v.style(ui.Style { bg: .Some(rgb(s.skin.side)) })
     let side = v.open_stack("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill, style: red })
     let (white, soft) = (rgb(0xffffffu32), ui.Color.srgb(255u8, 255u8, 255u8, 0.18))
     let y: f32 = 14.0
     for i in 0..PARTS.len() + 1u64 {
         let (name, icon) = if i == 0u64 { ("Back", "=back") } else { PARTS[i - 1u64] }
-        if name == "Options" { y = std.num.max(high - 54.0, y + 12.0) }
+        if name == "Settings" { y = std.num.max(high - 54.0, y + 12.0) }
         let on = s.page.part == name
         let st = v.style(ui.Style { radius: 7.0, bg: if on { .Some(soft) } else { .None }, hover_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.11)), pressed_bg: .Some(soft) })
         let k = at(mut v, name, 10.0, y)
@@ -149,7 +150,7 @@ pub fn file_page(s: State, mut v: ui.View<Msg>) {
         y += if name == "Back" { 50.0 } else if name == "Open" { 46.0 } else { 38.0 }
     }
     v.end(move side)
-    let inside = v.style(ui.Style { pad: ui.Insets { left: 40.0, top: 30.0, right: 36.0, bottom: 20.0 } })
+    let inside = v.style(ui.Style { pad: ui.Insets { left: 40.0, top: 30.0, right: 36.0, bottom: 20.0 }, fade_enter: true, enter_dy: 12.0 })
     let b = v.open_col("body", ui.Box { style: inside, gap: 14.0, ..ui.Box.fill() })
     let title = v.style(ui.Style { font: ui.Font.sized(26.0, STRONG), color: .Some(s.ink()) })
     v.text("title", s.page.part, title)
@@ -160,6 +161,7 @@ pub fn file_page(s: State, mut v: ui.View<Msg>) {
         "Print" => part_print(s, mut v)
         "Share" => list_part(s, mut v, [("file.share", "Opens your mail program with this document attached. It must be saved first.")])
         "Export" => list_part(s, mut v, [("file.exportPdf", "A file that looks the same everywhere, with links and headings."), ("file.exportPng", "Each page as a picture."), ("file.saveAs", "OpenDocument, rich text, a web page, Markdown, plain text or LaTeX."), ("file.saveTemplate", "Keeps this document as a pattern for new ones.")])
+        "Settings" => settings(s, mut v)
         _ => list_part(s, mut v, [("file.options", "Your name, spelling, how often work is put by, and the window's look."), ("tools.autocorrect", "What is put right while you type."), ("tools.customizeKeyboard", "Gives a command another key."), ("tools.customizeRibbon", "Shows or hides a command's button."), ("tools.templates", "Takes the styles of another file."), ("defaults.reset", "New documents start plain again.")])
     }
     v.end(move b)
@@ -272,8 +274,7 @@ priv fn part_files(s: State, mut v: ui.View<Msg>) {
 }
 
 pub fn go_button(s: State, mut v: ui.View<Msg>, t: str, move msg: Msg) {
-    let _ = s
-    let go = v.style(ui.Style { pad: ui.Insets.xy(18.0, 8.0), radius: 7.0, font: ui.Font.sized(13.5, FIRM), color: .Some(rgb(0xffffffu32)), bg: .Some(rgb(0xb0122bu32)), hover_bg: .Some(rgb(0x960e23u32)), pressed_bg: .Some(rgb(0x7c0b1du32)) })
+    let go = v.style(ui.Style { pad: ui.Insets.xy(18.0, 8.0), radius: 7.0, font: ui.Font.sized(13.5, FIRM), color: .Some(rgb(s.skin.on_fill)), bg: .Some(rgb(s.skin.fill)), hover_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.14))), pressed_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.28))) })
     v.button_styled(t, t, go, move msg)
 }
 

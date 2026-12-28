@@ -129,7 +129,7 @@ pub fn drop_box(s: State, mut v: ui.View<Msg>) {
     v.decorative()
     v.end(move below)
     // Not `blocks_input`, as overlays are if nothing is said: that would take the keys away from the page, which steps through the lines.
-    let look = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(s.surface()), radius: 8.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.22, pad: ui.Insets.xy(8.0, 6.0) })
+    let look = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(s.surface()), radius: 8.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.22, fade_enter: true, fade_exit: true, enter_dy: -7.0, pad: ui.Insets.xy(8.0, 6.0) })
     let h = at(mut v, "place", std.num.max(std.num.min(x, room - across - 8.0), 4.0), y + 2.0)
     let b = v.open_col("panel", ui.Box { style: look, ..ui.Box.fixed(across, extra + n.to_f32() * LINE_H + 12.0) })
     if cells {
@@ -236,12 +236,12 @@ pub fn palette(s: State, mut v: ui.View<Msg>) {
     let n = std.num.min(std.num.min(all.len(), MOST_FOUND), std.num.max((high - 160.0) / row, 1.0).to_u64())
     let from = std.num.min(s.bar.first, all.len() - n)
     let typed = !s.hunt.value.trim().is_empty()
-    let back = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.45 } else { 0.22 })) })
+    let back = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.45 } else { 0.22 })), fade_enter: true, fade_exit: true })
     let g = v.open_stack("hunt", ui.Box { style: back, ..ui.Box.fill() })
     v.rect("away", ui.Box.fill())
     v.on_click(.Close)
     v.decorative()
-    let look = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(s.surface()), radius: 12.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.3, pad: ui.Insets.xy(8.0, 8.0) })
+    let look = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(s.surface()), radius: 12.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.3, fade_enter: true, enter_dy: -12.0, pad: ui.Insets.xy(8.0, 8.0) })
     let h = at(mut v, "place", (room - across) / 2.0, std.num.min(high * 0.12, 96.0))
     let b = v.open_col("panel", ui.Box { style: look, w: .Fixed { pt: across }, h: .Hug, gap: 0.0 })
     v.describe_dialog()
@@ -280,8 +280,15 @@ pub fn palette(s: State, mut v: ui.View<Msg>) {
     v.end(move g)
 }
 
+/// How wide a shortcut is as key caps.
+pub fn keys_wide(mut v: ui.View<Msg>, key: str) -> f32 {
+    let out: f32 = 0.0
+    for t in key.replace("++", "+Plus").split("+") { out += std.num.max(wide(mut v, if t == "Plus" { "+" } else { t.clone() }, 11.0) + 12.0, 20.0) + 4.0 }
+    out - 4.0
+}
+
 /// A shortcut as key caps that end at `right`.
-priv fn keys_at(s: State, mut v: ui.View<Msg>, key: str, right: f32, y: f32) {
+pub fn keys_at(s: State, mut v: ui.View<Msg>, key: str, right: f32, y: f32) {
     if key.is_empty() { return }
     let all = key.replace("++", "+Plus").split("+")
     let x = right

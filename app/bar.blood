@@ -68,7 +68,7 @@ priv fn short(id: str, label: str) -> str {
 priv fn State.find_command(s: State, id: str) -> Option<u64> { for i in 0..s.commands.len() { if s.commands[i].id == id { return .Some(i) } }; .None }
 
 /// What a group shows: its own buttons, without those put away and with those asked for.
-priv fn State.shown_in(s: State, g: Group) -> Vec<(u64, bool)> {
+pub fn State.shown_in(s: State, g: Group) -> Vec<(u64, bool)> {
     let out: Vec<(u64, bool)> = []
     for t in g.tools { if s.prefs.get("show ${s.commands[t.0].id}") != "no" { out.push(t) } }
     for i in g.all { if s.prefs.get("show ${s.commands[i].id}") == "yes" { let has = false; for t in out { if t.0 == i { has = true } }; if !has { out.push((i, false)) } } }
@@ -256,20 +256,26 @@ pub fn State.tabs(s: State) -> Vec<str> {
 pub fn ribbon(s: State, mut v: ui.View<Msg>) {
     let room = v.width()
     let back = v.style(ui.Style { bg: .Some(s.chrome()) })
-    v.col("ribbon", ui.Box { h: .Fixed { pt: s.bar_height() }, style: back }) { mut v =>
+    // It folds away and comes back in a moment rather than at once.
+    let tall = v.spring("bar", s.bar_height(), motion.SETTLE)
+    v.col("ribbon", ui.Box { h: .Fixed { pt: tall }, style: back }) { mut v =>
         let g = v.open_stack("title", ui.Box { h: .Fixed { pt: TOP } })
         title_row(s, mut v, room)
         v.end(move g)
         let g = v.open_stack("tabs", ui.Box { h: .Fixed { pt: TABS } })
         tab_row(s, mut v)
         v.end(move g)
-        if !s.bar.thin {
-            let card = v.style(ui.Style { bg: .Some(s.surface()), radius: 8.0, border_w: 1.0, border: .Some(s.hair()) })
+        if tall > TOP + TABS + 12.0 {
+            let card = v.style(ui.Style { bg: .Some(s.surface()), radius: 8.0, border_w: 1.0, border: .Some(s.hair()), clip_children: true })
             let g = v.open_stack("holder", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, top: 2.0, right: 8.0, bottom: 6.0 } })
             let b = v.open_stack("card", ui.Box { h: .Fill, style: card })
             let c = s.e.chars_here()
             let p = s.e.d.resolve_at(s.e.caret.para)
+            // Another tab's commands fade in and rise a little.
+            let fresh = v.style(ui.Style { fade_enter: true, enter_dy: 7.0 })
+            let own = v.open_stack("of ${s.tab}", ui.Box { w: .Fill, h: .Fill, style: fresh })
             for x in s.parts(mut v, room - 16.0) { one_part(s, mut v, x, c, p) }
+            v.end(move own)
             v.end(move b)
             v.end(move g)
         }
@@ -283,8 +289,11 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
     let room = v.width()
     let (nx, ny) = (s.bar.near_x, s.bar.near_y)
     let (say, key, x, y) = ("", "", 0.0f32, 0.0f32)
-    if ny >= 6.0 && ny < 34.0 {
-        for b in [("Save", "Ctrl+S", 10.0f32), ("Undo", "Ctrl+Z", 40.0), ("Redo", "Ctrl+Y", 70.0), ("Send by email", "", room - 128.0), ("Comments pane", "", room - 98.0), ("Dark window", "", room - 68.0), (if s.bar.thin { "Show the commands" } else { "Hide the commands" }, "Ctrl+F1", room - 38.0)] {
+    if ny >= BELOW {
+        let from = views_from(room)
+        for i in 0..VIEWS.len() { let a = from + i.to_f32() * 28.0; if nx >= a && nx < a + 26.0 { say = VIEWS[i].1.clone(); x = a; y = v.height() - FOOT - 31.0 } }
+    } else if ny >= 6.0 && ny < 34.0 {
+        for b in [("Save", "Ctrl+S", 10.0f32), ("Undo", "Ctrl+Z", 40.0), ("Redo", "Ctrl+Y", 70.0), ("Send by email", "", room - 128.0), ("Comments pane", "", room - 98.0), ("Light or dark", "", room - 68.0), (if s.bar.thin { "Show the commands" } else { "Hide the commands" }, "Ctrl+F1", room - 38.0)] {
             if nx >= b.2 && nx < b.2 + 28.0 { say = b.0.clone(); key = b.1.clone(); x = b.2; y = 38.0 }
         }
     } else if ny > TOP + TABS && !s.bar.thin {
@@ -303,7 +312,7 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
     if say.is_empty() { return }
     let (w, k) = (wide(mut v, say, 12.0), if key.is_empty() { 0.0 } else { wide(mut v, key, 11.5) + 12.0 })
     let all = w + k + 20.0
-    let look = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(s.pick(0x2a272eu32, 0x47424eu32)), radius: 5.0, shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.2 })
+    let look = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(s.pick(0x2a272eu32, 0x47424eu32)), radius: 5.0, shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.2, fade_enter: true })
     let g = at(mut v, "tip", std.num.max(std.num.min(x, room - all - 6.0), 4.0), y)
     let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(all, 25.0) })
     words(mut v, say, 10.0, 0.0, w + 4.0, 25.0, 12.0, rgb(0xffffffu32), THIN, .Left)
@@ -338,19 +347,27 @@ priv fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
     v.end(move g)
     let r = room - 38.0
     s.icon_button(mut v, "thin", s.icon(if s.bar.thin { "=down" } else { "=up" }), r, 6.0, 28.0, false, if s.bar.thin { "Show the commands (Ctrl+F1)" } else { "Hide the commands (Ctrl+F1)" }, .Thin)
-    s.icon_button(mut v, "dark", s.icon("view.darkMode"), r - 30.0, 6.0, 28.0, false, "Dark window", .Do { id: "view.darkMode" })
+    s.icon_button(mut v, "dark", s.icon("view.darkMode"), r - 30.0, 6.0, 28.0, false, "Light or dark", .Do { id: "view.darkMode" })
     s.icon_button(mut v, "notes", s.icon("review.comments"), r - 60.0, 6.0, 28.0, s.side == "review.commentsPane", "Comments pane", .Do { id: "review.commentsPane" })
     s.icon_button(mut v, "send", s.icon("=share"), r - 90.0, 6.0, 28.0, false, "Send by email", .Do { id: "file.share" })
 }
 
 priv fn tab_row(s: State, mut v: ui.View<Msg>) {
     let x: f32 = 10.0
+    // Before the buttons, as nothing painted after them shows. The line under the open tab slides to it.
+    let first = wide(mut v, "File", 13.0) + 28.0
+    let (from, across) = (x + first, 0.0f32)
+    let k = x + first
+    for t in s.tabs() { let w = wide(mut v, t, 13.0) + 20.0; if t == s.tab { from = k + 9.0; across = w - 18.0 }; k += w + 2.0 }
+    let ux = v.spring("line x", from, motion.SETTLE)
+    let uw = v.spring("line w", across, motion.SETTLE)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ux, 25.0, uw, 2.5), fill: s.accent(), radius: 1.2 })
     // File opens a page of its own.
     let w = wide(mut v, "File", 13.0) + 22.0
-    let st = v.style(ui.Style { radius: 5.0, bg: .Some(s.pick(0xb0122bu32, 0x9c1a30u32)), hover_bg: .Some(rgb(0x8f0f23u32)), pressed_bg: .Some(rgb(0x780c1du32)) })
+    let st = v.style(ui.Style { radius: 5.0, bg: .Some(rgb(s.skin.fill)), hover_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.16))), pressed_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.3))) })
     let g = at(mut v, "File", x, 2.0)
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 24.0) })
-    words(mut v, "File", 0.0, 0.0, w, 24.0, 13.0, rgb(0xffffffu32), FIRM, .Center)
+    words(mut v, "File", 0.0, 0.0, w, 24.0, 13.0, rgb(s.skin.on_fill), FIRM, .Center)
     v.end(move b)
     v.on_click(.Page { part: "Home" })
     v.describe(0u8, "File")
@@ -364,7 +381,6 @@ priv fn tab_row(s: State, mut v: ui.View<Msg>) {
         let g = at(mut v, t, x, 2.0)
         let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
         words(mut v, t, 0.0, 0.0, w, 24.0, 13.0, if on || own { s.accent() } else { s.ink() }, if on { STRONG } else { THIN }, .Center)
-        if on { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(9.0, 23.0, w - 18.0, 2.5), fill: s.accent(), radius: 1.2 }) }
         v.end(move b)
         v.on_click(.Tab { name: t.clone() })
         v.describe(if on { 1u8 } else { 0u8 }, t)
@@ -457,7 +473,7 @@ priv fn style_tile(s: State, mut v: ui.View<Msg>, t: Knob) {
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(t.w, t.h) })
     let c = s.e.d.resolve_chars(0u32, doc.ParaProps { style: t.ix.to_u32(), ..doc.ParaProps {} })
     let size = std.num.clamp(c.size.to_f32() / 2.0 * 1.05, 11.0, 21.0)
-    let ink = if c.color & doc.COLOR_SET != 0u32 { rgb(if s.dark { blend(c.color & 0xffffffu32, 0xffffffu32, 0.5) } else { c.color & 0xffffffu32 }) } else { s.ink() }
+    let ink = if c.color & doc.COLOR_SET != 0u32 { rgb(readable(c.color & 0xffffffu32, s.skin.surface, 5.5)) } else { s.ink() }
     words(mut v, "AaBbCc", 8.0, 3.0, t.w - 10.0, 34.0, size, ink, (SLOT_BASE + s.e.faces.slot(c)).to_u8(), .Left)
     words(mut v, first_large(y.name), 8.0, t.h - 20.0, t.w - 12.0, 16.0, 11.0, s.quiet(), THIN, .Left)
     v.end(move b)

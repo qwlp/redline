@@ -53,5 +53,7 @@ pub fn place_of(d: doc.Document, g: Geo, area: f32, height: f32, top: f32, f: Fl
     let h = std.num.max(o.h, 1.0)
     let x = a + (match p.snap_x { .None => twips(p.x), .Start => 0.0, .Middle => (wide - o.w) / 2.0, .End => wide - o.w })
     let y = b + (match p.snap_y { .None => twips(p.y), .Start => 0.0, .Middle => (tall - h) / 2.0, .End => tall - h })
+    // One that text goes round moves up with its paragraph near the foot of the page, rather than off the paper.
+    if p.down is .Paragraph | .Line && !(p.wrap is .Behind | .Front) && y + h > g.page_h && h <= g.page_h { y = g.page_h - h }
     Rect { x, y, w: o.w, h }
 }

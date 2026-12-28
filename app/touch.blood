@@ -177,8 +177,8 @@ pub fn State.menu_step(mut s: State, down: bool) {
 pub fn menu_box(s: State, mut v: ui.View<Msg>) {
     if s.touch.menu.is_empty() { return }
     let hold = v.style(ui.Style { pad: ui.Insets { left: s.touch.at.0, top: s.touch.at.1, right: 0.0, bottom: 0.0 } })
-    let paper = v.style(ui.Style { bg: .Some(s.surface()), radius: 6.0, border_w: 1.0, border: .Some(rgb(if s.dark { 0x50545cu32 } else { 0xc3c8d0u32 })), pad: ui.Insets.xy(4.0, 4.0) })
-    let line = v.style(ui.Style { bg: .Some(rgb(if s.dark { 0x44484fu32 } else { 0xdfe2e7u32 })) })
+    let paper = v.style(ui.Style { bg: .Some(s.surface()), radius: 6.0, border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets.xy(4.0, 4.0), shadow_blur: 16.0, shadow_dy: 5.0, shadow_alpha: 0.2, fade_enter: true, fade_exit: true, enter_dy: -5.0 })
+    let line = v.style(ui.Style { bg: .Some(s.hair()) })
     let plain = v.style(ui.Style { color: .Some(s.ink()), font: ui.Font.sized(12.5, THIN) })
     let faint = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
     v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: hold }) { mut v =>

@@ -1,0 +1,371 @@
+/// The settings, a part of the File page. Everything takes effect at once.
+namespace app
+
+/// What is typed or chosen on the page.
+pub struct Setup {
+    pub part: str = "Look"
+    pub name: ui.TextField
+    pub seek: ui.TextField
+    pub slip: ui.TextField
+    pub right: ui.TextField
+    /// The tab whose buttons are listed.
+    pub tab: str = "Home"
+    /// The command waiting for its new keys, what was pressed, and what that would take away.
+    pub record: str = ""
+    pub keys: str = ""
+    pub clash: str = ""
+}
+
+pub fn Setup.new() -> Setup { Setup { name: ui.TextField {}, seek: ui.TextField {}, slip: ui.TextField {}, right: ui.TextField {} } }
+
+priv const PARTS_OF: [(str, str, str); 5] = [
+    ("Look", "design.theme", "Themes, colors and motion"), ("General", "=home", "Your name, saving and what shows"), ("Writing", "review.spelling", "Spelling and what is put right as you type")
+    ("Shortcuts", "=command", "Keys for any command"), ("Top bar", "view.toggleRibbon", "Which buttons each tab has")
+]
+
+pub fn State.pref_on(s: State, k: str) -> bool { s.prefs.get(k) != "no" }
+
+pub fn settings(s: State, mut v: ui.View<Msg>) {
+    let across = v.width() - 196.0 - 76.0 - 190.0 - 24.0
+    v.row("both", ui.Box { gap: 24.0, ..ui.Box.fill() }) { mut v =>
+        v.stack("places", ui.Box { w: .Fixed { pt: 190.0 }, h: .Fill }) { mut v =>
+            let now = 0u64
+            for i in 0..PARTS_OF.len() { if PARTS_OF[i].0 == s.setup.part { now = i } }
+            let y = v.spring("mark", now.to_f32() * 40.0, motion.SNAP)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y, 190.0, 37.0), fill: s.tint(), radius: 8.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y + 10.0, 3.0, 17.0), fill: s.accent(), radius: 1.5 })
+            for i in 0..PARTS_OF.len() {
+                let p = PARTS_OF[i]
+                let on = i == now
+                let st = v.style(ui.Style { radius: 8.0, hover_bg: if on { .None } else { .Some(s.over()) }, pressed_bg: .Some(s.press()) })
+                let g = at(mut v, p.0, 0.0, i.to_f32() * 40.0)
+                let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(190.0, 37.0) })
+                glyph(mut v, s.icon(p.1), 12.0, 8.5, 20.0, if on { s.accent() } else { s.ink() })
+                words(mut v, p.0, 42.0, 0.0, 140.0, 37.0, 13.5, s.ink(), if on { STRONG } else { THIN }, .Left)
+                v.end(move b)
+                v.on_click(.Section { name: p.0.clone() })
+                v.describe(if on { 1u8 } else { 0u8 }, "${p.0}. ${p.2}")
+                v.end(move g)
+            }
+        }
+        let shown = v.style(ui.Style { fade_enter: true, enter_dy: 10.0 })
+        v.scroll("part ${s.setup.part}", ui.Box { h: .Fill, gap: 8.0, style: shown }) { mut v =>
+            match s.setup.part {
+                "General" => general(s, mut v)
+                "Writing" => writing(s, mut v)
+                "Shortcuts" => shortcuts(s, mut v)
+                "Top bar" => top_bar(s, mut v)
+                _ => looks(s, mut v, across)
+            }
+            v.spacer("end", .Fill, .Fixed { pt: 20.0 })
+        }
+    }
+}
+
+priv fn title(s: State, mut v: ui.View<Msg>, t: str) {
+    let g = v.open_stack(t, ui.Box { h: .Fixed { pt: 28.0 } })
+    words(mut v, t, 2.0, 4.0, 400.0, 24.0, 13.0, s.quiet(), STRONG, .Left)
+    v.end(move g)
+}
+
+/// A card with a name, what it means, and its control at the right.
+priv fn card(s: State, mut v: ui.View<Msg>, key: str, name: str, under: str, control: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { radius: 10.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets { left: 16.0, top: 0.0, right: 14.0, bottom: 0.0 } })
+    let tall: f32 = if under.is_empty() { 46.0 } else { 58.0 }
+    v.row(key, ui.Box { h: .Fixed { pt: tall }, gap: 12.0, align: .Center, style: st }) { mut v =>
+        let g = v.open_stack("said", ui.Box { w: .Fill, h: .Fill })
+        words(mut v, name, 0.0, if under.is_empty() { 0.0 } else { 8.0 }, 460.0, if under.is_empty() { tall } else { 22.0 }, 13.5, s.ink(), FIRM, .Left)
+        words(mut v, under, 0.0, 30.0, 620.0, 18.0, 12.0, s.quiet(), THIN, .Left)
+        v.end(move g)
+        control(mut v)
+    }
+}
+
+priv fn toggle(s: State, mut v: ui.View<Msg>, name: str, on: bool, what: str, yes: str, no: str) {
+    let u = v.spring("knob", if on { 1.0 } else { 0.0 }, motion.SNAP)
+    let st = v.style(ui.Style { radius: 11.0, bg: .Some(rgb(blend(s.skin.press, s.skin.fill, u))), border_w: 1.0, border: .Some(rgb(blend(blend(s.skin.press, s.skin.ink, 0.3), s.skin.fill, u))) })
+    let g = v.open_stack("switch", ui.Box { style: st, ..ui.Box.fixed(40.0, 22.0) })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(3.0 + 18.0 * u, 3.0, 16.0, 16.0), fill: rgb(blend(blend(s.skin.ink, s.skin.surface, 0.25), s.skin.on_fill, u)), radius: 8.0 })
+    v.end(move g)
+    v.on_click(.Set { what: what.clone(), value: if on { no.clone() } else { yes.clone() } })
+    v.describe(if on { 1u8 } else { 0u8 }, name)
+}
+
+/// One of a few answers, joined into one control.
+priv fn choice(s: State, mut v: ui.View<Msg>, what: str, now: str, all: [(str, str)]) {
+    let widths: Vec<f32> = []
+    let sum: f32 = 4.0
+    let (nx, nw) = (2.0f32, 0.0f32)
+    for a in all { let w = wide(mut v, a.0, 12.5) + 24.0; if a.1 == now { nx = sum - 2.0; nw = w }; widths.push(w); sum += w }
+    let x = v.spring("x", nx, motion.SNAP)
+    let w = v.spring("w", nw, motion.SNAP)
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(s.over()), border_w: 1.0, border: .Some(s.hair()) })
+    let g = v.open_stack("choice", ui.Box { style: st, ..ui.Box.fixed(sum, 30.0) })
+    if nw > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 2.0, w, 26.0), fill: s.surface(), radius: 6.5, border_w: 1.0, border_color: s.accent() }) }
+    let at_x: f32 = 2.0
+    for i in 0..all.len() {
+        let on = all[i].1 == now
+        let own = v.style(ui.Style { radius: 6.5, hover_bg: if on { .None } else { .Some(s.press()) } })
+        let q = at(mut v, all[i].0, at_x, 2.0)
+        let b = v.open_stack("b", ui.Box { style: own, ..ui.Box.fixed(widths[i], 26.0) })
+        words(mut v, all[i].0, 0.0, 0.0, widths[i], 26.0, 12.5, if on { s.accent() } else { s.ink() }, if on { FIRM } else { THIN }, .Center)
+        v.end(move b)
+        v.on_click(.Set { what: what.clone(), value: all[i].1.clone() })
+        v.describe(if on { 1u8 } else { 0u8 }, all[i].0)
+        v.end(move q)
+        at_x += widths[i]
+    }
+    v.end(move g)
+}
+
+priv fn State.field_style(s: State, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.ink()), bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), radius: 7.0, pad: ui.Insets.xy(10.0, 6.0) })
+}
+
+priv fn small_button(s: State, mut v: ui.View<Msg>, key: str, t: str, move msg: Msg) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 5.0), radius: 7.0, font: ui.Font.sized(12.5, FIRM), color: .Some(s.ink()), bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
+    v.button_styled(key, t, st, move msg)
+}
+
+// Look
+
+/// A theme drawn small: its bars, a page and its accent.
+priv fn sample(mut v: ui.View<Msg>, k: Skin, w: f32, h: f32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(4.0, 4.0, w - 8.0, h - 8.0), fill: rgb(k.desk), radius: 7.0 })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(4.0, 4.0, w - 8.0, 26.0), fill: rgb(k.chrome), radius: 7.0 })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(4.0, 20.0, w - 8.0, 10.0), fill: rgb(k.chrome) })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(11.0, 11.0, 20.0, 9.0), fill: rgb(k.fill), radius: 3.0 })
+    for i in 0..3u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(38.0 + i.to_f32() * 22.0, 13.5, 15.0, 4.0), fill: rgb(if i == 0u32 { k.accent } else { k.quiet }), radius: 2.0 }) }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(38.0, 21.0, 15.0, 2.0), fill: rgb(k.accent), radius: 1.0 })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(w * 0.2, 36.0, w * 0.6, h - 40.0), fill: rgb(0xffffffu32) })
+    for i in 0..4u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(w * 0.2 + 9.0, 44.0 + i.to_f32() * 8.0, if i == 0u32 { w * 0.22 } else if i == 3u32 { w * 0.3 } else { w * 0.6 - 18.0 }, 3.0), fill: rgb(if i == 0u32 { 0x55555bu32 } else { 0xc9c9ceu32 }), radius: 1.5 }) }
+}
+
+priv fn looks(s: State, mut v: ui.View<Msg>, across: f32) {
+    let chosen = if s.prefs.get("theme").is_empty() { if s.dark { "Redline dark" } else { "Redline" } } else { s.prefs.get("theme") }
+    let each: f32 = 158.0
+    let n = std.num.max((across / (each + 12.0)).to_u64(), 1u64)
+    for dark in [false, true] {
+        title(s, mut v, if dark { "Dark themes" } else { "Light themes" })
+        let all: Vec<(str, str, Skin)> = []
+        if s.desktop is .Some(k) && k.dark == dark { all.push(("desktop", "Match my desktop", k)) }
+        for t in THEMES { if t.1 == dark { all.push((t.0.clone(), t.0.clone(), skin_of(t.1, t.2, t.3, t.4))) } }
+        let i: u64 = 0u64
+        while i < all.len() {
+            v.row("${if dark { "d" } else { "l" }}$i", ui.Box { h: .Fixed { pt: 122.0 }, gap: 12.0 }) { mut v =>
+                for j in i..std.num.min(i + n, all.len()) {
+                    let t: view (str, str, Skin) = all[j]
+                    let on = t.0 == chosen
+                    let st = v.style(ui.Style { radius: 11.0, bg: .Some(s.surface()), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { s.accent() } else { s.hair() }), hover_border: .Some(s.accent()), pressed_bg: .Some(s.press()) })
+                    let g = v.open_stack_ix(j, ui.Box { style: st, ..ui.Box.fixed(each, 120.0) })
+                    sample(mut v, t.2, each, 90.0)
+                    words(mut v, t.1, 0.0, 91.0, each, 26.0, 12.5, if on { s.accent() } else { s.ink() }, if on { STRONG } else { THIN }, .Center)
+                    v.end(move g)
+                    v.on_click(.Set { what: "theme", value: t.0.clone() })
+                    v.describe(if on { 1u8 } else { 0u8 }, "Theme ${t.1}")
+                }
+            }
+            i += n
+        }
+    }
+    title(s, mut v, "Details")
+    card(s, mut v, "accent", "Accent color", "For buttons, and what is switched on") { mut v =>
+        let now = s.prefs.get("accent")
+        v.row("dots", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            choice(s, mut v, "accent", if now.is_empty() { "" } else { "own" }, [("The theme's", "")])
+            for a in ACCENTS {
+                let on = now == a.1
+                let c = hex_of(a.1) ?? 0u32
+                let st = v.style(ui.Style { radius: 11.0, bg: .Some(rgb(c)), border_w: if on { 3.0 } else { 0.0 }, border: .Some(s.ink()), hover_opacity: .Some(0.8) })
+                let g = v.open_stack(a.1, ui.Box { style: st, ..ui.Box.fixed(22.0, 22.0) })
+                v.end(move g)
+                v.on_click(.Set { what: "accent", value: a.1.clone() })
+                v.describe(if on { 1u8 } else { 0u8 }, a.0)
+            }
+        }
+    }
+    card(s, mut v, "pages", "Pages in dark themes", "Only how they look here. Printing and files stay as they are") { mut v => choice(s, mut v, "pages", s.prefs.get("pages"), [("White", ""), ("Dark", "theme")]) }
+    card(s, mut v, "motion", "Motion", "How much slides and fades") { mut v => choice(s, mut v, "motion", s.prefs.get("motion"), [("Full", ""), ("Only fades", "less"), ("None", "none")]) }
+}
+
+priv fn general(s: State, mut v: ui.View<Msg>) {
+    title(s, mut v, "You")
+    card(s, mut v, "name", "Your name", "Put on comments and tracked changes") { mut v =>
+        let st = s.field_style(mut v)
+        v.col("holder", ui.Box { w: .Fixed { pt: 240.0 }, h: .Hug }) { mut v => v.text_field("text", "Your name", s.setup.name, .{ style: st }, { move e => .Typed { field: 0u32, edit: move e } }) }
+    }
+    title(s, mut v, "Safety")
+    let every = if s.prefs.get("autosave").is_empty() { "2" } else { s.prefs.get("autosave") }
+    card(s, mut v, "autosave", "Keep a copy of unsaved work", "Minutes between copies. File > Recover has them after a crash") { mut v => choice(s, mut v, "autosave", every, [("Never", "0"), ("1", "1"), ("2", "2"), ("5", "5"), ("10", "10")]) }
+    title(s, mut v, "What shows")
+    card(s, mut v, "ruler", "Ruler", "Above the pages") { mut v => toggle(s, mut v, "Ruler", s.panes.ruler, "ruler", "yes", "") }
+    card(s, mut v, "nav", "Headings pane", "The document's headings at the left") { mut v => toggle(s, mut v, "Headings pane", s.panes.nav, "nav", "yes", "") }
+}
+
+priv fn writing(s: State, mut v: ui.View<Msg>) {
+    title(s, mut v, "While you type")
+    for x in [("spelling", "Mark spelling mistakes", "A red line under words the dictionary lacks"), ("slips", "Fix common slips", "teh becomes the"), ("capitals", "Capitals", "At the start of sentences, and for two at once"), ("quotes", "Curly quotes", "\"so\" becomes \u{201c}so\u{201d}"), ("signs", "Signs", "(c) becomes \u{a9}, and --> an arrow"), ("lists", "Start lists", "After * or 1. at the start of a line"), ("ordinals", "Raised endings", "In 1st and 2nd")] {
+        card(s, mut v, x.0, x.1, x.2) { mut v => toggle(s, mut v, x.1, s.pref_on(x.0), x.0, "", "no") }
+    }
+    title(s, mut v, "Your own replacements")
+    let own = v.style(ui.Style { radius: 10.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets.xy(14.0, 11.0) })
+    v.row("add", ui.Box { h: .Hug, gap: 8.0, align: .Center, style: own }) { mut v =>
+        let st = s.field_style(mut v)
+        v.text_field("slip", "When I type", s.setup.slip, .{ style: st }, { move e => .Typed { field: 2u32, edit: move e } })
+        v.text_field("right", "Put this instead", s.setup.right, .{ style: st }, { move e => .Typed { field: 3u32, edit: move e } })
+        go_button(s, mut v, "Add", .Set { what: "add fix", value: "" })
+    }
+    let n: u64 = 0u64
+    for x in s.prefs.all {
+        let fix = x.0.starts_with("fix ")
+        if !fix && !x.0.starts_with("never ") { continue }
+        let w = x.0[(if fix { 4u64 } else { 6u64 })..x.0.len()].clone()
+        card(s, mut v, "own$n", if fix { "$w  \u{2192}  ${x.1}" } else { "$w is left alone" }, "") { mut v => small_button(s, mut v, "drop", "Remove", .Set { what: x.0.clone(), value: "" }) }
+        n += 1u64
+    }
+}
+
+/// The keys that run a command now: its own, and those given to it.
+priv fn State.keys_for(s: State, c: engine.Command) -> (str, str) {
+    let own = if !c.key.is_empty() && (s.keys.lookup(c.key) ?? "") == c.id { c.key.clone() } else { "" }
+    for x in s.prefs.all { if x.0.starts_with("key ") && x.1 == c.id { return (own, x.0[4u64..x.0.len()].clone()) } }
+    (own, "")
+}
+
+priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
+    let st = s.field_style(mut v)
+    v.text_field("seek", "Find a command", s.setup.seek, .{ style: st }, { move e => .Typed { field: 1u32, edit: move e } })
+    let all = if s.setup.seek.value.trim().is_empty() { let out: Vec<u64> = []; for i in 0..s.commands.len() { let c: view engine.Command = s.commands[i]; if s.keys_for(c).1 != "" { out.push(i) } }; for i in 0..s.commands.len() { if !s.commands[i].key.is_empty() && !s.commands[i].id.starts_with("caret.") && !out.contains(i) { out.push(i) } }; out } else { s.matches(s.setup.seek.value) }
+    if all.is_empty() { title(s, mut v, "No command has that name") }
+    for k in 0..std.num.min(all.len(), 60u64) {
+        let c: view engine.Command = s.commands[all[k]]
+        let (own, given) = s.keys_for(c)
+        let row = v.style(ui.Style { radius: 9.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets { left: 12.0, top: 0.0, right: 10.0, bottom: 0.0 } })
+        v.row("c$k", ui.Box { h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center, style: row }) { mut v =>
+            let g = v.open_stack("said", ui.Box { w: .Fill, h: .Fill })
+            glyph(mut v, s.icon(c.id), 0.0, 12.0, 20.0, s.ink())
+            let w = wide(mut v, c.label, 13.5)
+            words(mut v, c.label, 32.0, 0.0, w + 10.0, 44.0, 13.5, s.ink(), THIN, .Left)
+            words(mut v, s.place_of(all[k]), 44.0 + w, 0.0, 240.0, 44.0, 11.5, s.quiet(), THIN, .Left)
+            v.end(move g)
+            for key in [own.clone(), given.clone()] {
+                if key.is_empty() { continue }
+                let caps = v.open_stack(key, ui.Box.fixed(keys_wide(mut v, key), 22.0))
+                let end = keys_wide(mut v, key)
+                keys_at(s, mut v, key, end, 1.0)
+                v.end(move caps)
+            }
+            if !given.is_empty() { small_button(s, mut v, "drop", "Remove", .Set { what: "key $given", value: "" }) }
+            small_button(s, mut v, "set", if own.is_empty() && given.is_empty() { "Give keys" } else { "Change" }, .Set { what: "record", value: c.id.clone() })
+        }
+    }
+    if all.len() > 60u64 { title(s, mut v, "${all.len() - 60u64} more. Type a name to find them") }
+}
+
+/// Asks for the new keys of a command, over the page.
+pub fn record_box(s: State, mut v: ui.View<Msg>) {
+    if s.setup.record.is_empty() { return }
+    let name = ""
+    for c in s.commands { if c.id == s.setup.record { name = c.label.clone() } }
+    let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.56 } else { 0.32 })), fade_enter: true, fade_exit: true })
+    let g = v.open_stack("record", ui.Box { style: veil, ..ui.Box.fill() })
+    let (w, h): (f32, f32) = (420.0, 170.0)
+    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 14.0, border_w: 1.0, border: .Some(s.hair()), fade_enter: true, enter_dy: 14.0 })
+    let q = at(mut v, "place", std.num.max((v.width() - w) / 2.0, 0.0), std.num.max((v.height() - h) / 2.0, 0.0))
+    let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(w, h) })
+    words(mut v, "Press the keys for $name", 0.0, 18.0, w, 26.0, 15.0, s.ink(), STRONG, .Center)
+    if s.setup.keys.is_empty() { words(mut v, "Such as Ctrl+Alt+K", 0.0, 62.0, w, 24.0, 13.0, s.quiet(), THIN, .Center) } else { let k = keys_wide(mut v, s.setup.keys); keys_at(s, mut v, s.setup.keys, (w + k) / 2.0, 64.0) }
+    words(mut v, if s.setup.clash.is_empty() { "Esc leaves it as it is" } else { s.setup.clash }, 10.0, 116.0, w - 20.0, 24.0, 12.5, if s.setup.clash.is_empty() { s.quiet() } else { s.accent() }, THIN, .Center)
+    v.end(move b)
+    v.end(move q)
+    v.end(move g)
+    v.on_input() { move e => match e.kind { .Key { key, .. } => .Send(.Keyed { key, mods: e.mods }), .Down { .. } => .Send(.Set { what: "record", value: "" }), .Text { .. } | .Wheel { .. } => .Take, _ => .Pass } }
+    v.describe(0u8, "Press the keys for $name")
+}
+
+/// Keys pressed for a command that is to get new ones.
+pub fn State.record_keys(mut s: State, name: str) {
+    if name == "Esc" { s.setup.record = ""; s.setup.keys = ""; s.setup.clash = ""; return }
+    if name.is_empty() || name.ends_with("+") && !name.ends_with("++") { return }
+    let again = s.setup.keys == name && !s.setup.clash.is_empty()
+    s.setup.keys = name.clone()
+    s.setup.clash = ""
+    let last = name.split("+")
+    let one = last[last.len() - 1u64].clone()
+    let special = one.len() > 1u64 && one.starts_with("F")
+    if !name.contains("Ctrl+") && !name.contains("Alt+") && !special { s.setup.clash = "Add Ctrl or Alt, or it couldn't be typed any more"; s.setup.keys = ""; return }
+    if s.keys.lookup(name) is .Some(id) {
+        if id == s.setup.record { s.setup.record = ""; s.setup.keys = ""; return }
+        if !again {
+            let what = id.clone()
+            for c in s.commands { if c.id == id { what = c.label.clone() } }
+            s.setup.clash = "$name is for $what now. Press it again to take it"
+            return
+        }
+    }
+    s.wishes.push(("key $name", s.setup.record.clone()))
+    s.setup.record = ""
+    s.setup.keys = ""
+    s.setup.clash = ""
+}
+
+priv fn top_bar(s: State, mut v: ui.View<Msg>) {
+    let tabs: Vec<str> = []
+    for g in s.bar.plan { if !tabs.contains(g.tab) { tabs.push(g.tab.clone()) } }
+    let i: u64 = 0u64
+    while i < tabs.len() {
+        v.row("tabs$i", ui.Box { h: .Hug, gap: 5.0 }) { mut v =>
+            for j in i..std.num.min(i + 8u64, tabs.len()) {
+                let on = tabs[j] == s.setup.tab
+                let st = v.style(ui.Style { pad: ui.Insets.xy(11.0, 5.0), radius: 14.0, font: ui.Font.sized(12.5, if on { FIRM } else { THIN }), color: .Some(if on { s.accent() } else { s.ink() }), bg: .Some(if on { s.tint() } else { s.surface() }), border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()) })
+                v.button_styled(tabs[j], tabs[j], st, .Set { what: "tab", value: tabs[j].clone() })
+            }
+        }
+        i += 8u64
+    }
+    let changed = false
+    for x in s.prefs.all { if x.0.starts_with("show ") { changed = true } }
+    if changed { v.row("usual", ui.Box { h: .Hug }) { mut v => small_button(s, mut v, "back", "Put every tab back as it was", .Set { what: "usual bar", value: "" }) } }
+    for g in s.bar.plan {
+        if g.tab != s.setup.tab { continue }
+        title(s, mut v, g.name)
+        let shown = s.shown_in(g)
+        for i in g.all {
+            let c: view engine.Command = s.commands[i]
+            let on = false
+            for t in shown { if t.0 == i { on = true } }
+            let usual = false
+            for t in g.tools { if t.0 == i { usual = true } }
+            let row = v.style(ui.Style { radius: 9.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 } })
+            v.row("${g.name} ${c.id}", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, style: row }) { mut v =>
+                let k = v.open_stack("said", ui.Box { w: .Fill, h: .Fill })
+                glyph(mut v, s.icon(c.id), 0.0, 10.0, 20.0, s.ink())
+                words(mut v, c.label, 32.0, 0.0, 400.0, 40.0, 13.0, s.ink(), THIN, .Left)
+                v.end(move k)
+                toggle(s, mut v, c.label, on, "show ${c.id}", if usual { "" } else { "yes" }, if usual { "no" } else { "" })
+            }
+        }
+    }
+}
+
+/// Carries out a control of the page.
+pub fn State.set_up(mut s: State, what: str, value: str) {
+    match what {
+        "later" => s.tally.left = 0u64
+        "tab" => s.setup.tab = value.clone()
+        "record" => { s.setup.record = value.clone(); s.setup.keys = ""; s.setup.clash = "" }
+        "nav" => { s.panes.nav = !value.is_empty(); s.wishes.push((what.clone(), value.clone())) }
+        "ruler" => { s.panes.ruler = !value.is_empty(); s.wishes.push((what.clone(), value.clone())) }
+        "usual bar" => for x in s.prefs.all { if x.0.starts_with("show ") { s.wishes.push((x.0.clone(), "")) } }
+        "add fix" => {
+            let (a, b) = (s.setup.slip.value.trim().clone(), s.setup.right.value.trim().clone())
+            if a.is_empty() || b.is_empty() { return }
+            s.wishes.push(("never $a", ""))
+            s.wishes.push(("fix $a", b))
+            s.setup.slip = ui.TextField {}
+            s.setup.right = ui.TextField {}
+        }
+        "theme" => { s.wishes.push(("theme", value.clone())); s.wishes.push(("dark", "")) }
+        _ => s.wishes.push((what.clone(), value.clone()))
+    }
+}

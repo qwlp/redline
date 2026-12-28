@@ -1,0 +1,149 @@
+/// The bar at the bottom: where the caret is, how much there is, what is going on, how the pages
+/// are shown and how large.
+namespace app
+
+pub const FOOT: f32 = 32.0
+
+/// What is counted while nothing else is happening.
+pub struct Tally {
+    pub words: u64 = 0u64
+    /// Of the selection, if there is one.
+    pub part: u64 = 0u64
+    pub bad: u64 = 0u64
+    pub mark: u64 = 0u64
+    pub place: (doc.Pos, doc.Pos)
+    /// Work left from last time can be fetched back, and what was said and when that ends.
+    pub left: u64 = 0u64
+    pub said: str = ""
+    pub turn: u64 = 0u64
+}
+
+pub fn Tally.new() -> Tally { Tally { place: (doc.Pos { para: 0u64, at: 0u64 }, doc.Pos { para: 0u64, at: 0u64 }) } }
+
+/// Counts words again if anything changed. Returns whether something new shows.
+pub fn State.tally_up(mut s: State) -> bool {
+    let (mark, place) = (s.e.edits() + 1u64, s.e.range())
+    let new = mark != s.tally.mark || s.tally.words == 0u64
+    if !new && place == s.tally.place { return false }
+    let was = (s.tally.words, s.tally.part, s.tally.bad)
+    s.tally.mark = mark
+    s.tally.place = place
+    let (a, c) = (s.e.anchor, s.e.caret)
+    s.tally.part = if s.e.has_selection() { s.e.count().words } else { 0u64 }
+    if new {
+        s.e.anchor = c
+        s.tally.words = s.e.count().words
+        s.e.anchor = a
+    }
+    s.tally.bad = 0u64
+    if s.e.spell.on && s.e.active == 0u32 && !s.e.spell.books.is_empty() {
+        let n = s.page_under(0.0)
+        let seen: Vec<u64> = []
+        while n < s.page_count() && !s.past(s.sheet(n)) { for x in s.e.l.pages[n].slices { if !seen.contains(x.para.to_u64()) { seen.push(x.para.to_u64()) } }; n += 1u64 }
+        for p in seen { s.tally.bad += s.e.mistakes(p).len() }
+    }
+    was != (s.tally.words, s.tally.part, s.tally.bad)
+}
+
+priv fn thousands(n: u64) -> str {
+    let t = "$n"
+    let out = ""
+    for i in 0..t.len() { if i > 0u64 && (t.len() - i) % 3u64 == 0u64 { out.push(",") }; out.push(t[i..i + 1u64]) }
+    out
+}
+
+priv fn tongue_name(code: str) -> str {
+    for x in [("en-US", "English (US)"), ("en-GB", "English (UK)"), ("en-AU", "English (Australia)"), ("en-CA", "English (Canada)"), ("de", "German"), ("fr", "French"), ("es", "Spanish"), ("it", "Italian"), ("pt", "Portuguese"), ("nl", "Dutch"), ("km", "Khmer"), ("th", "Thai"), ("ja", "Japanese"), ("ko", "Korean"), ("zh", "Chinese"), ("vi", "Vietnamese"), ("ar", "Arabic"), ("he", "Hebrew"), ("ru", "Russian"), ("pl", "Polish"), ("sv", "Swedish")] {
+        if code.starts_with(x.0) { return x.1.clone() }
+    }
+    code.clone()
+}
+
+priv struct Item { pub id: str, pub icon: str, pub text: str, pub say: str, pub on: bool }
+
+pub const VIEWS: [(str, str); 4] = [("view.printLayout", "Pages"), ("view.webLayout", "One long page"), ("view.readMode", "Read"), ("view.focus", "Focus on the text")]
+priv const ZOOM_W: f32 = 218.0
+
+/// Where the view buttons start.
+pub fn views_from(room: f32) -> f32 { room - ZOOM_W - VIEWS.len().to_f32() * 28.0 - 22.0 }
+
+pub fn foot(s: State, mut v: ui.View<Msg>) {
+    let room = v.width()
+    let look = v.style(ui.Style { bg: .Some(s.chrome()) })
+    let g = v.open_stack("foot", ui.Box { h: .Fixed { pt: FOOT }, style: look })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, room, 1.0), fill: s.hair() })
+    let end = views_from(room) - 12.0
+    if views_from(room) > 200.0 {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(room - ZOOM_W - 12.0, 9.0, 1.0, FOOT - 18.0), fill: s.hair() })
+    }
+    let all: Vec<Item> = []
+    all.push(Item { id: "edit.goto", icon: "=document", text: match s.mode() { .Web => "Web page", .Draft => "Draft", .Outline => "Outline", _ => "Page ${s.caret_box().0 + 1u64} of ${s.page_count()}" }, say: "Go to a page", on: false })
+    if s.tally.words > 0u64 { all.push(Item { id: "review.wordCount", icon: "", text: if s.tally.part > 0u64 { "${thousands(s.tally.part)} of ${thousands(s.tally.words)} words" } else { "${thousands(s.tally.words)} ${if s.tally.words == 1u64 { "word" } else { "words" }}" }, say: "Count words, characters and lines", on: s.tally.part > 0u64 }) }
+    if s.e.d.track { all.push(Item { id: "review.trackChanges", icon: "review.trackChanges", text: "Tracking changes", say: "Stop tracking changes", on: true }) }
+    if s.e.spell.on && !s.e.spell.books.is_empty() && s.e.active == 0u32 {
+        all.push(if s.tally.bad == 0u64 { Item { id: "review.spelling", icon: "=check", text: "Spelling", say: "No mistakes on the pages in view", on: false } } else { Item { id: "review.spelling", icon: "review.spelling", text: "${s.tally.bad} to check", say: "Words the dictionary lacks, on the pages in view", on: true } })
+    }
+    let c = s.e.chars_here()
+    let code = doc.lang_name(if c.lang == 0u32 { s.e.tongue() } else { c.lang })
+    if !code.is_empty() { all.push(Item { id: "review.language", icon: "", text: tongue_name(code), say: "The text's language", on: false }) }
+    // What was just said matters more than the last of these.
+    let note = if s.status.is_empty() { if s.tally.left > 0u64 { if s.tally.left == 1u64 { "A document wasn't saved last time" } else { "${s.tally.left} documents weren't saved last time" } } else { "" } } else { s.status.clone() }
+    let fetch = s.status.is_empty() && s.tally.left > 0u64
+    let need = if note.is_empty() { 0.0 } else { std.num.min(wide(mut v, note, 12.0) + (if fetch { 128.0 } else { 34.0 }), 460.0) }
+    let x: f32 = 8.0
+    for i in 0..all.len() {
+        let t: view Item = all[i]
+        let w = wide(mut v, t.text, 12.0) + (if t.icon.is_empty() { 16.0 } else { 36.0 })
+        if x + w > end - (if i == 0u64 { 0.0 } else { std.num.min(need, 200.0) }) { break }
+        let st = s.press_style(mut v, false, 6.0)
+        let q = at(mut v, t.id, x, 4.0)
+        let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 24.0) })
+        let ink = if t.on { s.accent() } else { s.quiet() }
+        if !t.icon.is_empty() { glyph(mut v, s.icon(t.icon), 7.0, 4.0, 16.0, ink) }
+        words(mut v, t.text, if t.icon.is_empty() { 8.0 } else { 28.0 }, 0.0, w, 24.0, 12.0, ink, if t.on { FIRM } else { THIN }, .Left)
+        v.end(move k)
+        v.on_click(.Do { id: t.id.clone() })
+        v.describe(0u8, "${t.text}. ${t.say}")
+        v.end(move q)
+        x += w + 2.0
+    }
+    let left = end - x - 12.0
+    if !note.is_empty() && left > 60.0 {
+        let w = std.num.min(need, left)
+        let st = v.style(ui.Style { radius: 12.0, bg: .Some(if fetch { s.tint() } else { s.surface() }), border_w: 1.0, border: .Some(s.hair()), fade_enter: true, fade_exit: true, enter_dy: 6.0 })
+        let q = at(mut v, "note ${s.tally.turn}", x + 8.0, 4.0)
+        let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 24.0) })
+        words(mut v, note, 13.0, 0.0, w - (if fetch { 112.0 } else { 20.0 }), 24.0, 12.0, s.ink(), THIN, .Left)
+        if fetch { glyph(mut v, s.icon("=close"), w - 23.0, 6.0, 12.0, s.quiet()) }
+        if fetch {
+            let go = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(s.skin.fill)), hover_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.14))) })
+            let h = at(mut v, "go", w - 92.0, 3.0)
+            let b = v.open_stack("b", ui.Box { style: go, ..ui.Box.fixed(62.0, 18.0) })
+            words(mut v, "Recover", 0.0, 0.0, 62.0, 18.0, 11.5, rgb(s.skin.on_fill), FIRM, .Center)
+            v.end(move b)
+            v.on_click(.Do { id: "file.recover" })
+            v.describe(0u8, "Recover it")
+            v.end(move h)
+            s.icon_button(mut v, "shut", 0u32, w - 27.0, 2.0, 20.0, false, "Not now", .Set { what: "later", value: "" })
+        }
+        v.end(move k)
+        v.describe(0u8, note)
+        v.end(move q)
+    }
+    let vx = views_from(room)
+    if vx > 200.0 {
+        for i in 0..VIEWS.len() {
+            let id = VIEWS[i].0
+            let on = match id { "view.printLayout" => s.mode() is .Print, "view.webLayout" => s.mode() is .Web, "view.readMode" => s.mode() is .Read, _ => s.panes.focus }
+            s.icon_button(mut v, id, s.icon(id), vx + i.to_f32() * 28.0, 3.0, 26.0, on, VIEWS[i].1, .Do { id: id.clone() })
+        }
+    }
+    let q = at(mut v, "size", room - ZOOM_W, 0.0)
+    zoom_bar(s, mut v)
+    v.end(move q)
+    v.end(move g)
+    v.on_input() { move e => match e.kind { .Move => .Send(.Near { x: e.x, y: BELOW + e.y }), .Leave => .Send(.Near { x: -1.0, y: -1.0 }), _ => .Pass } }
+}
+
+/// Added to heights in this bar, to tell them from those in the one at the top.
+pub const BELOW: f32 = 100000.0

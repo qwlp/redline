@@ -126,14 +126,16 @@ pub fn State.view_command(mut s: State, id: str, a: engine.Args) -> Option<Resul
 
 /// Paper and ink for reading.
 pub fn State.toned(s: State, c: u32) -> u32 {
-    if s.panes.tone == 0u32 || !s.window || !(s.mode() is .Read) { return c }
+    if !s.window || (!s.night && (s.panes.tone == 0u32 || !(s.mode() is .Read))) { return c }
+    let sepia = s.mode() is .Read && s.panes.tone == 1u32
     let (r, g, b) = ((c >> 16u32) & 255u32, (c >> 8u32) & 255u32, c & 255u32)
-    if s.panes.tone == 1u32 { return ((r * 244u32 / 255u32) << 16u32) | ((g * 236u32 / 255u32) << 8u32) | (b * 216u32 / 255u32) }
-    // Dark: light and dark trade places, held off pure black and white.
-    (flipped(r) << 16u32) | (flipped(g) << 8u32) | flipped(b)
+    if sepia { return ((r * 244u32 / 255u32) << 16u32) | ((g * 236u32 / 255u32) << 8u32) | (b * 216u32 / 255u32) }
+    // Dark: light and dark trade places but a color stays that color, held off pure black and white.
+    let d = 255i32 - std.num.max(r, std.num.max(g, b)).to_i32() - std.num.min(r, std.num.min(g, b)).to_i32()
+    (flipped(r, d) << 16u32) | (flipped(g, d) << 8u32) | flipped(b, d)
 }
 
-priv fn flipped(x: u32) -> u32 { 28u32 + (255u32 - x) * 204u32 / 255u32 }
+priv fn flipped(x: u32, d: i32) -> u32 { 28u32 + std.num.clamp(x.to_i32() + d, 0i32, 255i32).to_u32() * 204u32 / 255u32 }
 
 /// The text's headings: paragraph, level and words.
 pub fn State.headings(s: State) -> Vec<(u64, u32, str)> {

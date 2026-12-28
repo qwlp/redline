@@ -191,3 +191,24 @@ test "text around boxes never overlaps them, and editing agrees with starting ov
         assert whats_wrong(d, l, f) == ""
     }
 }
+
+test "a tall box anchored near the foot of a page stays on the paper, with text around it" {
+    let text = ""
+    for i in 0..60u64 { if i > 0u64 { text.push("\n") }; text.push(words(9u64)) }
+    let d = doc_of(text)
+    let l = Layout.empty()
+    l.full(d, even_book(), none())
+    let last = l.pages[0u64].slices[l.pages[0u64].slices.len() - 1u64].para.to_u64()
+    float_in(mut d, last - 3u64, 150.0, 300.0, doc.Place { down: .Paragraph })
+    l = Layout.empty()
+    l.full(d, even_book(), none())
+    let seen: u64 = 0u64
+    for p in l.pages { for f in p.floats {
+        let g = l.geos[p.geo.to_u64()]
+        let r = place_of(d, g, p.top, p.height, p.top, f)
+        assert r.y >= 0.0 && r.y + r.h <= g.page_h + 0.1
+        seen += 1u64
+    } }
+    assert seen == 1u64
+    assert !overlaps(d, l)
+}

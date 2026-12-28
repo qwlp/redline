@@ -76,6 +76,13 @@ pub enum Msg {
     Pull
     /// What to do with unsaved work first: save, drop or stay.
     Part { how: str }
+    /// The settings: a part of them, a control, a field, and keys pressed for a command.
+    Section { name: str }
+    Set { what: str, value: str }
+    Typed { field: u32, edit: ui.FieldChange }
+    Keyed { key: ui.KeyIn, mods: ui.Mods }
+    /// What was said last has been there long enough.
+    Hush { turn: u64 }
 }
 
 /// `from` is the object as it was, `now` where it would go. `handle` 8 moves it.
@@ -137,6 +144,21 @@ pub struct State {
     pub hunting: bool
     pub marks: bool
     pub dark: bool
+    /// The window's colors as they are now, and what they turn from and into.
+    pub skin: Skin
+    pub skin_from: Skin
+    pub skin_to: Skin
+    pub skin_u: f32 = 1.0
+    pub skin_at: u64 = 0u64
+    /// The desktop's own colors, if it has any to follow.
+    pub desktop: Option<Skin> = Option.None
+    /// Pages are dark too, and nothing slides or fades.
+    pub night: bool = false
+    pub still: bool = false
+    /// Settings to keep, which the main loop does as it has the files.
+    pub wishes: Vec<(str, str)>
+    pub setup: Setup
+    pub tally: Tally
     /// Page showing the header or note being edited.
     pub story_page: u64
     /// The story that was open after the last command.
@@ -186,7 +208,6 @@ pub struct State {
     pub leads: Map<u64, u64>
 }
 
-pub const FOOT: f32 = 24.0
 pub const GAP: f32 = 16.0
 
 /// Window points per document point: 100% zoom is 96 dots an inch.
@@ -444,7 +465,7 @@ pub fn State.reveal(mut s: State) {
 pub fn rgb(c: u32) -> ui.Color { ui.Color.srgb(((c >> 16u32) & 255u32).to_u8(), ((c >> 8u32) & 255u32).to_u8(), (c & 255u32).to_u8(), 1.0) }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let root = v.style(ui.Style { bg: .Some(s.pick(0xe9e7ecu32, 0x141316u32)) })
+    let root = v.style(ui.Style { bg: .Some(rgb(s.skin.desk)) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if !s.panes.focus { ribbon(s, mut v) }
@@ -467,19 +488,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             if s.shows_beside() && !s.panes.focus { beside_pane(s, mut v) } else if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v) }
             }
             if s.panes.focus { return }
-            let foot = v.style(ui.Style { bg: .Some(s.chrome()), pad: ui.Insets.xy(12.0, 4.0) })
-            v.row("foot", ui.Box { h: .Fixed { pt: FOOT }, gap: 18.0, align: .Center, style: foot }) { mut v =>
-                let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
-                let (page, _, _, _) = s.caret_box()
-                v.text("page", match s.mode() { .Web => "Web page", .Draft => "Draft", .Outline => "Outline", _ => "Page ${page + 1u64} of ${s.page_count()}" }, small)
-                v.col("said", ui.Box { w: .Fill, h: .Hug }) { mut v => v.text("status", s.status, small) }
-                zoom_bar(s, mut v)
-            }
+            foot(s, mut v)
         }
         tip_box(s, mut v)
         drop_box(s, mut v)
         file_page(s, mut v)
         forms(s, mut v)
+        record_box(s, mut v)
     }
 }
 

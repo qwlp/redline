@@ -22,7 +22,7 @@ file.saveTemplate|File|Templates|Save as template||name:Name:t:;text:Keep the te
 file.listTemplates|File|Templates|List templates||
 tools.templates|File|Templates|Take styles from a file||path:File:t:
 defaults.reset|File|Templates|Reset new documents||
-file.options|File|Options|Options||name:Your name:t:;spelling:Mark spelling mistakes:c=yes/no:yes;autosave:Put work by every, in minutes (0 never):n:2;dark:Dark window:c=yes/no:no;ruler:Show the ruler:c=yes/no:no
+file.options|File|Options|Settings|Ctrl+,|name:Your name:t:;spelling:Mark spelling mistakes:c=yes/no:yes;autosave:Put work by every, in minutes (0 never):n:2;dark:Dark window:c=yes/no:no;ruler:Show the ruler:c=yes/no:no
 tools.autocorrect|File|Options|Autocorrect||replace:Replace:t:;with:With (blank to leave it alone):t:;slips:Fix common slips:c=yes/no:yes;capitals:Capitals:c=yes/no:yes;quotes:Curly quotes:c=yes/no:yes;signs:Signs such as (c):c=yes/no:yes;lists:Start lists:c=yes/no:yes;ordinals:Raise 1st and 2nd:c=yes/no:yes
 tools.customizeKeyboard|File|Options|Change a key||key:Key:t:;command:Command (blank for the usual one):t:
 tools.customizeRibbon|File|Options|Change the ribbon||command:Command:t:;show:Show it:c=yes/no/usual:yes
@@ -77,7 +77,7 @@ view.zoom100|View|Zoom|100%||
 view.zoom|View|Zoom|Zoom to||percent:Percent:n:100
 view.onePage|View|Zoom|One page||
 view.pageWidth|View|Zoom|Page width||
-view.darkMode|View|Window|Dark window||
+view.darkMode|View|Window|Light or dark||
 view.printLayout|View|Views|Pages|Ctrl+Alt+P|
 view.webLayout|View|Views|Web page||
 view.draft|View|Views|Draft|Ctrl+Alt+N|
@@ -287,6 +287,12 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
     }
     if !(m_quiet(s)) { s.check_words() }
     s.settle_status()
+    if s.status != s.tally.said {
+        s.tally.said = s.status.clone()
+        s.tally.turn += 1u64
+        // It goes away by itself, later the more there is to read.
+        if !s.status.is_empty() { cmds.after(std.time.millis(5000i64 + s.status.len().to_i64() * 40i64), .Hush { turn: s.tally.turn }) }
+    }
 }
 
 /// Closes the window, once nothing in it is unsaved or what is has been answered for.
@@ -432,10 +438,14 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         }
         .Choose { ix } => choose(mut s, ix, host, mut cmds)
         .Over { shape } => s.touch.shape = shape
-        .Tune { which, to, held } => s.tune(which, to, held)
+        .Tune { which, to, held } => { s.tune(which, to, held); if !held { cmds.focus(pages_id()) } }
         .Retouch { what } => {
             if what == "more" { let p = s.chosen(view_ink(s)) ?? return; s.open_menu(p.x + p.w / 2.0, std.num.max(p.y, 50.0)); cmds.focus(pages_id()); return }
-            if s.retouch_do(what) is .Some(id) { start_command(mut s, id, host, mut cmds) } else { cmds.focus(pages_id()) }
+            if s.retouch_do(what) is .Some(id) { start_command(mut s, id, host, mut cmds) } else {
+                cmds.focus(pages_id())
+                // It may have gone to another page.
+                if !what.starts_with("panel") && !what.starts_with("cut") { if s.chosen(view_ink(s)) is .None { s.reveal() } }
+            }
         }
         .Compose { text } => s.touch.composing = if s.mode() is .Read || s.e.locked("text.insert") is .Some(_) { "" } else { s.typed.push(text); move text }
         .Settle => { s.touch.told = (-1.0, -1.0, -1.0) }
@@ -491,6 +501,18 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             s.want = .Some(("page.go", s.page.name.value.trim().clone()))
         }
         .Back => cmds.focus(pages_id())
+        .Section { name } => s.setup.part = move name
+        .Set { what, value } => { s.set_up(what, value); if what == "record" { cmds.focus(if value.is_empty() { ui.key("root").child("page").child("side") } else { ui.key("root").child("record") }) } }
+        .Typed { field, edit } => {
+            match field {
+                0u32 => { let _ = s.setup.name.apply_change(edit); s.wishes.push(("author", s.setup.name.value.trim().clone())) }
+                1u32 => { let _ = s.setup.seek.apply_change(edit) }
+                2u32 => { let _ = s.setup.slip.apply_change(edit) }
+                _ => { let _ = s.setup.right.apply_change(edit) }
+            }
+        }
+        .Keyed { key, mods } => { s.record_keys(combo(key, mods)); if s.setup.record.is_empty() { cmds.focus(ui.key("root").child("page").child("side")) } }
+        .Hush { turn } => if turn == s.tally.turn && s.status == s.tally.said { s.status = ""; s.tally.said = "" }
         .Leafing { on } => { let n = std.num.max(s.page_count(), 1u64); s.page.sheet = if on { std.num.min(s.page.sheet + 1u64, n - 1u64) } else if s.page.sheet > 0u64 { s.page.sheet - 1u64 } else { 0u64 } }
         .Do { id } => {
             // Changing how pages are looked at isn't a reason to go to the caret.
@@ -584,6 +606,13 @@ priv fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) 
     s.lately(id)
     if id == "picture.crop" { if s.start_cut() is .Some(why) { s.status = move why }; cmds.focus(pages_id()); return }
     if id == "view.toggleRibbon" { s.bar.thin = !s.bar.thin; cmds.focus(pages_id()); return }
+    let part = match id { "file.options" => "Look", "tools.autocorrect" => "Writing", "tools.customizeKeyboard" => "Shortcuts", "tools.customizeRibbon" => "Top bar", _ => "" }
+    if !part.is_empty() {
+        s.setup.part = if id == "file.options" { s.setup.part.clone() } else { part.clone() }
+        s.open_page("Settings")
+        cmds.focus(ui.key("root").child("page").child("side"))
+        return
+    }
     // These have a page of their own; a file with a password still asks for it.
     if (id == "file.open" && s.asks.is_empty()) || id == "file.saveAs" || id == "file.exportPdf" {
         s.open_page(match id { "file.open" => "Open", "file.saveAs" => "Save as", _ => "Export PDF" })
@@ -722,7 +751,7 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
             s.typed.push(t)
         }
         "view.marks" => s.marks = !s.marks
-        "view.darkMode" => s.dark = !s.dark
+        "view.darkMode" => s.flip_theme()
         "view.zoomIn" => s.step_zoom(true)
         "view.zoomOut" => s.step_zoom(false)
         "view.zoom100" => s.set_zoom(1.0)

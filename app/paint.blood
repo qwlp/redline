@@ -153,7 +153,7 @@ priv fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer
 priv fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) {
     for op in l.ops {
         match op {
-            .Shape(r) => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x, r.y, r.w, r.h), fill: rgb(s.toned(r.fill)).with_alpha(r.alpha), radius: r.radius, border_w: r.border_w, border_color: rgb(s.toned(r.border)) }) }
+            .Shape(r) => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x, r.y, r.w, r.h), fill: rgb(if r.alpha < 1.0 { r.fill } else { s.toned(r.fill) }).with_alpha(r.alpha), radius: r.radius, border_w: r.border_w, border_color: rgb(s.toned(r.border)) }) }
             .Run(r) => show_run(s, mut v, ink.text[r.from..r.to], r)
         }
     }

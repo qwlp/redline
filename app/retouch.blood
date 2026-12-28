@@ -234,6 +234,8 @@ pub fn State.tune(mut s: State, which: u32, to: f32, held: bool) {
     s.retouch.held = 0u32
     s.retouch.trial = .None
     let _ = if which == 3u32 { s.e.run("picture.transparency", engine.Args.none().with("percent", "${f.clear}")) } else { s.e.run("picture.corrections", engine.Args.none().with("brightness", "${f.bright}").with("contrast", "${f.contrast}")) }
+    // The changed picture is a new object; the panel stays with it.
+    if s.e.chosen_object() is .Some(n) { s.retouch.object = n }
 }
 
 /// A copy with no side over `most` dots.
@@ -415,6 +417,7 @@ pub fn State.retouch_do(mut s: State, what: str) -> Option<str> {
         if floats { s.e.run("arrange.align", none.with("side", rest).with("to", "margin")) } else { s.e.run(match rest { "left" => "para.alignLeft", "right" => "para.alignRight", _ => "para.alignCenter" }, none) }
     } else if what.starts_with("wrap ") { s.e.run("arrange.wrap", none.with("wrap", rest)) } else if what.starts_with("color ") { s.e.run("picture.color", none.with("color", rest)) } else if what.starts_with("style ") { s.e.run("picture.style", none.with("style", rest)) } else { s.e.run("picture.reset", none) }
     if r is .Err(m) { s.status = move m }
+    if s.retouch.object == ix { if s.e.chosen_object() is .Some(n) { s.retouch.object = n } }
     .None
 }
 
@@ -442,7 +445,7 @@ pub fn retouch_bar(s: State, mut v: ui.View<Msg>, chosen: Option<paper.Spot>) {
     // Above it, or below when there is no room, or over a picture taller than the window.
     let under = box.y + box.h + 42.0
     let y = if box.y >= BAR_H + 14.0 { box.y - BAR_H - 10.0 } else if under + BAR_H < s.view_h { under } else { 8.0 }
-    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 9.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2 })
+    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 9.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2, fade_enter: true, enter_dy: 6.0 })
     let g = at(mut v, "retouch", x, y)
     let b = v.open_stack("bar", ui.Box { style: look, ..ui.Box.fixed(across, BAR_H) })
     let cx: f32 = 6.0
@@ -480,7 +483,7 @@ priv fn panel(s: State, mut v: ui.View<Msg>, p: paper.Spot, x: f32, y: f32) {
     let f = if s.retouch.trial is .Some(t) { t.1 } else { s.e.d.finishes[s.e.d.objects[p.object.to_u64()].finish.to_u64()] }
     let tall: f32 = if light { 178.0 } else { 80.0 }
     let top = if y + BAR_H + 6.0 + tall < s.view_h { y + BAR_H + 6.0 } else { std.num.max(y - tall - 6.0, 4.0) }
-    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 9.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2 })
+    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 9.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2, fade_enter: true, enter_dy: 6.0 })
     let g = at(mut v, "panel", x, top)
     let b = v.open_stack("box", ui.Box { style: look, ..ui.Box.fixed(PANEL_W, tall) })
     let choices: Vec<(str, str, bool)> = []

@@ -133,8 +133,11 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
     s.e.today = today()
     s.prefs = Prefs.read()
     s.adopt_prefs()
+    s.take_skin(true)
+    s.skin = s.skin_to
+    s.skin_u = 1.0
     let old = left_behind().len()
-    if old > 0u64 { s.status = "${if old == 1u64 { "A document wasn't" } else { "$old documents weren't" }} saved last time. File > Recover has ${if old == 1u64 { "it" } else { "them" }}" }
+    s.tally.left = old
     let fonts = s.e.d.fonts.len()
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
@@ -145,6 +148,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
     let first = true
     let shoot_at: u64 = 0u64
     let pointer = 0u32
+    let looked: u64 = 0u64
     let known = move found
     let everything = all_text(s.e.d)
     for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, everything) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
@@ -159,8 +163,9 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
             // What was drawn for the window's old size is wrong now.
             if was != (s.view_w, s.view_h, s.fine) { r.invalidate(ui.app.MAIN) }
         }
+        let calm = match s.prefs.get("motion") { "none" => ui.MotionPref.Instant, "less" => ui.MotionPref.Reduced, _ => ui.MotionPref.Full }
         let more = r.next(mut s,
-            { _, mut sh => { sh.window_with(ui.app.MAIN, "Redline", spec); sh.on_close(.Leave); sh.on_quit(.Leave) } },
+            { _, mut sh => { sh.window_with(ui.app.MAIN, "Redline", ui.app.WindowSpec { motion: calm, ..spec }); sh.on_close(.Leave); sh.on_quit(.Leave) } },
             { _, st, mut v => draw(st, mut v) },
             { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) },
         )
@@ -198,6 +203,20 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
             s.retouch.made = .Some(t)
             r.invalidate(ui.app.MAIN)
         }
+        if !s.wishes.is_empty() {
+            for x in std.mem.take(mut s.wishes) { s.prefs.set(x.0, x.1) }
+            s.adopt_prefs()
+            s.check_words()
+            r.invalidate(ui.app.MAIN)
+        }
+        // The desktop's theme may change while this is open.
+        if s.prefs.get("theme") == "desktop" && now > looked + 1500000000u64 {
+            looked = now
+            s.desktop = desktop_skin()
+            s.take_skin(false)
+        }
+        if s.skin_u < 1.0 { s.fade_skin(now); r.invalidate(ui.app.MAIN) }
+        if !s.moving() && !s.pressed && now > s.prefs.busy + 150000000u64 { if s.tally_up() { r.invalidate(ui.app.MAIN) } }
         // A turn of the wheel glides to its end, a step for every frame.
         if s.keep_tab() { r.invalidate(ui.app.MAIN) }
         let going = s.moving()
@@ -219,7 +238,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
             if near.0.is_empty() && near.1.is_empty() { s.ready = here; rest = false }
         }
         s.glided = now
-        r.set_idle_wait_ms(if s.moving() { 1u64 } else if rest { 30u64 } else if s.e.changed { 5000u64 } else { 60000u64 })
+        r.set_idle_wait_ms(if s.moving() || s.skin_u < 1.0 { 1u64 } else if now < s.prefs.busy + 160000000u64 { 170u64 } else if rest { 30u64 } else if s.prefs.get("theme") == "desktop" { 1600u64 } else if s.e.changed { 5000u64 } else { 60000u64 })
         if s.e.d.fonts.len() > fonts {
             for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             fonts = s.e.d.fonts.len()
@@ -647,6 +666,7 @@ priv fn new_state(move e: engine.Editor) -> State {
         story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
         ready: (0.0, 0.0, 0u64), scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), plan: plan_of(all_commands()) }, page: Page.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
+        skin: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), skin_from: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), skin_to: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), wishes: [], setup: Setup.new(), tally: Tally.new()
     }
 }
 
@@ -656,7 +676,9 @@ pub fn State.adopt_prefs(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     s.keys = Map.new()
     for c in s.commands { if !c.key.is_empty() { s.keys.insert(c.key.clone(), c.id.clone()) } }
     for x in s.prefs.all { if x.0.starts_with("key ") { s.keys.insert(x.0[4u64..x.0.len()].clone(), x.1.clone()) } }
-    if s.prefs.get("dark") == "yes" { s.dark = true }
+    if s.prefs.get("nav") == "yes" { s.panes.nav = true }
+    s.desktop = desktop_skin()
+    s.take_skin(false)
     if s.prefs.get("ruler") == "yes" { s.panes.ruler = true }
 }
 
