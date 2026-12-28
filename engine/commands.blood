@@ -114,6 +114,11 @@ layout.orientation|Layout|Page setup|Orientation||
 layout.size|Layout|Page setup|Paper size||name:Paper:c=Letter/A4/Legal/A3/A5/B5/Executive/Tabloid:A4
 layout.columns|Layout|Page setup|Columns||count:Columns:n:2;gap:Space between:n:36;line:Line between:b:no
 layout.break|Layout|Page setup|Break||kind:Kind:c=page/column/nextPage/continuous/evenPage/oddPage:nextPage
+layout.verticalAlign|Layout|Page setup|Vertical alignment||place:Text sits at the:c=top/center/bottom:center
+layout.lineNumbers|Layout|Page setup|Line numbers||restart:Start again on each:c=page/section/never/none:page;every:Show every:n:1;from:Start at:n:1;gap:Distance from text (0 = usual):n:0
+design.watermark|Design|Page background|Watermark||text:Text (empty takes it away):t:DRAFT;font:Font:f:Calibri;color:Color:k:C0C0C0;strength:Strength %:n:50;layout:Layout:c=diagonal/level:diagonal
+design.pageColor|Design|Page background|Page color||color:Color (none takes it away):k:FFF8E7
+design.pageBorders|Design|Page background|Page borders||sides:Lines:c=all round/top and bottom/sides/none:all round;width:Width (points):n:1;color:Color:k:000000;gap:Distance:n:24;from:Measured from:c=page/text:page
 layout.pageSetup|Layout|Page setup|Header and footer distance||header:Header from top:n:36;footer:Footer from bottom:n:36;gutter:Gutter:n:0
 para.indents|Layout|Paragraph|Indents||left:Left:n:0;right:Right:n:0;first:First line (negative hangs):n:0
 para.spacing|Layout|Paragraph|Spacing||before:Before:n:0;after:After:n:8;contextual:Not between same style:b:no

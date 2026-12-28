@@ -1,6 +1,13 @@
 /// Sections, stories and lists. Like tables, records are only added, so paragraph swaps undo them.
 namespace doc
 
+/// Where the text sits between the top and bottom margins.
+@derive(Copy, Eq, Show)
+pub enum Rise { Top, Center, Bottom, Both }
+
+@derive(Copy, Eq, Show)
+pub enum Recount { Page, Section, Never }
+
 @derive(Copy, Eq, Show)
 pub enum Begins { NextPage, Continuous, EvenPage, OddPage, NextColumn }
 
@@ -30,6 +37,18 @@ pub struct Section {
     /// First page number, or `UNSET` to carry on.
     pub start: i32 = UNSET
     pub numbers: NumFormat = .Decimal
+    pub rise: Rise = .Top
+    /// Lines around the page, in `Document.borders`, `frame_gap` points from the page's edge or the text.
+    pub frame: u32 = 0u32
+    pub frame_gap: i32 = 24i32
+    pub frame_text: bool = false
+    pub frame_changed: bool = false
+    /// Every how many lines a number is shown in the margin; 0 for none.
+    pub count_by: i32 = 0i32
+    pub count_from: i32 = 1i32
+    /// Twips from the text; 0 lets us choose.
+    pub count_gap: i32 = 0i32
+    pub recount: Recount = .Page
     /// Markup as read, in `Document.kept`, and whether a field above has changed since.
     pub kept: u32 = 0u32
     pub changed: bool = false

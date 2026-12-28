@@ -69,6 +69,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
         let host = r.window_handle(ui.app.MAIN)
         if r.window(ui.app.MAIN) is .Some(info) {
             s.view_w = info.w
+            s.fine = std.num.clamp(info.scale, 1.0, 4.0)
             s.view_h = std.num.max(info.h - BAR - FOOT, 1.0)
         }
         let more = r.next(mut s,
@@ -88,6 +89,23 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             let n = s.e.faces.spare.len()
             for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, t) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             if s.e.faces.spare.len() > n { s.e.relayout(); r.invalidate(ui.app.MAIN) }
+        }
+        if s.e.d.drawings.len() > 1u64 {
+            s.load_outlines()
+            let fresh = s.missing_plates()
+            // Zooming leaves many sizes behind; drop them all once in a while.
+            if !fresh.is_empty() && s.plates.len() > 300u64 {
+                let old = std.mem.replace(mut s.plates, Map.new())
+                let _ = r.with_window(ui.app.MAIN) { mut w => for k in old.keys_view() { if old.lookup(k) is .Some(id) { w.release_image(id) } } }
+                fresh = s.missing_plates()
+            }
+            for x in fresh {
+                let (w, h) = ((x.1.w * s.fine).to_u64(), (x.1.h * s.fine).to_u64())
+                let id = ui.ImageId.none()
+                if w > 0u64 && h > 0u64 && w * h < 60000000u64 { let px = paper.raster(x.1, s.fine, w, h); let _ = r.with_window(ui.app.MAIN) { mut q => id = q.upload_image(px.view_of(), w, h) } }
+                s.plates.insert(x.0, id)
+                r.invalidate(ui.app.MAIN)
+            }
         }
         for m in s.missing_pictures() {
             let id = ui.ImageId.none()
@@ -115,6 +133,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                         s.e.path = w.1.clone()
                         s.e.today = today()
                         s.pics = Map.new()
+                        s.files = Map.new()
                         s.drawable = []
                         s.scroll = 0.0
                         fonts = s.e.d.fonts.len()
@@ -234,7 +253,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], window: true, typed: "", e: move e
+        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, typed: "", e: move e
         scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, want: .None
         commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }

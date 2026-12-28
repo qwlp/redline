@@ -90,6 +90,7 @@ priv fn para_markup(d: doc.Document, name: str, p: doc.ParaProps) -> str {
     match name {
         "pStyle" => if p.style == 0u32 { "" } else { "<w:pStyle w:val=\"${esc(d.styles[p.style.to_u64()].id)}\"/>" }
         "keepNext" => toggle("keepNext", p.keep_next)
+        "suppressLineNumbers" => toggle("suppressLineNumbers", p.uncounted)
         "keepLines" => toggle("keepLines", p.keep_lines)
         "pageBreakBefore" => toggle("pageBreakBefore", p.page_break)
         "widowControl" => toggle("widowControl", p.widow)
@@ -478,6 +479,7 @@ pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
     let out = std.bytes.Bytes.new()
     out.push_str(HEAD)
     out.push_str(if d.root.is_empty() { new_root("document") } else { d.root.clone() })
+    if d.page_color & doc.COLOR_SET != 0u32 { out.push_str("<w:background w:color=\"${hex(d.page_color)}\"/>") }
     out.push_str("<w:body>")
     write_blocks(d, mut out, m)?
     out.push_str(m.sections[d.paras[d.paras.len() - 1u64].props.section.to_u64()])

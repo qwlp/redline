@@ -1,0 +1,82 @@
+/// Text behind every page, kept in the headers.
+namespace engine
+
+priv fn is_mark(d: doc.Document, format: u32) -> bool {
+    let o = d.formats[format.to_u64()].object
+    o != 0u32 && d.objects[o.to_u64()].drawing != 0u32 && d.drawings[d.objects[o.to_u64()].drawing.to_u64()].watermark
+}
+
+/// Puts a watermark in every header, in place of any there; empty text only takes it away.
+pub fn Editor.watermark(mut e: Editor, a: Args) -> Result<str, str> {
+    let text = a.text("text").trim().clone()
+    let before = e.undo.len()
+    let caret = e.caret
+    // Every kind of header a page can have must exist, or its pages would go without.
+    if !text.is_empty() {
+        let at: u64 = 0u64
+        let last: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32]
+        for i in 0..e.d.paras.len() {
+            if e.d.paras[i].props.section == 0u32 && i + 1u64 < e.d.paras.len() { continue }
+            let s = e.d.section_at(at)
+            let made = false
+            for k in 0..3u64 {
+                let used = k == 0u64 || (k == 1u64 && s.title) || (k == 2u64 && e.d.even_heads)
+                if s.heads[k] != 0u32 { last[k] = s.heads[k] }
+                if !used || last[k] != 0u32 { continue }
+                let style = e.d.usual_style("header")
+                s.heads[k] = e.add_story(.Header, [new_para("", style, 0u32)], "", "")
+                last[k] = s.heads[k]
+                made = true
+            }
+            if made { e.set_caret(doc.Pos { para: at, at: 0u64 }, false); e.set_section(s) }
+            at = i + 1u64
+        }
+    }
+    let heads: Vec<u32> = []
+    for s in e.d.sections { for k in 0..3u64 { if s.heads[k] != 0u32 && !heads.contains(s.heads[k]) { heads.push(s.heads[k]) } } }
+    let found = false
+    for h in heads {
+        e.open_story(h)
+        if e.active != h { continue }
+        for i in 0..e.d.paras.len() {
+            let p = e.d.paras[i].clone()
+            let q = p.cut(0u64, 0u64)
+            q.spans.clear()
+            let from: u64 = 0u64
+            let cut = false
+            for s in p.spans { if is_mark(e.d, s.format) { cut = true } else { doc.join(mut q, p.cut(from, s.end.to_u64())) }; from = s.end.to_u64() }
+            if !cut { continue }
+            found = true
+            if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: 0u32 }) }
+            q.props = p.props
+            e.put(i, 1u64, [move q])
+        }
+        if text.is_empty() { continue }
+        let m = doc.Drawing.new(.Letters, "textPlain")
+        m.text = text.clone()
+        m.font = if a.has("font") { a.text("font") } else { "Calibri" }
+        m.fill = if a.color("color") & doc.COLOR_SET != 0u32 { a.color("color") } else { doc.COLOR_SET | 0xc0c0c0u32 }
+        m.alpha = std.num.clamp(a.num("strength", 50.0), 1.0, 100.0).to_f32() / 100.0
+        m.turn = if a.text("layout") == "level" { 0.0 } else { 315.0 }
+        m.watermark = true
+        let _ = e.d.font_index(m.font)
+        // As long as fits across the text area, turned or not, in letters about twice as high as wide.
+        let s = e.d.section_at(0u64)
+        let room = (s.width - s.left - s.right).to_f32() / 20.0
+        let n = std.num.max(text.char_count(), 3u64).to_f32()
+        let w = if m.turn == 0.0 { room } else { std.num.min(room * 1.2, (s.height - s.top - s.bottom).to_f32() / 20.0) }
+        let h = std.num.min(w * 1.6 / n, w * 0.5)
+        let o = doc.Object.plain(.Inline, docx.watermark_xml(m, w, h, e.d.objects.len()), text)
+        o.w = w
+        o.h = h
+        o.place = e.d.add_place(doc.Place { wrap: .Behind, across: .Margin, down: .Margin, snap_x: .Middle, snap_y: .Middle })
+        o.drawing = e.d.add_drawing(move m)
+        e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+        e.insert_object(move o, doc.CharProps {})
+    }
+    e.open_story(0u32)
+    e.set_caret(caret, false)
+    e.join_steps(e.undo.len() - before)
+    if text.is_empty() && !found { return .Err("There is no watermark to take away") }
+    done()
+}

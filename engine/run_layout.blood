@@ -3,7 +3,7 @@ namespace engine
 
 
 /// Changes the section the caret is in.
-priv fn Editor.set_section(mut e: Editor, s: doc.Section) {
+pub fn Editor.set_section(mut e: Editor, s: doc.Section) {
     let at = e.caret.para
     while at + 1u64 < e.d.paras.len() && e.d.paras[at].props.section == 0u32 { at += 1u64 }
     let n = e.d.add_section(doc.Section { changed: true, ..s })
@@ -76,6 +76,31 @@ priv fn Editor.page_setup(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             s.gutter = std.num.max(a.twips("gutter", s.gutter), 0i32)
         }
         "layout.pageNumberFormat" => { s.numbers = docx.num_format(a.text("format")); s.start = if a.has("start") { std.num.clamp(a.int("start", 1i32), 0i32, 32767i32) } else { doc.UNSET } }
+        "layout.verticalAlign" => s.rise = match a.text("place") { "center" => .Center, "bottom" => .Bottom, _ => .Top }
+        "layout.lineNumbers" => {
+            s.count_by = if a.text("restart") == "none" { 0i32 } else { std.num.clamp(a.int("every", 1i32), 1i32, 100i32) }
+            s.count_from = std.num.clamp(a.int("from", 1i32), 1i32, 32767i32)
+            s.count_gap = std.num.max(a.twips("gap", 0i32), 0i32)
+            s.recount = match a.text("restart") { "section" => .Section, "never" => .Never, _ => .Page }
+        }
+        "design.pageBorders" => {
+            let line = doc.Border { size: std.num.clamp((a.num("width", 0.5) * 8.0).to_i32(), 2i32, 96i32), color: if a.color("color") == 0u32 { doc.COLOR_AUTO } else { a.color("color") } }
+            let no = doc.Border { size: 0i32, color: doc.COLOR_AUTO }
+            let (h, w) = match a.text("sides") { "none" => (no, no), "top and bottom" => (line, no), "sides" => (no, line), _ => (line, line) }
+            s.frame = if a.text("sides") == "none" { 0u32 } else { e.d.intern_borders([h, w, h, w, doc.Border {}]) }
+            s.frame_gap = std.num.clamp(a.int("gap", 24i32), 0i32, 31i32)
+            s.frame_text = a.text("from") == "text"
+            s.frame_changed = true
+        }
+        "design.pageColor" => {
+            let old = e.d.look()
+            let c = a.color("color")
+            e.d.page_color = if c & doc.COLOR_SET != 0u32 { c } else { 0u32 }
+            e.d.settings_changed = true
+            e.looked(move old)
+            return done()
+        }
+        "design.watermark" => return e.watermark(a)
         "layout.differentFirstPage" => s.title = !s.title
         "layout.linkToPrevious" => s.heads = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32]
         "layout.differentOddEven" => {

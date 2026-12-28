@@ -76,9 +76,11 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
     for _ in 0..book.faces.len() { used.push([]); chars.push(Map.new()) }
     // Pictures.
     let names: Map<u32, u64> = Map.new()
-    for leaf in leaves { for p in leaf.ink.pics {
-        if names.lookup(p.media) is .Some(_) { continue }
-        let .Some(f) = photos.lookup(p.media) else { continue }
+    let wanted: Vec<u32> = []
+    for leaf in leaves { leaf.ink.each() { l => for p in l.pics { wanted.push(p.media) } } }
+    for m in wanted {
+        if names.lookup(m) is .Some(_) { continue }
+        let .Some(f) = photos.lookup(m) else { continue }
         let rgb: Vec<u8> = Vec.with_capacity(f.pixels.len() / 4u64 * 3u64)
         let alpha: Vec<u8> = Vec.with_capacity(f.pixels.len() / 4u64)
         let clear = false
@@ -91,8 +93,9 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
         }
         let size = "/Type /XObject /Subtype /Image /Width ${f.w} /Height ${f.h} /BitsPerComponent 8"
         let mask = if clear { " /SMask ${out.stream("$size /ColorSpace /DeviceGray", alpha.view_of())} 0 R" } else { "" }
-        names.insert(p.media, out.stream("$size /ColorSpace /DeviceRGB$mask", rgb.view_of()))
-    } }
+        names.insert(m, out.stream("$size /ColorSpace /DeviceRGB$mask", rgb.view_of()))
+    }
+    let clear: Vec<u32> = []
     // Pages, noting which glyphs they need.
     let pages: Vec<(u64, f32, f32)> = []
     for leaf in leaves {
@@ -101,7 +104,13 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
         let ink = std.u32.MAX
         let writing = false
         let set: (u32, f32) = (std.u32.MAX, 0.0)
-        for op in leaf.ink.ops {
+        for x in 0..2u64 + leaf.ink.behind.len() + leaf.ink.front.len() {
+        let layer: view Layer = leaf.ink.layer(x)
+        for a in layer.arts { draw_art(mut c, a, leaf.left, leaf.top, mut clear); ink = std.u32.MAX }
+        for p in layer.pics {
+            if names.lookup(p.media) is .Some(_) { c.push_str("q ${num(p.w)} 0 0 -${num(p.h)} ${num(p.x - leaf.left)} ${num(p.y - leaf.top + p.h)} cm /P${p.media} Do Q\n") }
+        }
+        for op in layer.ops {
             match op {
                 .Shape(s) => {
                     if writing { c.push_str("ET\n"); writing = false }
@@ -130,9 +139,7 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
                 }
             }
         }
-        if writing { c.push_str("ET\n") }
-        for p in leaf.ink.pics {
-            if names.lookup(p.media) is .Some(_) { c.push_str("q ${num(p.w)} 0 0 -${num(p.h)} ${num(p.x - leaf.left)} ${num(p.y - leaf.top + p.h)} cm /P${p.media} Do Q\n") }
+        if writing { c.push_str("ET\n"); writing = false }
         }
         pages.push((out.stream("", c.view_of()), leaf.w, leaf.h))
     }
@@ -145,7 +152,9 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
     }
     let shown = ""
     for m in names.keys_view() { shown.push(" /P$m ${names.lookup(m) ?? 0u64} 0 R") }
-    let res = out.object("<</Font <<$fonts>> /XObject <<$shown>>>>")
+    let soft = ""
+    for a in clear { soft.push(" /G$a <</ca ${num(a.to_f32() / 100.0)} /CA ${num(a.to_f32() / 100.0)}>>") }
+    let res = out.object("<</ExtGState <<$soft>> /Font <<$fonts>> /XObject <<$shown>>>>")
     let root = out.at.len() + pages.len() + 1u64
     let kids = ""
     for p in pages { kids.push(" ${out.object("<</Type /Page /Parent $root 0 R /MediaBox [0 0 ${num(p.1)} ${num(p.2)}] /Resources $res 0 R /Contents ${p.0} 0 R>>")} 0 R") }
@@ -159,6 +168,28 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
     for a in out.at { let t = "${10000000000u64 + a}"; out.b.push_str("${t[1u64..11u64]} 00000 n \n") }
     out.b.push_str("trailer\n<</Size ${out.at.len() + 1u64} /Root $cat 0 R /Info $info 0 R>>\nstartxref\n$start\n%%EOF\n")
     Pdf { bytes: out.b.view_of().to_vec(), rough, lost }
+}
+
+priv fn draw_art(mut c: std.bytes.Bytes, a: Art, left: f32, top: f32, mut clear: Vec<u32>) {
+    c.push_str("q 1 0 0 1 ${num(a.x - left)} ${num(a.y - top)} cm 1 J 1 j\n")
+    for p in a.paths {
+        let (fill, line) = (p.closed && p.fill != NO_INK, p.stroke != NO_INK && p.width > 0.0)
+        if !fill && !line { continue }
+        if p.alpha < 0.995 {
+            let n = (p.alpha * 100.0 + 0.5).to_u32()
+            if !clear.contains(n) { clear.push(n) }
+            c.push_str("q /G$n gs\n")
+        }
+        if fill { c.push_str("${tint(p.fill)} rg\n") }
+        if line { c.push_str("${tint(p.stroke)} RG ${num(p.width)} w\n") }
+        for q in p.pieces {
+            for i in 0..q.len() { c.push_str("${num(q[i].x)} ${num(q[i].y)} ${if i == 0u64 { "m" } else { "l" }}\n") }
+            if p.closed { c.push_str("h\n") }
+        }
+        c.push_str(if fill && line { "B\n" } else if fill { "f\n" } else { "S\n" })
+        if p.alpha < 0.995 { c.push_str("Q\n") }
+    }
+    c.push_str("Q\n")
 }
 
 priv fn embed(mut out: Out, face: font.Face, s: font.Subset, chars: Map<u32, u32>, i: u64) -> u64 {

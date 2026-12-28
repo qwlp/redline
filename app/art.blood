@@ -1,0 +1,131 @@
+/// Draws floating objects: pictures, shapes and letters.
+namespace app
+
+priv fn ink_of(c: u32) -> u32 { if c & doc.COLOR_SET != 0u32 { c & 0xffffffu32 } else { paper.NO_INK } }
+
+/// Draws a float in a layer of its own. `top` is where its text area starts on the page, in points.
+pub fn paint_float(s: State, mut v: paper.Ink, f: layout.Float, top: f32, b: Brush) {
+    let o: view doc.Object = s.e.d.objects[f.object.to_u64()]
+    let t = s.sheet(b.page)
+    let at = layout.place_of(s.e.d, t.geo, t.area, t.tall, top, f)
+    let was = v.at
+    v.go(if s.e.d.places[o.place.to_u64()].wrap is .Behind { .Behind } else { .Front })
+    paint_object(s, mut v, o, t.x + at.x * b.k, t.y + at.y * b.k, at.w * b.k, at.h * b.k, b.k)
+    v.at = was
+}
+
+/// Draws an object's picture or drawing in a box in window points.
+pub fn paint_object(s: State, mut v: paper.Ink, o: doc.Object, x: f32, y: f32, w: f32, h: f32, k: f32) {
+    if o.drawing != 0u32 {
+        let a = art_of(s, s.e.d.drawings[o.drawing.to_u64()], w, h, k)
+        a.x += x
+        a.y += y
+        if !a.paths.is_empty() { v.art(move a) }
+        return
+    }
+    if s.drawable.contains(o.media) { v.pic(paper.Pic { media: o.media, x, y, w, h }); return }
+    v.shape(paper.Shape { x, y, w: std.num.max(w, 1.0), h, fill: 0xeef1f6u32, radius: 3.0, border_w: 1.0, border: 0xb8bfcau32 })
+    v.run(o.label, paper.PLAIN, std.num.min(11.0 * k * 0.75, h), x + 6.0, y + std.num.min(h, 24.0 * k * 0.75) * 0.7, w, 0x4a4d52u32)
+}
+
+/// A drawing at a size in window points, trimmed to what it covers once turned.
+pub fn art_of(s: State, a: doc.Drawing, w: f32, h: f32, k: f32) -> paper.Art {
+    let out = paper.Art { x: 0.0, y: 0.0, w, h, paths: [] }
+    match a.kind {
+        .Letters => { let p = letters(s, a, w, h); if !p.pieces.is_empty() { out.paths.push(move p) } }
+        _ => {}
+    }
+    for p in mut out.paths {
+        p.alpha = a.alpha
+        p.fill = ink_of(a.fill)
+        p.stroke = ink_of(a.line)
+        p.width = a.width * k
+        if a.turn != 0.0 || a.flip_h || a.flip_v { p.turn(w / 2.0, h / 2.0, a.turn, a.flip_h, a.flip_v) }
+    }
+    out.trim()
+    out
+}
+
+/// Reads the font files that lettered drawings need.
+pub fn State.load_outlines(mut s: State) needs { std.sys.Fs } {
+    for i in 1..s.e.d.drawings.len() {
+        if !(s.e.d.drawings[i].kind is .Letters) { continue }
+        let own = s.letter_slot(s.e.d.drawings[i])
+        for c in s.e.d.drawings[i].text.clone().chars() {
+            let slot = s.e.faces.having(s.e.book, own, c)
+            if s.files.lookup(slot) is .Some(_) { continue }
+            let f = s.e.book.faces[slot.to_u64()].file.clone()
+            s.files.insert(slot, std.sys.Fs.read(f) catch { std.sys.IoError { .. } => [] })
+        }
+    }
+}
+
+/// The slot a drawing's letters use.
+pub fn State.letter_slot(s: State, a: doc.Drawing) -> u32 {
+    let c = s.e.d.resolve_chars(0u32, doc.ParaProps {})
+    for i in 1..s.e.d.fonts.len() { if s.e.d.fonts[i] == a.font { c.font = i.to_u32() } }
+    s.e.faces.slot(doc.CharProps { bold: if a.bold { .On } else { .Off }, italic: if a.italic { .On } else { .Off }, ..c })
+}
+
+/// Letters as outlines, stretched to fill the box.
+priv fn letters(s: State, a: doc.Drawing, w: f32, h: f32) -> paper.Path {
+    let p = paper.Path.new(0u32, paper.NO_INK, 0.0)
+    let own = s.letter_slot(a)
+    let x: f32 = 0.0
+    // An em of a hundred units, so curves are cut finely enough at any size.
+    for c in a.text.chars() {
+        let u: u32 = c
+        let slot = s.e.faces.having(s.e.book, own, u)
+        let face: view font.Face = s.e.book.faces[slot.to_u64()]
+        let z = 100.0 / face.units.to_f32()
+        if s.files.lookup(slot) is .Some(data) {
+            let loops = font.outline(data.view_of(), face.index, face.glyph(u)) catch { _ => [] }
+            for l in loops { trace(mut p, l, x, z) }
+        }
+        x += face.advance(u).to_f32() * z
+    }
+    // Fill the box with the letters themselves, whatever space the font leaves around them.
+    let (x0, y0, x1, y1) = p.extent()
+    if x1 <= x0 || y1 <= y0 { return paper.Path.new(0u32, paper.NO_INK, 0.0) }
+    for q in mut p.pieces { for t in mut q { t.x = (t.x - x0) / (x1 - x0) * w; t.y = (t.y - y0) / (y1 - y0) * h } }
+    p
+}
+
+/// Adds one curve of a glyph, turned to run down the page.
+priv fn trace(mut p: paper.Path, l: font.Loop, dx: f32, z: f32) {
+    let n = l.points.len()
+    if n < 2u64 { return }
+    if l.cubic {
+        p.start(dx + l.points[0u64].0 * z, 0.0 - l.points[0u64].1 * z)
+        let i: u64 = 1u64
+        while i < n {
+            let a = l.points[i]
+            if a.2 || i + 2u64 >= n { p.to(dx + a.0 * z, 0.0 - a.1 * z); i += 1u64 } else {
+                let (b, c) = (l.points[i + 1u64], l.points[i + 2u64])
+                p.curve(dx + a.0 * z, 0.0 - a.1 * z, dx + b.0 * z, 0.0 - b.1 * z, dx + c.0 * z, 0.0 - c.1 * z)
+                i += 3u64
+            }
+        }
+        return
+    }
+    let first: u64 = 0u64
+    while first < n && !l.points[first].2 { first += 1u64 }
+    // With no point on the curve it starts halfway between two.
+    let (sx, sy) = if first < n { (l.points[first].0, l.points[first].1) } else { ((l.points[0u64].0 + l.points[n - 1u64].0) / 2.0, (l.points[0u64].1 + l.points[n - 1u64].1) / 2.0) }
+    if first == n { first = n - 1u64 }
+    p.start(dx + sx * z, 0.0 - sy * z)
+    let off = false
+    let ox: f32 = 0.0
+    let oy: f32 = 0.0
+    for k in 1..n + 1u64 {
+        let q = l.points[(first + k) % n]
+        let (x, y) = (dx + q.0 * z, 0.0 - q.1 * z)
+        if q.2 { if off { p.quad(ox, oy, x, y) } else { p.to(x, y) }; off = false } else {
+            if off { p.quad(ox, oy, (ox + x) / 2.0, (oy + y) / 2.0) }
+            off = true
+            ox = x
+            oy = y
+        }
+    }
+    if off { p.quad(ox, oy, dx + sx * z, 0.0 - sy * z) }
+}

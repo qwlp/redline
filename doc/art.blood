@@ -1,0 +1,74 @@
+/// Drawings: where a floating object sits, and what a drawn one looks like. Records are only added.
+namespace doc
+
+/// How text treats a floating object.
+@derive(Copy, Eq, Show)
+pub enum Wrap { Square, TopBottom, Behind, Front }
+
+@derive(Copy, Eq, Show)
+pub enum Across { Margin, Page, Column, LeftMargin, RightMargin }
+
+@derive(Copy, Eq, Show)
+pub enum Down { Margin, Page, Paragraph, Line, TopMargin, BottomMargin }
+
+@derive(Copy, Eq, Show)
+pub enum Snap { None, Start, Middle, End }
+
+/// Position in twips from what `across` and `down` name, unless snapped to a side of it.
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub wrap: Wrap = .Square
+    pub across: Across = .Column
+    pub down: Down = .Paragraph
+    pub snap_x: Snap = .None
+    pub snap_y: Snap = .None
+    pub x: i32 = 0i32
+    pub y: i32 = 0i32
+    /// Room kept clear of text: left, top, right, bottom.
+    pub pad: [i32; 4] = [180i32, 0i32, 180i32, 0i32]
+    pub z: i32 = 0i32
+}
+
+@derive(Copy, Eq, Show)
+pub enum DrawKind { Shape, Letters, Pen }
+
+pub struct Drawing {
+    pub kind: DrawKind
+    /// The outline's name in the file format, such as `ellipse`.
+    pub preset: str
+    /// `COLOR_SET` and a colour, or 0 for none.
+    pub fill: u32
+    pub line: u32
+    /// Points.
+    pub width: f32
+    /// 0 solid, 1 dots, 2 dashes, 3 long dashes.
+    pub dash: u32
+    pub alpha: f32
+    /// Degrees clockwise.
+    pub turn: f32
+    pub flip_h: bool
+    pub flip_v: bool
+    /// Letters drawn to fill the box, and their font.
+    pub text: str
+    pub font: str
+    pub bold: bool
+    pub italic: bool
+    /// Text inside a shape: a story, or 0.
+    pub story: u32
+    /// Freehand lines, in points from the box's corner.
+    pub strokes: Vec<Vec<(f32, f32)>>
+    /// Put behind the text of every page by the watermark command.
+    pub watermark: bool
+}
+
+pub fn Drawing.new(kind: DrawKind, preset: str) -> Drawing {
+    Drawing { kind, preset: preset.clone(), fill: 0u32, line: 0u32, width: 0.75, dash: 0u32, alpha: 1.0, turn: 0.0, flip_h: false, flip_v: false, text: "", font: "", bold: false, italic: false, story: 0u32, strokes: [], watermark: false }
+}
+
+pub fn Document.add_place(mut d: Document, p: Place) -> u32 {
+    for i in 1..d.places.len() { if d.places[i] == p { return i.to_u32() } }
+    d.places.push(p)
+    (d.places.len() - 1u64).to_u32()
+}
+
+pub fn Document.add_drawing(mut d: Document, move a: Drawing) -> u32 { d.drawings.push(move a); (d.drawings.len() - 1u64).to_u32() }

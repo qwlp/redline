@@ -120,6 +120,8 @@ pub struct ParaProps {
     pub line: i32 = UNSET
     pub rule: LineRule = .Inherit
     pub keep_next: Tri = .Inherit
+    /// Left out of line numbering.
+    pub uncounted: Tri = .Inherit
     pub keep_lines: Tri = .Inherit
     pub page_break: Tri = .Inherit
     pub widow: Tri = .Inherit
@@ -154,6 +156,7 @@ pub fn ParaProps.over(top: ParaProps, base: ParaProps) -> ParaProps {
         line: pick_tw(top.line, base.line)
         rule: if top.rule is .Inherit { base.rule } else { top.rule }
         keep_next: top.keep_next.over(base.keep_next)
+        uncounted: top.uncounted.over(base.uncounted)
         keep_lines: top.keep_lines.over(base.keep_lines)
         page_break: top.page_break.over(base.page_break)
         widow: top.widow.over(base.widow)

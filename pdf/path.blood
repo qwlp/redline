@@ -1,0 +1,267 @@
+/// Filled and stroked outlines: drawn as they are in a PDF, and turned into pixels for the window.
+namespace paper
+
+@derive(Copy, Eq, Show)
+pub struct Pt { pub x: f32, pub y: f32 }
+
+/// Straight-sided pieces; curves are already cut up. `closed` pieces are filled, others only drawn along.
+pub struct Path {
+    pub pieces: Vec<Vec<Pt>>
+    pub closed: bool
+    /// 0xRRGGBB, or `NO_INK`.
+    pub fill: u32
+    pub stroke: u32
+    pub width: f32
+    /// 0 clear to 1 solid.
+    pub alpha: f32
+}
+
+pub const NO_INK: u32 = 0xffffffffu32
+
+/// A drawing in a box, its points measured from the box's corner in the same units.
+pub struct Art { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub paths: Vec<Path> }
+
+pub fn Path.new(fill: u32, stroke: u32, width: f32) -> Path { Path { pieces: [], closed: true, fill, stroke, width, alpha: 1.0 } }
+
+pub fn Path.start(mut p: Path, x: f32, y: f32) { p.pieces.push([Pt { x, y }]) }
+
+pub fn Path.to(mut p: Path, x: f32, y: f32) { let n = p.pieces.len(); if n > 0u64 { p.pieces[n - 1u64].push(Pt { x, y }) } }
+
+priv fn Path.last(p: Path) -> Pt { let q: view Vec<Pt> = p.pieces[p.pieces.len() - 1u64]; q[q.len() - 1u64] }
+
+pub fn Path.curve(mut p: Path, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+    let s = p.last()
+    let far = std.f32.abs(ax - s.x) + std.f32.abs(ay - s.y) + std.f32.abs(bx - ax) + std.f32.abs(by - ay) + std.f32.abs(x - bx) + std.f32.abs(y - by)
+    let n = std.num.clamp(std.f32.sqrt(far) * 0.9, 3.0, 48.0).to_u32()
+    for i in 1..n + 1u32 {
+        let t = i.to_f32() / n.to_f32()
+        let u = 1.0 - t
+        let (c0, c1, c2, c3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+        p.to(c0 * s.x + c1 * ax + c2 * bx + c3 * x, c0 * s.y + c1 * ay + c2 * by + c3 * y)
+    }
+}
+
+pub fn Path.quad(mut p: Path, ax: f32, ay: f32, x: f32, y: f32) {
+    let s = p.last()
+    p.curve(s.x + (ax - s.x) * 2.0 / 3.0, s.y + (ay - s.y) * 2.0 / 3.0, x + (ax - x) * 2.0 / 3.0, y + (ay - y) * 2.0 / 3.0, x, y)
+}
+
+/// Part of an ellipse, angles in degrees clockwise from the right; joins on to the current piece.
+pub fn Path.arc(mut p: Path, cx: f32, cy: f32, rx: f32, ry: f32, from: f32, sweep: f32) {
+    let n = std.num.clamp(std.f32.sqrt(std.num.max(rx, ry)) * std.f32.abs(sweep) / 90.0 * 2.2, 4.0, 160.0).to_u32()
+    for i in 0..n + 1u32 {
+        let a = (from + sweep * i.to_f32() / n.to_f32()) * 0.01745329252
+        p.to(cx + rx * std.f32.cos(a), cy + ry * std.f32.sin(a))
+    }
+}
+
+pub fn Path.box(mut p: Path, x: f32, y: f32, w: f32, h: f32) { p.start(x, y); p.to(x + w, y); p.to(x + w, y + h); p.to(x, y + h) }
+
+pub fn Path.oval(mut p: Path, x: f32, y: f32, w: f32, h: f32) { p.start(x + w, y + h / 2.0); p.arc(x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0, 0.0, 360.0) }
+
+/// Turns everything about a point, after an optional mirroring.
+pub fn Path.turn(mut p: Path, cx: f32, cy: f32, degrees: f32, flip_h: bool, flip_v: bool) {
+    let a = degrees * 0.01745329252
+    let (s, c) = (std.f32.sin(a), std.f32.cos(a))
+    for q in mut p.pieces { for t in mut q {
+        let x = if flip_h { cx - t.x } else { t.x - cx }
+        let y = if flip_v { cy - t.y } else { t.y - cy }
+        t.x = cx + x * c - y * s
+        t.y = cy + x * s + y * c
+    } }
+}
+
+/// Cuts the pieces into dashes; `on` and `off` are lengths.
+pub fn Path.dash(mut p: Path, on: f32, off: f32) {
+    if on <= 0.0 || off <= 0.0 { return }
+    let old = std.mem.take(mut p.pieces)
+    let out: Vec<Vec<Pt>> = []
+    for q in mut old {
+        if p.closed && q.len() > 1u64 { let f = q[0u64]; q.push(f) }
+        let left = on
+        let ink = true
+        let cur: Vec<Pt> = [q[0u64]]
+        for i in 1..q.len() {
+            let (a, b) = (q[i - 1u64], q[i])
+            let len = std.f32.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+            let at: f32 = 0.0
+            while len - at > left && out.len() < 20000u64 {
+                at += left
+                let m = Pt { x: a.x + (b.x - a.x) * at / len, y: a.y + (b.y - a.y) * at / len }
+                if ink { cur.push(m); out.push(std.mem.take(mut cur)) }
+                cur = [m]
+                ink = !ink
+                left = if ink { on } else { off }
+            }
+            left -= len - at
+            if ink { cur.push(b) }
+        }
+        if ink && cur.len() > 1u64 { out.push(move cur) }
+    }
+    p.pieces = move out
+    p.closed = false
+    p.fill = NO_INK
+}
+
+/// Pixels under a drawing, `w` by `h`, four bytes each, not multiplied by their alpha.
+pub fn raster(a: Art, scale: f32, w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4u64)
+    for _ in 0..w * h * 4u64 { out.push(0u8) }
+    for p in a.paths {
+        if p.closed && p.fill != NO_INK { fill(mut out, w, h, p.pieces, scale, p.fill, p.alpha) }
+        if p.stroke != NO_INK && p.width > 0.0 { let q = outline(p, scale); fill(mut out, w, h, q, 1.0, p.stroke, p.alpha) }
+    }
+    out
+}
+
+/// A line's own outline: one four-sided piece a segment and a round one a corner, all wound the same way.
+priv fn outline(p: Path, scale: f32) -> Vec<Vec<Pt>> {
+    let r = std.num.max(p.width * scale, 1.0) / 2.0
+    let out: Vec<Vec<Pt>> = []
+    for q in p.pieces {
+        let n = q.len()
+        if n == 0u64 { continue }
+        let segs = if p.closed { n } else { n - 1u64 }
+        for i in 0..segs {
+            let (a, b) = (q[i], q[(i + 1u64) % n])
+            let (dx, dy) = ((b.x - a.x) * scale, (b.y - a.y) * scale)
+            let len = std.f32.sqrt(dx * dx + dy * dy)
+            if len < 0.001 { continue }
+            let (nx, ny) = (dy / len * r, 0.0 - dx / len * r)
+            let (ax, ay, bx, by) = (a.x * scale, a.y * scale, b.x * scale, b.y * scale)
+            out.push([Pt { x: ax + nx, y: ay + ny }, Pt { x: bx + nx, y: by + ny }, Pt { x: bx - nx, y: by - ny }, Pt { x: ax - nx, y: ay - ny }])
+        }
+        // Thin lines need no visible corners.
+        if r > 0.8 || n == 1u64 { for t in q {
+            let c: Vec<Pt> = []
+            let sides = std.num.clamp((r * 1.5).to_u32(), 8u32, 40u32)
+            for k in 0..sides { let g = k.to_f32() * 6.2831853 / sides.to_f32(); c.push(Pt { x: t.x * scale + r * std.f32.cos(g), y: t.y * scale + r * std.f32.sin(g) }) }
+            out.push(move c)
+        } }
+    }
+    out
+}
+
+priv const ROWS: u64 = 4u64
+
+/// Fills by the winding rule, with each pixel's share worked out exactly across and in `ROWS` steps down.
+priv fn fill(mut out: Vec<u8>, w: u64, h: u64, pieces: Vec<Vec<Pt>>, scale: f32, color: u32, alpha: f32) {
+    // Each edge once, by the first of the sampled rows it crosses.
+    let total = h * ROWS
+    let edges: Vec<(f32, f32, f32, i32)> = []
+    let starts: Vec<Vec<u32>> = []
+    for _ in 0..total { starts.push([]) }
+    for q in pieces { for i in 0..q.len() {
+        let (a, b) = (q[i], q[(i + 1u64) % q.len()])
+        let (ay, by) = (a.y * scale * ROWS.to_f32() - 0.5, b.y * scale * ROWS.to_f32() - 0.5)
+        if ay == by || ay != ay || by != by { continue }
+        let (x0, y0, x1, y1, dir) = if ay < by { (a.x * scale, ay, b.x * scale, by, 1i32) } else { (b.x * scale, by, a.x * scale, ay, -1i32) }
+        if y1 <= 0.0 || y0 >= total.to_f32() { continue }
+        let first = std.f32.ceil(std.num.max(y0, 0.0))
+        if first >= y1 || first >= total.to_f32() { continue }
+        let slope = (x1 - x0) / (y1 - y0)
+        edges.push((x0 + (first - y0) * slope, slope, y1, dir))
+        starts[first.to_u64()].push((edges.len() - 1u64).to_u32())
+    } }
+    if edges.is_empty() { return }
+    let live: Vec<u32> = []
+    let cover: Vec<f32> = []
+    for _ in 0..w + 1u64 { cover.push(0.0) }
+    let width = w.to_f32()
+    let (cr, cg, cb) = ((color >> 16u32) & 255u32, (color >> 8u32) & 255u32, color & 255u32)
+    for y in 0..h {
+        let any = false
+        for s in 0..ROWS {
+            let row = y * ROWS + s
+            let fy = row.to_f32()
+            let next: Vec<u32> = []
+            for e in live { if edges[e.to_u64()].2 > fy { next.push(e) } }
+            for e in starts[row] { next.push(e) }
+            live = move next
+            if live.is_empty() { continue }
+            any = true
+            // Few edges cross a row and they stay nearly in order, so insertion is the quick way.
+            for i in 1..live.len() {
+                let k = i
+                while k > 0u64 && edges[live[k - 1u64].to_u64()].0 > edges[live[k].to_u64()].0 { let t = live[k]; live[k] = live[k - 1u64]; live[k - 1u64] = t; k -= 1u64 }
+            }
+            let wind: i32 = 0i32
+            let from: f32 = 0.0
+            for e in live {
+                let (x, _, _, d) = edges[e.to_u64()]
+                let was = wind
+                wind += d
+                if was == 0i32 { from = x } else if wind == 0i32 { span(mut cover, std.num.clamp(from, 0.0, width), std.num.clamp(x, 0.0, width)) }
+            }
+            for e in live { edges[e.to_u64()].0 += edges[e.to_u64()].1 }
+        }
+        if !any { continue }
+        for x in 0..w {
+            let c = std.num.min(cover[x] / ROWS.to_f32(), 1.0) * alpha
+            cover[x] = 0.0
+            if c <= 0.002 { continue }
+            let at = (y * w + x) * 4u64
+            let under = out[at + 3u64].to_f32() / 255.0
+            let a = c + under * (1.0 - c)
+            out[at] = mix(cr, out[at], c, under, a)
+            out[at + 1u64] = mix(cg, out[at + 1u64], c, under, a)
+            out[at + 2u64] = mix(cb, out[at + 2u64], c, under, a)
+            out[at + 3u64] = (a * 255.0 + 0.5).to_u8()
+        }
+        cover[w] = 0.0
+    }
+}
+
+priv fn mix(top: u32, low: u8, c: f32, under: f32, a: f32) -> u8 { std.num.min((top.to_f32() * c + low.to_f32() * under * (1.0 - c)) / a + 0.5, 255.0).to_u8() }
+
+priv fn span(mut cover: Vec<f32>, a: f32, b: f32) {
+    if b <= a { return }
+    let (i, j) = (a.to_u64(), b.to_u64())
+    if i == j { cover[i] += b - a; return }
+    cover[i] += (i + 1u64).to_f32() - a
+    for k in i + 1u64..j { cover[k] += 1.0 }
+    cover[j] += b - j.to_f32()
+}
+
+/// Tells one drawing from another, for keeping the pixels of each.
+pub fn Art.key(a: Art, scale: f32) -> u64 {
+    let k: u64 = 1469598103934665603u64
+    let add = [a.w, a.h, scale]
+    for v in add { k = stir(k, bits(v)) }
+    for p in a.paths {
+        k = stir(k, p.fill.to_u64() * 7u64 + p.stroke.to_u64())
+        k = stir(k, bits(p.width) + bits(p.alpha))
+        for q in p.pieces { k = stir(k, q.len()); for t in q { k = stir(k, bits(t.x)); k = stir(k, bits(t.y)) } }
+    }
+    k
+}
+
+priv fn bits(v: f32) -> u64 { (v * 64.0 + 4000000.0).to_u64() }
+
+priv fn stir(k: u64, v: u64) -> u64 { ((k ^ v) % 0xffffffffffc5u64) * 65537u64 + (k >> 47u64) }
+
+/// Left, top, right and bottom of all points.
+pub fn Path.extent(p: Path) -> (f32, f32, f32, f32) {
+    let (a, b, c, d): (f32, f32, f32, f32) = (1.0e9, 1.0e9, -1.0e9, -1.0e9)
+    for q in p.pieces { for t in q { a = std.num.min(a, t.x); b = std.num.min(b, t.y); c = std.num.max(c, t.x); d = std.num.max(d, t.y) } }
+    (a, b, c, d)
+}
+
+/// Fits the box to the drawing, with room for its lines.
+pub fn Art.trim(mut a: Art) {
+    let (x0, y0, x1, y1): (f32, f32, f32, f32) = (1.0e9, 1.0e9, -1.0e9, -1.0e9)
+    for p in a.paths {
+        let (l, t, r, b) = p.extent()
+        let m = (if p.stroke == NO_INK { 0.0 } else { p.width / 2.0 }) + 1.0
+        x0 = std.num.min(x0, l - m); y0 = std.num.min(y0, t - m); x1 = std.num.max(x1, r + m); y1 = std.num.max(y1, b + m)
+    }
+    if x1 < x0 { return }
+    // Whole units, so the pixels land where the window's do.
+    x0 = std.f32.floor(x0)
+    y0 = std.f32.floor(y0)
+    for p in mut a.paths { for q in mut p.pieces { for t in mut q { t.x -= x0; t.y -= y0 } } }
+    a.x += x0
+    a.y += y0
+    a.w = std.f32.ceil(x1 - x0)
+    a.h = std.f32.ceil(y1 - y0)
+}

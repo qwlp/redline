@@ -55,6 +55,8 @@ pub struct Lines {
     pub shade: u32
     /// Index into `Document.borders`.
     pub borders: u32
+    /// Tells which floating objects are anchored here; 0 for none.
+    pub anchors: u64
 }
 
 /// What a run needs for measuring, worked out once per format per paragraph.
@@ -162,7 +164,7 @@ priv fn ink_of(d: doc.Document, book: font.Book, faces: Faces, p: doc.ParaProps,
         }
         k.note = o.kind is .Note
         k.block = o.kind is .Inline | .Block
-        if o.kind is .Inline && o.h > 0.0 {
+        if o.place != 0u32 { k.object = 0.0; k.block = false } else if o.kind is .Inline && o.h > 0.0 {
             // A picture stands on the baseline.
             k.height = std.num.max(k.height, o.h + k.height - k.ascent)
             k.ascent = std.num.max(k.ascent, o.h)
@@ -230,10 +232,14 @@ pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, wi
         page_break: p.page_break is .On, widow: p.widow is .On
         contextual: p.contextual is .On, style: d.para_style(para.props)
         section: para.props.section, list: 0u32, level: 0u32, mark: 0u64, label: "", label_at: none
-        left, right, shade: p.shade, borders: p.borders
+        left, right, shade: p.shade, borders: p.borders, anchors: 0u64
     }
     let j = Job { p, inks: [], tabs: d.tabs[p.tabs.to_u64()].clone(), step: std.num.max(twips(d.tab_width), 1.0), right }
-    for s in para.spans { j.inks.push(ink_of(d, book, faces, para.props, s.format)) }
+    for s in para.spans {
+        j.inks.push(ink_of(d, book, faces, para.props, s.format))
+        let o = d.formats[s.format.to_u64()].object.to_u64()
+        if o != 0u64 && d.objects[o].place != 0u32 { out.anchors = (out.anchors * 65537u64 + o + 1u64) % 0xffffffffffc5u64 }
+    }
     if d.level_of(p) is .Some(at) {
         out.list = p.num
         out.label = label.clone()

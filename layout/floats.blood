@@ -1,0 +1,50 @@
+/// Where floating objects go on a page.
+namespace layout
+
+/// An object that isn't in the text line it is anchored to. `x` is its column's left edge, `y` the
+/// top of its line and `para_y` of its paragraph, all from the text area's corner.
+@derive(Copy, Eq, Show)
+pub struct Float { pub object: u32, pub para: u32, pub x: f32, pub y: f32, pub para_y: f32 }
+
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+/// The floats anchored in a page's lines.
+pub fn Layout.floats_of(l: Layout, d: doc.Document, p: Page) -> Vec<Float> {
+    let out: Vec<Float> = []
+    if d.places.len() < 2u64 { return out }
+    for s in p.slices {
+        let q: view Lines = l.lines[s.para.to_u64()]
+        if q.anchors == 0u64 { continue }
+        let y = s.y
+        for i in s.first..s.last {
+            let ln = q.lines[i.to_u64()]
+            for k in ln.first..ln.first + ln.count {
+                let o = d.formats[q.frags[k.to_u64()].format.to_u64()].object
+                if o != 0u32 && d.objects[o.to_u64()].place != 0u32 { out.push(Float { object: o, para: s.para, x: s.x, y, para_y: s.y }) }
+            }
+            y += ln.height
+        }
+    }
+    out
+}
+
+/// A float's box, measured from the page's corner. The text area (or header) starts at `top` and
+/// the page's own text area runs from `area` for `height`.
+pub fn place_of(d: doc.Document, g: Geo, area: f32, height: f32, top: f32, f: Float) -> Rect {
+    let o: view doc.Object = d.objects[f.object.to_u64()]
+    let p = d.places[o.place.to_u64()]
+    let text = g.width * g.columns.to_f32() + g.gap * (g.columns - 1u32).to_f32()
+    let (a, wide): (f32, f32) = match p.across {
+        .Page => (0.0, g.page_w), .Margin => (g.left, text), .Column => (g.left + f.x, g.width)
+        .LeftMargin => (0.0, g.left), .RightMargin => (g.left + text, g.page_w - g.left - text)
+    }
+    let (b, tall): (f32, f32) = match p.down {
+        .Page => (0.0, g.page_h), .Margin => (area, height), .Paragraph => (top + f.para_y, 0.0), .Line => (top + f.y, 0.0)
+        .TopMargin => (0.0, area), .BottomMargin => (area + height, g.page_h - area - height)
+    }
+    let h = std.num.max(o.h, 1.0)
+    let x = a + (match p.snap_x { .None => twips(p.x), .Start => 0.0, .Middle => (wide - o.w) / 2.0, .End => wide - o.w })
+    let y = b + (match p.snap_y { .None => twips(p.y), .Start => 0.0, .Middle => (tall - h) / 2.0, .End => tall - h })
+    Rect { x, y, w: o.w, h }
+}

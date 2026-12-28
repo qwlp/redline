@@ -52,6 +52,12 @@ pub struct State {
     pub hopeless: Vec<u32>
     /// Pictures that decoded, by index in `Document.media`.
     pub drawable: Vec<u32>
+    /// Drawings turned into pixels and uploaded, by `paper.Art.key`.
+    pub plates: Map<u64, ui.ImageId>
+    /// Font files whose outlines drawings use, by face slot.
+    pub files: Map<u32, Vec<u8>>
+    /// Device pixels a window point.
+    pub fine: f32
     /// Whether this draws to the window rather than to paper.
     pub window: bool
     /// Text put in since the fonts were last checked.
@@ -70,15 +76,20 @@ pub fn State.page_count(s: State) -> u64 { if s.e.active == 0u32 { s.e.l.pages.l
 
 /// What drawing and clicking need to know about page `i`.
 @derive(Copy)
-pub struct Sheet { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub geo: layout.Geo, pub top: f32, pub height: f32, pub number: i32, pub first: bool }
+pub struct Sheet { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub geo: layout.Geo, pub top: f32, pub height: f32
+    /// The same two before vertical alignment moves the text.
+    pub area: f32, pub tall: f32, pub number: i32, pub first: bool }
 
 priv fn sheet_of(l: layout.Layout, s: State, i: u64) -> Sheet {
     let p: view layout.Page = l.pages[i]
     let g = l.geos[std.num.min(p.geo.to_u64(), l.geos.len() - 1u64)]
     let k = s.k()
+    // Text not set from the top is moved down, which leaves the foot of the area where it was.
+    let rise = s.e.d.sections[g.section.to_u64()].rise
+    let drop = if rise is .Center | .Bottom { std.num.max(p.height - l.depth_of(i), 0.0) * (if rise is .Center { 0.5 } else { 1.0 }) } else { 0.0 }
     Sheet {
         x: std.num.max((s.view_w - g.page_w * k) / 2.0, GAP), y: GAP + p.offset * k + i.to_f32() * GAP - s.scroll
-        w: g.page_w * k, h: g.page_h * k, geo: g, top: p.top, height: p.height, number: p.number, first: p.first
+        w: g.page_w * k, h: g.page_h * k, geo: g, top: p.top + drop, height: p.height - drop, area: p.top, tall: p.height, number: p.number, first: p.first
     }
 }
 
@@ -209,6 +220,7 @@ pub fn State.missing_pictures(s: State) -> Vec<u32> {
 }
 
 priv fn State.pictures_in(s: State, mut out: Vec<u32>, l: layout.Layout, page: u64) {
+    for f in l.pages[page].floats { let m = s.e.d.objects[f.object.to_u64()].media; if m != 0u32 && s.pics.lookup(m) is .None && !out.contains(m) { out.push(m) } }
     for x in l.pages[page].slices {
         let q: view layout.Lines = l.lines[x.para.to_u64()]
         for i in x.first..x.last { let ln = q.lines[i.to_u64()]; for k in ln.first..ln.first + ln.count {

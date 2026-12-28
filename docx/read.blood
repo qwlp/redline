@@ -134,6 +134,7 @@ priv fn para_prop(c: Cursor, name: str, mut d: doc.Document, mut out: doc.ParaPr
     match name {
         "pStyle" => out.style = d.style_index(c.attr("val") ?? "")
         "keepNext" => out.keep_next = tri(c)
+        "suppressLineNumbers" => out.uncounted = tri(c)
         "keepLines" => out.keep_lines = tri(c)
         "pageBreakBefore" => out.page_break = tri(c)
         "widowControl" => out.widow = tri(c)
@@ -417,6 +418,7 @@ priv fn Reader.run(mut r: Reader, mut c: Cursor, mut b: Build) fails { Error } {
             "lastRenderedPageBreak" => { let _ = c.element()? }
             _ => {
                 let inner = c.element()?
+                if name == "pict" && inner.contains("<v:textpath") { if r.letters(inner)? is .Some(o) { r.place(mut b, move o, format); continue } }
                 let shown = name == "drawing" || name == "pict" || name == "object" || name == "AlternateContent"
                 let o = doc.Object.plain(if shown { .Inline } else { .Hidden }, "", if shown { "Picture" } else { "" })
                 if shown { let (m, w, h) = r.picture(inner); o.media = m; o.w = w; o.h = h }
@@ -576,7 +578,7 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
         if !(k is .StartTag | .EmptyTag) { continue }
         let name = c.name()
         if !inside {
-            if name == "document" { r.d.root = c.raw(c.from) } else if name == "body" { inside = true } else { let raw = c.element()?; r.d.root.push(raw) }
+            if name == "document" { r.d.root = c.raw(c.from) } else if name == "body" { inside = true } else if name == "background" { r.d.page_color = color(c.attr("color")); r.d.kept.push(c.element()?) } else { let raw = c.element()?; r.d.root.push(raw) }
             continue
         }
         match name {

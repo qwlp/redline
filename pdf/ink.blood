@@ -18,14 +18,72 @@ pub enum Op { Shape(Shape), Run(Run) }
 
 pub const PLAIN: u32 = 0xffffu32
 
-pub struct Ink { pub ops: Vec<Op>, pub text: str, pub pics: Vec<Pic> }
+/// Drawn drawings first, then pictures, then shapes and text.
+pub struct Layer { pub arts: Vec<Art>, pub pics: Vec<Pic>, pub ops: Vec<Op> }
 
-pub fn Ink.new() -> Ink { Ink { ops: [], text: "", pics: [] } }
+/// Layers from the bottom: the paper, what lies behind the text, the text, what lies before it.
+pub struct Ink { pub sheet: Layer, pub behind: Vec<Layer>, pub body: Layer, pub front: Vec<Layer>, pub text: str, pub at: Depth }
 
-pub fn Ink.shape(mut i: Ink, s: Shape) { i.ops.push(.Shape(s)) }
+@derive(Copy, Eq, Show)
+pub enum Depth { Sheet, Behind, Body, Front }
+
+pub fn Layer.new() -> Layer { Layer { arts: [], pics: [], ops: [] } }
+
+pub fn Ink.new() -> Ink { Ink { sheet: Layer.new(), behind: [], body: Layer.new(), front: [], text: "", at: .Body } }
+
+/// What is drawn next goes here, in a layer of its own if behind or before the text.
+pub fn Ink.go(mut i: Ink, d: Depth) {
+    i.at = d
+    if d is .Behind { i.behind.push(Layer.new()) }
+    if d is .Front { i.front.push(Layer.new()) }
+}
+
+priv fn Ink.push(mut i: Ink, op: Op) {
+    match i.at {
+        .Body => i.body.ops.push(op)
+        .Sheet => i.sheet.ops.push(op)
+        .Behind => { let n = i.behind.len() - 1u64; i.behind[n].ops.push(op) }
+        .Front => { let n = i.front.len() - 1u64; i.front[n].ops.push(op) }
+    }
+}
+
+pub fn Ink.shape(mut i: Ink, s: Shape) { i.push(.Shape(s)) }
 
 pub fn Ink.run(mut i: Ink, text: str, face: u32, size: f32, x: f32, base: f32, w: f32, color: u32) {
     let from = i.text.len()
     i.text.push(text)
-    i.ops.push(.Run(Run { from, to: i.text.len(), face, size, x, base, w, color }))
+    let to = i.text.len()
+    i.push(.Run(Run { from, to, face, size, x, base, w, color }))
+}
+
+pub fn Ink.pic(mut i: Ink, p: Pic) {
+    match i.at {
+        .Body => i.body.pics.push(p)
+        .Sheet => i.sheet.pics.push(p)
+        .Behind => { let n = i.behind.len() - 1u64; i.behind[n].pics.push(p) }
+        .Front => { let n = i.front.len() - 1u64; i.front[n].pics.push(p) }
+    }
+}
+
+pub fn Ink.art(mut i: Ink, move a: Art) {
+    match i.at {
+        .Body => i.body.arts.push(move a)
+        .Sheet => i.sheet.arts.push(move a)
+        .Behind => { let n = i.behind.len() - 1u64; i.behind[n].arts.push(move a) }
+        .Front => { let n = i.front.len() - 1u64; i.front[n].arts.push(move a) }
+    }
+}
+
+/// Every layer from the bottom up.
+pub fn Ink.each(i: Ink, f: (Layer) -> ()) {
+    f(i.sheet)
+    for l in i.behind { f(l) }
+    f(i.body)
+    for l in i.front { f(l) }
+}
+
+/// Layer `n` from the bottom.
+pub fn Ink.layer(i: Ink, n: u64) -> view Layer from { i } {
+    let b = i.behind.len()
+    if n == 0u64 { i.sheet } else if n <= b { i.behind[n - 1u64] } else if n == b + 1u64 { i.body } else { i.front[n - b - 2u64] }
 }

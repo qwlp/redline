@@ -1,0 +1,73 @@
+/// Drawings in the file: letters drawn as shapes, for now.
+namespace docx
+
+/// A property from a VML `style` attribute.
+priv fn css(style: str, name: str) -> str {
+    for p in style.split(";") {
+        let t = p.trim()
+        if t.starts_with(name) && t.len() > name.len() && t.byte(name.len()) == 58u8 { return t[name.len() + 1u64..t.len()].trim().clone() }
+    }
+    ""
+}
+
+/// A length such as `468pt` in points.
+priv fn css_points(v: str) -> f32 {
+    let i: u64 = 0u64
+    while i < v.len() && (v.byte(i) == 45u8 || v.byte(i) == 46u8 || (v.byte(i) >= 48u8 && v.byte(i) <= 57u8)) { i += 1u64 }
+    let n = std.num.parse_f64(v[0u64..i]) catch { std.Malformed { .. } => return 0.0 }
+    let unit = v[i..v.len()]
+    std.num.clamp(if unit == "in" { n * 72.0 } else if unit == "px" { n * 0.75 } else if unit == "cm" { n * 28.3465 } else if unit == "mm" { n * 2.83465 } else { n }, -4000.0, 4000.0).to_f32()
+}
+
+priv fn snap_named(v: str) -> doc.Snap { match v { "center" => .Middle, "left" | "top" | "inside" => .Start, "right" | "bottom" | "outside" => .End, _ => .None } }
+
+/// Text stretched into a shape, the way watermarks are stored. `None` if the markup is unusual.
+pub fn Reader.letters(mut r: Reader, raw: str) -> Option<doc.Object> fails { Error } {
+    let at = (try raw.find("<v:shape ")).ok() ?? return .None
+    let part = raw[at..raw.len()].clone()
+    let style = attr_in(part, "style")
+    let end = (try part.find("<v:textpath")).ok() ?? return .None
+    let path = part[end..part.len()].clone()
+    let a = doc.Drawing.new(.Letters, "textPlain")
+    a.text = attr_in(path, "string")
+    // Quotes in the attribute are escaped, and the escape ends in the character that parts properties.
+    let font = css(attr_in(path, "style").replace("&quot;", ""), "font-family").replace("\"", "").replace("'", "")
+    a.font = move font
+    a.bold = css(attr_in(path, "style"), "font-weight") == "bold"
+    a.italic = css(attr_in(path, "style"), "font-style") == "italic"
+    let ink = attr_in(part[0u64..end].clone(), "fillcolor").split(" ")[0u64].clone()
+    a.fill = if ink == "silver" || ink.is_empty() { doc.COLOR_SET | 0xc0c0c0u32 } else if ink.starts_with("#") { color(.Some(ink[1u64..ink.len()].clone())) } else { named_color(ink) }
+    let v = attr_in(part, "opacity")
+    if !v.is_empty() {
+        // Written as a part of 1 or in 65536ths.
+        let n = std.num.parse_f64(v.replace("f", "")) catch { std.Malformed { .. } => 1.0 }
+        a.alpha = std.num.clamp(if v.contains("f") { n / 65536.0 } else { n }, 0.0, 1.0).to_f32()
+    }
+    a.turn = css_points(css(style, "rotation"))
+    a.watermark = attr_in(part, "id").contains("WaterMark")
+    let o = doc.Object.plain(.Inline, "<w:r>$raw</w:r>", a.text)
+    o.w = std.num.max(css_points(css(style, "width")), 1.0)
+    o.h = std.num.max(css_points(css(style, "height")), 1.0)
+    if css(style, "position") == "absolute" {
+        let z = css(style, "z-index")
+        o.place = r.d.add_place(doc.Place {
+            wrap: if z.starts_with("-") { .Behind } else { .Front }
+            across: match css(style, "mso-position-horizontal-relative") { "margin" => .Margin, "page" => .Page, _ => .Column }
+            down: match css(style, "mso-position-vertical-relative") { "margin" => .Margin, "page" => .Page, "line" => .Line, _ => .Paragraph }
+            snap_x: snap_named(css(style, "mso-position-horizontal")), snap_y: snap_named(css(style, "mso-position-vertical"))
+            x: (css_points(css(style, "margin-left")) * 20.0).to_i32(), y: (css_points(css(style, "margin-top")) * 20.0).to_i32()
+        })
+    }
+    o.drawing = r.d.add_drawing(move a)
+    .Some(move o)
+}
+
+priv fn named_color(n: str) -> u32 {
+    doc.COLOR_SET | (match n { "black" => 0u32, "red" => 0xff0000u32, "blue" => 0xffu32, "green" => 0x8000u32, "yellow" => 0xffff00u32, "gray" | "grey" => 0x808080u32, "white" => 0xffffffu32, _ => 0xc0c0c0u32 })
+}
+
+/// Markup for a watermark's text.
+pub fn watermark_xml(a: doc.Drawing, w: f32, h: f32, n: u64) -> str {
+    let look = "${if a.bold { ";font-weight:bold" } else { "" }}${if a.italic { ";font-style:italic" } else { "" }}"
+    "<w:r><w:pict xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\"><v:shapetype id=\"_x0000_t136\" coordsize=\"21600,21600\" o:spt=\"136\" path=\"m,l21600,m,21600l21600,21600e\"><v:path textpathok=\"t\"/><v:textpath on=\"t\" fitshape=\"t\"/></v:shapetype><v:shape id=\"PowerPlusWaterMarkObject$n\" o:spid=\"_x0000_s${2048u64 + n}\" type=\"#_x0000_t136\" style=\"position:absolute;margin-left:0;margin-top:0;width:${w}pt;height:${h}pt;rotation:${a.turn.to_i32()};z-index:-251658752;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin\" o:allowincell=\"f\" fillcolor=\"#${hex(a.fill)}\" stroked=\"f\"><v:fill opacity=\"${(a.alpha * 65536.0).to_i32()}f\"/><v:textpath style=\"font-family:&quot;${esc(a.font)}&quot;;font-size:1pt$look\" string=\"${esc(a.text)}\"/></v:shape></w:pict></w:r>"
+}

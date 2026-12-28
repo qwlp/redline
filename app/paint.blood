@@ -3,7 +3,7 @@ namespace app
 
 /// What every drawing function needs: where, and the page's numbers.
 @derive(Copy)
-priv struct Brush { k: f32, number: i32, pages: u64, numbers: doc.NumFormat, faint: bool
+priv struct Brush { k: f32, number: i32, pages: u64, numbers: doc.NumFormat, faint: bool, page: u64
     /// Tracked changes are shown and there are some.
     review: bool }
 
@@ -13,36 +13,86 @@ priv fn has_change(d: doc.Document, p: doc.Para) -> bool {
     false
 }
 
-/// Draws the pages in view.
-pub fn paint_pages(s: State, mut v: ui.View<Msg>) {
+/// Everything to draw for the pages in view.
+pub fn view_ink(s: State) -> paper.Ink {
     let n = s.page_under(0.0)
     let count = s.page_count()
     let ink = paper.Ink.new()
     while n < count {
         let t = s.sheet(n)
         if t.y > s.view_h { break }
+        ink.at = .Sheet
         ink.shape(paper.Shape { x: t.x, y: t.y, w: t.w, h: t.h, fill: 0xffffffu32, border_w: 1.0, border: 0xd0d3d9u32 })
         paint_sheet(s, mut ink, n)
         n += 1u64
     }
+    ink
+}
+
+/// Draws the pages in view.
+pub fn paint_pages(s: State, mut v: ui.View<Msg>) {
+    let ink = view_ink(s)
+    ink.at = .Body
     if !s.e.has_selection() {
         let (_, x, y, h) = s.caret_box()
         ink.shape(paper.Shape { x: std.f32.floor(x), y, w: 1.5, h, fill: 0x111111u32 })
     }
-    for op in ink.ops {
+    show_ops(s, mut v, ink, ink.sheet)
+    // Pictures are nodes and paint comes before a node's children, so text over a picture needs a
+    // node of its own. Most pages have none, and then the text is painted right here.
+    if ink.behind.is_empty() { show_ops(s, mut v, ink, ink.body); show_images(s, mut v, ink.body, 0u64) } else {
+        for i in 0..ink.behind.len() { show_layer(s, mut v, ink, ink.behind[i], i + 1u64) }
+        show_layer(s, mut v, ink, ink.body, 0u64)
+    }
+    for i in 0..ink.front.len() { show_layer(s, mut v, ink, ink.front[i], 1000u64 + i) }
+}
+
+priv fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer, n: u64) {
+    show_images(s, mut v, l, n)
+    if l.ops.is_empty() { return }
+    let g = v.open_stack_at("over", n, ui.Box { w: .Fill, h: .Fill })
+    show_ops(s, mut v, ink, l)
+    v.end(move g)
+}
+
+priv fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) {
+    for op in l.ops {
         match op {
             .Shape(r) => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x, r.y, r.w, r.h), fill: rgb(r.fill), radius: r.radius, border_w: r.border_w, border_color: rgb(r.border) }) }
             .Run(r) => show_run(s, mut v, ink.text[r.from..r.to], r)
         }
     }
-    // Pictures are nodes, not paint, so they come last.
-    for i in 0..ink.pics.len() {
-        let p = ink.pics[i]
-        let .Some(id) = s.pics.lookup(p.media) else { continue }
-        let g = v.open_stack_at("pic", i, ui.Box { pad: ui.Insets { left: p.x, top: p.y }, w: .Hug, h: .Hug })
-        v.image("i", ui.Size { w: p.w, h: p.h }, id)
-        v.end(move g)
+}
+
+priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
+    for i in 0..l.arts.len() {
+        let a: view paper.Art = l.arts[i]
+        if s.plates.lookup(a.key(s.fine)) is .Some(id) { show_image(mut v, n * 10000u64 + i, a.x, a.y, a.w, a.h, id) }
     }
+    for i in 0..l.pics.len() {
+        let p = l.pics[i]
+        if s.pics.lookup(p.media) is .Some(id) { show_image(mut v, n * 10000u64 + 5000u64 + i, p.x, p.y, p.w, p.h, id) }
+    }
+}
+
+priv fn show_image(mut v: ui.View<Msg>, n: u64, x: f32, y: f32, w: f32, h: f32, id: ui.ImageId) {
+    let g = v.open_stack_at("pic", n, ui.Box { pad: ui.Insets { left: x, top: y }, w: .Hug, h: .Hug })
+    v.image("i", ui.Size { w, h }, id)
+    v.end(move g)
+}
+
+/// Drawings on the pages in view whose pixels aren't in the window yet, with their keys.
+pub fn State.missing_plates(s: State) -> Vec<(u64, paper.Art)> {
+    let out: Vec<(u64, paper.Art)> = []
+    if s.e.d.drawings.len() < 2u64 { return out }
+    let ink = view_ink(s)
+    for n in 0..2u64 + ink.behind.len() + ink.front.len() {
+        for a in ink.layer(n).arts {
+            let k = a.key(s.fine)
+            if s.plates.lookup(k) is .None { out.push((k, a.clone())) }
+        }
+    }
+    out
 }
 
 priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run) {
@@ -62,9 +112,15 @@ pub fn paint_sheet(s: State, mut v: paper.Ink, n: u64) {
     let k = s.k()
     let t = s.sheet(n)
     let editing = s.e.active != 0u32
-    let b = Brush { k, number: t.number, pages: s.page_count(), numbers: t.geo.numbers, faint: editing, review: s.e.d.review is .All && s.e.d.revs.len() > 1u64 }
+    let b = Brush { k, number: t.number, pages: s.page_count(), numbers: t.geo.numbers, faint: editing, page: n, review: s.e.d.review is .All && s.e.d.revs.len() > 1u64 }
     let ox = t.x + t.geo.left * k
     let oy = t.y + t.top * k
+    v.at = .Sheet
+    if s.e.d.page_color & doc.COLOR_SET != 0u32 && s.window { v.shape(paper.Shape { x: t.x, y: t.y, w: t.w, h: t.h, fill: s.e.d.page_color & 0xffffffu32 }) }
+    let sec = s.e.d.sections[t.geo.section.to_u64()]
+    if sec.frame != 0u32 { paint_page_frame(s, mut v, t, sec, k) }
+    v.at = .Body
+    if sec.count_by > 0i32 { paint_counts(s, mut v, n, t, sec, k) }
     if editing { paint_page(s, mut v, s.e.aside.paras, s.e.aside.l, n, ox, oy, false, b) } else { paint_page(s, mut v, s.e.d.paras, s.e.l, n, ox, oy, true, b) }
     if t.geo.rule { for c in 1..t.geo.columns { v.shape(paper.Shape { x: ox + (c.to_f32() * (t.geo.width + t.geo.gap) - t.geo.gap / 2.0) * k, y: oy, w: 0.75 * k, h: t.height * k, fill: 0u32 }) } }
     for foot in [false, true] { paint_story(s, mut v, s.head_story(n, foot), n, ox, s.head_top(n, foot), Brush { faint: s.window, ..b }) }
@@ -87,6 +143,7 @@ priv fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.L
     let k = b.k
     let (from, to) = s.e.range()
     let selecting = live && from != to
+    for f in l.pages[page].floats { paint_float(s, mut v, f, (oy - s.sheet(b.page).y) / k, b) }
     for r in l.pages[page].rows { paint_row(s, mut v, r, ox, oy, k) }
     for sl in l.pages[page].repeat {
         let q: view layout.Lines = l.lines[sl.para.to_u64()]
@@ -278,9 +335,10 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
                 if o.code.starts_with("PAGE") && !o.code.starts_with("PAGEREF") { paint_run(s, mut v, b.numbers.show(b.number), f.face, size, c, ink, x, base - lift, w, k) } else if o.code.starts_with("NUMPAGES") { paint_run(s, mut v, "${b.pages}", f.face, size, c, ink, x, base - lift, w, k) } else { paint_run(s, mut v, o.label, f.face, size, c, ink, x, base - lift, w, k) }
             }
             .Inline | .Block => {
+                if o.place != 0u32 { return }
                 let h = if o.h > 0.0 { o.h * k } else { size * 1.3 }
                 let y = if o.h > 0.0 { base - h } else { base - size }
-                if s.drawable.contains(o.media) { v.pics.push(paper.Pic { media: o.media, x, y, w, h }); return }
+                if s.drawable.contains(o.media) { v.pic(paper.Pic { media: o.media, x, y, w, h }); return }
                 v.shape(paper.Shape { x: x + 1.0, y: y, w: std.num.max(w - 2.0, 1.0), h: h, fill: (0xeef1f6u32), radius: 3.0, border_w: 1.0, border: (0xb8bfcau32) })
                 v.run(o.label, paper.PLAIN, std.num.min(11.0 * k * 0.75, h), x + 6.0, y + std.num.min(h, 24.0 * k * 0.75) * 0.7, w, 0x4a4d52u32)
             }
@@ -384,3 +442,43 @@ priv fn paint_marks(s: State, mut v: paper.Ink, text: str, slot: u32, size: f32,
     }
 }
 
+
+priv fn paint_page_frame(s: State, mut v: paper.Ink, t: Sheet, sec: doc.Section, k: f32) {
+    let b = s.e.d.borders[sec.frame.to_u64()]
+    let gap = sec.frame_gap.to_f32() * k
+    let (x, y, w, h) = if sec.frame_text {
+        (t.x + t.geo.left * k - gap, t.y + t.area * k - gap, (t.geo.width * t.geo.columns.to_f32() + t.geo.gap * (t.geo.columns - 1u32).to_f32()) * k + gap * 2.0, t.tall * k + gap * 2.0)
+    } else { (t.x + gap, t.y + gap, t.w - gap * 2.0, t.h - gap * 2.0) }
+    paint_edge(mut v, b[0u64], x, y, w, false, k)
+    paint_edge(mut v, b[1u64], x, y, h, true, k)
+    paint_edge(mut v, b[2u64], x, y + h, w, false, k)
+    paint_edge(mut v, b[3u64], x + w, y, h, true, k)
+}
+
+/// Line numbers in the margin.
+priv fn paint_counts(s: State, mut v: paper.Ink, page: u64, t: Sheet, sec: doc.Section, k: f32) {
+    let away = s.e.active != 0u32
+    // Paragraphs step aside while a header is edited, and then nothing is numbered.
+    if away { return }
+    let d: view doc.Document = s.e.d
+    let l: view layout.Layout = s.e.l
+    let from = match sec.recount { .Page => page, .Never => 0u64, .Section => { let i = page; while i > 0u64 && !l.pages[i].first { i -= 1u64 }; i } }
+    let n = l.counted(d, from, page) + sec.count_from
+    let c = d.resolve_chars(0u32, doc.ParaProps {})
+    let slot = s.e.faces.slot(c)
+    let size = std.num.max(c.size, 2u32).to_f32() / 2.0
+    let gap = if sec.count_gap > 0i32 { layout.twips(sec.count_gap) } else { 18.0 }
+    for x in l.pages[page].slices {
+        if !l.counts(d, x) { continue }
+        let y = x.y
+        for i in x.first..x.last {
+            let ln = l.lines[x.para.to_u64()].lines[i.to_u64()]
+            if n % sec.count_by == 0i32 {
+                let w = layout.text_width(s.e.book, s.e.faces, slot, size, "$n") * k
+                paint_run(s, mut v, "$n", slot, size * k, doc.CharProps { spacing: doc.UNSET }, 0u32, t.x + (t.geo.left + x.x - gap) * k - w, t.y + (t.top + y + ln.base) * k, w, k)
+            }
+            n += 1i32
+            y += ln.height
+        }
+    }
+}
