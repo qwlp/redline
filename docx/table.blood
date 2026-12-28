@@ -199,6 +199,16 @@ priv fn Reader.last_is_block(r: Reader) -> bool {
     r.d.objects[r.d.formats[p.spans[0u64].format.to_u64()].object.to_u64()].kind is .Block
 }
 
+/// A row's settings as the file has them.
+pub fn row_markup(r: doc.Row) -> str {
+    let out = "<w:trPr>"
+    if r.whole { out.push("<w:cantSplit/>") }
+    if r.height > 0i32 { out.push("<w:trHeight w:val=\"${r.height}\" w:hRule=\"${if r.exact { "exact" } else { "atLeast" }}\"/>") }
+    if r.header { out.push("<w:tblHeader/>") }
+    out.push("</w:trPr>")
+    out
+}
+
 /// Writes the table covering paragraphs `[a, b)`.
 pub fn write_table(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, a: u64, b: u64) fails { Error } {
     let t: view doc.Table = d.tables[d.table_of(a).to_u64()]
@@ -210,7 +220,8 @@ pub fn write_table(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, a: u64,
     let at = a
     for row in t.rows {
         out.push_str("<w:tr>")
-        out.push_str(row.raw)
+        // One made here or read from another format has no markup of its own yet.
+        if row.raw.is_empty() && (row.height > 0i32 || row.header || row.whole) { out.push_str(row_markup(row)) } else { out.push_str(row.raw) }
         for ix in row.cells {
             let c: view doc.Cell = d.cells[ix.to_u64()]
             out.push_str("<w:tc>")

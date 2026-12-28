@@ -26,6 +26,13 @@ pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { 
         "odt" => return match formats.read_odt(bytes.view_of()) { .Ok(d) => .Ok(move d), .Err(m) => .Err("Can't open $path: $m") }
         _ => {}
     }
+    // An older file is known by what is in it, whatever it is called.
+    if legacy.is_doc(bytes) {
+        return match legacy.read_doc(move bytes, password) {
+            .Ok(d) => .Ok(move d)
+            .Err(m) => .Err(if m == legacy.NEEDS { NEEDS_WORD.clone() } else if m == box.WRONG { m.clone() } else { "Can't open $path: $m" })
+        }
+    }
     let locked = box.is_locked(bytes)
     if locked {
         if password.is_empty() { return .Err(NEEDS_WORD) }
@@ -448,9 +455,9 @@ priv fn click(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) {
     }
     if s.mode().seamless() { over = 0u32 }
     let body = over == 0u32 && inside >= t.top && inside <= t.top + t.height
-    let note = s.e.active != 0u32 && s.e.d.stories[s.e.active.to_u64()].kind is .Footnote | .Box
+    let note = s.e.active != 0u32 && s.e.d.stories[s.e.active.to_u64()].kind is .Footnote | .Endnote | .Box
     if over != s.e.active && !extend {
-        let into_note = over != 0u32 && s.e.d.stories[over.to_u64()].kind is .Footnote
+        let into_note = over != 0u32 && s.e.d.stories[over.to_u64()].kind is .Footnote | .Endnote
         if (over != 0u32 && (clicks == 2u32 || into_note)) || (over == 0u32 && s.e.active != 0u32 && body && (clicks == 2u32 || note)) {
             s.e.open_story(over)
             s.story_page = page

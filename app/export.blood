@@ -6,7 +6,7 @@ pub fn kind_of(path: str) -> str {
     let s = stem(path)
     if s.len() >= path.len() { return "" }
     let e = path[s.len() + 1u64..path.len()].lower()
-    match e { "text" | "log" | "csv" => "txt", "markdown" => "md", "htm" | "xhtml" => "html", "docm" | "dotx" | "dotm" => "docx", "ott" | "fodt" => "odt", _ => e }
+    match e { "text" | "log" | "csv" => "txt", "markdown" => "md", "htm" | "xhtml" => "html", "docm" | "dotx" | "dotm" => "docx", "ott" | "fodt" => "odt", "dot" => "doc", _ => e }
 }
 
 /// What a format can't hold, said whenever something is saved in it.
@@ -18,6 +18,7 @@ pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.F
     for l in e.l.lines { labels.push(l.label.clone()) }
     let text = match kind_of(path) {
         "docx" | "" => return save_file(mut e.d, path)
+        "doc" => return .Some("Older Word files (.doc) can be opened but not saved. Save it as .docx")
         "odt" => {
             if path.lower().ends_with(".fodt") { return .Some("Save as .odt: flat files are only opened") }
             let story = e.active

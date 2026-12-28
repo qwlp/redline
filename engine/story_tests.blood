@@ -40,3 +40,29 @@ test "a footnote takes room on the page of its mark" {
     assert e.l.pages[0u64].notes.len() == 1u64
     assert e.l.pages.len() > pages || e.l.pages[0u64].slices[e.l.pages[0u64].slices.len() - 1u64].para < 38u32
 }
+
+test "endnotes come after the last of the text, on more pages when they need them" {
+    let e = editor_with_table(1u64, 1u64)
+    e.travel(.DocEnd, false)
+    for _ in 0..20 { e.insert("line\n") }
+    assert e.run("references.endnote", Args.none().with("text", "first")) is .Ok(_)
+    e.open_story(0u32)
+    let n = e.l.pages.len()
+    let last = n - 1u64
+    assert e.l.pages[last].ends.len() == 1u64
+    let bottom: f32 = 0.0
+    for s in e.l.pages[last].slices { bottom = std.num.max(bottom, s.y) }
+    assert e.l.pages[last].ends[0u64].1 > bottom
+    // A long note moves to a page of its own, and typing afterwards keeps it there.
+    let ix = e.l.pages[last].ends[0u64].0
+    e.open_story(ix)
+    for _ in 0..32 { e.insert("tall\n") }
+    e.open_story(0u32)
+    assert e.l.pages.len() == n + 1u64
+    assert e.l.pages[n].slices.is_empty() && e.l.pages[n].ends.len() == 1u64
+    e.travel(.DocEnd, false)
+    e.insert("x\ny")
+    assert e.l.pages.len() == n + 1u64
+    let _ = e.click(n, 10.0, 10.0, false, 1u32)
+    assert e.caret.para == e.d.paras.len() - 1u64
+}

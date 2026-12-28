@@ -208,7 +208,7 @@ pub fn State.head_top(s: State, i: u64, footer: bool) -> f32 {
     if footer { t.y + t.h - (t.geo.footer + s.story_height(s.head_story(i, true))) * s.k() } else { t.y + t.geo.header * s.k() }
 }
 
-/// Footnotes on a page, each with its top in window points.
+/// Endnotes and then footnotes on a page, each with its top in window points.
 pub fn State.page_notes(s: State, i: u64) -> Vec<(u32, f32)> {
     let out: Vec<(u32, f32)> = []
     let t = s.sheet(i)
@@ -218,6 +218,8 @@ pub fn State.page_notes(s: State, i: u64) -> Vec<(u32, f32)> {
     // Under turned text they are turned too, and only reached from their marks.
     if t.geo.turn != 0u32 { return out }
     let y = t.y + (t.top + t.height - total) * s.k()
+    let l: view layout.Layout = if s.e.active == 0u32 { s.e.l } else { s.e.aside.l }
+    for x in l.pages[i].ends { out.push((x.0, t.y + (t.top + x.1) * s.k())) }
     for n in ids { out.push((n, y)); y += s.story_height(n) * s.k() }
     out
 }

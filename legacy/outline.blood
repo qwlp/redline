@@ -1,0 +1,183 @@
+/// Outlines drawn point by point in older Word files: [MS-ODRAW] 2.3.6 and 2.4.7.
+namespace legacy
+
+/// Where a shape's outline is kept in the drawing's bytes; 0 for a part it doesn't have.
+@derive(Copy)
+struct Form { points: u64 = 0u64, moves: u64 = 0u64, sums: u64 = 0u64, path: u32 = 1u32, room: [i32; 4] = [0i32, 0i32, 21600i32, 21600i32], set: [i32; 10] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32] }
+
+/// Lists count their own first six bytes only sometimes: how long this one really is.
+fn list_size(b: Vec<u8>, at: u64, said: u64) -> u64 {
+    if at + 6u64 > b.len() { return said }
+    let one = box.u16_at(b, at + 4u64)
+    let each: u64 = if one == 0xfff0u32 { 4u64 } else { one.to_u64() }
+    if box.u16_at(b, at).to_u64() * each == said { said + 6u64 } else { said }
+}
+
+fn i32_of(v: f64) -> f64 { if v == v { std.num.clamp(v, 0.0 - 1.0e12, 1.0e12) } else { 0.0 } }
+
+/// The results of an outline's sums, in order. Each may use those before it.
+priv fn sums_of(b: Vec<u8>, f: Form) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if f.sums == 0u64 { return out }
+    let n = std.num.min(box.u16_at(b, f.sums).to_u64(), 4096u64)
+    let turn = std.f64.PI / 180.0 / 65536.0
+    for i in 0..n {
+        let at = f.sums + 6u64 + i * 8u64
+        if at + 8u64 > b.len() { break }
+        let op = box.u16_at(b, at)
+        let v = [0.0f64, 0.0, 0.0]
+        for k in 0..3u64 {
+            let raw = box.u16_at(b, at + 2u64 + k * 2u64)
+            v[k] = if op & (0x2000u32 << k.to_u32()) == 0u32 { i16_at(b, at + 2u64 + k * 2u64).to_f64() }
+                else if raw >= 0x400u32 && (raw - 0x400u32).to_u64() < out.len() { out[(raw - 0x400u32).to_u64()] }
+                else if raw >= 0x140u32 && raw < 0x144u32 { f.room[(raw - 0x140u32).to_u64()].to_f64() }
+                else if raw >= 0x147u32 && raw < 0x151u32 { f.set[(raw - 0x147u32).to_u64()].to_f64() }
+                else { 0.0 }
+        }
+        let (x, y, z) = (v[0u64], v[1u64], v[2u64])
+        let r: f64 = match op & 0x1fffu32 {
+            0u32 => x + y - z
+            1u32 => if z == 0.0 { 0.0 } else { x * y / z }
+            2u32 => (x + y) / 2.0
+            3u32 => x.abs()
+            4u32 => std.num.min(x, y)
+            5u32 => std.num.max(x, y)
+            6u32 => if x > 0.0 { y } else { z }
+            7u32 => (x * x + y * y + z * z).sqrt()
+            8u32 => y.atan2(x) / turn
+            9u32 => x * (y * turn).sin()
+            10u32 => x * (y * turn).cos()
+            11u32 => x * z.atan2(y).cos()
+            12u32 => x * z.atan2(y).sin()
+            13u32 => std.num.max(x, 0.0).sqrt()
+            14u32 => x + (y - z) * 65536.0
+            15u32 => if y == 0.0 { 0.0 } else { z * std.num.max(1.0 - x * x / (y * y), 0.0).sqrt() }
+            16u32 => x * (y * turn).tan()
+            _ => 0.0
+        }
+        out.push(i32_of(r))
+    }
+    out
+}
+
+/// An outline's lines in points, from the corner of a box this big, or none when some of it isn't understood.
+fn outline(b: Vec<u8>, f: Form, w: f32, h: f32) -> Vec<Vec<(f32, f32)>> {
+    if f.points == 0u64 || f.points + 6u64 > b.len() { return [] }
+    let sums = sums_of(b, f)
+    let short = box.u16_at(b, f.points + 4u64) == 0xfff0u32
+    let each: u64 = if short { 2u64 } else { 4u64 }
+    // With no size of its own, an outline is measured in twentieths of a point.
+    let (gw, gh) = (f.room[2u64].to_f64() - f.room[0u64].to_f64(), f.room[3u64].to_f64() - f.room[1u64].to_f64())
+    let kx = if gw > 0.0 { w.to_f64() / gw } else { 0.05 }
+    let ky = if gh > 0.0 { h.to_f64() / gh } else { 0.05 }
+    let pts: Vec<(f64, f64)> = []
+    for i in 0..std.num.min(box.u16_at(b, f.points).to_u64(), 60000u64) {
+        let at = f.points + 6u64 + i * each * 2u64
+        if at + each * 2u64 > b.len() { break }
+        let one = [0.0f64, 0.0]
+        for k in 0..2u64 {
+            let q = at + k * each
+            let raw = if short { box.u16_at(b, q) } else { box.u32_at(b, q) }
+            let ref: Option<u64> = if short && raw >> 8u32 == 0x80u32 { .Some((raw & 0xffu32).to_u64()) } else if !short && raw >> 16u32 == 0x8000u32 { .Some((raw & 0xffffu32).to_u64()) } else { .None }
+            one[k] = match ref { .Some(n) => if n < sums.len() { sums[n] } else { 0.0 }, _ => if short { i16_at(b, q).to_f64() } else { i32_at(b, q).to_f64() } }
+        }
+        pts.push(((one[0u64] - f.room[0u64].to_f64()) * kx, (one[1u64] - f.room[1u64].to_f64()) * ky))
+    }
+    if pts.len() < 2u64 { return [] }
+    let steps: Vec<u32> = []
+    if f.moves != 0u64 && f.moves + 6u64 <= b.len() {
+        for i in 0..std.num.min(box.u16_at(b, f.moves).to_u64(), 60000u64) { if f.moves + 8u64 + i * 2u64 > b.len() { break }; steps.push(box.u16_at(b, f.moves + 6u64 + i * 2u64)) }
+    } else {
+        let n = (pts.len() - 1u64).to_u32()
+        steps.push(0x4000u32)
+        steps.push(if f.path == 2u32 || f.path == 3u32 { 0x2000u32 | (n / 3u32) } else { n })
+        if f.path == 1u32 || f.path == 3u32 { steps.push(0x6001u32) }
+    }
+    let o = Path { lines: [], here: (0.0, 0.0), room: 200000u64 }
+    let at: u64 = 0u64
+    for s in steps {
+        let n = (s & 0x1fffu32).to_u64()
+        let left = pts.len() - std.num.min(at, pts.len())
+        match s >> 13u32 {
+            0u32 => for _ in 0..std.num.min(std.num.max(n, 1u64), left) { o.to(pts[at]); at += 1u64 }
+            1u32 => for _ in 0..std.num.min(std.num.max(n, 1u64), left / 3u64) { o.curve(pts[at], pts[at + 1u64], pts[at + 2u64]); at += 3u64 }
+            2u32 => if left > 0u64 { o.lines.push([]); o.to(pts[at]); at += 1u64 }
+            3u32 => if !o.lines.is_empty() { let k = o.lines.len() - 1u64; if !o.lines[k].is_empty() { let p = o.lines[k][0u64]; o.lines[k].push(p) } }
+            4u32 => {}
+            _ => {
+                let n = std.num.min((s & 0xffu32).to_u64(), left)
+                match (s >> 8u32) & 31u32 {
+                    // Around a middle: how far it reaches, then where it starts and how far it goes.
+                    1u32 | 2u32 => for i in 0..n / 3u64 {
+                        let (c, r, a) = (pts[at], pts[at + 1u64], pts[at + 2u64])
+                        at += 3u64
+                        if (s >> 8u32) & 31u32 == 2u32 || i == 0u64 && o.lines.is_empty() { o.lines.push([]) }
+                        let deg = std.f64.PI / 180.0 / 65536.0
+                        let (from, sweep) = ((a.0 / kx + f.room[0u64].to_f64()) * deg, (a.1 / ky + f.room[1u64].to_f64()) * deg)
+                        o.arc(c, r, from, std.num.clamp(sweep, -2.0 * std.f64.PI, 2.0 * std.f64.PI))
+                    }
+                    // In a box, from the direction of one point to that of another.
+                    3u32 | 4u32 | 5u32 | 6u32 => for i in 0..n / 4u64 {
+                        let (p, q, a, z) = (pts[at], pts[at + 1u64], pts[at + 2u64], pts[at + 3u64])
+                        at += 4u64
+                        let code = (s >> 8u32) & 31u32
+                        if code == 4u32 || code == 6u32 || i == 0u64 && o.lines.is_empty() { o.lines.push([]) }
+                        let c = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0)
+                        let r = (std.num.max((q.0 - p.0).abs() / 2.0, 0.001), std.num.max((q.1 - p.1).abs() / 2.0, 0.001))
+                        let from = ((a.1 - c.1) / r.1).atan2((a.0 - c.0) / r.0)
+                        let to = ((z.1 - c.1) / r.1).atan2((z.0 - c.0) / r.0)
+                        let sweep = to - from
+                        if code >= 5u32 { if sweep <= 0.0 { sweep += 2.0 * std.f64.PI } } else if sweep >= 0.0 { sweep -= 2.0 * std.f64.PI }
+                        o.arc(c, r, from, sweep)
+                    }
+                    // Quarter rounds, leaving along one edge and then the other.
+                    7u32 | 8u32 => { let flat = (s >> 8u32) & 31u32 == 7u32; for _ in 0..n {
+                        let (p, q) = (o.here, pts[at])
+                        at += 1u64
+                        let t = 0.5522847
+                        if flat { o.curve((p.0 + (q.0 - p.0) * t, p.1), (q.0, q.1 - (q.1 - p.1) * t), q) } else { o.curve((p.0, p.1 + (q.1 - p.1) * t), (q.0 - (q.0 - p.0) * t, q.1), q) }
+                        flat = !flat
+                    } }
+                    9u32 => for _ in 0..n / 2u64 {
+                        let (p, c, q) = (o.here, pts[at], pts[at + 1u64])
+                        at += 2u64
+                        o.curve((p.0 + (c.0 - p.0) * 2.0 / 3.0, p.1 + (c.1 - p.1) * 2.0 / 3.0), (q.0 + (c.0 - q.0) * 2.0 / 3.0, q.1 + (c.1 - q.1) * 2.0 / 3.0), q)
+                    }
+                    _ => at += n
+                }
+            }
+        }
+    }
+    let out: Vec<Vec<(f32, f32)>> = []
+    // An outline far outside its box was written wrong, as some apps do.
+    let (sx, sy) = (w.to_f64() * 0.25 + 10.0, h.to_f64() * 0.25 + 10.0)
+    for l in o.lines { for p in l { if p.0 < 0.0 - sx || p.1 < 0.0 - sy || p.0 > w.to_f64() + sx || p.1 > h.to_f64() + sy { return [] } } }
+    for l in o.lines { if l.len() > 1u64 { let one: Vec<(f32, f32)> = []; for p in l { one.push((std.num.clamp(p.0, -3000.0, 3000.0).to_f32(), std.num.clamp(p.1, -3000.0, 3000.0).to_f32())) }; out.push(move one) } }
+    out
+}
+
+/// Lines being drawn, and how many more points they may have.
+priv struct Path { lines: Vec<Vec<(f64, f64)>>, here: (f64, f64), room: u64 }
+
+priv fn Path.to(mut o: Path, p: (f64, f64)) {
+    if o.lines.is_empty() { o.lines.push([]) }
+    if o.room == 0u64 { return }
+    o.room -= 1u64
+    let k = o.lines.len() - 1u64
+    o.lines[k].push(p)
+    o.here = p
+}
+
+priv fn Path.curve(mut o: Path, a: (f64, f64), b: (f64, f64), z: (f64, f64)) {
+    let s = o.here
+    for i in 1..13u32 {
+        let t = i.to_f64() / 12.0
+        let u = 1.0 - t
+        let (c0, c1, c2, c3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+        o.to((c0 * s.0 + c1 * a.0 + c2 * b.0 + c3 * z.0, c0 * s.1 + c1 * a.1 + c2 * b.1 + c3 * z.1))
+    }
+}
+
+priv fn Path.arc(mut o: Path, c: (f64, f64), r: (f64, f64), from: f64, sweep: f64) {
+    for i in 0..49u32 { let t = from + sweep * i.to_f64() / 48.0; o.to((c.0 + r.0 * t.cos(), c.1 + r.1 * t.sin())) }
+}

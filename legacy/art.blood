@@ -1,0 +1,299 @@
+/// Pictures and shapes in older Word files, as [MS-ODRAW] describes them.
+namespace legacy
+
+@derive(Copy)
+struct Shape { kind: u32, flags: u32, picture: u32, turn: f64, crop: [f64; 4], fill: u32, filled: Option<bool>, line: u32, lined: Option<bool>, width: u32, snap_x: u32, across: u32, snap_y: u32, down: u32, pad: [u32; 4], text: bool, area: (i32, i32, i32, i32), room: (i32, i32, i32, i32), id: u32
+    /// The group it is in, and whether it is one.
+    owner: u32, group: bool, alt: (u64, u64), form: Form = Form {} }
+
+const NOT_SAID: u32 = 0xffffffffu32
+
+fn bare_shape() -> Shape { Shape { kind: 1u32, flags: 0u32, picture: 0u32, turn: 0.0, crop: [0.0, 0.0, 0.0, 0.0], fill: doc.COLOR_SET | 0xffffffu32, filled: .None, line: doc.COLOR_SET, lined: .None, width: 9525u32, snap_x: 0u32, across: NOT_SAID, snap_y: 0u32, down: NOT_SAID, pad: [114300u32, 0u32, 114300u32, 0u32], text: false, area: (0i32, 0i32, 0i32, 0i32), room: (0i32, 0i32, 0i32, 0i32), id: 0u32, owner: 0u32, group: false, alt: (0u64, 0u64) } }
+
+/// One record's kind, its small number, and where what it holds is.
+fn record(b: Vec<u8>, at: u64, end: u64) -> (u32, u32, u64, u64) {
+    if at + 8u64 > end { return (0u32, 0u32, end, end) }
+    let from = at + 8u64
+    (box.u16_at(b, at + 2u64), box.u16_at(b, at) >> 4u32, from, std.num.min(from + long(b, at + 4u64), end))
+}
+
+fn four(b: Vec<u8>, at: u64) -> (i32, i32, i32, i32) { (i32_at(b, at), i32_at(b, at + 4u64), i32_at(b, at + 8u64), i32_at(b, at + 12u64)) }
+
+fn art_color(v: u32, had: u32) -> u32 { if (v >> 24u32) & 0x19u32 != 0u32 { had } else { doc.COLOR_SET | ((v & 255u32) << 16u32) | (v & 0xff00u32) | ((v >> 16u32) & 255u32) } }
+
+fn shape_at(b: Vec<u8>, from: u64, end: u64) -> Shape {
+    let s = bare_shape()
+    let at = from
+    while at < end {
+        let (kind, small, a, z) = record(b, at, end)
+        if kind == 0u32 { break }
+        at = z
+        match kind {
+            0xf00au32 => { s.kind = small; s.id = box.u32_at(b, a); s.flags = box.u32_at(b, a + 4u64) }
+            0xf009u32 => s.room = four(b, a)
+            0xf00fu32 => s.area = four(b, a)
+            0xf00du32 => s.text = true
+            0xf00bu32 | 0xf121u32 | 0xf122u32 => {
+                let n = std.num.min(small.to_u64(), (z - a) / 6u64)
+                let more = a + n * 6u64
+                for i in 0..n {
+                    let id = box.u16_at(b, a + i * 6u64)
+                    let v = box.u32_at(b, a + i * 6u64 + 2u64)
+                    let k = id & 0x3fffu32
+                    if id & 0x8000u32 != 0u32 { if k == 0x381u32 { s.alt = (more, std.num.min(v.to_u64(), z - std.num.min(more, z))) }; 
+                        let list = k == 0x145u32 || k == 0x146u32 || k == 0x151u32 || k == 0x152u32 || (k >= 0x155u32 && k <= 0x157u32) || k == 0x197u32 || k == 0x1cfu32 || k == 0x383u32
+                        if v > 0u32 { if k == 0x145u32 { s.form.points = more } else if k == 0x146u32 { s.form.moves = more } else if k == 0x156u32 { s.form.sums = more } }
+                        more += if list && v > 0u32 { list_size(b, more, v.to_u64()) } else { v.to_u64() }
+                        continue
+                    }
+                    let part = i32_at(b, a + i * 6u64 + 2u64).to_f64() / 65536.0
+                    match k {
+                        0x4u32 => s.turn = part
+                        0x100u32 => s.crop[1u64] = std.num.clamp(part, 0.0, 0.99)
+                        0x101u32 => s.crop[3u64] = std.num.clamp(part, 0.0, 0.99)
+                        0x102u32 => s.crop[0u64] = std.num.clamp(part, 0.0, 0.99)
+                        0x103u32 => s.crop[2u64] = std.num.clamp(part, 0.0, 0.99)
+                        0x104u32 => s.picture = v
+                        0x140u32 | 0x141u32 | 0x142u32 | 0x143u32 => s.form.room[(k - 0x140u32).to_u64()] = i32_at(b, a + i * 6u64 + 2u64)
+                        0x144u32 => s.form.path = v
+                        0x181u32 => s.fill = art_color(v, s.fill)
+                        0x1bfu32 => if v & 0x100000u32 != 0u32 { s.filled = .Some(v & 16u32 != 0u32) }
+                        0x1c0u32 => s.line = art_color(v, s.line)
+                        0x1cbu32 => s.width = v
+                        0x1ffu32 => if v & 0x80000u32 != 0u32 { s.lined = .Some(v & 8u32 != 0u32) }
+                        0x147u32 | 0x148u32 | 0x149u32 | 0x14au32 | 0x14bu32 | 0x14cu32 | 0x14du32 | 0x14eu32 | 0x14fu32 | 0x150u32 => s.form.set[(k - 0x147u32).to_u64()] = i32_at(b, a + i * 6u64 + 2u64)
+                        0x384u32 | 0x385u32 | 0x386u32 | 0x387u32 => s.pad[(k - 0x384u32).to_u64()] = v
+                        0x38fu32 => s.snap_x = v
+                        0x390u32 => s.across = v
+                        0x391u32 => s.snap_y = v
+                        0x392u32 => s.down = v
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    s
+}
+
+/// The shapes of a drawing, those in groups with the group's number.
+fn Word.gather(mut r: Word, b: Vec<u8>, from: u64, end: u64, owner: u32, depth: u32) {
+    let at = from
+    let mine = owner
+    let head = depth > 0u32
+    while at < end && r.shapes.len() < 20000u64 {
+        let (kind, _, a, z) = record(b, at, end)
+        if kind == 0u32 { break }
+        at = z
+        if kind == 0xf003u32 && depth < 12u32 { r.gather(b, a, z, mine, depth + 1u32) }
+        if kind == 0xf004u32 {
+            let s = shape_at(b, a, z)
+            s.owner = if head { owner } else { mine }
+            // The first in a group is the group itself; the outermost one is the whole drawing.
+            if head { head = false; s.group = true; if depth > 1u32 { mine = s.id } }
+            if depth > 1u32 || !s.group { r.shapes.insert(s.id, s) }
+        }
+    }
+}
+
+/// Everything drawn in the document: its pictures and its shapes.
+fn Word.drawings(mut r: Word, f: Files) {
+    let (from, len) = part(f, 50u64)
+    if len == 0u64 { return }
+    let end = from + len
+    let (kind, _, a, z) = record(f.table, from, end)
+    if kind == 0xf000u32 {
+        let at = a
+        while at < z {
+            let (k, _, x, y) = record(f.table, at, z)
+            if k == 0u32 { break }
+            at = y
+            if k != 0xf001u32 { continue }
+            let q = x
+            while q < y && r.blips.len() < 10000u64 { let (_, _, m, n) = record(f.table, q, y); if n <= q { break }; r.blips.push((m, n)); q = n }
+        }
+    }
+    let at = z
+    while at + 9u64 <= end {
+        let (k, _, x, y) = record(f.table, at + 1u64, end)
+        if k != 0xf002u32 || y <= at { break }
+        r.gather(f.table, x, y, 0u32, 0u32)
+        at = y
+    }
+}
+
+/// The picture a store entry holds, or points to in `far`. Its place in the document's pictures, or 0.
+fn Word.blip(mut r: Word, b: Vec<u8>, from: u64, end: u64, far: Vec<u8>) -> u32 {
+    let at = from + 36u64 + u8_at(b, from + 33u64).to_u64()
+    if at + 8u64 < end { return r.keep(b, at, end) }
+    r.keep(far, long(b, from + 28u64), far.len())
+}
+
+fn Word.keep(mut r: Word, b: Vec<u8>, at: u64, limit: u64) -> u32 {
+    let (kind, small, a, z) = record(b, at, limit)
+    let ids: u64 = if small & 1u32 == 1u32 { 32u64 } else { 16u64 }
+    if kind < 0xf01au32 || kind > 0xf02au32 || a + ids + 1u64 >= z { r.lost = true; return 0u32 }
+    let key = "$kind $a $z ${b.len()}"
+    if r.pictures.lookup(key) is .Some(k) { return k }
+    let bytes: Vec<u8> = []
+    let ext = ""
+    if kind <= 0xf01cu32 {
+        // A drawing made of commands, usually packed.
+        let head = a + ids
+        let raw = b[std.num.min(head + 34u64, z)..std.num.min(head + 34u64 + long(b, head + 28u64), z)]
+        let size = std.num.min(long(b, head), 67108864u64)
+        bytes = if u8_at(b, head + 32u64) == 0u32 { unpack(raw, size) } else { raw.to_vec() }
+        ext = if kind == 0xf01au32 { "emf" } else if kind == 0xf01bu32 { "wmf" } else { "pict" }
+    } else {
+        let raw = b[a + ids + 1u64..z]
+        if kind == 0xf01fu32 { bytes = with_head(raw); ext = "bmp" } else {
+            bytes = raw.to_vec()
+            ext = formats.kind_of_picture(bytes)
+            if ext.is_empty() { ext = "tiff" }
+        }
+    }
+    if bytes.is_empty() { r.lost = true; return 0u32 }
+    let n = r.b.d.media.len()
+    r.b.d.media.push(doc.Media { part: "word/media/doc$n.$ext", bytes: move bytes })
+    r.pictures.insert(move key, n.to_u32())
+    n.to_u32()
+}
+
+/// A bitmap kept without the header a file of its own has.
+fn with_head(raw: [u8]) -> Vec<u8> {
+    let b = raw.to_vec()
+    let head = long(b, 0u64)
+    if head < 12u64 || head > 124u64 { return [] }
+    let bits = box.u16_at(b, if head == 12u64 { 10u64 } else { 14u64 })
+    let used = if head == 12u64 { 0u64 } else { std.num.min(long(b, 32u64), 256u64) }
+    let packed = if head == 12u64 { 0u32 } else { box.u32_at(b, 16u64) }
+    let colors = if used > 0u64 { used } else if bits <= 8u32 { (1u32 << bits).to_u64() } else { 0u64 }
+    let masks = if head == 40u64 && packed == 3u32 { 12u64 } else if head == 40u64 && packed == 6u32 { 16u64 } else { 0u64 }
+    let o: Vec<u8> = [0x42u8, 0x4du8]
+    let put = [(b.len() + 14u64).to_u32(), 0u32, (14u64 + head + colors * (if head == 12u64 { 3u64 } else { 4u64 }) + masks).to_u32()]
+    for v in put { for k in 0..4u32 { o.push(((v >> (k * 8u32)) & 255u32).to_u8()) } }
+    for x in b { o.push(x) }
+    o
+}
+
+const NAMES: [(u32, str); 62] = [(1u32, "rect"), (2u32, "roundRect"), (3u32, "ellipse"), (4u32, "diamond"), (5u32, "triangle"), (6u32, "rtTriangle"), (7u32, "parallelogram"), (8u32, "trapezoid"), (9u32, "hexagon"), (10u32, "octagon"), (11u32, "plus"), (12u32, "star5"), (13u32, "rightArrow"), (15u32, "homePlate"), (16u32, "cube"), (19u32, "arc"), (20u32, "line"), (22u32, "can"), (23u32, "donut"), (32u32, "straightConnector1"), (33u32, "bentConnector2"), (34u32, "bentConnector3"), (38u32, "curvedConnector3"), (55u32, "chevron"), (56u32, "pentagon"), (57u32, "noSmoking"), (58u32, "star8"), (59u32, "star16"), (60u32, "star32"), (61u32, "wedgeRectCallout"), (62u32, "wedgeRoundRectCallout"), (63u32, "wedgeEllipseCallout"), (64u32, "wave"), (65u32, "foldedCorner"), (66u32, "leftArrow"), (67u32, "downArrow"), (68u32, "upArrow"), (69u32, "leftRightArrow"), (70u32, "upDownArrow"), (71u32, "irregularSeal1"), (72u32, "irregularSeal2"), (73u32, "lightningBolt"), (74u32, "heart"), (84u32, "bevel"), (85u32, "leftBracket"), (86u32, "rightBracket"), (87u32, "leftBrace"), (88u32, "rightBrace"), (96u32, "smileyFace"), (106u32, "cloudCallout"), (109u32, "flowChartProcess"), (110u32, "flowChartDecision"), (111u32, "flowChartInputOutput"), (114u32, "flowChartDocument"), (116u32, "flowChartTerminator"), (120u32, "flowChartConnector"), (183u32, "sun"), (184u32, "moon"), (185u32, "bracketPair"), (186u32, "bracePair"), (187u32, "star4"), (202u32, "rect")]
+
+fn snap_of(v: u32) -> doc.Snap { match v { 1u32 | 4u32 => .Start, 2u32 => .Middle, 3u32 | 5u32 => .End, _ => .None } }
+
+/// Puts in the shape an anchor points to, at the text's current place. The parts of a group stand on their own.
+fn Word.put_shape(mut r: Word, f: Files, at: u64, head: bool, look: doc.CharProps) fails { docx.Error } {
+    let id = box.u32_at(f.table, at)
+    let .Some(s) = r.shapes.lookup(id) else { r.lost = true; return }
+    let (x, y, x2, y2) = four(f.table, at + 4u64)
+    let flags = box.u16_at(f.table, at + 20u64)
+    let area = (x.to_f64(), y.to_f64(), std.num.max(x2.to_f64() - x.to_f64(), 0.0), std.num.max(y2.to_f64() - y.to_f64(), 0.0))
+    r.shape_in(f, s, s, area, flags, look, 0u32)?
+}
+
+fn Word.shape_in(mut r: Word, f: Files, s: Shape, top: Shape, area: (f64, f64, f64, f64), flags: u32, look: doc.CharProps, depth: u32) fails { docx.Error } {
+    let (x, y, w, h) = area
+    if s.group {
+        if depth > 8u32 { return }
+        let (gx, gy, gx2, gy2) = s.room
+        let (gw, gh) = (gx2.to_f64() - gx.to_f64(), gy2.to_f64() - gy.to_f64())
+        if gw <= 0.0 || gh <= 0.0 { r.lost = true; return }
+        let inside: Vec<Shape> = []
+        for k in r.shapes.keys_view() { if r.shapes.lookup(k) is .Some(q) { if q.owner == s.id && q.id != s.id { inside.push(q) } } }
+        inside.sort_by_key({ q => q.id })
+        for q in inside {
+            let (a, b, c, d) = q.area
+            let part = (x + (a.to_f64() - gx.to_f64()) * w / gw, y + (b.to_f64() - gy.to_f64()) * h / gh, std.num.max((c.to_f64() - a.to_f64()) * w / gw, 0.0), std.num.max((d.to_f64() - b.to_f64()) * h / gh, 0.0))
+            r.shape_in(f, q, top, part, flags, look, depth + 1u32)?
+        }
+        return
+    }
+    if s.flags & 8u32 != 0u32 { return }
+    let turn = s.turn - 360.0 * (s.turn / 360.0).floor()
+    // One standing on its side is measured as it looks.
+    let (x, y, w, h) = if (turn >= 45.0 && turn < 135.0) || (turn >= 225.0 && turn < 315.0) { (x + (w - h) / 2.0, y + (h - w) / 2.0, h, w) } else { (x, y, w, h) }
+    let far = 31680.0
+    let p = doc.Place { z: r.b.d.places.len().to_i64().to_i32(), x: std.num.clamp(x, 0.0 - far, far).to_i32(), y: std.num.clamp(y, 0.0 - far, far).to_i32() }
+    let how = (flags >> 5u32) & 15u32
+    p.wrap = if how == 1u32 { .TopBottom } else if how == 3u32 { if flags & 0x4000u32 != 0u32 { .Behind } else { .Front } } else { .Square }
+    p.across = match if top.across == NOT_SAID { (flags >> 1u32) & 3u32 } else { top.across } { 0u32 => .Margin, 1u32 => .Page, _ => .Column }
+    p.down = match if top.down == NOT_SAID { (flags >> 3u32) & 3u32 } else { top.down } { 0u32 => .Margin, 1u32 => .Page, 3u32 => .Line, _ => .Paragraph }
+    if depth == 0u32 { p.snap_x = snap_of(s.snap_x); p.snap_y = snap_of(s.snap_y) }
+    for i in 0..4u64 { p.pad[i] = (std.num.min(top.pad[i], 20116800u32) / 635u32).to_i32() }
+    let o = doc.Object.plain(.Inline, "", "Picture")
+    o.w = std.num.clamp(w / 20.0, 0.0, 1584.0).to_f32()
+    o.h = std.num.clamp(h / 20.0, 0.0, 1584.0).to_f32()
+    o.place = r.b.d.add_place(p)
+    o.alt = wide_text(f.table, s.alt.0, s.alt.1 / 2u64)
+    let line = s.kind == 20u32 || (s.kind >= 32u32 && s.kind <= 40u32)
+    if s.picture != 0u32 {
+        let k = s.picture.to_u64()
+        if k > r.blips.len() { r.lost = true; return }
+        let (a, z) = r.blips[k - 1u64]
+        o.media = r.blip(f.table, a, z, f.word)
+        if o.media == 0u32 { return }
+        r.finish_of(mut o, s, turn)
+    } else {
+        let name = ""
+        for q in NAMES { if q.0 == s.kind { name = q.1.clone() } }
+        let own: Vec<Vec<(f32, f32)>> = if name.is_empty() { outline(f.table, s.form, o.w, o.h) } else { [] }
+        if name.is_empty() { if own.is_empty() { name = "rect"; r.lost = true } else { name = "custom" } }
+        let g = doc.Drawing.new(.Shape, name)
+        g.strokes = move own
+        g.fill = if line || s.filled == .Some(false) { 0u32 } else { s.fill }
+        g.line = if s.lined == .Some(false) { 0u32 } else { s.line }
+        g.width = std.num.clamp(s.width.to_f64() / 12700.0, 0.0, 100.0).to_f32()
+        g.turn = turn.to_f32()
+        g.flip_h = s.flags & 0x40u32 != 0u32
+        g.flip_v = s.flags & 0x80u32 != 0u32
+        if r.boxes.lookup(s.id) is .Some(t) {
+            let k = r.story(f, t.0, t.1, .Box)?
+            g.story = k
+            let room = g.line_room(o.w, o.h)
+            r.b.d.stories[k.to_u64()].width = room
+        }
+        o.label = "Shape"
+        o.drawing = r.b.d.add_drawing(move g)
+    }
+    o.raw = docx.object_xml(r.b.d, o, 10000u64 + r.b.d.objects.len())
+    r.b.object(move o, look)
+}
+
+fn Word.finish_of(mut r: Word, mut o: doc.Object, s: Shape, turn: f64) {
+    let q = doc.Finish { turn: turn.to_i32(), flip_h: s.flags & 0x40u32 != 0u32, flip_v: s.flags & 0x80u32 != 0u32 }
+    for i in 0..4u64 { q.crop[i] = (s.crop[i] * 100000.0).to_i32() }
+    if q != (doc.Finish {}) { o.finish = r.b.d.add_finish(q) }
+}
+
+/// A picture that stands in the line, from the place in the data stream its letter names.
+fn Word.put_picture(mut r: Word, f: Files, at: u64, look: doc.CharProps) {
+    let b: view Vec<u8> = f.data
+    let len = long(b, at)
+    let head = box.u16_at(b, at + 4u64).to_u64()
+    if len < 0x44u64 || head < 0x20u64 || at + head > b.len() { r.lost = true; return }
+    let end = std.num.min(at + len, b.len())
+    let kind = box.u16_at(b, at + 6u64)
+    let (mx, my) = (box.u16_at(b, at + 32u64).to_f64(), box.u16_at(b, at + 34u64).to_f64())
+    let (w, h) = (i16_at(b, at + 28u64).to_f64() / 20.0 * (if mx > 0.0 { mx / 1000.0 } else { 1.0 }), i16_at(b, at + 30u64).to_f64() / 20.0 * (if my > 0.0 { my / 1000.0 } else { 1.0 }))
+    let o = doc.Object.plain(.Inline, "", "Picture")
+    let from = at + head
+    if kind == 0x66u32 { from += 1u64 + u8_at(b, from).to_u64() }
+    let s = bare_shape()
+    if kind == 0x64u32 || kind == 0x66u32 {
+        let q = from
+        while q < end {
+            let (k, _, a, z) = record(b, q, end)
+            if k == 0u32 || z <= q { break }
+            q = z
+            if k == 0xf004u32 { s = shape_at(b, a, z) }
+            if k == 0xf007u32 && o.media == 0u32 { o.media = r.blip(b, a, z, f.data) }
+        }
+    }
+    if o.media == 0u32 { r.lost = true; return }
+    r.finish_of(mut o, s, 0.0)
+    o.alt = wide_text(b, s.alt.0, s.alt.1 / 2u64)
+    o.w = std.num.clamp(w * std.num.max(1.0 - s.crop[0u64] - s.crop[2u64], 0.01), 1.0, 1584.0).to_f32()
+    o.h = std.num.clamp(h * std.num.max(1.0 - s.crop[1u64] - s.crop[3u64], 0.01), 1.0, 1584.0).to_f32()
+    o.raw = docx.object_xml(r.b.d, o, 10000u64 + r.b.d.objects.len())
+    r.b.object(move o, look)
+}

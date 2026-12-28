@@ -213,6 +213,15 @@ pub fn paint_sheet(s: State, mut v: paper.Ink, n: u64) {
     let b = Brush { turn: 0u32, whole: false, ..b }
     if t.geo.turn != 0u32 && !s.mode().seamless() {
         let ids = if s.e.active == 0u32 { s.e.l.pages[n].notes.clone() } else { s.e.aside.l.pages[n].notes.clone() }
+        let ends = if s.e.active == 0u32 { s.e.l.pages[n].ends.clone() } else { s.e.aside.l.pages[n].ends.clone() }
+        if !ends.is_empty() {
+            let c = t.geo.corner()
+            let (px, py) = (ox + c.0 * k, oy + c.1 * k)
+            let m = v.mark()
+            v.shape(paper.Shape { x: px, y: py + (ends[0u64].1 - layout.NOTE_GAP / 2.0) * k, w: 144.0 * k, h: 0.75 * k, fill: 0x606060u32 })
+            for x in ends { paint_story(s, mut v, x.0, n, px, py + x.1 * k, Brush { faint: editing, whole: true, ..b }) }
+            finish_turn(s, mut v, m, t.geo.turn, px, py)
+        }
         if !ids.is_empty() {
             let c = t.geo.corner()
             let (px, py) = (ox + c.0 * k, oy + c.1 * k)
@@ -226,8 +235,9 @@ pub fn paint_sheet(s: State, mut v: paper.Ink, n: u64) {
     }
     let notes = s.page_notes(n)
     if !notes.is_empty() {
-        v.shape(paper.Shape { x: ox, y: notes[0u64].1 - layout.NOTE_GAP * k / 2.0, w: 144.0 * k, h: 0.75 * k, fill: 0x606060u32 })
-        for x in notes { paint_story(s, mut v, x.0, n, ox, x.1, Brush { faint: editing, ..b }) }
+        let kind: Option<bool> = .None
+        // A line before the first endnote and before the first footnote.
+        for x in notes { let foot = s.e.d.stories[x.0.to_u64()].kind is .Footnote; if kind != .Some(foot) { v.shape(paper.Shape { x: ox, y: x.1 - layout.NOTE_GAP * k / 2.0, w: 144.0 * k, h: 0.75 * k, fill: 0x606060u32 }) }; kind = .Some(foot); paint_story(s, mut v, x.0, n, ox, x.1, Brush { faint: editing, ..b }) }
     }
 }
 

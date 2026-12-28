@@ -212,7 +212,7 @@ pub fn Editor.run_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
                 if id == "table.distributeRows" { x.rows[r].height = (tall * 20.0).to_i32() } else if id == "table.rowHeight" {
                     if r >= b.0 && r <= b.1 { x.rows[r].height = std.num.clamp(a.twips("points", 0i32), 0i32, 31680i32); x.rows[r].exact = a.yes("exact") }
                 } else if r <= b.1 { x.rows[r].header = !e.d.tables[t.to_u64()].rows[0u64].header } else { x.rows[r].header = false }
-                x.rows[r].raw = row_markup(x.rows[r])
+                x.rows[r].raw = docx.row_markup(x.rows[r])
             }
             e.adopt(move x, .None)
         }
@@ -320,15 +320,6 @@ priv fn Editor.select_paras(mut e: Editor, a: u64, b: u64) {
 }
 
 pub fn turn_named(t: str) -> u32 { match t { "down" => 1u32, "up" => 3u32, _ => 0u32 } }
-
-priv fn row_markup(r: doc.Row) -> str {
-    let out = "<w:trPr>"
-    if r.whole { out.push("<w:cantSplit/>") }
-    if r.height > 0i32 { out.push("<w:trHeight w:val=\"${r.height}\" w:hRule=\"${if r.exact { "exact" } else { "atLeast" }}\"/>") }
-    if r.header { out.push("<w:tblHeader/>") }
-    out.push("</w:trPr>")
-    out
-}
 
 priv fn Editor.table_from_text(mut e: Editor, by: str) -> Result<str, str> {
     let (a, b) = e.range()

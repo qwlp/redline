@@ -1,0 +1,147 @@
+/// Older ways of locking a file with a password.
+namespace legacy
+
+struct Mill { s: Vec<u32>, i: u32, j: u32 }
+
+/// The RC4 cipher.
+fn Mill.new(key: Vec<u8>) -> Mill {
+    let s: Vec<u32> = []
+    for i in 0..256u32 { s.push(i) }
+    let j: u32 = 0u32
+    for i in 0..256u64 { j = (j + s[i] + key[i % key.len()].to_u32()) & 255u32; let t = s[i]; s[i] = s[j.to_u64()]; s[j.to_u64()] = t }
+    Mill { s: move s, i: 0u32, j: 0u32 }
+}
+
+fn Mill.turn(mut m: Mill) -> u8 {
+    m.i = (m.i + 1u32) & 255u32
+    let (a, x) = (m.i.to_u64(), m.s[m.i.to_u64()])
+    m.j = (m.j + x) & 255u32
+    let y = m.s[m.j.to_u64()]
+    m.s[a] = y
+    m.s[m.j.to_u64()] = x
+    m.s[((x + y) & 255u32).to_u64()].to_u8()
+}
+
+fn hash_of(new: bool, parts: Vec<u8>) -> Vec<u8> {
+    let o: Vec<u8> = []
+    if new { for x in std.crypto.sha1(parts.view_of()) { o.push(x) } } else { for x in std.crypto.md5(parts.view_of()) { o.push(x) } }
+    o
+}
+
+/// The key for the `n`th 512 bytes.
+fn block_key(base: Vec<u8>, new: bool, size: u64, n: u32) -> Vec<u8> {
+    let all = base.clone()
+    for k in 0..4u32 { all.push(((n >> (k * 8u32)) & 255u32).to_u8()) }
+    let h = hash_of(new, all)
+    if new { h.truncate(size); if size == 5u64 { while h.len() < 16u64 { h.push(0u8) } } }
+    h
+}
+
+fn run_over(mut b: Vec<u8>, base: Vec<u8>, new: bool, size: u64, skip: u64) {
+    let at: u64 = 0u64
+    let n: u32 = 0u32
+    while at < b.len() {
+        let m = Mill.new(block_key(base, new, size, n))
+        for i in at..std.num.min(at + 512u64, b.len()) { let k = m.turn(); if i >= skip { b[i] = b[i] ^ k } }
+        at += 512u64
+        n += 1u32
+    }
+}
+
+/// Text as 16-bit units.
+fn units_of(t: str) -> Vec<u32> {
+    let o: Vec<u32> = []
+    for c in t.chars() { let u: u32 = c; if u >= 0x10000u32 { o.push(0xd800u32 + ((u - 0x10000u32) >> 10u32)); o.push(0xdc00u32 + ((u - 0x10000u32) & 0x3ffu32)) } else { o.push(u) } }
+    o
+}
+
+/// Undoes the lock in place. False if the password is wrong or the lock is one we don't know.
+fn unlocked(mut f: Files, old: bool, password: str) -> bool {
+    let word: Vec<u8> = []
+    for u in units_of(password) { word.push((u & 255u32).to_u8()); word.push((u >> 8u32).to_u8()) }
+    if old { return unmixed(mut f, password) }
+    let t: view Vec<u8> = f.table
+    let (major, minor) = (box.u16_at(t, 0u64), box.u16_at(t, 2u64))
+    let new = minor == 2u32
+    let base: Vec<u8> = []
+    let (size, at) = (16u64, 20u64)
+    if major == 1u32 && minor == 1u32 {
+        let first = hash_of(false, word)
+        let all: Vec<u8> = []
+        for _ in 0..16u32 { for i in 0..5u64 { all.push(first[i]) }; for i in 4..20u64 { all.push(u8_at(t, i).to_u8()) } }
+        base = hash_of(false, all)
+        base.truncate(5u64)
+    } else if new && major >= 2u32 && major <= 4u32 {
+        // Only RC4 is used in these files, whatever they say.
+        if box.u32_at(t, 4u64) & 0x20u32 != 0u32 || box.u32_at(t, 4u64) & 4u32 == 0u32 { return false }
+        let head = 12u64 + long(t, 8u64)
+        let bits = box.u32_at(t, 28u64)
+        size = if bits == 0u32 { 5u64 } else { (std.num.clamp(bits, 40u32, 128u32) / 8u32).to_u64() }
+        let all: Vec<u8> = []
+        for i in 0..16u64 { all.push(u8_at(t, head + 4u64 + i).to_u8()) }
+        for x in word { all.push(x) }
+        base = hash_of(true, all)
+        at = head + 20u64
+    } else { return false }
+    // A few bytes kept with their hash tell whether the password is right.
+    let m = Mill.new(block_key(base, new, size, 0u32))
+    let probe: Vec<u8> = []
+    for i in 0..16u64 { probe.push(u8_at(t, at + i).to_u8() ^ m.turn()) }
+    let want = hash_of(new, probe)
+    let from = at + 16u64 + (if new { 4u64 } else { 0u64 })
+    for i in 0..want.len() { if u8_at(t, from + i).to_u8() ^ m.turn() != want[i] { return false } }
+    let skip = from + want.len()
+    run_over(mut f.word, base, new, size, 68u64)
+    run_over(mut f.table, base, new, size, skip)
+    run_over(mut f.data, base, new, size, 0u64)
+    true
+}
+
+const START: [u32; 15] = [0xe1f0u32, 0x1d0fu32, 0xcc9cu32, 0x84c0u32, 0x110cu32, 0x0e10u32, 0xf1ceu32, 0x313eu32, 0x1872u32, 0xe139u32, 0xd40fu32, 0x84f9u32, 0x280cu32, 0xa96au32, 0x4ec3u32]
+const FILL: [u32; 15] = [0xbbu32, 0xffu32, 0xffu32, 0xbau32, 0xffu32, 0xffu32, 0xb9u32, 0x80u32, 0u32, 0xbeu32, 0x0fu32, 0u32, 0xbfu32, 0x0fu32, 0u32]
+const MIX: [u32; 105] = [
+    0xaefcu32, 0x4dd9u32, 0x9bb2u32, 0x2745u32, 0x4e8au32, 0x9d14u32, 0x2a09u32, 0x7b61u32, 0xf6c2u32, 0xfda5u32, 0xeb6bu32, 0xc6f7u32, 0x9dcfu32, 0x2bbfu32, 0x4563u32
+    0x8ac6u32, 0x05adu32, 0x0b5au32, 0x16b4u32, 0x2d68u32, 0x5ad0u32, 0x0375u32, 0x06eau32, 0x0dd4u32, 0x1ba8u32, 0x3750u32, 0x6ea0u32, 0xdd40u32, 0xd849u32, 0xa0b3u32
+    0x5147u32, 0xa28eu32, 0x553du32, 0xaa7au32, 0x44d5u32, 0x6f45u32, 0xde8au32, 0xad35u32, 0x4a4bu32, 0x9496u32, 0x390du32, 0x721au32, 0xeb23u32, 0xc667u32, 0x9cefu32
+    0x29ffu32, 0x53feu32, 0xa7fcu32, 0x5fd9u32, 0x47d3u32, 0x8fa6u32, 0x0f6du32, 0x1edau32, 0x3db4u32, 0x7b68u32, 0xf6d0u32, 0xb861u32, 0x60e3u32, 0xc1c6u32, 0x93adu32
+    0x377bu32, 0x6ef6u32, 0xddecu32, 0x45a0u32, 0x8b40u32, 0x06a1u32, 0x0d42u32, 0x1a84u32, 0x3508u32, 0x6a10u32, 0xaa51u32, 0x4483u32, 0x8906u32, 0x022du32, 0x045au32
+    0x08b4u32, 0x1168u32, 0x76b4u32, 0xed68u32, 0xcaf1u32, 0x85c3u32, 0x1ba7u32, 0x374eu32, 0x6e9cu32, 0x3730u32, 0x6e60u32, 0xdcc0u32, 0xa9a1u32, 0x4363u32, 0x86c6u32
+    0x1dadu32, 0x3331u32, 0x6662u32, 0xccc4u32, 0x89a9u32, 0x0373u32, 0x06e6u32, 0x0dccu32, 0x1021u32, 0x2042u32, 0x4084u32, 0x8108u32, 0x1231u32, 0x2462u32, 0x48c4u32
+]
+
+/// The oldest lock, which only mixes the bytes with sixteen others.
+fn unmixed(mut f: Files, password: str) -> bool {
+    let word: Vec<u32> = []
+    for v in units_of(password) { if word.len() < 15u64 { word.push(if v & 255u32 == 0u32 { v >> 8u32 } else { v & 255u32 }) } }
+    if word.is_empty() { return false }
+    let (start, mix, fill) = (START, MIX, FILL)
+    let key = start[word.len() - 1u64]
+    let at: u64 = 105u64
+    let sum: u32 = 0u32
+    for k in 0..word.len() {
+        let ch = word[word.len() - 1u64 - k]
+        for _ in 0..7u32 { at -= 1u64; if ch & 0x40u32 != 0u32 { key = key ^ mix[at] }; ch = (ch << 1u32) & 255u32 }
+        sum = ((sum >> 14u32) & 1u32 | ((sum << 1u32) & 0x7fffu32)) ^ ch_of(word, k)
+    }
+    sum = (((sum >> 14u32) & 1u32) | ((sum << 1u32) & 0x7fffu32)) ^ word.len().to_u32() ^ 0xce4bu32
+    if box.u32_at(f.word, 14u64) != (key << 16u32) | sum { return false }
+    let all: Vec<u8> = []
+    for i in 0..16u64 {
+        let v = (if i < word.len() { word[i] } else { fill[i - word.len()] }) ^ (if i % 2u64 == 0u64 { key & 255u32 } else { key >> 8u32 })
+        all.push(((v >> 1u32) | ((v & 1u32) << 7u32)).to_u8())
+    }
+    unmix(mut f.word, all, 68u64)
+    unmix(mut f.table, all, 0u64)
+    unmix(mut f.data, all, 0u64)
+    true
+}
+
+fn ch_of(word: Vec<u32>, k: u64) -> u32 { word[word.len() - 1u64 - k] }
+
+fn unmix(mut b: Vec<u8>, with: Vec<u8>, skip: u64) { for i in skip..b.len() { let k = with[i % 16u64]; if b[i] != 0u8 && b[i] != k { b[i] = b[i] ^ k } } }
+
+/// Unpacks at most `size` bytes.
+fn unpack(raw: [u8], size: u64) -> Vec<u8> {
+    if raw.len() < 6u64 { return [] }
+    std.compress.deflate.inflate_raw(raw[2u64..raw.len()], size + 16u64) catch { _ => [] }
+}

@@ -175,10 +175,10 @@ priv fn Editor.cut_across(mut e: Editor, b: layout.RowBox, from: f32, to: f32, d
         if i == r {
             row.height = (down * 20.0).to_i32()
             row.exact = false
-            row.raw = row_markup(row)
+            row.raw = docx.row_markup(row)
             let below = row.clone()
             below.height = ((b.height - down) * 20.0).to_i32()
-            below.raw = row_markup(below)
+            below.raw = docx.row_markup(below)
             row.trail = ""
             rows.push(move row)
             rows.push(move below)
@@ -236,7 +236,7 @@ pub fn Editor.run_drawn_table(mut e: Editor, id: str, a: Args) -> Result<str, st
     let d = e.draft()
     d.grid[0u64] = std.f32.round((r - l) * 20.0).to_i32()
     d.rows[0u64].height = std.f32.round((b - t) * 20.0).to_i32()
-    d.rows[0u64].raw = row_markup(d.rows[0u64])
+    d.rows[0u64].raw = docx.row_markup(d.rows[0u64])
     d.plans[0u64][0u64].cell.resized = true
     let p = e.d.tables[e.d.table_of(e.caret.para).to_u64()].props
     p.indent = std.f32.round((l - g.left) * 20.0).to_i32()

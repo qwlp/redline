@@ -19,6 +19,8 @@ pub struct Page {
     pub repeat: Vec<Slice>
     /// Footnote stories shown at the foot.
     pub notes: Vec<u32>
+    /// Endnote stories after the last of the text, each with its top.
+    pub ends: Vec<(u32, f32)>
     pub floats: Vec<Float>
     /// Index in `Layout.geos` of the section the page starts in.
     pub geo: u32
@@ -167,7 +169,7 @@ pub fn Layout.full(mut l: Layout, d: doc.Document, book: font.Book, faces: Faces
     l.pages.clear()
     let next = Start { para: 0u32, line: 0u32, text: 0u32, resume: [] }
     while next.para.to_u64() < l.lines.len() { next = l.fill(d, book, faces, move next) }
-    l.finish()
+    l.finish(d)
 }
 
 /// Works out list labels again, and breaks again the paragraphs whose label changed. Returns one
@@ -203,8 +205,59 @@ priv fn Layout.renumber(mut l: Layout, d: doc.Document, book: font.Book, faces: 
     changed
 }
 
+/// Puts the endnotes after the last of the text, on more pages if they need them.
+priv fn Layout.lay_ends(mut l: Layout, d: doc.Document) {
+    let n = l.pages.len()
+    if n == 0u64 { return }
+    l.pages[n - 1u64].ends.clear()
+    let any = false
+    for s in d.stories { if s.kind is .Endnote && !s.paras.is_empty() { any = true; break } }
+    if !any || !(l.mode is .Print) || l.strip > 0.0 { return }
+    let ids: Vec<u32> = []
+    for i in 0..l.lines.len() {
+        let q: view Lines = l.lines[i]
+        for ln in q.lines {
+            if ln.notes == 0u32 { continue }
+            for k in ln.first..ln.first + ln.count {
+                let o = d.formats[q.frags[k.to_u64()].format.to_u64()].object.to_u64()
+                if o != 0u64 && d.objects[o].kind is .Note && d.stories[d.objects[o].story.to_u64()].kind is .Endnote { ids.push(d.objects[o].story) }
+            }
+        }
+    }
+    if ids.is_empty() { return }
+    let last: view Page = l.pages[n - 1u64]
+    let y: f32 = 0.0
+    for s in last.slices {
+        let q: view Lines = l.lines[s.para.to_u64()]
+        let h = s.y
+        for k in s.first..s.last { h += q.lines[k.to_u64()].height }
+        y = std.num.max(y, h + (if d.paras[s.para.to_u64()].cell == 0u32 { q.after } else { 0.0 }))
+    }
+    for r in last.rows { y = std.num.max(y, r.y + r.height) }
+    let limit = last.height
+    for x in last.notes { limit -= l.story(x) }
+    if !last.notes.is_empty() { limit -= NOTE_GAP }
+    let (geo, top, height) = (last.geo, last.top, last.height)
+    y += NOTE_GAP
+    let at = n - 1u64
+    let begun = false
+    for x in ids {
+        let h = l.story(x)
+        if y + h > limit + 0.01 && (begun || at == n - 1u64) {
+            l.pages.push(Page { start: Start { para: l.lines.len().to_u32(), line: 0u32, text: 0u32, resume: [] }, slices: [], rows: [], repeat: [], notes: [], ends: [], floats: [], geo, first: false, top, height, number: 0i32, offset: 0.0 })
+            at += 1u64
+            y = NOTE_GAP
+            limit = height
+        }
+        l.pages[at].ends.push((x, y))
+        y += h
+        begun = true
+    }
+}
+
 /// Page numbers, and where each page is in the whole.
-priv fn Layout.finish(mut l: Layout) {
+priv fn Layout.finish(mut l: Layout, d: doc.Document) {
+    l.lay_ends(d)
     let n: i32 = 0i32
     let y: f32 = 0.0
     for i in 0..l.pages.len() {
@@ -283,6 +336,8 @@ pub fn Layout.update(mut l: Layout, d: doc.Document, book: font.Book, faces: Fac
         // A repeated header's height matters on every page the table reaches.
         if c.table != 0u32 && d.tables[c.table.to_u64()].rows[c.row.to_u64()].header { settled = std.num.max(settled, d.table_range(i).1) }
     }
+    // Pages that only hold endnotes are made again.
+    while l.pages.len() > 1u64 && l.pages[l.pages.len() - 1u64].slices.is_empty() { let _ = l.pages.try_pop() }
     // Columns are balanced to a section's end, so all of a section's last page can move.
     let g = l.geos[l.geo_at(at.to_u32())]
     // Old pages still count paragraphs the old way, but all before the edit agree.
@@ -292,7 +347,7 @@ pub fn Layout.update(mut l: Layout, d: doc.Document, book: font.Book, faces: Fac
     let from = if page > 0u64 { page - 1u64 } else { 0u64 }
     if g.columns > 1u32 { settled = std.num.max(settled, g.to.to_u64() + 1u64) }
     l.flow_from(d, book, faces, from, settled, now.to_i64() - was.to_i64(), at + now)
-    l.finish()
+    l.finish(d)
 }
 
 /// First page showing any of what starts at `para`.
@@ -489,7 +544,7 @@ priv fn Layout.flow(l: Layout, d: doc.Document, move at: Start) -> (Page, Start)
     let top = if h > 0.0 && g0.top >= 0.0 { std.num.max(g0.top, g0.header + h) } else { std.f32.abs(g0.top) }
     let bottom = if f > 0.0 && g0.bottom >= 0.0 { std.num.max(g0.bottom, g0.footer + f) } else { std.f32.abs(g0.bottom) }
     let page = Page {
-        start: at.clone(), slices: [], rows: [], repeat: [], notes: [], floats: [], geo: gi.to_u32(), first
+        start: at.clone(), slices: [], rows: [], repeat: [], notes: [], ends: [], floats: [], geo: gi.to_u32(), first
         top, height: std.num.max(if g0.turn == 0u32 { g0.page_h - top - bottom } else { g0.across }, 12.0), number: 0i32, offset: 0.0
     }
     let next = move at
@@ -729,6 +784,8 @@ pub fn Layout.hit(l: Layout, d: doc.Document, book: font.Book, page: u64, x: f32
             cell = cell_under(d, r.table, r.row, x - r.x)
         }
     }
+    // A page of endnotes: the end of the text is the nearest place.
+    if pg.slices.is_empty() { let n = d.paras.len() - 1u64; return doc.Pos { para: n, at: d.paras[n].text.len() } }
     let at = pg.slices[0u64]
     let line = at.first.to_u64()
     let any = false
