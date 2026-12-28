@@ -27,3 +27,22 @@ test "a diagram's parts stay inside it, whatever it holds, and it reads back the
 }
 
 priv fn chosen(e: Editor) -> u64 { if e.chart_here() is .Some(at) { at.1.to_u64() } else { 0u64 } }
+
+test "shapes grouped, turned, resized, saved and taken apart stay where they were" {
+    let e = start("some words")
+    for k in ["ellipse", "rectangle"] { assert e.run("insert.shape", Args.none().with("kind", k)) is .Ok(_) }
+    let before = e.d.paras[0u64].text.len()
+    let _ = e.run("select.all", Args.none())
+    assert e.run("arrange.group", Args.none()) is .Ok(_)
+    assert e.d.paras[0u64].text.len() + 3u64 == before
+    let d = again(mut e)
+    assert d.groups.len() == 2u64 && d.groups[1u64].len() == 2u64
+    let _ = e.run("picture.size", Args.none().with("width", "400"))
+    let _ = e.run("arrange.rotate", Args.none().with("way", "flip across"))
+    let after = again(mut e)
+    for m in after.groups[1u64] { let o: view doc.Object = after.objects[m.object.to_u64()]; assert m.x > -0.1 && m.x + o.w < 400.1 }
+    assert e.run("arrange.ungroup", Args.none()) is .Ok(_)
+    assert e.d.paras[0u64].text.len() == before
+    e.undo_once(); e.undo_once(); e.undo_once(); e.undo_once()
+    assert e.d.paras[0u64].text.len() == before && e.run("arrange.ungroup", Args.none()) is .Err(_)
+}

@@ -225,6 +225,8 @@ arrange.bringForward|Layout|Arrange|Bring forward||all:All the way:b:no
 arrange.sendBackward|Layout|Arrange|Send backward||all:All the way:b:no
 arrange.rotate|Layout|Arrange|Turn||way:Way:c=right 90/left 90/flip across/flip down:right 90
 arrange.rotation|Picture|Size|Angle||angle:Degrees:n:0
+arrange.group|Layout|Arrange|Group||names:Names, with a semicolon between (blank for those at the selected text):t:
+arrange.ungroup|Layout|Arrange|Ungroup||
 arrange.selectionPane|Layout|Arrange|List objects||
 picture.size|Picture|Size|Size||width:Width (0 keeps proportions):n:0;height:Height:n:0
 picture.crop|Picture|Size|Crop||left:Left %:n:0;top:Top %:n:0;right:Right %:n:0;bottom:Bottom %:n:0

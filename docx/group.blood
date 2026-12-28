@@ -1,0 +1,74 @@
+/// Groups of shapes in the file.
+namespace docx
+
+/// How a group's own measure maps to points in the outermost group.
+@derive(Copy)
+struct Scale { x: f32, y: f32, kx: f32, ky: f32 }
+
+priv fn num_at(raw: str, name: str) -> f32 { own_int(raw, name).to_f32() / 12700.0 }
+
+/// The members of a group, or nothing when it holds something that isn't a shape or picture.
+pub fn Reader.read_group(mut r: Reader, w: f32, h: f32, raw: str) -> Vec<doc.Member> fails { Error } {
+    let out: Vec<doc.Member> = []
+    if !r.members(mut out, raw, Scale { x: 0.0, y: 0.0, kx: 1.0, ky: 1.0 }, .Some((w, h)), 0u32)? { return [] }
+    out
+}
+
+/// `whole` is the frame's size for the outermost group, which fills it whatever its own says.
+priv fn Reader.members(mut r: Reader, mut out: Vec<doc.Member>, raw: str, at: Scale, whole: Option<(f32, f32)>, deep: u32) -> bool fails { Error } {
+    if deep > 8u32 { return false }
+    let form = child(child(raw, "grpSpPr")?, "xfrm")?
+    let (off, ext, from, span) = (child(form, "off")?, child(form, "ext")?, child(form, "chOff")?, child(form, "chExt")?)
+    let (w, h) = (num_at(ext, "cx"), num_at(ext, "cy"))
+    let (x, y) = (at.x + num_at(off, "x") * at.kx, at.y + num_at(off, "y") * at.ky)
+    if whole is .Some(z) { x = 0.0; y = 0.0; w = z.0; h = z.1 } else { w *= at.kx; h *= at.ky }
+    let (cw, ch) = (num_at(span, "cx"), num_at(span, "cy"))
+    let kx = if cw > 0.0 { w / cw } else { at.kx }
+    let ky = if ch > 0.0 { h / ch } else { at.ky }
+    let to = Scale { x: x - num_at(from, "x") * kx, y: y - num_at(from, "y") * ky, kx, ky }
+    let first = out.len()
+    for e in children(raw)? {
+        if e.0 == "grpSp" { if !r.members(mut out, e.1, to, .None, deep + 1u32)? { return false }; continue }
+        if e.0 == "cNvGrpSpPr" || e.0 == "grpSpPr" || e.0 == "cNvPr" || e.0 == "extLst" { continue }
+        if (e.0 != "wsp" && e.0 != "pic") || out.len() >= 500u64 { return false }
+        let own = child(child(e.1, "spPr")?, "xfrm")?
+        let (a, b) = (child(own, "off")?, child(own, "ext")?)
+        let o = doc.Object.plain(.Inline, "", "Shape")
+        o.w = std.num.max(num_at(b, "cx") * kx, 0.0)
+        o.h = std.num.max(num_at(b, "cy") * ky, 0.0)
+        o.name = head_attr(child(if e.0 == "pic" { child(e.1, "nvPicPr")? } else { e.1.clone() }, "cNvPr")?, "name")
+        if e.0 == "pic" { r.read_picture(mut o, e.1)? } else { r.read_shape(mut o, e.1)? }
+        r.d.objects.push(move o)
+        out.push(doc.Member { object: (r.d.objects.len() - 1u64).to_u32(), x: to.x + num_at(a, "x") * kx, y: to.y + num_at(a, "y") * ky })
+    }
+    let turn = (own_int(form, "rot") % 21600000i64).to_f32() / 60000.0
+    let (fh, fv) = (head_attr(form, "flipH") == "1", head_attr(form, "flipV") == "1")
+    if turn != 0.0 || fh || fv {
+        // The turn is about this group's own middle.
+        let mine: Vec<doc.Member> = []
+        for i in first..out.len() { mine.push(doc.Member { object: out[i].object, x: out[i].x - x, y: out[i].y - y }) }
+        out.truncate(first)
+        for m in r.d.turn_members(mine, w, h, turn, fh, fv) { out.push(doc.Member { object: m.object, x: m.x + x, y: m.y + y }) }
+    }
+    true
+}
+
+/// A group's markup. A box of text gets `wc-box-N`, which its text replaces on saving.
+pub fn group_graphic(d: doc.Document, g: Vec<doc.Member>, w: f32, h: f32, n: u64) -> str {
+    let kids = ""
+    for i in 0..g.len() {
+        let o: view doc.Object = d.objects[g[i].object.to_u64()]
+        let id = n * 1000u64 + i + 1u64
+        let whole = if o.media != 0u32 { picture_graphic(d, o, id) } else { shape_graphic(d.drawings[o.drawing.to_u64()], o.w, o.h, id) }
+        let one = part_of(whole, if o.media != 0u32 { "pic:pic" } else { "wps:wsp" })
+        one = once(one, "<a:off x=\"0\" y=\"0\"/>", "<a:off x=\"${emu_of(g[i].x)}\" y=\"${emu_of(g[i].y)}\"/>")
+        let k = d.drawings[o.drawing.to_u64()].story
+        if k != 0u32 { one = once(one, "<w:txbxContent></w:txbxContent>", "<w:txbxContent>wc-box-$k</w:txbxContent>") }
+        kids.push(one)
+    }
+    let (cx, cy) = (emu_of(w), emu_of(h))
+    "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$WPG\"><wpg:wgp xmlns:wpg=\"$WPG\" xmlns:wps=\"$WPS\" xmlns:pic=\"$PIC\"><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"$cx\" cy=\"$cy\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"$cx\" cy=\"$cy\"/></a:xfrm></wpg:grpSpPr>$kids</wpg:wgp></a:graphicData></a:graphic>"
+}
+
+/// The first place `old` stands gets `new` instead.
+priv fn once(t: str, old: str, new: str) -> str { let k = (try t.find(old)).ok() ?? return t.clone(); "${t[0u64..k]}$new${t[k + old.len()..t.len()]}" }

@@ -1,0 +1,69 @@
+/// Shapes and pictures held together as one.
+namespace doc
+
+@derive(Copy, Eq, Show)
+pub struct Member { pub object: u32, pub x: f32, pub y: f32 }
+
+/// The boxes of text an object holds: its own, or its members'.
+pub fn Document.boxes_in(d: Document, o: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let x: view Object = d.objects[o.to_u64()]
+    let k = d.drawings[x.drawing.to_u64()].story
+    if k != 0u32 { out.push(k) }
+    if x.group != 0u32 { for m in d.groups[x.group.to_u64()] { let j = d.drawings[d.objects[m.object.to_u64()].drawing.to_u64()].story; if j != 0u32 { out.push(j) } } }
+    out
+}
+
+/// The pictures an object shows.
+pub fn Document.pictures_in(d: Document, o: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let x: view Object = d.objects[o.to_u64()]
+    if x.media != 0u32 { out.push(x.media) }
+    if x.group != 0u32 { for m in d.groups[x.group.to_u64()] { let j = d.objects[m.object.to_u64()].media; if j != 0u32 { out.push(j) } } }
+    out
+}
+
+/// Turns and mirrors a group's members about the middle of a box `w` by `h`.
+pub fn Document.turn_members(mut d: Document, all: Vec<Member>, w: f32, h: f32, angle: f32, across: bool, down: bool) -> Vec<Member> {
+    let out: Vec<Member> = []
+    let a = angle * 0.01745329252
+    let (c, s) = (std.f32.cos(a), std.f32.sin(a))
+    for m in all {
+        let o = d.objects[m.object.to_u64()].clone()
+        let (x, y) = (m.x + o.w / 2.0 - w / 2.0, m.y + o.h / 2.0 - h / 2.0)
+        if across { x = 0.0 - x }
+        if down { y = 0.0 - y }
+        let (nx, ny) = (x * c - y * s, x * s + y * c)
+        // One mirror turns the other way round.
+        let back = across != down
+        if o.drawing != 0u32 {
+            let g = d.drawings[o.drawing.to_u64()].clone()
+            g.turn = around((if back { 0.0 - g.turn } else { g.turn }) + angle)
+            if across { g.flip_h = !g.flip_h }
+            if down { g.flip_v = !g.flip_v }
+            o.drawing = d.add_drawing(move g)
+        } else if o.media != 0u32 {
+            let f = d.finishes[o.finish.to_u64()]
+            f.turn = around((if back { 0.0 - f.turn.to_f32() } else { f.turn.to_f32() }) + angle).to_i32()
+            if across { f.flip_h = !f.flip_h }
+            if down { f.flip_v = !f.flip_v }
+            o.finish = d.add_finish(f)
+        }
+        let at = Member { object: d.objects.len().to_u32(), x: nx + w / 2.0 - o.w / 2.0, y: ny + h / 2.0 - o.h / 2.0 }
+        d.objects.push(move o)
+        out.push(at)
+    }
+    out
+}
+
+/// An angle from 0 up to 360.
+pub fn around(a: f32) -> f32 { let r = a - std.f32.floor(a / 360.0) * 360.0; if r >= 360.0 { 0.0 } else { r } }
+
+/// Whether a group can move to another document: its pictures have their bytes and none of it is text.
+pub fn Document.can_leave(d: Document, o: Object) -> bool {
+    for m in d.groups[o.group.to_u64()] {
+        let q: view Object = d.objects[m.object.to_u64()]
+        if d.drawings[q.drawing.to_u64()].story != 0u32 || (q.media != 0u32 && d.media[q.media.to_u64()].bytes.is_empty()) { return false }
+    }
+    true
+}

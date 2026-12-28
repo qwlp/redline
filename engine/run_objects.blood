@@ -35,12 +35,13 @@ pub fn Editor.leave_box(mut e: Editor) {
 }
 
 /// A copy of an object to change. Text is not copied: both share it until one is given its own.
-pub fn copy(o: doc.Object) -> doc.Object { doc.Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: o.media, story: o.story, w: o.w, h: o.h, place: o.place, drawing: o.drawing, finish: o.finish, alt: o.alt.clone(), name: o.name.clone(), sum: o.sum, chart: o.chart, diagram: o.diagram } }
+pub fn copy(o: doc.Object) -> doc.Object { doc.Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: o.media, story: o.story, w: o.w, h: o.h, place: o.place, drawing: o.drawing, finish: o.finish, alt: o.alt.clone(), name: o.name.clone(), sum: o.sum, chart: o.chart, diagram: o.diagram, group: o.group } }
 
 /// Puts a changed object where the old one was and keeps it chosen.
 pub fn Editor.change_object(mut e: Editor, at: doc.Pos, move o: doc.Object) {
     let n = e.d.objects.len()
     if !(o.kind is .Inline) { return }
+    e.touch_boxes(o)
     if !e.d.drawings[o.drawing.to_u64()].watermark { o.raw = docx.object_xml(e.d, o, 10000u64 + n) }
     e.d.objects.push(move o)
     let p = e.d.paras[at.para].clone()
@@ -56,6 +57,7 @@ pub fn Editor.change_object(mut e: Editor, at: doc.Pos, move o: doc.Object) {
 
 pub fn Editor.add_object(mut e: Editor, move o: doc.Object) {
     let n = 10000u64 + e.d.objects.len()
+    e.touch_boxes(o)
     o.raw = docx.object_xml(e.d, o, n)
     let base = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }
     e.insert_object(move o, base)
@@ -74,13 +76,15 @@ pub fn Editor.run_objects(mut e: Editor, id: str, a: Args) -> Result<str, str> {
     match id {
         "insert.shape" | "insert.textBox" | "insert.wordArt" => return e.new_shape(id, a)
         "select.objects" => return e.next_object()
+        "arrange.group" => return e.group_up(a)
+        "arrange.ungroup" => return e.ungroup()
         "arrange.selectionPane" => return e.list_objects()
         _ => {}
     }
     e.leave_box()
     let (at, ix) = e.object_here() ?? return .Err("Choose a picture or shape first")
     let o = copy(e.d.objects[ix.to_u64()])
-    if o.media == 0u32 && o.drawing == 0u32 && !o.raw.contains("<a:graphic") { return .Err("This object can't be changed here") }
+    if o.media == 0u32 && o.drawing == 0u32 && o.group == 0u32 && !o.raw.contains("<a:graphic") { return .Err("This object can't be changed here") }
     if id.starts_with("arrange.") { return e.arrange(id, a, at, move o) }
     if id == "object.altText" || id == "picture.altText" { o.alt = a.text("text").clone(); e.change_object(at, move o); return done() }
     if id == "picture.size" {
@@ -93,6 +97,7 @@ pub fn Editor.run_objects(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         return done()
     }
     if id.starts_with("picture.") { return e.finish(id, a, at, move o) }
+    if o.group != 0u32 { return .Err("Take the group apart first, then change its shapes") }
     if o.drawing == 0u32 { return .Err("That is a picture, not a shape") }
     e.restyle(id, a, at, move o)
 }
@@ -100,24 +105,12 @@ pub fn Editor.run_objects(mut e: Editor, id: str, a: Args) -> Result<str, str> {
 /// Gives an object a new size; a box's text is laid out again to fit it.
 pub fn Editor.resize(mut e: Editor, at: doc.Pos, move o: doc.Object, w: f32, h: f32) {
     let (kx, ky) = (std.num.clamp(w, 1.0, 1584.0) / o.w, std.num.clamp(h, 1.0, 1584.0) / std.num.max(o.h, 1.0))
-    o.w *= kx
-    o.h = std.num.max(o.h, 1.0) * ky
-    if o.drawing != 0u32 {
-        let g = e.d.drawings[o.drawing.to_u64()].clone()
-        for s in mut g.strokes { for p in mut s { p.0 *= kx; p.1 *= ky } }
-        if g.story != 0u32 {
-            let k = g.story.to_u64()
-            let paras: Vec<doc.Para> = []
-            for p in e.d.stories[k].paras { paras.push(p.clone()) }
-            g.story = e.add_box(move paras, o.w - g.inset[0u64] - g.inset[2u64])
-        }
-        o.drawing = e.d.add_drawing(move g)
-    }
+    let o = e.scaled(move o, kx, ky)
     e.change_object(at, move o)
 }
 
 /// A box's text as a story of its own.
-priv fn Editor.add_box(mut e: Editor, move paras: Vec<doc.Para>, width: f32) -> u32 {
+pub fn Editor.add_box(mut e: Editor, move paras: Vec<doc.Para>, width: f32) -> u32 {
     let k = e.add_story(.Box, move paras, "", "")
     e.d.stories[k.to_u64()].width = std.num.max(width, 1.0)
     e.lay_stories()
@@ -214,7 +207,12 @@ priv fn Editor.arrange(mut e: Editor, id: str, a: Args, at: doc.Pos, move o: doc
             let way = a.text("way")
             let more: f32 = if id == "arrange.rotation" { 0.0 } else if way == "right 90" { 90.0 } else if way == "left 90" { 270.0 } else { 0.0 }
             let (h, v) = (id == "arrange.rotate" && way == "flip across", id == "arrange.rotate" && way == "flip down")
-            if o.drawing != 0u32 {
+            if o.group != 0u32 {
+                let was = e.d.groups[o.group.to_u64()].clone()
+                let all = e.d.turn_members(was, o.w, o.h, if id == "arrange.rotation" { a.num("angle", 0.0).to_f32() } else { more }, h, v)
+                e.d.groups.push(move all)
+                o.group = (e.d.groups.len() - 1u64).to_u32()
+            } else if o.drawing != 0u32 {
                 let g = e.d.drawings[o.drawing.to_u64()].clone()
                 g.turn = if id == "arrange.rotation" { wheel(a.num("angle", 0.0)) } else { wheel((g.turn + more).to_f64()) }
                 if h { g.flip_h = !g.flip_h }

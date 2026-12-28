@@ -326,8 +326,8 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
                 }
                 _ => {
                     let raw = numbered(d.objects[o].raw, m)
-                    let story = d.drawings[d.objects[o].drawing.to_u64()].story
-                    if m.boxes.lookup(story) is .Some(t) { raw = with_text(raw, t) }
+                    let own = d.drawings[d.objects[o].drawing.to_u64()].story
+                    for story in d.boxes_in(o.to_u32()) { if m.boxes.lookup(story) is .Some(t) { raw = if story == own { with_text(raw, t) } else { raw.replace("wc-box-$story<", "$t<") } } }
                     out.push_str(raw)
                 }
             }
@@ -384,8 +384,7 @@ priv fn relate_all(d: doc.Document, mut p: Package, mut m: Markup, part: str, st
             } else if x.starts_with("wc-chart-") { p.relate(part, "chart", "word/charts/wordcraft${x[9u64..x.len()]}.xml", false)? } else { p.relate(part, "hyperlink", xml.decode(std.bytes.of_str(x[8u64..x.len()])), true)? }
             m.ids.insert(x.clone(), move id)
         }
-        let a = d.objects[o].drawing.to_u64()
-        if d.drawings[a].story != 0u32 { relate_all(d, mut p, mut m, part, d.drawings[a].story)? }
+        for k in d.boxes_in(o.to_u32()) { relate_all(d, mut p, mut m, part, k)? }
     } }
 }
 
@@ -495,10 +494,10 @@ priv fn story_name(k: doc.StoryKind) -> (str, str, str) {
 
 /// Writes the changed text of the boxes a story holds, ready to go into their shapes.
 priv fn write_boxes(mut d: doc.Document, mut m: Markup, story: u32) fails { Error } {
-    if d.drawings.len() < 2u64 { return }
+    if d.drawings.len() < 2u64 && d.groups.len() < 2u64 { return }
     let all: Vec<u32> = []
     let paras: view Vec<doc.Para> = if story == 0u32 { d.paras } else { d.stories[story.to_u64()].paras }
-    for q in paras { for s in q.spans { let k = d.drawings[d.objects[d.formats[s.format.to_u64()].object.to_u64()].drawing.to_u64()].story; if k != 0u32 && d.stories[k.to_u64()].changed { all.push(k) } } }
+    for q in paras { for s in q.spans { for k in d.boxes_in(d.formats[s.format.to_u64()].object) { if d.stories[k.to_u64()].changed { all.push(k) } } } }
     for k in all {
         let out = std.bytes.Bytes.new()
         story_blocks(mut d, k.to_u64(), mut out, m)?

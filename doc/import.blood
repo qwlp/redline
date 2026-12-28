@@ -84,7 +84,7 @@ priv fn Document.paras_from(mut d: Document, from: Document, p: ParaProps, mut m
 
 /// Pictures come with their bytes. What refers to other parts of its file comes as its label.
 priv fn Document.object_from(mut d: Document, from: Document, o: Object) -> u32 {
-    let n = Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: 0u32, story: 0u32, w: o.w, h: o.h, place: 0u32, drawing: 0u32, finish: 0u32, alt: o.alt.clone(), name: o.name.clone(), sum: o.sum, chart: o.chart, diagram: o.diagram }
+    let n = Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: 0u32, story: 0u32, w: o.w, h: o.h, place: 0u32, drawing: 0u32, finish: 0u32, alt: o.alt.clone(), name: o.name.clone(), sum: o.sum, chart: o.chart, diagram: o.diagram, group: o.group }
     if o.sum != 0u32 {
         let s: view math.Sum = from.sums[o.sum.to_u64()]
         d.sums.push(math.Sum { node: s.node.clone(), display: s.display, side: s.side, number: s.number.clone() })
@@ -94,6 +94,14 @@ priv fn Document.object_from(mut d: Document, from: Document, o: Object) -> u32 
         n.chart = 0u32
         n.diagram = 0u32
         if o.chart != 0u32 { let c = from.charts[o.chart.to_u64()].clone(); c.fresh = true; d.charts.push(move c); n.chart = (d.charts.len() - 1u64).to_u32() } else { let g = from.diagrams[o.diagram.to_u64()].clone(); g.fresh = true; d.diagrams.push(move g); n.diagram = (d.diagrams.len() - 1u64).to_u32() }
+        if o.place != 0u32 { n.place = d.add_place(from.places[o.place.to_u64()]) }
+        n.raw = docx.object_xml(d, n, 20000u64 + d.objects.len())
+    } else if o.group != 0u32 && from.can_leave(o) {
+        n.group = 0u32
+        let all: Vec<Member> = []
+        for m in from.groups[o.group.to_u64()] { let k = d.object_from(from, from.objects[m.object.to_u64()]); all.push(Member { object: k, x: m.x, y: m.y }) }
+        d.groups.push(move all)
+        n.group = (d.groups.len() - 1u64).to_u32()
         if o.place != 0u32 { n.place = d.add_place(from.places[o.place.to_u64()]) }
         n.raw = docx.object_xml(d, n, 20000u64 + d.objects.len())
     } else if o.media != 0u32 && !from.media[o.media.to_u64()].bytes.is_empty() {

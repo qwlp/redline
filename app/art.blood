@@ -31,6 +31,13 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
         }
         return
     }
+    if o.group != 0u32 {
+        let n = v.spots.len()
+        for m in s.e.d.groups[o.group.to_u64()] { let q: view doc.Object = s.e.d.objects[m.object.to_u64()]; paint_object(s, mut v, m.object, x + m.x * k, y + m.y * k, q.w * k, q.h * k, b) }
+        // The group is what a click takes hold of, not what is in it.
+        v.spots.truncate(n)
+        return
+    }
     if o.chart != 0u32 { paint_chart(s, mut v, s.e.d.charts[o.chart.to_u64()], x, y, w, h, k); return }
     if o.diagram != 0u32 { paint_diagram(s, mut v, s.e.d.diagrams[o.diagram.to_u64()], x, y, w, h, k); return }
     if s.drawable.contains(o.media) {

@@ -141,12 +141,19 @@ pub fn Reader.drawn(mut r: Reader, raw: str, inner: str) -> doc.Object fails { E
     if !to.is_empty() { if read_chart(r.part_text(to)) is .Some(c) { r.d.charts.push(move c); o.chart = (r.d.charts.len() - 1u64).to_u32(); o.label = "Chart"; return o } }
     let dm = r.rels.lookup(head_attr(part_of(data, "dgm:relIds"), "r:dm")) ?? ""
     let found = if dm.is_empty() { own_diagram(about) } else { read_diagram(r.part_text(dm)) }
+    if found is .None {
+        let together = child(data, "wgp")?
+        if !together.is_empty() {
+            let all = r.read_group(o.w, o.h, together)?
+            if !all.is_empty() { r.d.groups.push(move all); o.group = (r.d.groups.len() - 1u64).to_u32(); o.label = "Group"; return o }
+        }
+    }
     if found is .Some(g) { r.d.diagrams.push(move g); o.diagram = (r.d.diagrams.len() - 1u64).to_u32(); o.label = "Diagram"; return o }
     o.label = if data.contains("/chart") { "Chart" } else if data.contains("/diagram") { "Diagram" } else { "Drawing" }
     o
 }
 
-priv fn Reader.read_picture(mut r: Reader, mut o: doc.Object, pic: str) fails { Error } {
+pub fn Reader.read_picture(mut r: Reader, mut o: doc.Object, pic: str) fails { Error } {
     let fill = child(pic, "blipFill")?
     let blip = child(fill, "blip")?
     let id = head_attr(blip, "r:embed")
@@ -189,7 +196,7 @@ priv fn Reader.read_picture(mut r: Reader, mut o: doc.Object, pic: str) fails { 
     o.finish = r.d.add_finish(f)
 }
 
-priv fn Reader.read_shape(mut r: Reader, mut o: doc.Object, shape: str) fails { Error } {
+pub fn Reader.read_shape(mut r: Reader, mut o: doc.Object, shape: str) fails { Error } {
     let look = child(shape, "spPr")?
     let style = child(shape, "style")?
     let a = doc.Drawing.new(.Shape, "rect")
@@ -303,6 +310,20 @@ priv fn form_xml(turn: f32, flip_h: bool, flip_v: bool, w: f32, h: f32) -> str {
 
 priv fn snap_name(s: doc.Snap, down: bool) -> str { match s { .Middle => "center", .End => if down { "bottom" } else { "right" }, _ => if down { "top" } else { "left" } } }
 
+pub fn picture_graphic(d: doc.Document, o: doc.Object, n: u64) -> str {
+    let title = if o.name.is_empty() { "$n" } else { o.name.clone() }
+    let f = d.finishes[o.finish.to_u64()]
+    let edits = ""
+    if f.clear > 0i32 { edits.push("<a:alphaModFix amt=\"${(100i32 - f.clear) * 1000i32}\"/>") }
+    match f.tint { 1u32 => edits.push("<a:grayscl/>"), 2u32 => edits.push("<a:biLevel thresh=\"50000\"/>"), 3u32 => edits.push("<a:duotone><a:srgbClr val=\"2B1B0E\"/><a:srgbClr val=\"F4E4C8\"/></a:duotone>"), _ => {} }
+    if f.tint == 4u32 { edits.push("<a:lum bright=\"70000\" contrast=\"-70000\"/>") } else if f.bright != 0i32 || f.contrast != 0i32 { edits.push("<a:lum bright=\"${f.bright * 1000i32}\" contrast=\"${f.contrast * 1000i32}\"/>") }
+    let c = f.crop
+    let cut = if c[0u64] + c[1u64] + c[2u64] + c[3u64] > 0i32 { "<a:srcRect l=\"${c[0u64]}\" t=\"${c[1u64]}\" r=\"${c[2u64]}\" b=\"${c[3u64]}\"/>" } else { "" }
+    let line = if f.line & doc.COLOR_SET != 0u32 && f.width > 0i32 { "<a:ln w=\"${f.width.to_i64() * 12700i64 / 8i64}\">${fill_xml(f.line, 1.0)}</a:ln>" } else { "" }
+    let form = match f.edge { 1u32 => "roundRect", 2u32 => "ellipse", _ => "rect" }
+    "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$PIC\"><pic:pic xmlns:pic=\"$PIC\"><pic:nvPicPr><pic:cNvPr id=\"$n\" name=\"${esc(title)}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:embed=\"wc-media-${o.media}\">$edits</a:blip>$cut<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>${form_xml(f.turn.to_f32(), f.flip_h, f.flip_v, o.w, o.h)}<a:prstGeom prst=\"$form\"><a:avLst/></a:prstGeom>$line${if f.shadow { SHADOW } else { "" }}</pic:spPr></pic:pic></a:graphicData></a:graphic>"
+}
+
 /// Markup for a picture or shape as it now is, as a whole run. `n` is a number no other object has.
 /// A shape's text goes in when the document is saved.
 pub fn object_xml(d: doc.Document, o: doc.Object, n: u64) -> str {
@@ -312,16 +333,7 @@ pub fn object_xml(d: doc.Document, o: doc.Object, n: u64) -> str {
     let group = false
     let note = ""
     if o.media != 0u32 {
-        let f = d.finishes[o.finish.to_u64()]
-        let edits = ""
-        if f.clear > 0i32 { edits.push("<a:alphaModFix amt=\"${(100i32 - f.clear) * 1000i32}\"/>") }
-        match f.tint { 1u32 => edits.push("<a:grayscl/>"), 2u32 => edits.push("<a:biLevel thresh=\"50000\"/>"), 3u32 => edits.push("<a:duotone><a:srgbClr val=\"2B1B0E\"/><a:srgbClr val=\"F4E4C8\"/></a:duotone>"), _ => {} }
-        if f.tint == 4u32 { edits.push("<a:lum bright=\"70000\" contrast=\"-70000\"/>") } else if f.bright != 0i32 || f.contrast != 0i32 { edits.push("<a:lum bright=\"${f.bright * 1000i32}\" contrast=\"${f.contrast * 1000i32}\"/>") }
-        let c = f.crop
-        let cut = if c[0u64] + c[1u64] + c[2u64] + c[3u64] > 0i32 { "<a:srcRect l=\"${c[0u64]}\" t=\"${c[1u64]}\" r=\"${c[2u64]}\" b=\"${c[3u64]}\"/>" } else { "" }
-        let line = if f.line & doc.COLOR_SET != 0u32 && f.width > 0i32 { "<a:ln w=\"${f.width.to_i64() * 12700i64 / 8i64}\">${fill_xml(f.line, 1.0)}</a:ln>" } else { "" }
-        let form = match f.edge { 1u32 => "roundRect", 2u32 => "ellipse", _ => "rect" }
-        graphic = "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$PIC\"><pic:pic xmlns:pic=\"$PIC\"><pic:nvPicPr><pic:cNvPr id=\"$n\" name=\"${esc(title)}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:embed=\"wc-media-${o.media}\">$edits</a:blip>$cut<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>${form_xml(f.turn.to_f32(), f.flip_h, f.flip_v, o.w, o.h)}<a:prstGeom prst=\"$form\"><a:avLst/></a:prstGeom>$line${if f.shadow { SHADOW } else { "" }}</pic:spPr></pic:pic></a:graphicData></a:graphic>"
+        graphic = picture_graphic(d, o, n)
     } else if o.chart != 0u32 && d.charts[o.chart.to_u64()].fresh {
         graphic = chart_graphic(o.chart)
     } else if o.diagram != 0u32 && d.diagrams[o.diagram.to_u64()].fresh {
@@ -329,6 +341,10 @@ pub fn object_xml(d: doc.Document, o: doc.Object, n: u64) -> str {
         group = true
         note = diagram_note(d.diagrams[o.diagram.to_u64()])
         graphic = diagram_graphic(d.diagrams[o.diagram.to_u64()], o.w, o.h, d.theme_now, n)
+    } else if o.group != 0u32 {
+        shape = true
+        group = true
+        graphic = group_graphic(d, d.groups[o.group.to_u64()], o.w, o.h, n)
     } else if o.drawing != 0u32 {
         shape = true
         graphic = shape_graphic(d.drawings[o.drawing.to_u64()], o.w, o.h, n)

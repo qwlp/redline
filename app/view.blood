@@ -343,12 +343,13 @@ pub fn State.missing_pictures(s: State) -> Vec<u32> {
 }
 
 priv fn State.pictures_in(s: State, mut out: Vec<u32>, l: layout.Layout, page: u64) {
-    for f in l.pages[page].floats { let m = s.e.d.objects[f.object.to_u64()].media; if m != 0u32 && s.pics.lookup(m.to_u64()) is .None && !out.contains(m) { out.push(m) } }
+    for f in l.pages[page].floats { for m in s.e.d.pictures_in(f.object) { if s.pics.lookup(m.to_u64()) is .None && !out.contains(m) { out.push(m) } } }
     for x in l.pages[page].slices {
         let q: view layout.Lines = l.lines[x.para.to_u64()]
         for i in x.first..x.last { let ln = q.lines[i.to_u64()]; for k in ln.first..ln.first + ln.count {
-            let m = s.e.d.objects[s.e.d.formats[q.frags[k.to_u64()].format.to_u64()].object.to_u64()].media
-            if m != 0u32 && s.pics.lookup(m.to_u64()) is .None && !out.contains(m) { out.push(m) }
+            let o = s.e.d.formats[q.frags[k.to_u64()].format.to_u64()].object
+            if o == 0u32 { continue }
+            for m in s.e.d.pictures_in(o) { if s.pics.lookup(m.to_u64()) is .None && !out.contains(m) { out.push(m) } }
         } }
     }
 }

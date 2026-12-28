@@ -1,0 +1,144 @@
+/// Putting shapes together and taking them apart.
+namespace engine
+
+/// Text of boxes in an object goes out with it when saved, since its markup is made anew.
+pub fn Editor.touch_boxes(mut e: Editor, o: doc.Object) {
+    let all: Vec<u32> = [o.drawing]
+    if o.group != 0u32 { for m in e.d.groups[o.group.to_u64()] { all.push(e.d.objects[m.object.to_u64()].drawing) } }
+    for g in all { let k = e.d.drawings[g.to_u64()].story; if k != 0u32 { e.d.stories[k.to_u64()].changed = true } }
+}
+
+/// An object at another size, with what is in it.
+pub fn Editor.scaled(mut e: Editor, move o: doc.Object, kx: f32, ky: f32) -> doc.Object {
+    o.w *= kx
+    o.h = std.num.max(o.h, 1.0) * ky
+    if o.group != 0u32 {
+        let all: Vec<doc.Member> = []
+        let was = e.d.groups[o.group.to_u64()].clone()
+        for m in was {
+            let one = copy(e.d.objects[m.object.to_u64()])
+            let done = e.scaled(move one, kx, ky)
+            e.d.objects.push(move done)
+            all.push(doc.Member { object: (e.d.objects.len() - 1u64).to_u32(), x: m.x * kx, y: m.y * ky })
+        }
+        e.d.groups.push(move all)
+        o.group = (e.d.groups.len() - 1u64).to_u32()
+    } else if o.drawing != 0u32 {
+        let g = e.d.drawings[o.drawing.to_u64()].clone()
+        for s in mut g.strokes { for p in mut s { p.0 *= kx; p.1 *= ky } }
+        if g.story != 0u32 {
+            let k = g.story.to_u64()
+            let paras: Vec<doc.Para> = []
+            for p in e.d.stories[k].paras { paras.push(p.clone()) }
+            g.story = e.add_box(move paras, o.w - g.inset[0u64] - g.inset[2u64])
+        }
+        o.drawing = e.d.add_drawing(move g)
+    }
+    o
+}
+
+/// A float that may join a group: where it is, its number, its box on the page, and the page.
+struct Loose { at: doc.Pos, object: u32, box: layout.Rect, page: u64 }
+
+priv fn Editor.loose(e: Editor, names: Vec<str>) -> Vec<Loose> {
+    let out: Vec<Loose> = []
+    let (a, b) = e.range()
+    for pg in 0..e.l.pages.len() {
+        let p: view layout.Page = e.l.pages[pg]
+        for f in p.floats {
+            let o: view doc.Object = e.d.objects[f.object.to_u64()]
+            let i = f.para.to_u64()
+            let wanted = names.is_empty() && i >= a.para && i <= b.para
+            for n in names { if n.lower() == o.name.lower() { wanted = true } }
+            if !wanted { continue }
+            let from: u64 = 0u64
+            for s in e.d.paras[i].spans {
+                if e.d.formats[s.format.to_u64()].object == f.object { out.push(Loose { at: doc.Pos { para: i, at: from }, object: f.object, box: layout.place_of(e.d, e.l.geos[p.geo.to_u64()], p.top, p.height, p.top, f), page: pg }) }
+                from = s.end.to_u64()
+            }
+        }
+    }
+    out
+}
+
+pub fn Editor.group_up(mut e: Editor, a: Args) -> Result<str, str> {
+    e.leave_box()
+    if e.active != 0u32 { return .Err("Shapes can be grouped only in the document's own text") }
+    let names: Vec<str> = []
+    for n in a.text("names").split(";") { if !n.trim().is_empty() { names.push(n.trim().clone()) } }
+    let all = e.loose(names)
+    if all.len() < 2u64 { return .Err("Select text that two or more floating shapes are fixed to, or type their names. An object in line with the text needs text wrapping first") }
+    for x in all {
+        if x.page != all[0u64].page { return .Err("The shapes are on different pages") }
+        let o: view doc.Object = e.d.objects[x.object.to_u64()]
+        if o.media == 0u32 && o.drawing == 0u32 && o.group == 0u32 { return .Err("${if o.name.is_empty() { o.label.clone() } else { o.name.clone() }} can't be part of a group") }
+        if e.d.drawings[o.drawing.to_u64()].watermark { return .Err("A watermark can't be part of a group") }
+    }
+    let r = all[0u64].box
+    let (x1, y1) = (r.x + r.w, r.y + r.h)
+    for x in all { x1 = std.num.max(x1, x.box.x + x.box.w); y1 = std.num.max(y1, x.box.y + x.box.h); r.x = std.num.min(r.x, x.box.x); r.y = std.num.min(r.y, x.box.y) }
+    // The ones behind come first.
+    let order: Vec<u64> = []
+    for i in 0..all.len() { order.push(i) }
+    order.sort_by_key() { i => e.d.places[e.d.objects[all[i].object.to_u64()].place.to_u64()].z }
+    let made: Vec<doc.Member> = []
+    for i in order {
+        let o: view doc.Object = e.d.objects[all[i].object.to_u64()]
+        let (dx, dy) = (all[i].box.x - r.x, all[i].box.y - r.y)
+        // A group in a group gives its members.
+        if o.group != 0u32 { for m in e.d.groups[o.group.to_u64()] { made.push(doc.Member { object: m.object, x: m.x + dx, y: m.y + dy }) } } else { made.push(doc.Member { object: all[i].object, x: dx, y: dy }) }
+    }
+    let first = all[order[0u64]].at
+    let base = e.d.objects[all[order[order.len() - 1u64]].object.to_u64()].place
+    let place = e.d.places[base.to_u64()]
+    place = doc.Place { across: .Page, down: .Page, snap_x: .None, snap_y: .None, x: (r.x * 20.0).to_i32(), y: (r.y * 20.0).to_i32(), ..place }
+    let steps: u64 = 0u64
+    // The later ones go first so the earlier keep their places.
+    let k = all.len()
+    let gone: Vec<doc.Pos> = []
+    for x in all { gone.push(x.at) }
+    gone.sort_by_key() { p => (p.para, p.at) }
+    while k > 0u64 { k -= 1u64; if gone[k] == first { continue }; let p = e.d.paras[gone[k].para].cut(0u64, gone[k].at); doc.join(mut p, e.d.paras[gone[k].para].cut(gone[k].at + 3u64, e.d.paras[gone[k].para].text.len())); e.put(gone[k].para, 1u64, [move p]); if gone[k].para == first.para && gone[k].at < first.at { first.at -= 3u64 }; steps += 1u64 }
+    e.d.groups.push(move made)
+    let o = doc.Object.plain(.Inline, "", "Group")
+    o.group = (e.d.groups.len() - 1u64).to_u32()
+    o.w = std.num.max(x1 - r.x, 1.0)
+    o.h = std.num.max(y1 - r.y, 1.0)
+    o.name = "Group ${e.d.objects.len()}"
+    o.place = e.d.add_place(place)
+    e.change_object(first, move o)
+    e.join_steps(steps + 1u64)
+    .Ok("Grouped ${all.len()}")
+}
+
+pub fn Editor.ungroup(mut e: Editor) -> Result<str, str> {
+    e.leave_box()
+    let (at, ix) = e.object_here() ?? return .Err("Choose a group first")
+    let o = copy(e.d.objects[ix.to_u64()])
+    if o.group == 0u32 { return .Err("That isn't a group") }
+    if o.place == 0u32 { return .Err("Give the group text wrapping first, so its shapes have somewhere to go") }
+    let p = e.d.places[o.place.to_u64()]
+    // One set by a side is measured from where it now is.
+    if !(p.snap_x is .None) || !(p.snap_y is .None) {
+        for x in e.loose([]) { if x.object == ix { p = doc.Place { across: .Page, down: .Page, snap_x: .None, snap_y: .None, x: (x.box.x * 20.0).to_i32(), y: (x.box.y * 20.0).to_i32(), ..p } } }
+    }
+    let base = doc.CharProps { object: 0u32, ..e.d.formats[e.d.paras[at.para].format_at(at.at + 1u64).to_u64()] }
+    let q = e.d.paras[at.para].cut(0u64, at.at)
+    let all = e.d.groups[o.group.to_u64()].clone()
+    for i in 0..all.len() {
+        let m = all[i]
+        let one = copy(e.d.objects[m.object.to_u64()])
+        one.place = e.d.add_place(doc.Place { x: p.x + (m.x * 20.0).to_i32(), y: p.y + (m.y * 20.0).to_i32(), z: p.z + i.to_i32(), ..p })
+        if one.name.is_empty() { one.name = "Shape ${e.d.objects.len()}" }
+        e.touch_boxes(one)
+        one.raw = docx.object_xml(e.d, one, 10000u64 + e.d.objects.len())
+        e.d.objects.push(move one)
+        let f = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32(), ..base })
+        doc.join(mut q, doc.Para { text: "\u{fffc}", spans: [doc.Span { end: 3u32, format: f }], props: e.d.paras[at.para].props, cell: e.d.paras[at.para].cell, rev: 0u64 })
+    }
+    doc.join(mut q, e.d.paras[at.para].cut(at.at + 3u64, e.d.paras[at.para].text.len()))
+    q.rev = e.d.stamp()
+    e.put(at.para, 1u64, [move q])
+    e.set_caret(doc.Pos { para: at.para, at: at.at }, false)
+    .Ok("${all.len()} shapes, each on its own")
+}
