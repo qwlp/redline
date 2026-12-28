@@ -1,7 +1,7 @@
 /// Commands that read or write files, shared by the window and the command line.
 namespace app
 
-priv const FILE_IDS: str = " insert.picture insert.textFromFile picture.change mailings.recipients mailings.finish mailings.printDocuments picture.compress picture.removeBackground insert.spreadsheet insert.object insert.onlinePicture insert.screenshot "
+priv const FILE_IDS: str = " insert.picture insert.textFromFile picture.change mailings.recipients insert.model3d mailings.finish mailings.printDocuments picture.compress picture.removeBackground insert.spreadsheet insert.object insert.onlinePicture insert.screenshot "
 
 pub fn needs_files(id: str) -> bool { FILE_IDS.contains(" $id ") }
 
@@ -12,6 +12,14 @@ priv fn read_text_file(path: str) -> Result<str, str> needs { std.sys.Fs } {
 }
 
 priv fn ending(path: str) -> str { let p = path.split("."); p[p.len() - 1u64].lower() }
+
+/// The rows of a list: a spreadsheet's first sheet, or text with commas or tabs.
+priv fn rows_in(path: str) -> Result<Vec<Vec<str>>, str> needs { std.sys.Fs } {
+    let k = ending(path)
+    if k != "xlsx" && k != "ods" { return match read_text_file(path) { .Err(m) => .Err(m), .Ok(t) => .Ok(engine.read_rows(t)) } }
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
+    if k == "ods" { docx.read_ods(move bytes) } else { docx.read_sheet(move bytes) }
+}
 
 /// Has another program make a picture file, puts that in the text and removes the file.
 priv fn shot_by(mut e: engine.Editor, first: Vec<str>, last: Vec<str>, bad: str) -> Result<str, str> needs { std.sys.Host } {
@@ -45,13 +53,20 @@ pub fn file_command(mut e: engine.Editor, id: str, a: engine.Args) -> Result<str
         }
         "insert.object" => match ending(path) {
             "png" | "jpg" | "jpeg" | "gif" | "bmp" => put_picture(mut e, path)
-            "csv" | "tsv" | "xlsx" => file_command(mut e, "insert.spreadsheet", a)
+            "stl" | "obj" | "glb" => file_command(mut e, "insert.model3d", a)
+            "csv" | "tsv" | "xlsx" | "ods" => file_command(mut e, "insert.spreadsheet", a)
             _ => file_command(mut e, "insert.textFromFile", a)
         }
         "insert.spreadsheet" => {
-            if ending(path) != "xlsx" { return match read_text_file(path) { .Err(m) => .Err(m), .Ok(t) => e.insert_rows(engine.read_rows(t)) } }
+            match rows_in(path) { .Err(m) => .Err(m), .Ok(rows) => e.insert_rows(rows) }
+        }
+        "insert.model3d" => {
             let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
-            match docx.read_sheet(move bytes) { .Err(m) => .Err(m), .Ok(rows) => e.insert_rows(rows) }
+            let p = match draw_model(bytes.view_of(), ending(path), a.num("turn", 30.0).to_f32(), a.num("tilt", 20.0).to_f32()) { .Err(m) => return .Err(m), .Ok(p) => move p }
+            let (w, h) = (p.w, p.h)
+            let png = image.png_encode(p) catch { _ => return .Err("The picture can't be made") }
+            e.insert_picture(move png, "png", w, h, "3-D model ${docx.leaf(path)}")
+            .Ok("The model is in the text as a picture. To see another side, insert it again with another turn or tilt")
         }
         "insert.onlinePicture" => {
             if !(path.starts_with("https://") || path.starts_with("http://")) { return .Err("Type the picture's whole address, starting with https://") }
@@ -71,7 +86,17 @@ pub fn file_command(mut e: engine.Editor, id: str, a: engine.Args) -> Result<str
             let p = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => return .Err("$path isn't a picture that can be shown") }
             e.change_picture(move bytes, kind, p.w, p.h)
         }
-        "mailings.recipients" => match read_text_file(path) { .Err(m) => .Err(m), .Ok(t) => { let all = a.m.clone(); all.insert("data", move t); e.run(id, engine.Args { m: move all }) } }
+        "mailings.recipients" => {
+            let k = ending(path)
+            let t = if k == "xlsx" || k == "ods" {
+                let out = ""
+                for r in match rows_in(path) { .Err(m) => return .Err(m), .Ok(rows) => move rows } { for i in 0..r.len() { if i > 0u64 { out.push(",") }; out.push("\"${r[i].replace("\"", "\"\"")}\"") }; out.push("\n") }
+                out
+            } else { match read_text_file(path) { .Err(m) => return .Err(m), .Ok(t) => move t } }
+            let all = a.m.clone()
+            all.insert("data", move t)
+            e.run(id, engine.Args { m: move all })
+        }
         "picture.compress" => e.compress(a)
         "picture.removeBackground" => e.clear_background(a)
         "mailings.printDocuments" => .Err("Printing needs the window")

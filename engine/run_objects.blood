@@ -115,7 +115,7 @@ pub fn Editor.add_box(mut e: Editor, move paras: Vec<doc.Para>, width: f32) -> u
     k
 }
 
-priv fn Editor.new_shape(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+fn Editor.new_shape(mut e: Editor, id: str, a: Args) -> Result<str, str> {
     e.leave_box()
     if e.active != 0u32 && e.d.stories[e.active.to_u64()].kind is .Footnote | .Endnote | .Comment { return .Err("Shapes can't go in a note or comment") }
     // A new shape joins a chosen one instead of replacing it.

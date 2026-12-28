@@ -91,6 +91,7 @@ insert.blankPage|Insert|Pages|Blank page||
 insert.pageBreak|Insert|Pages|Page break|Ctrl+Enter|
 insert.table|Insert|Tables|Table||rows:Rows:n:3;columns:Columns:n:3
 table.fromText|Insert|Tables|Text to table||separator:Columns separated by:c=tab/comma/semicolon:tab
+insert.video|Insert|Illustrations|Online video||address:Its address:t:https://;title:Title:t:
 insert.link|Insert|Links|Link|Ctrl+K|address:Address:t:https://;text:Text to show:t:
 insert.removeLink|Insert|Links|Remove link||
 insert.bookmark|Insert|Links|Bookmark||name:Name:t:

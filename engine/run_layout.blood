@@ -205,6 +205,24 @@ pub fn Editor.run_insert(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             e.insert_object(doc.Object.plain(.Close, "", ""), base)
             e.join_steps(3u64)
         }
+        "insert.video" => {
+            let to = a.text("address").trim().clone()
+            if !(to.starts_with("https://") && to.len() > 8u64 || to.starts_with("http://") && to.len() > 7u64) { return .Err("Type the video's whole address, starting with https://") }
+            if to.contains(" ") { return .Err("An address has no spaces in it") }
+            let title = a.text("title").trim().clone()
+            if title.is_empty() { title = to.split("/")[2u64].clone() }
+            let (steps, objects) = (e.undo.len(), e.d.objects.len())
+            // A dark frame that opens the video where it is.
+            e.insert_object(doc.Object.plain(.Open, "<w:hyperlink r:id=\"wc-link:${docx.esc(to)}\">", to), base)
+            let r = e.new_shape("insert.shape", Args.none().with("kind", "rectangle").with("width", "320").with("height", "180").with("fill", "1F2933").with("line", "1F2933").with("wrap", "in line with text").with("text", "▶\n$title"))
+            if r is .Err(m) { return .Err(m) }
+            if e.object_here() is .Some(at) { let o = e.d.objects[at.1.to_u64()].clone(); if at.1.to_u64() >= objects { o.alt = "Video: $title, $to"; e.change_object(at.0, move o) } }
+            let (_, z) = e.range()
+            e.set_caret(z, false)
+            e.insert_object(doc.Object.plain(.Close, "", ""), base)
+            e.join_steps(e.undo.len() - std.num.min(steps, e.undo.len()))
+            return .Ok("A frame that opens the video was put in the text. The video itself isn't in the document")
+        }
         "insert.removeLink" => {
             let p = e.caret.para
             let open: Option<u64> = .None

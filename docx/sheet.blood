@@ -52,3 +52,48 @@ pub fn read_sheet(move bytes: Vec<u8>) -> Result<Vec<Vec<str>>, str> {
     }
     .Ok(move rows)
 }
+
+/// The first sheet of an OpenDocument spreadsheet, as it is shown.
+pub fn read_ods(move bytes: Vec<u8>) -> Result<Vec<Vec<str>>, str> {
+    let z = zip.Archive.from_bytes(bytes.view_of()) catch { _ => return .Err("That isn't an ODS file") }
+    let raw = z.bytes("content.xml", zip.Options.default()) catch { _ => return .Err("That isn't an ODS file") }
+    let all = raw.to_str() catch { _ => return .Err("That sheet can't be read") }
+    let rows: Vec<Vec<str>> = []
+    ods_rows(part_of(all, "table:table"), mut rows, 0u32) catch { _ => return .Err("That sheet can't be read") }
+    // Sheets are filled up with empty rows.
+    while !rows.is_empty() && rows[rows.len() - 1u64].is_empty() { let _ = rows.try_pop() }
+    .Ok(move rows)
+}
+
+priv fn ods_rows(raw: str, mut rows: Vec<Vec<str>>, deep: u32) fails { Error } {
+    if deep > 8u32 || raw.is_empty() { return }
+    for r in children(raw)? {
+        if r.0 == "table-header-rows" || r.0 == "table-row-group" || r.0 == "table-rows" { ods_rows(r.1, mut rows, deep + 1u32)?; continue }
+        if r.0 != "table-row" { continue }
+        let row: Vec<str> = []
+        for c in children(r.1)? {
+            if c.0 != "table-cell" && c.0 != "covered-table-cell" { continue }
+            let t = ""
+            for p in children(c.1)? { if p.0 == "p" { if !t.is_empty() { t.push("\n") }; t.push(ods_text(p.1, 0u32)?) } }
+            for _ in 0..std.num.clamp((try std.num.parse_u64(head_attr(c.1, "table:number-columns-repeated"))).ok() ?? 1u64, 1u64, 500u64) { if row.len() < 500u64 { row.push(t.clone()) } }
+        }
+        while !row.is_empty() && row[row.len() - 1u64].is_empty() { let _ = row.try_pop() }
+        let n = std.num.clamp((try std.num.parse_u64(head_attr(r.1, "table:number-rows-repeated"))).ok() ?? 1u64, 1u64, 5000u64)
+        for _ in 0..n { if rows.len() < 5000u64 { rows.push(row.clone()) } }
+    }
+}
+
+/// The words of a line, with what is marked inside it.
+priv fn ods_text(raw: str, deep: u32) -> str fails { Error } {
+    let out = ""
+    if deep > 20u32 { return out }
+    let c = Cursor.open(std.bytes.of_str(raw))
+    while c.next()? {
+        match c.kind() {
+            .Text => out.push(c.text())
+            .StartTag | .EmptyTag => match c.name() { "s" => for _ in 0..std.num.clamp((try std.num.parse_u64(c.attr("c") ?? "1")).ok() ?? 1u64, 1u64, 100u64) { out.push(" ") }, "tab" => out.push("\t"), "line-break" => out.push("\n"), _ => {} }
+            _ => {}
+        }
+    }
+    out
+}

@@ -82,9 +82,10 @@ view.printLayout|View|Views|Pages|Ctrl+Alt+P|
 view.webLayout|View|Views|Web page||
 view.draft|View|Views|Draft|Ctrl+Alt+N|
 view.outline|View|Views|Outline|Ctrl+Alt+O|
-insert.spreadsheet|Insert|Tables|From a spreadsheet||path:File (CSV or XLSX):t:
+insert.spreadsheet|Insert|Tables|From a spreadsheet||path:File (CSV, XLSX or ODS):t:
 insert.object|Insert|Text|What a file holds||path:Text, spreadsheet or picture file:t:
 insert.onlinePicture|Insert|Illustrations|Picture from the web||path:Its address:t:https://
+insert.model3d|Insert|Illustrations|Picture of a 3-D model||path:File (STL, OBJ or GLB):t:;turn:Turned by (degrees):n:30;tilt:Tilted by (degrees):n:20
 insert.screenshot|Insert|Illustrations|Picture of the screen||area:Of:c=the whole screen/part:the whole screen
 references.researcher|References|Research|Search the web||text:For (the selection if empty):t:
 review.thesaurus|Review|Proofing|Other words|Shift+F7|word:For (the word at the caret if empty):t:
@@ -107,7 +108,7 @@ view.sideBySide|View|Window|Side by side||
 view.syncScroll|View|Window|Scroll together||
 view.split|View|Window|Split|Ctrl+Alt+S|
 outline.close|View|Outline|Close outline||
-mailings.recipients|Mailings|Start|Choose recipients||path:List (CSV or tab-separated text):t:
+mailings.recipients|Mailings|Start|Choose recipients||path:List (CSV, XLSX, ODS or tab-separated text):t:
 mailings.finish|Mailings|Finish|Merge to a file||path:New file:t:merged.docx;from:From record:n:1;to:To record, or empty for the last:t:
 tools.search|||Search|Alt+Q|
 "
