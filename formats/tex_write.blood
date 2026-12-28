@@ -1,0 +1,217 @@
+/// Writing LaTeX. Pictures can't stand in the text, so the caller saves them beside it.
+namespace formats
+
+priv struct TexOut { stem: str, pictures: Vec<(u32, str)>, inner: u32
+    /// How wide the cell around the present table is inside, in points.
+    room: f32 }
+
+priv const HEAD: str = "\\usepackage{iftex}\n\\ifPDFTeX\n\\usepackage[utf8]{inputenc}\n\\usepackage[T1]{fontenc}\n\\else\n\\usepackage{fontspec}\n\\fi\n\\usepackage{amsmath,amssymb,graphicx,longtable,multirow,xcolor}\n\\usepackage[normalem]{ulem}\n\\newcommand{\\marker}[1]{\\bgroup\\markoverwith{\\textcolor[HTML]{#1}{\\rule[-.5ex]{.1pt}{2.5ex}}}\\ULon}\n\\usepackage[colorlinks=true,allcolors=blue]{hyperref}\n\\setlength{\\parindent}{0pt}\n\\setlength{\\parskip}{6pt}\n"
+
+priv fn guard_tex(t: str) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while i < t.len() {
+        let n = std.text.decode_char(t, i).len
+        let c = t[i..i + n]
+        match c {
+            "\\" => out.push("\\textbackslash{}"), "{" | "}" | "$" | "&" | "#" | "%" | "_" => { out.push("\\"); out.push(c) }
+            "^" => out.push("\\textasciicircum{}"), "~" => out.push("\\textasciitilde{}"), "`" => out.push("\\textasciigrave{}"), "'" => out.push("\\textquotesingle{}"), "\"" => out.push("\\textquotedbl{}")
+            "\u{a0}" => out.push("~"), "\u{2009}" => out.push("\\,"), "\u{ad}" => out.push("\\-"), "\t" => out.push("\\quad{}"), "\u{b}" => out.push("\\\\{}"), "\u{c}" | "\u{e}" | "\u{fffc}" => {}
+            "-" => out.push(if i + 1u64 < t.len() && t.byte(i + 1u64) == '-' { "-{}" } else { "-" })
+            _ => out.push(c)
+        }
+        i += n
+    }
+    out
+}
+
+priv fn is_mono(name: str) -> bool { let n = name.lower(); n.contains("mono") || n.contains("courier") || n.contains("consolas") || n.contains("code") }
+
+priv fn TexOut.words(mut o: TexOut, mut d: doc.Document, p: doc.Para) -> str {
+    let out = ""
+    let base = d.resolve_chars(0u32, p.props)
+    let link: u32 = 0u32
+    let opened: Vec<bool> = []
+    for x in pieces(d, p) {
+        if x.object != 0u64 {
+            let (kind, sum, story, media) = (d.objects[x.object].kind, d.objects[x.object].sum, d.objects[x.object].story, d.objects[x.object].media)
+            let label = d.objects[x.object].label.clone()
+            if kind is .Open {
+                let real = d.objects[x.object].raw.starts_with("<w:hyperlink") && !label.is_empty() && !label.starts_with("#")
+                if real { out.push("\\href{${label.replace("\\", "").replace("{", "").replace("}", "").replace("%", "\\%").replace("#", "\\#")}}{"); link += 1u32 }
+                opened.push(real)
+            } else if kind is .Close { if opened.try_pop() ?? false { out.push("}"); link -= 1u32 } } else if sum != 0u32 {
+                let whole = d.sums[sum.to_u64()].display && p.text.trim().len() == 3u64
+                let t = d.sums[sum.to_u64()].node.line(true)
+                if !t.trim().is_empty() { out.push(if whole { "\\[$t\\]" } else { "\u{24}$t\u{24}" }) }
+            } else if kind is .Inline && media != 0u32 {
+                let name = ""
+                for q in o.pictures { if q.0 == media { name = q.1.clone() } }
+                if name.is_empty() && picture_bytes(d, media.to_u64()).is_empty() { continue }
+                if name.is_empty() { name = "${o.stem}-picture${o.pictures.len() + 1u64}.${if ending(d.media[media.to_u64()].part) == "jpg" { "jpg" } else { "png" }}"; o.pictures.push((media, name.clone())) }
+                out.push("\\includegraphics[width=${d.objects[x.object].w}bp,height=${d.objects[x.object].h}bp]{$name}")
+            } else if kind is .Note {
+                out.push("\\footnote{")
+                let paras = std.mem.take(mut d.stories[story.to_u64()].paras)
+                let first = true
+                for q in paras { if !first { out.push("\\par ") }; first = false; out.push(o.words(mut d, q).trim()) }
+                d.stories[story.to_u64()].paras = move paras
+                out.push("}")
+            } else if d.objects[x.object].code.ends_with("noteRef") {} else if d.objects[x.object].drawing != 0u32 && !d.drawings[d.objects[x.object].drawing.to_u64()].table {
+                // The words in a box go on in the line.
+                let k = d.drawings[d.objects[x.object].drawing.to_u64()].story.to_u64()
+                if k != 0u64 { for q in d.stories[k].paras { let t = q.text.replace("\u{fffc}", ""); if !t.trim().is_empty() { out.push("${guard_tex(t.trim())} ") } } }
+            } else { out.push(guard_tex(object_text(d, x.object))) }
+            continue
+        }
+        let c = x.look
+        if c.hidden is .On { continue }
+        let t = guard_tex(x.text)
+        if t.is_empty() { continue }
+        if c.font != 0u32 && is_mono(d.fonts[c.font.to_u64()]) { t = "\\texttt{$t}" }
+        if c.bold is .On && !(base.bold is .On) { t = "\\textbf{$t}" }
+        if c.italic is .On && !(base.italic is .On) { t = "\\textit{$t}" }
+        if c.small_caps is .On { t = "\\textsc{$t}" }
+        if c.caps is .On { t = "\\MakeUppercase{$t}" }
+        if link == 0u32 {
+            if !(c.underline is .Inherit | .None) && base.underline != c.underline { t = if c.underline is .Double { "\\uuline{$t}" } else if c.underline is .Wave { "\\uwave{$t}" } else { "\\uline{$t}" } }
+            if c.color != base.color && c.color & doc.COLOR_SET != 0u32 { let h = hex6(c.color).upper(); t = "\\textcolor[HTML]{${h[1u64..7u64]}}{$t}" }
+        }
+        if c.strike is .On || c.double_strike is .On { t = "\\sout{$t}" }
+        if c.vert is .Super { t = "\\textsuperscript{$t}" } else if c.vert is .Sub { t = "\\textsubscript{$t}" }
+        let back = if c.highlight & doc.COLOR_SET != 0u32 { c.highlight } else { c.shade }
+        if back & doc.COLOR_SET != 0u32 { let h = hex6(back).upper(); t = "\\marker{${h[1u64..7u64]}}{$t}" }
+        if c.size != base.size && c.size != 0u32 { let s = c.size.to_f64() / 2.0; t = "{\\fontsize{$s}{${s * 1.2}}\\selectfont $t}" }
+        out.push(t)
+    }
+    while opened.try_pop() is .Some(r) { if r { out.push("}") } }
+    // A line can't begin with a break.
+    if out.starts_with("\\\\") { "\\leavevmode$out" } else { out }
+}
+
+priv fn TexOut.block(mut o: TexOut, mut d: doc.Document, i: u64) -> str {
+    let k = d.table_at(d.paras[i]).to_u64()
+    if k != 0u64 {
+        let own = std.mem.take(mut d.stories[k].paras)
+        let was = std.mem.replace(mut d.paras, move own)
+        o.inner += 1u32
+        let t = if d.paras.is_empty() || d.paras[0u64].cell == 0u32 { "" } else { o.table(mut d, 0u64) }
+        o.inner -= 1u32
+        d.stories[k].paras = std.mem.replace(mut d.paras, move was)
+        return t
+    }
+    let p = d.paras[i].clone()
+    let level = heading_of(d, i)
+    let t = o.words(mut d, p)
+    let pages = p.text.contains("\u{c}")
+    let q = d.resolve_at(i)
+    let style = d.styles[d.para_style(p.props).to_u64()].name.lower()
+    let out = if t.trim().is_empty() { "" } else if level > 0u32 && o.inner == 0u32 && p.cell == 0u32 {
+        "${match level { 1u32 => "\\section*", 2u32 => "\\subsection*", 3u32 => "\\subsubsection*", 4u32 => "\\paragraph*", _ => "\\subparagraph*" }}{$t}"
+    } else if p.cell != 0u32 { match q.align { .Center => "{\\centering $t\\par}", .Right => "{\\raggedleft $t\\par}", _ => move t } } else if style == "quote" { "\\begin{quote}\n$t\n\\end{quote}" } else {
+        match q.align { .Center => "\\begin{center}\n$t\n\\end{center}", .Right => "\\begin{flushright}\n$t\n\\end{flushright}", _ => move t }
+    }
+    if pages && p.cell == 0u32 { "$out\n\\newpage" } else { out }
+}
+
+priv fn TexOut.table(mut o: TexOut, mut d: doc.Document, a: u64) -> str {
+    let t = d.tables[d.table_of(a).to_u64()].clone()
+    let first = if t.rows.is_empty() { 0u32 } else if t.rows[0u64].cells.is_empty() { 0u32 } else { t.rows[0u64].cells[0u64] }
+    let look = d.cell_look(first).0
+    let lines = look.top.size > 0i32 || look.bottom.size > 0i32 || look.left.size > 0i32
+    let bar = if lines { "|" } else { "" }
+    let cols = std.num.max(t.grid.len(), 1u64)
+    let spec = bar.clone()
+    // The space LaTeX keeps on both sides of a column is part of ours.
+    let total: f32 = 0.0
+    for g in t.grid { total += g.to_f32() / 20.0 }
+    let less = if o.inner > 0u32 && o.room > 0.0 && total > o.room { o.room / total } else { 1.0 }
+    for g in t.grid { spec.push("p{${std.num.max(g.to_f32() / 20.0 * less - 12.0, 6.0)}bp}$bar") }
+    let name = if o.inner > 0u32 { "tabular" } else { "longtable" }
+    let out = "\\begin{$name}{$spec}\n"
+    if lines { out.push("\\hline\n") }
+    for r in 0..t.rows.len() {
+        let n: u64 = 0u64
+        // Columns with a line under them; a cell going on below has none.
+        let under: Vec<bool> = []
+        for ix in t.rows[r].cells {
+            let cell = d.cells[ix.to_u64()].duplicate()
+            if n > 0u64 { out.push(" & ") }
+            n += 1u64
+            let span = std.num.max(cell.span, 1u32).to_u64()
+            let on = r + 1u64 < t.rows.len() && d.covered(cell.table, r + 1u64, cell.col)
+            for _ in 0..span { under.push(!on) }
+            let down: u64 = 1u64
+            while r + down < t.rows.len() && d.covered(cell.table, r + down, cell.col) { down += 1u64 }
+            let body = ""
+            let w: f32 = -12.0
+            for c in cell.col.to_u64()..std.num.min(cell.col.to_u64() + span, t.grid.len()) { w += t.grid[c].to_f32() / 20.0 * less }
+            w = std.num.max(w, 6.0)
+            if !(cell.merge is .Continue) {
+                let (x, y) = d.cell_range(a, ix)
+                for k in x..y { let was = o.room; o.room = w - 1.0; let b = o.block(mut d, k); o.room = was; if !b.trim().is_empty() { if !body.is_empty() { body.push(if body.ends_with("\\par}") { " " } else { "\\par " }) }; body.push(b) } }
+                if down > 1u64 { body = "\\multirow{$down}{${if span > 1u64 { "${w}bp" } else { "=" }}}{$body}" }
+            }
+            if span > 1u64 {
+                body = "\\multicolumn{$span}{${if cell.col == 0u32 { bar.clone() } else { "" }}p{${w}bp}$bar}{$body}"
+            }
+            out.push(body)
+        }
+        out.push(" \\\\\n")
+        if !lines { continue }
+        let all = true
+        for u in under { if !u { all = false } }
+        if all { out.push("\\hline\n") } else { for c in 0..std.num.min(under.len(), cols) { if under[c] { out.push("\\cline{${c + 1u64}-${c + 1u64}}") } }; out.push("\n") }
+    }
+    out.push("\\end{$name}")
+    out
+}
+
+/// The text, and the pictures it names: which one, and what its file is called.
+pub fn write_tex(mut d: doc.Document, stem: str) -> (str, Vec<(u32, str)>) {
+    let o = TexOut { stem: "", pictures: [], inner: 0u32, room: 0.0 }
+    // Names in LaTeX can't hold everything a file name can.
+    for i in 0..stem.len() { let c = stem.byte(i); if c < 128u8 && engine.is_word(c) && c != '_' && c != 39u8 || c == '-' { o.stem.push(stem[i..i + 1u64]) } }
+    if o.stem.is_empty() { o.stem = "document" }
+    let size = d.resolve_chars(0u32, doc.ParaProps {}).size
+    let s = d.section_at(0u64)
+    let out = "\\documentclass[${if size <= 20u32 { "10pt" } else if size <= 22u32 { "11pt" } else { "12pt" }}]{article}\n\\usepackage[paperwidth=${s.width.to_f32() / 20.0}bp,paperheight=${s.height.to_f32() / 20.0}bp,left=${s.left.to_f32() / 20.0}bp,right=${s.right.to_f32() / 20.0}bp,top=${std.num.max(s.top, 0i32).to_f32() / 20.0}bp,bottom=${std.num.max(s.bottom, 0i32).to_f32() / 20.0}bp]{geometry}\n$HEAD"
+    let body = ""
+    let open: Vec<str> = []
+    let i: u64 = 0u64
+    let titled = false
+    while i < d.paras.len() {
+        let q = d.resolve_at(i)
+        let at: Option<(u64, u64)> = if d.paras[i].cell == 0u32 && heading_of(d, i) == 0u32 { d.level_of(q) } else { .None }
+        // LaTeX has four levels of each kind.
+        let want = match at { .Some(x) => std.num.min(x.1 + 1u64, 4u64), .None => 0u64 }
+        let sort = match at { .Some(x) => if d.lists[x.0].levels[x.1].format is .Bullet { "itemize" } else { "enumerate" }, .None => "" }
+        while open.len() > want || !open.is_empty() && open.len() == want && open[want - 1u64] != sort { let t = open.try_pop() ?? "itemize"; body.push("\\end{$t}\n") }
+        if at is .Some(_) {
+            while open.len() < want { if open.len() + 1u64 < want { body.push("\\begin{$sort}\n\\item[]\n") } else { body.push("\\begin{$sort}\n") }; open.push(sort.clone()) }
+            let p = d.paras[i].clone()
+            body.push("\\item {}${o.words(mut d, p)}\n")
+            i += 1u64
+            continue
+        }
+        if d.paras[i].cell != 0u32 {
+            body.push("\n${o.table(mut d, i)}\n\n")
+            i = d.table_range(i).1
+            continue
+        }
+        let p = d.paras[i].clone()
+        if !titled && body.is_empty() && d.styles[d.para_style(p.props).to_u64()].name.lower() == "title" && !p.text.trim().is_empty() {
+            titled = true
+            body.push("\\title{${o.words(mut d, p)}}\n\\date{}\n\\maketitle\n\n")
+            i += 1u64
+            continue
+        }
+        let t = o.block(mut d, i)
+        i += 1u64
+        if !t.is_empty() { body.push("$t\n\n") }
+    }
+    while open.try_pop() is .Some(t) { body.push("\\end{$t}\n") }
+    if body.trim().is_empty() { body.push("\\null\n") }
+    out.push("\\begin{document}\n$body\\end{document}\n")
+    (move out, move o.pictures)
+}

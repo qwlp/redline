@@ -21,7 +21,13 @@ pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { 
     match kind_of(path) {
         "txt" => return .Ok(formats.read_text(bytes.view_of()))
         "md" => return .Ok(formats.read_markdown(bytes.view_of()))
-        "html" => return .Ok(formats.read_html(bytes.view_of()))
+        "html" => {
+            if formats.is_archive(bytes.view_of()) { return .Ok(formats.read_archive(bytes.view_of())) }
+            let x = beside(path, formats.html_sources(bytes.view_of()))
+            return .Ok(formats.read_html_with(bytes.view_of(), x))
+        }
+        "mht" => return .Ok(formats.read_archive(bytes.view_of()))
+        "tex" => { let x = beside(path, formats.tex_sources(bytes.view_of())); return .Ok(formats.read_tex_with(bytes.view_of(), x)) }
         "rtf" => return .Ok(formats.read_rtf(bytes.view_of()))
         "odt" => return match formats.read_odt(bytes.view_of()) { .Ok(d) => .Ok(move d), .Err(m) => .Err("Can't open $path: $m") }
         _ => {}
@@ -41,6 +47,27 @@ pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { 
     let d = docx.read(move bytes) catch { e => return .Err("Can't open $path: ${why(e)}") }
     if locked { d.secret = password.clone() }
     .Ok(move d)
+}
+
+/// Pictures a page names that are on this computer, by those names. Nothing is fetched from elsewhere.
+priv fn beside(path: str, names: Vec<str>) -> formats.Extras needs { std.sys.Fs } {
+    let x = formats.no_extras()
+    let folder = path[0u64..path.len() - docx.leaf(path).len()].clone()
+    let room: u64 = 256u64 << 20u64
+    for n in names {
+        if n.contains(":") || n.starts_with("/") || x.files.len() > 2000u64 { continue }
+        let plain = n.split("?")[0u64].replace("%20", " ")
+        for e in ["", ".png", ".jpg", ".jpeg"] {
+            let there = std.sys.Fs.exists("$folder$plain$e") catch { std.sys.IoError { .. } => false }
+            if !there { continue }
+            let b = std.sys.Fs.read("$folder$plain$e") catch { std.sys.IoError { .. } => continue }
+            if b.len() > room { break }
+            room -= b.len()
+            x.files.push((n.clone(), move b))
+            break
+        }
+    }
+    x
 }
 
 /// Returns what went wrong, or `None` once the file is safely in place.

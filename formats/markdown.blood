@@ -149,6 +149,18 @@ priv fn inline(mut b: Build, t: str, c: doc.CharProps, code: doc.CharProps) {
         }
         if x == '`' {
             if seek(t, "`", i + 1u64) is .Some(e) { b.add(t[from..i], c); b.add(t[i + 1u64..e], code.over(c)); took = e + 1u64 }
+        } else if x == 36u8 {
+            // Two around an equation of its own, one within a line. Prices aren't equations.
+            let two = i + 1u64 < t.len() && t.byte(i + 1u64) == 36u8
+            let mark = if two { "\u{24}\u{24}" } else { "\u{24}" }
+            let open = i + mark.len()
+            if open < t.len() && t.byte(open) != ' ' {
+                if seek(t, mark, open) is .Some(e) {
+                    let after = e + mark.len()
+                    let digit = after < t.len() && t.byte(after) >= '0' && t.byte(after) <= '9'
+                    if e > open && t.byte(e - 1u64) != ' ' && !digit { b.add(t[from..i], c); b.equation(t[open..e], two); took = after }
+                }
+            }
         } else if x == '*' || x == '_' || x == '~' {
             let one = t[i..i + 1u64].clone()
             let two = "$one$one"
@@ -190,7 +202,7 @@ priv fn inline(mut b: Build, t: str, c: doc.CharProps, code: doc.CharProps) {
     b.add(t[from..t.len()], c)
 }
 
-priv fn guard(t: str) -> str { t.replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("`", "\\`").replace("[", "\\[") }
+priv fn guard(t: str) -> str { t.replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("`", "\\`").replace("[", "\\[").replace("\u{24}", "\\\u{24}") }
 
 /// One paragraph's text with its marks. Marks sit against the letters, not the spaces around.
 priv fn marked(d: doc.Document, p: doc.Para, heading: bool) -> str {
@@ -199,7 +211,7 @@ priv fn marked(d: doc.Document, p: doc.Para, heading: bool) -> str {
     for x in pieces(d, p) {
         if x.object != 0u64 {
             let o: view doc.Object = d.objects[x.object]
-            if o.sum != 0u32 { out.push("$${o.code}$") } else if o.kind is .Open && o.raw.starts_with("<w:hyperlink") { link = o.label.clone(); out.push("[") } else if o.kind is .Close && !link.is_empty() { out.push("]($link)"); link = "" } else { out.push(guard(object_text(d, x.object))) }
+            if o.sum != 0u32 { out.push(if d.sums[o.sum.to_u64()].display && p.text.trim().len() == 3u64 { "\u{24}\u{24}${o.code}\u{24}\u{24}" } else { "\u{24}${o.code}\u{24}" }) } else if o.kind is .Open && o.raw.starts_with("<w:hyperlink") { link = o.label.clone(); out.push("[") } else if o.kind is .Close && !link.is_empty() { out.push("]($link)"); link = "" } else { out.push(guard(object_text(d, x.object))) }
             continue
         }
         if x.look.hidden is .On { continue }

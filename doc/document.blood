@@ -309,6 +309,9 @@ pub fn Document.resolve_at(d: Document, para: u64) -> ParaProps {
     p.props.over(d.list_paras(p.props)).over(s).over(d.list_paras(s)).over(if table == 0u32 { ParaProps {} } else { d.dress(p.cell).paras.over(d.style_paras(table)) }).over(d.default_paras)
 }
 
+/// Whether the document has no title of its own.
+pub fn Document.title_missing(d: Document) -> bool { d.about[0u64].is_empty() }
+
 /// What a paragraph style comes to with all it is based on.
 pub fn Document.style_look(d: Document, style: u32) -> ParaProps { d.style_paras(style).over(d.default_paras) }
 

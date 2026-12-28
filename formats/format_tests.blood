@@ -125,3 +125,54 @@ test "RTF keeps lists, notes, headers, links, sections and tables inside tables"
         if turn == 0u32 { d = read_rtf(std.bytes.of_str(write_rtf(mut d, []))) }
     }
 }
+
+test "LaTeX keeps headings, lists, notes, equations and merged cells both ways" {
+    let t = "\\documentclass{article}\\newcommand{\\R}[1]{\\textbf{R#1}}\\begin{document}\\section{Caf\\'e}\nWord, \\R{x} \\& 5\\%\\footnote{A note}.\n\n\\begin{itemize}\\item one\\begin{enumerate}\\item in\\end{enumerate}\\end{itemize}\n\u{24}a^2\u{24} is\n\\begin{tabular}{|l|c|c|}\\hline \\multirow{2}{*}{tall} & \\multicolumn{2}{c|}{wide}\\\\ & p & q\\\\ \\hline\\end{tabular}\n\\end{document} after"
+    let d = read_tex(std.bytes.of_str(t))
+    for turn in 0..2u32 {
+        assert heading_of(d, 0u64) == 1u32 && d.paras[0u64].text == "Café"
+        assert d.paras[1u64].text.starts_with("Word, Rx & 5%")
+        let (a, b) = (d.level_of(d.resolve_at(2u64)) ?? (0u64, 9u64), d.level_of(d.resolve_at(3u64)) ?? (0u64, 9u64))
+        assert a.1 == 0u64 && b.1 == 1u64 && d.lists[a.0].levels[0u64].format is .Bullet
+        assert !(d.lists[b.0].levels[1u64].format is .Bullet)
+        let note = false
+        for s in d.stories { if s.kind is .Footnote && !s.paras.is_empty() { note = s.paras[0u64].text.ends_with("A note") } }
+        assert note && d.sums.len() > 1u64
+        let w = d.tables[1u64].rows[0u64].cells.clone()
+        assert d.cells[w[0u64].to_u64()].merge is .Start && d.cells[w[1u64].to_u64()].span == 2u32
+        assert d.cells[d.tables[1u64].rows[1u64].cells[0u64].to_u64()].merge is .Continue
+        if turn == 0u32 { let (x, _) = write_tex(mut d, "t"); d = read_tex(std.bytes.of_str(x)) }
+    }
+}
+
+test "a web archive brings its pictures, and they stay in a saved page" {
+    let gif = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+    let t = "MIME-Version: 1.0\r\nContent-Type: multipart/related;\r\n boundary=\"XX\"\r\n\r\n--XX\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>caf=C3=A9 so=\r\nft</p><img src=3D\"cid:a\" width=3D\"40\" height=3D\"20\">\r\n--XX\r\nContent-Type: image/gif\r\nContent-ID: <a>\r\nContent-Transfer-Encoding: base64\r\n\r\n$gif\r\n--XX--\r\n"
+    assert is_archive(std.bytes.of_str(t))
+    let d = read_archive(std.bytes.of_str(t))
+    for turn in 0..2u32 {
+        assert d.paras[0u64].text == "café soft"
+        let seen = false
+        for o in d.objects { if o.media != 0u32 { seen = o.w > o.h && !d.media[o.media.to_u64()].bytes.is_empty() } }
+        assert seen
+        if turn == 0u32 { d = read_html(std.bytes.of_str(write_html(mut d, ""))) }
+    }
+}
+
+test "OpenDocument in one piece of XML comes back" {
+    let d = read_html(std.bytes.of_str("<h1>top</h1><p>text</p><img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\">"))
+    let back = match read_odt(write_odt_as(move d, 2u32)) { .Ok(x) => x, .Err(_) => doc.Document.blank() }
+    assert back.paras[0u64].text == "top" && heading_of(back, 0u64) == 1u32
+    let seen = false
+    for o in back.objects { if o.media != 0u32 { seen = !back.media[o.media.to_u64()].bytes.is_empty() } }
+    assert seen
+}
+
+test "equations in Markdown come back, and prices stay prices" {
+    let d = read_markdown(std.bytes.of_str("costs \u{24}5 or \u{24}6, and \u{24}a^2\u{24} is\n\n\u{24}\u{24}b+c\u{24}\u{24}"))
+    for turn in 0..2u32 {
+        assert d.paras[0u64].text == "costs \u{24}5 or \u{24}6, and \u{fffc} is" && d.paras[1u64].text == "\u{fffc}"
+        assert d.sums[d.sums.len() - 1u64].display && !d.sums[d.sums.len() - 2u64].display
+        if turn == 0u32 { d = read_markdown(std.bytes.of_str(write_markdown(d))) }
+    }
+}

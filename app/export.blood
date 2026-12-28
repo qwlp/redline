@@ -6,11 +6,11 @@ pub fn kind_of(path: str) -> str {
     let s = stem(path)
     if s.len() >= path.len() { return "" }
     let e = path[s.len() + 1u64..path.len()].lower()
-    match e { "text" | "log" | "csv" => "txt", "markdown" => "md", "htm" | "xhtml" => "html", "docm" | "dotx" | "dotm" => "docx", "ott" | "fodt" => "odt", "dot" => "doc", _ => e }
+    match e { "text" | "log" | "csv" => "txt", "markdown" => "md", "htm" | "xhtml" => "html", "docm" | "dotx" | "dotm" => "docx", "ott" | "fodt" => "odt", "mhtml" => "mht", "latex" => "tex", "dot" => "doc", _ => e }
 }
 
 /// What a format can't hold, said whenever something is saved in it.
-pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "odt" => " Charts, diagrams, unusual shapes, picture effects and page numbers that start afresh are left out, and tracked changes are saved as accepted.", "rtf" => " Shapes, charts, equations' layout and tracked changes aren't kept in this format.", "html" => " This format doesn't keep pictures, headers, footers, notes or comments.", _ => " This format doesn't keep pictures, headers, footers, notes or comments, and tables inside tables become lines of text." } }
+pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "tex" => " Pictures are saved as files beside it. Headers, comments, shapes, charts, columns and tracked changes are left out, and endnotes become footnotes.", "odt" => " Charts, diagrams, unusual shapes, picture effects and page numbers that start afresh are left out, and tracked changes are saved as accepted.", "rtf" => " Shapes, charts, equations' layout and tracked changes aren't kept in this format.", "html" => " This format doesn't keep headers, footers, comments, shapes or charts.", _ => " This format doesn't keep pictures, headers, footers, notes or comments, and tables inside tables become lines of text." } }
 
 /// Saves in the format the name asks for. Returns what went wrong.
 pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
@@ -32,9 +32,8 @@ priv fn save_other(mut e: engine.Editor, path: str, kind: str) -> Option<str> ne
     let text = match kind {
         "doc" => return .Some("Older Word files (.doc) can be opened but not saved. Save it as .docx")
         "odt" => {
-            if path.lower().ends_with(".fodt") { return .Some("Save as .odt: flat files are only opened") }
             let again = docx.read(docx.write(mut e.d) catch { x => return .Some(why(x)) }) catch { x => return .Some(why(x)) }
-            let bytes = formats.write_odt(move again)
+            let bytes = formats.write_odt_as(move again, if path.lower().ends_with(".ott") { 1u32 } else if path.lower().ends_with(".fodt") { 2u32 } else { 0u32 })
             if bytes.is_empty() { return .Some("The file is too large to save") }
             std.sys.Fs.write_atomic(path, bytes.view_of()) catch { std.sys.IoError { .. } => return .Some("$path can't be written") }
             return .None
@@ -53,6 +52,20 @@ priv fn save_other(mut e: engine.Editor, path: str, kind: str) -> Option<str> ne
             if move whole is .Some(old) { e.d.paras = move old }
             t
         }
+        "tex" => {
+            let (t, pictures) = formats.write_tex(mut e.d, docx.leaf(stem(path)))
+            for p in pictures {
+                let m: view doc.Media = e.d.media[p.0.to_u64()]
+                let name = "${path[0u64..path.len() - docx.leaf(path).len()]}${p.1}"
+                let bytes = formats.picture_bytes(e.d, p.0.to_u64())
+                if bytes.is_empty() { continue }
+                // LaTeX takes only these two kinds.
+                if !p.1.ends_with(".jpg") && !m.part.lower().ends_with(".png") { if picture(e.d, p.0) is .Some(q) { bytes = image.png_encode(image.Image { w: q.w, h: q.h, pixels: q.pixels.clone() }) catch { _ => return .Some("A picture can't be made") } } }
+                std.sys.Fs.write_atomic(name, bytes.view_of()) catch { std.sys.IoError { .. } => return .Some("$name can't be written") }
+            }
+            t
+        }
+        "mht" => return .Some("Web archives can be opened but not saved. Save it as .html, which holds its pictures")
         "pdf" => return .Some("Use Export PDF for that")
         k => return .Some("Files ending in .$k can't be written yet")
     }
@@ -191,6 +204,10 @@ priv fn convert(from: str, to: str) -> u8 needs { std.sys.Host } {
     let _ = cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, text)
     s.e.relayout()
     s.e.path = from.clone()
+    if to.lower().ends_with(".png") {
+        s.e.today = today()
+        return match export_pictures(mut s, to) { .Ok(m) => { std.sys.Stdio.eprintln(m); 0u8 }, .Err(m) => { std.sys.Stdio.eprintln(m); 1u8 } }
+    }
     if !to.lower().ends_with(".pdf") {
         if save_as(mut s.e, to) is .Some(m) { std.sys.Stdio.eprintln(m); return 1u8 }
         std.sys.Stdio.eprintln("Saved $to.${left_out(to)}")

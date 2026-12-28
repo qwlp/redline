@@ -86,9 +86,11 @@ priv struct Open { tag: str, look: doc.CharProps, link: bool }
 
 priv struct Reader { b: Build, look: doc.CharProps, stack: Vec<Open>, lists: Vec<u32>, block: doc.ParaProps, space: bool, any: bool, quotes: u32, pre: bool
     /// Tables being read: rows so far, and where the present cell's paragraphs start.
-    rows: Vec<Vec<Vec<doc.Para>>>, tables: u32, cell: Option<u64>, title: str
+    rows: Vec<Vec<Slot>>, tables: u32, cell: Option<u64>, title: str
     /// The same for the tables around the one being read.
-    outer: Vec<(Vec<Vec<Vec<doc.Para>>>, u64)> }
+    outer: Vec<(Vec<Vec<Slot>>, u64, (u32, u32, u32))>
+    /// How many columns and rows the present cell covers, and what is behind it.
+    covers: (u32, u32, u32), extras: Extras, sources: Vec<str> }
 
 priv fn Reader.end_block(mut r: Reader) {
     // A line break at the very end of a block shows nothing.
@@ -134,9 +136,29 @@ priv fn Reader.words(mut r: Reader, raw: str) {
     r.any = true
 }
 
-pub fn read_html(bytes: [u8]) -> doc.Document {
+pub fn read_html(bytes: [u8]) -> doc.Document { read_html_with(bytes, no_extras()) }
+
+/// The pictures a page asks for by name, not written out in it.
+pub fn html_sources(bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
     let t = decode(bytes)
-    let r = Reader { b: Build.new(), look: doc.CharProps {}, stack: [], lists: [], block: doc.ParaProps {}, space: true, any: false, quotes: 0u32, pre: false, rows: [], tables: 0u32, cell: .None, title: "", outer: [] }
+    let at: u64 = 0u64
+    let low = t.lower()
+    if low.len() != t.len() { return out }
+    while (try low[at..low.len()].find("<img")).ok() is .Some(i) {
+        let from = at + i
+        let end = from + ((try low[from..low.len()].find(">")).ok() ?? (low.len() - from))
+        let to = attr(t[from + 1u64..end], "src").trim().clone()
+        if !to.is_empty() && !to.starts_with("data:") && !out.contains(to) { out.push(move to) }
+        at = std.num.max(end, from + 4u64)
+        if at >= low.len() { break }
+    }
+    out
+}
+
+pub fn read_html_with(bytes: [u8], extras: Extras) -> doc.Document {
+    let t = decode(bytes)
+    let r = Reader { b: Build.new(), look: doc.CharProps {}, stack: [], lists: [], block: doc.ParaProps {}, space: true, any: false, quotes: 0u32, pre: false, rows: [], tables: 0u32, cell: .None, title: "", outer: [], covers: (1u32, 1u32, 0u32), extras: Extras { files: extras.files.clone() }, sources: [] }
     let i: u64 = 0u64
     while i < t.len() {
         if t.byte(i) != '<' {
@@ -162,26 +184,48 @@ pub fn read_html(bytes: [u8]) -> doc.Document {
         let name = tag[from..n].lower()
         if !close && (name == "script" || name == "style" || name == "title" || name == "svg") {
             // Their contents aren't text of the page.
-            let low = t[i..t.len()].lower()
-            i += (try low.find("</$name")).ok() ?? (t.len() - i)
+            let end = i
+            while end < t.len() && !(t.byte(end) == '<' && end + 2u64 + name.len() <= t.len() && t.byte(end + 1u64) == '/' && t.is_char_boundary(end + 2u64 + name.len()) && t[end + 2u64..end + 2u64 + name.len()].lower() == name) { end += 1u64 }
+            if name == "title" && r.title.is_empty() { let v = t[i..end].clone(); v = entities(v); r.title = v.trim().clone() }
+            i = end
             continue
         }
         if close { r.close(name) } else { r.open(name, tag) }
     }
     r.end_block()
+    if r.b.d.title_missing() && !r.title.is_empty() { r.b.d.about[0u64] = r.title.clone(); r.b.d.about_changed = true }
     r.b.done()
+}
+
+/// A width or height in points: bare numbers and `px` are screen dots. 0 if it says something else.
+priv fn length_px(t: str) -> f32 {
+    let s = t.trim().lower()
+    let i: u64 = 0u64
+    while i < s.len() && (s.byte(i) >= '0' && s.byte(i) <= '9' || s.byte(i) == '.') { i += 1u64 }
+    let n = (std.num.parse_f64(s[0u64..i]) catch { std.Malformed { .. } => 0.0 }).to_f32()
+    if !(n > 0.0 && n < 20000.0) { return 0.0 }
+    match s[i..s.len()].trim() { "" | "px" => n * 0.75, "pt" => n, "in" => n * 72.0, "cm" => n * 28.346457, "mm" => n * 2.8346457, "em" | "rem" => n * 12.0, _ => 0.0 }
 }
 
 priv fn is_block(n: str) -> bool { " p div h1 h2 h3 h4 h5 h6 ul ol li table tr td th blockquote pre section article header footer main nav dl dt dd figure figcaption address center form body html head hr ".contains(" $n ") }
 
 priv fn Reader.open(mut r: Reader, name: str, tag: str) {
     if name == "br" { r.b.add("\u{b}", r.look); r.any = true; r.space = true; return }
-    if name == "img" { let alt = attr(tag, "alt"); if !alt.is_empty() { r.words("[$alt]") }; return }
+    if name == "img" {
+        let alt = attr(tag, "alt")
+        let (w, h) = (length_px(style_of(tag, "width")), length_px(style_of(tag, "height")))
+        if w == 0.0 { w = length_px(attr(tag, "width")) }
+        if h == 0.0 { h = length_px(attr(tag, "height")) }
+        let bytes = r.extras.find(attr(tag, "src"))
+        if !bytes.is_empty() { if r.b.picture(move bytes, w, h, alt, r.look) { r.any = true; r.space = false; return } }
+        if !alt.is_empty() { r.words("[$alt]") }
+        return
+    }
     if is_block(name) { r.end_block() }
     let was = r.look
     let link = false
     match name {
-        "b" | "strong" | "th" => r.look.bold = .On
+        "b" | "strong" => r.look.bold = .On
         "i" | "em" | "cite" | "var" => r.look.italic = .On
         "u" | "ins" => r.look.underline = .Single
         "s" | "strike" | "del" => r.look.strike = .On
@@ -202,20 +246,26 @@ priv fn Reader.open(mut r: Reader, name: str, tag: str) {
         "table" if r.tables == 1u32 && r.cell is .Some(_) && r.outer.len() < 7u64 => {
             r.end_block()
             let from = r.cell ?? 0u64
-            r.outer.push((std.mem.take(mut r.rows), from))
+            r.outer.push((std.mem.take(mut r.rows), from, r.covers))
             r.cell = .None
         }
         // One deeper than that is read as more paragraphs of the cell.
         "table" => { r.tables += 1u32; if r.tables == 1u32 { r.rows = [] } }
         "tr" => if r.tables == 1u32 { r.end_cell(); r.rows.push([]) }
-        "td" | "th" => if r.tables == 1u32 { r.end_cell(); r.cell = .Some(r.b.d.paras.len()) }
+        "td" | "th" => if r.tables == 1u32 {
+            r.end_cell()
+            r.cell = .Some(r.b.d.paras.len())
+            let fill = css_color(style_of(tag, "background-color"))
+            if fill == 0u32 { fill = css_color(attr(tag, "bgcolor")) }
+            r.covers = (std.num.parse_u32(attr(tag, "colspan")) ?? 1u32, std.num.parse_u32(attr(tag, "rowspan")) ?? 1u32, fill)
+        }
         _ => {}
     }
-    if name == "th" && r.tables == 1u32 { r.end_cell(); r.cell = .Some(r.b.d.paras.len()) }
+    if name == "th" { r.look.bold = .On }
     let c = css_color(style_of(tag, "color"))
     if c != 0u32 { r.look.color = c }
     let bg = css_color(style_of(tag, "background-color"))
-    if bg != 0u32 { if is_block(name) { r.block.shade = bg } else { r.look.shade = bg } }
+    if bg != 0u32 && name != "td" && name != "th" { if is_block(name) { r.block.shade = bg } else { r.look.shade = bg } }
     let size = css_size(style_of(tag, "font-size"))
     if size != 0u32 { r.look.size = size }
     let face = style_of(tag, "font-family")
@@ -242,7 +292,8 @@ priv fn Reader.end_cell(mut r: Reader) {
     r.b.d.paras.truncate(from)
     if r.rows.is_empty() { r.rows.push([]) }
     let n = r.rows.len()
-    r.rows[n - 1u64].push(move made)
+    r.rows[n - 1u64].push(Slot { paras: move made, span: r.covers.0, down: r.covers.1, fill: r.covers.2 })
+    r.covers = (1u32, 1u32, 0u32)
 }
 
 priv fn Reader.close(mut r: Reader, name: str) {
@@ -264,8 +315,8 @@ priv fn Reader.close(mut r: Reader, name: str) {
             "blockquote" => if r.quotes > 0u32 { r.quotes -= 1u32 }
             "td" | "th" => if r.tables == 1u32 { r.end_cell() }
             "table" => {
-                if r.tables == 1u32 { r.end_cell(); let rows = std.mem.take(mut r.rows); let from = r.b.d.paras.len(); r.b.table(move rows, false)
-                    if r.outer.try_pop() is .Some(x) { let (rows, cell) = move x; r.b.d.box_table(from); r.rows = move rows; r.cell = .Some(cell); continue }
+                if r.tables == 1u32 { r.end_cell(); let rows = std.mem.take(mut r.rows); let from = r.b.d.paras.len(); r.b.place(move rows, [], false, true)
+                    if r.outer.try_pop() is .Some(x) { let (rows, cell, covers) = move x; r.b.d.box_table(from); r.rows = move rows; r.covers = covers; r.cell = .Some(cell); continue }
                 }
                 if r.tables > 0u32 { r.tables -= 1u32 }
             }
@@ -288,7 +339,13 @@ priv fn spans_html(d: doc.Document, p: doc.Para) -> str {
     for x in pieces(d, p) {
         if x.object != 0u64 {
             let o: view doc.Object = d.objects[x.object]
-            if o.kind is .Open && o.raw.starts_with("<w:hyperlink") { out.push("<a href=\"${docx.esc(o.label)}\">") } else if o.kind is .Close { out.push("</a>") } else { out.push(docx.esc(object_text(d, x.object))) }
+            if o.kind is .Open && o.raw.starts_with("<w:hyperlink") { out.push("<a href=\"${docx.esc(o.label)}\">") } else if o.kind is .Close { out.push("</a>") } else if o.kind is .Inline && o.media != 0u32 {
+                let to = data_of(d, o.media)
+                if !to.is_empty() { out.push("<img src=\"$to\" alt=\"${docx.esc(o.alt)}\" style=\"width:${o.w}pt;height:${o.h}pt\">") }
+            } else if o.kind is .Note { out.push("<sup id=\"back${o.story}\"><a href=\"#note${o.story}\">${docx.esc(o.label)}</a></sup>") } else if o.code.ends_with("noteRef") {} else if o.drawing != 0u32 && d.drawings[o.drawing.to_u64()].story != 0u32 {
+                // The words in a box go on in the line.
+                for q in d.stories[d.drawings[o.drawing.to_u64()].story.to_u64()].paras { let t = q.text.replace("\u{fffc}", "").trim().clone(); if !t.is_empty() { out.push("${docx.esc(t)} ") } }
+            } else { out.push(docx.esc(object_text(d, x.object))) }
             continue
         }
         let c = x.look
@@ -337,6 +394,20 @@ priv fn block_html(mut d: doc.Document, i: u64) -> str {
     "<$tag$style>${if body.is_empty() { "<br>" } else { move body }}</$tag>\n"
 }
 
+/// Notes after the text, each with a way back to its sign.
+priv fn notes_html(d: doc.Document) -> str {
+    let out = ""
+    for p in d.paras { for s in p.spans {
+        let o: view doc.Object = d.objects[d.formats[s.format.to_u64()].object.to_u64()]
+        if !(o.kind is .Note) { continue }
+        out.push("<div id=\"note${o.story}\"><p><a href=\"#back${o.story}\">${docx.esc(o.label)}</a>")
+        let first = true
+        for q in d.stories[o.story.to_u64()].paras { if !first { out.push("</p><p>") }; first = false; out.push(spans_html(d, q)) }
+        out.push("</p></div>\n")
+    } }
+    if out.is_empty() { "" } else { "<hr>\n$out" }
+}
+
 priv fn table_html(mut d: doc.Document, a: u64) -> str {
     let t = d.tables[d.table_of(a).to_u64()].clone()
     let out = ""
@@ -381,6 +452,7 @@ pub fn write_html(mut d: doc.Document, title: str) -> str {
         i = d.table_range(i).1
     }
     while open.try_pop() is .Some(t) { out.push("</$t>\n") }
+    out.push(notes_html(d))
     out.push("</body>\n</html>\n")
     out
 }

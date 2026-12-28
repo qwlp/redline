@@ -84,6 +84,7 @@ pub fn Build.table(mut b: Build, move rows: Vec<Vec<Vec<doc.Para>>>, header: boo
 pub fn Build.done(mut b: Build) -> doc.Document {
     if !b.text.is_empty() || !b.spans.is_empty() || b.d.paras.is_empty() { b.finish() }
     if b.d.paras[b.d.paras.len() - 1u64].cell != 0u32 { b.finish() }
+    let _ = b.d.number_notes()
     std.mem.replace(mut b.d, doc.Document.new())
 }
 

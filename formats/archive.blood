@@ -1,0 +1,115 @@
+/// Web pages saved with their pictures in one file: the parts of a mail message.
+namespace formats
+
+priv struct Leaf { kind: str, place: str, id: str, body: Vec<u8> }
+
+priv fn field_in(head: str, name: str) -> str {
+    let want = "${name.lower()}:"
+    for l in head.replace("\n ", " ").replace("\n\t", " ").split("\n") { if l.lower().starts_with(want) { return l[want.len()..l.len()].trim().clone() } }
+    ""
+}
+
+/// One of the settings after a field's value, such as `boundary`.
+priv fn setting_in(field: str, name: str) -> str {
+    for p in field.split(";") {
+        let t = p.trim().clone()
+        if t.lower().starts_with("${name}=") { let v = t[name.len() + 1u64..t.len()].clone(); v = v.replace("\"", ""); return v.trim().clone() }
+    }
+    ""
+}
+
+priv fn hex_digit(b: u8) -> Option<u32> { if b >= '0' && b <= '9' { .Some((b - '0').to_u32()) } else if b >= 'A' && b <= 'F' { .Some((b - 'A').to_u32() + 10u32) } else if b >= 'a' && b <= 'f' { .Some((b - 'a').to_u32() + 10u32) } else { .None } }
+
+/// Undoes how a part was made fit for mail.
+priv fn unpacked(b: [u8], how: str) -> Vec<u8> {
+    match how.lower() {
+        "base64" => {
+            let clean: Vec<u8> = []
+            for c in b { if engine.is_word(c) && c != '_' && c < 128u8 && c != 39u8 || c == '+' || c == '/' { clean.push(c) } }
+            while clean.len() % 4u64 != 0u64 { clean.push('=') }
+            std.enc.base64_decode_vec(clean.view_of(), .Standard) catch { _ => [] }
+        }
+        "quoted-printable" => {
+            let out: Vec<u8> = []
+            let i: u64 = 0u64
+            while i < b.len() {
+                if b[i] != '=' { out.push(b[i]); i += 1u64; continue }
+                // A sign at the end of a line joins it with the next.
+                if i + 1u64 < b.len() && b[i + 1u64] == 10u8 { i += 2u64; continue }
+                if i + 2u64 < b.len() && b[i + 1u64] == 13u8 { i += 3u64; continue }
+                if i + 2u64 < b.len() { if hex_digit(b[i + 1u64]) is .Some(x) { if hex_digit(b[i + 2u64]) is .Some(y) { out.push((x * 16u32 + y).to_u8()); i += 3u64; continue } } }
+                out.push('=')
+                i += 1u64
+            }
+            out
+        }
+        _ => b.to_vec()
+    }
+}
+
+/// Where `what` next begins a line at or after `from`.
+priv fn line_with(b: [u8], what: str, from: u64) -> Option<u64> {
+    let w = std.bytes.of_str(what)
+    let i = from
+    while i + w.len() <= b.len() {
+        if i == 0u64 || b[i - 1u64] == 10u8 {
+            let same = true
+            for k in 0..w.len() { if b[i + k] != w[k] { same = false; break } }
+            if same { return .Some(i) }
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn split_part(b: [u8], mut out: Vec<Leaf>, deep: u32) {
+    if deep > 8u32 || out.len() > 4000u64 { return }
+    // The head ends at the first empty line.
+    let i: u64 = 0u64
+    let body = b.len()
+    while i < b.len() {
+        if b[i] == 10u8 && i + 1u64 < b.len() && (b[i + 1u64] == 10u8 || b[i + 1u64] == 13u8 && i + 2u64 < b.len() && b[i + 2u64] == 10u8) { body = i + (if b[i + 1u64] == 10u8 { 2u64 } else { 3u64 }); break }
+        i += 1u64
+    }
+    let head = decode(b[0u64..std.num.min(i, 65536u64)]).replace("\r", "")
+    let kind = field_in(head, "Content-Type")
+    let edge = setting_in(kind, "boundary")
+    if kind.lower().starts_with("multipart/") && !edge.is_empty() {
+        let at = line_with(b, "--$edge", body)
+        while at is .Some(a) {
+            let from = a
+            while from < b.len() && b[from] != 10u8 { from += 1u64 }
+            from += 1u64
+            if from >= b.len() { return }
+            let next = line_with(b, "--$edge", from)
+            let end = next ?? b.len()
+            // The line end before the edge belongs to the edge.
+            if next is .Some(_) { if end > from && b[end - 1u64] == 10u8 { end -= 1u64 }; if end > from && b[end - 1u64] == 13u8 { end -= 1u64 } }
+            split_part(b[from..end], mut out, deep + 1u32)
+            at = next
+        }
+        return
+    }
+    let id = field_in(head, "Content-ID").replace("<", "").replace(">", "")
+    out.push(Leaf { kind: kind.split(";")[0u64].trim().lower(), place: field_in(head, "Content-Location"), id, body: unpacked(b[body..b.len()], field_in(head, "Content-Transfer-Encoding")) })
+}
+
+pub fn is_archive(b: [u8]) -> bool {
+    let head = decode(b[0u64..std.num.min(b.len(), 4096u64)]).lower()
+    head.starts_with("mime-version:") || head.contains("\ncontent-type: multipart/") || head.starts_with("content-type: multipart/")
+}
+
+pub fn read_archive(b: [u8]) -> doc.Document {
+    let all: Vec<Leaf> = []
+    split_part(b, mut all, 0u32)
+    let page: Option<u64> = .None
+    for i in 0..all.len() { if page is .None && (all[i].kind == "text/html" || all[i].kind == "application/xhtml+xml") { page = .Some(i) } }
+    let .Some(k) = page else {
+        for l in all { if l.kind == "text/plain" || l.kind.is_empty() { return read_text(l.body.view_of()) } }
+        return read_text([])
+    }
+    let main = all[k].body.clone()
+    let x = no_extras()
+    for l in move all { if l.kind.starts_with("image/") { if !l.id.is_empty() { x.files.push((l.id.clone(), l.body.clone())) }; if !l.place.is_empty() { x.files.push((l.place.clone(), l.body.clone())) } } }
+    read_html_with(main.view_of(), x)
+}

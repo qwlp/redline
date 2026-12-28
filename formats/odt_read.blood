@@ -633,7 +633,7 @@ priv fn Odt.frame(mut r: Odt, mut c: docx.Cursor, look: doc.CharProps) fails { d
                 "image" => {
                     let to = c.exact("xlink:href") ?? ""
                     let bytes: Vec<u8> = []
-                    if c.kind() is .StartTag { let raw = c.element()?; if raw.contains("binary-data") { bytes = std.enc.base64_decode_vec(docx.text_in(raw).replace("\n", "").replace("\r", "").replace(" ", "").replace("\t", ""), .Standard) catch { _ => [] } } }
+                    if c.kind() is .StartTag { let raw = c.element()?; if raw.contains("binary-data") { bytes = std.enc.base64_decode_vec(docx.text_in(docx.part_of(raw, "office:binary-data")).replace("\n", "").replace("\r", "").replace(" ", "").replace("\t", ""), .Standard) catch { _ => [] } } }
                     if o.media != 0u32 { continue }
                     if bytes.is_empty() && !to.is_empty() { bytes = r.z.bytes(to.replace("./", ""), zip.Options.default()) catch { _ => [] } }
                     let ext = kind_of_picture(bytes)

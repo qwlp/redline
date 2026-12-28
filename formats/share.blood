@@ -1,0 +1,177 @@
+/// What several formats need: equations, pictures, and tables whose cells cover several places.
+namespace formats
+
+/// Files a document of text names, by the names it uses.
+pub struct Extras { pub files: Vec<(str, Vec<u8>)> }
+
+pub fn no_extras() -> Extras { Extras { files: [] } }
+
+/// Puts an equation written in LaTeX in the text.
+pub fn Build.equation(mut b: Build, tex: str, display: bool) {
+    let node = math.row([math.read(tex, true)]).tidy()
+    let s = math.Sum { node: move node, display, side: 0u32, number: "" }
+    let o = doc.Object.plain(.Inline, docx.math_xml(s), s.node.line(false))
+    o.code = s.node.line(true)
+    b.d.sums.push(move s)
+    o.sum = (b.d.sums.len() - 1u64).to_u32()
+    let font = b.d.font_index("Cambria Math")
+    b.object(move o, doc.CharProps { font })
+}
+
+/// How many dots a picture has across and down, from its first bytes.
+pub fn dots(b: Vec<u8>) -> Option<(u32, u32)> {
+    match kind_of_picture(b) {
+        "png" => .Some(((byte_at(b, 18u64) << 8u32) | byte_at(b, 19u64), (byte_at(b, 22u64) << 8u32) | byte_at(b, 23u64)))
+        "gif" => .Some((byte_at(b, 6u64) | (byte_at(b, 7u64) << 8u32), byte_at(b, 8u64) | (byte_at(b, 9u64) << 8u32)))
+        "bmp" => .Some((byte_at(b, 18u64) | (byte_at(b, 19u64) << 8u32), byte_at(b, 22u64) | (byte_at(b, 23u64) << 8u32)))
+        "jpg" => {
+            let i: u64 = 2u64
+            while i + 9u64 < b.len() {
+                if b[i] != 0xffu8 { i += 1u64; continue }
+                let k = byte_at(b, i + 1u64)
+                if k >= 0xc0u32 && k <= 0xcfu32 && k != 0xc4u32 && k != 0xc8u32 && k != 0xccu32 { return .Some(((byte_at(b, i + 7u64) << 8u32) | byte_at(b, i + 8u64), (byte_at(b, i + 5u64) << 8u32) | byte_at(b, i + 6u64))) }
+                if k == 0xffu32 { i += 1u64; continue }
+                i += 2u64 + if k == 0xd8u32 || (k >= 0xd0u32 && k <= 0xd9u32) || k == 1u32 { 0u64 } else { ((byte_at(b, i + 2u64) << 8u32) | byte_at(b, i + 3u64)).to_u64() }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+priv fn byte_at(b: Vec<u8>, i: u64) -> u32 { if i < b.len() { b[i].to_u32() } else { 0u32 } }
+
+/// Puts a picture in the text. `w` and `h` in points; 0 leaves it to the picture. Returns whether it could.
+pub fn Build.picture(mut b: Build, move bytes: Vec<u8>, w: f32, h: f32, alt: str, look: doc.CharProps) -> bool {
+    let ext = kind_of_picture(bytes)
+    if ext.is_empty() { return false }
+    let (pw, ph) = match dots(bytes) { .Some(x) => (std.num.max(x.0, 1u32).to_f32() * 0.75, std.num.max(x.1, 1u32).to_f32() * 0.75), .None => (150.0f32, 150.0f32) }
+    let (w, h) = if w > 0.0 && h > 0.0 { (w, h) } else if w > 0.0 { (w, ph * w / pw) } else if h > 0.0 { (pw * h / ph, h) } else { (pw, ph) }
+    // No wider than the page has room for.
+    let s = b.d.sections[0u64]
+    let room = std.num.max(s.width - s.left - s.right, 1440i32).to_f32() / 20.0
+    if w > room { h = h * room / w; w = room }
+    let n = b.d.media.len()
+    b.d.media.push(doc.Media { part: "word/media/read$n.$ext", bytes: move bytes })
+    let o = doc.Object.plain(.Inline, "", "Picture")
+    o.media = n.to_u32()
+    o.w = std.num.clamp(w, 1.0, 1584.0)
+    o.h = std.num.clamp(h, 1.0, 1584.0)
+    o.alt = alt.clone()
+    o.raw = docx.object_xml(b.d, o, 10000u64 + b.d.objects.len())
+    b.object(move o, look)
+    true
+}
+
+/// The bytes a picture's address stands for: written out in it, or one of the files at hand.
+pub fn Extras.find(x: Extras, to: str) -> Vec<u8> {
+    let t = to.trim().clone()
+    if t.starts_with("data:") {
+        let at = (try t.find(",")).ok() ?? return []
+        if !t[0u64..at].contains("base64") { return [] }
+        let body = t[at + 1u64..t.len()].clone()
+        body = body.replace("\n", "").replace("\r", "").replace(" ", "").replace("%2B", "+").replace("%2F", "/").replace("%3D", "=")
+        return std.enc.base64_decode_vec(std.bytes.of_str(body), .Standard) catch { _ => [] }
+    }
+    let want = if t.starts_with("cid:") { t[4u64..t.len()].clone() } else { t }
+    for f in x.files { if f.0 == want { return f.1.clone() } }
+    // Archives may write the same address in full in one place and short in another.
+    let last = tail_of(want)
+    if last.is_empty() { return [] }
+    for f in x.files { if tail_of(f.0) == last { return f.1.clone() } }
+    []
+}
+
+priv fn tail_of(t: str) -> str { let p = t.split("?")[0u64].split("/"); p[p.len() - 1u64].clone() }
+
+/// A picture written out as an address.
+pub fn data_of(d: doc.Document, media: u32) -> str {
+    let ext = ending(d.media[media.to_u64()].part)
+    let bytes = picture_bytes(d, media.to_u64())
+    if bytes.is_empty() { return "" }
+    "data:image/${if ext == "jpg" { "jpeg" } else { ext }};base64,${std.enc.base64_str(bytes.view_of(), .Standard)}"
+}
+
+/// A cell on its way into a table.
+pub struct Slot { pub paras: Vec<doc.Para>, pub span: u32, pub down: u32, pub fill: u32 }
+
+pub fn slot(move paras: Vec<doc.Para>) -> Slot { Slot { paras: move paras, span: 1u32, down: 1u32, fill: 0u32 } }
+
+/// Rows of cells that may cover several columns and rows. `widths`: how wide the columns are beside one
+/// another, or nothing for all alike. `lines`: with lines around every cell.
+pub fn Build.place(mut b: Build, move rows: Vec<Vec<Slot>>, widths: Vec<f32>, header: bool, lines: bool) {
+    // How many columns are taken, counting cells that reach down from above.
+    let cols: u64 = 1u64
+    let reach: Vec<u32> = []
+    for r in rows {
+        let at: u64 = 0u64
+        for c in r {
+            while at < reach.len() && reach[at] > 0u32 { at += 1u64 }
+            for _ in 0..std.num.clamp(c.span, 1u32, 63u32) { while reach.len() <= at { reach.push(0u32) }; reach[at] = std.num.clamp(c.down, 1u32, 1000u32); at += 1u64 }
+        }
+        cols = std.num.max(cols, reach.len())
+        for x in mut reach { if x > 0u32 { x -= 1u32 } }
+    }
+    if rows.is_empty() || cols > 63u64 { return }
+    let start = b.d.paras.len()
+    let line = doc.Border { size: 4i32, color: doc.COLOR_AUTO }
+    let id = b.d.tables.len().to_u32()
+    b.d.tables.push(doc.Table { rows: [], grid: [], style: 0u32, raw: "", props: doc.TABLE_BASE })
+    let s = b.d.sections[0u64]
+    let room = std.num.max(s.width - s.left - s.right, 1440i32)
+    let all: f32 = 0.0
+    for i in 0..cols { all += if i < widths.len() { widths[i] } else { 1.0 } }
+    let grid: Vec<i32> = []
+    for i in 0..cols { grid.push(std.num.max((room.to_f32() * (if i < widths.len() { widths[i] } else { 1.0 }) / std.num.max(all, 0.01)).to_i32(), 100i32)) }
+    let list: Vec<doc.Row> = []
+    // By column: rows still covered from above, and by how wide a cell.
+    let over: Vec<(u32, u32)> = []
+    for _ in 0..cols { over.push((0u32, 1u32)) }
+    let count = rows.len()
+    let ri: u64 = 0u64
+    for r in move rows {
+        let row = doc.Row { cells: [], height: 0i32, exact: false, header: header && ri == 0u64, whole: false, raw: "", trail: "" }
+        let col: u64 = 0u64
+        let queue: Vec<Slot> = move r
+        let next: u64 = 0u64
+        while col < cols {
+            let ix = b.d.cells.len().to_u32()
+            if over[col].0 > 0u32 {
+                let span = over[col].1
+                over[col].0 -= 1u32
+                b.d.cells.push(doc.Cell { table: id, row: ri.to_u32(), col: col.to_u32(), span, merge: .Continue, props: doc.TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: true })
+                row.cells.push(ix)
+                col += span.to_u64()
+                continue
+            }
+            let one = if next < queue.len() { std.mem.replace(mut queue[next], slot([])) } else { slot([]) }
+            next += 1u64
+            let span = std.num.max(one.span, 1u32).to_u64()
+            let wide: u64 = 1u64
+            while wide < span && col + wide < cols && over[col + wide].0 == 0u32 { wide += 1u64 }
+            let down = std.num.min(std.num.max(one.down, 1u32).to_u64(), count - ri)
+            if down > 1u64 { over[col] = ((down - 1u64).to_u32(), wide.to_u32()) }
+            b.d.cells.push(doc.Cell { table: id, row: ri.to_u32(), col: col.to_u32(), span: wide.to_u32(), merge: if down > 1u64 { .Start } else { .None }, props: doc.TableProps {}, fill: one.fill, anchor: 0.0, raw: "", hidden: "", resized: true })
+            row.cells.push(ix)
+            col += wide
+            let any = false
+            for p in move one.paras { p.cell = ix; p.props.section = 0u32; if p.props.after == doc.UNSET { p.props.after = 0i32 }; b.d.paras.push(move p); any = true }
+            // A cell can't end with an inner table.
+            if any && b.d.table_at(b.d.paras[b.d.paras.len() - 1u64]) != 0u32 { any = false }
+            if !any { let rev = b.d.stamp(); b.d.paras.push(doc.Para { text: "", spans: [doc.Span { end: 0u32, format: 0u32 }], props: doc.ParaProps { after: 0i32 }, cell: ix, rev }) }
+        }
+        list.push(move row)
+        ri += 1u64
+    }
+    let p = if lines { doc.TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line, ..doc.TABLE_BASE } } else { doc.TABLE_BASE }
+    b.d.tables[id.to_u64()] = doc.Table { rows: move list, grid: move grid, style: 0u32, raw: "", props: p, own: p }
+    if b.d.drawings.len() > 1u64 { b.d.fit_nested(start) }
+}
+
+/// Paragraphs written since `from`, taken out of the text.
+pub fn Build.take(mut b: Build, from: u64) -> Vec<doc.Para> {
+    let made: Vec<doc.Para> = []
+    for i in from..b.d.paras.len() { made.push(b.d.paras[i].clone()) }
+    b.d.paras.truncate(from)
+    made
+}

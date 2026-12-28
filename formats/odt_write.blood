@@ -5,6 +5,8 @@ priv const NAMES: str = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:of
 priv const TOP: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 
 priv struct Odf { d: doc.Document
+    /// Pictures go in the text itself, as the file is one piece of XML.
+    flat: bool
     /// Automatic styles by what they hold, and their markup.
     known: Map<str, str>, autos: str, count: u64
     /// Which lists were begun already, for going on with their numbers.
@@ -198,7 +200,7 @@ fn named_in(raw: str, name: str) -> str {
 }
 
 /// Bytes of a picture, from the document or its file.
-fn picture_bytes(d: doc.Document, m: u64) -> Vec<u8> {
+pub fn picture_bytes(d: doc.Document, m: u64) -> Vec<u8> {
     let x: view doc.Media = d.media[m]
     if !x.bytes.is_empty() { return x.bytes.clone() }
     let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return [] }
@@ -229,6 +231,7 @@ priv fn Odf.frame(mut o: Odf, k: u64) -> str {
     if x.media != 0u32 {
         if !o.pictures.contains(x.media) { o.pictures.push(x.media) }
         let name = o.auto("graphic", "", "<style:graphic-properties$look fo:border=\"none\"/>")
+        if o.flat { return "<draw:frame draw:style-name=\"$name\"$title$head$size><draw:image><office:binary-data>${std.enc.base64_str(picture_bytes(o.d, x.media.to_u64()).view_of(), .Standard)}</office:binary-data></draw:image>$about</draw:frame>" }
         return "<draw:frame draw:style-name=\"$name\"$title$head$size><draw:image xlink:href=\"Pictures/p${x.media}.${ending(o.d.media[x.media.to_u64()].part)}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>$about</draw:frame>"
     }
     if x.drawing == 0u32 { return if x.sum != 0u32 { plain_xml(x.label) } else { "" } }
@@ -484,8 +487,9 @@ priv fn Odf.page_of(mut o: Odf, n: u64, s: doc.Section, heads: [u32; 6]) -> (str
     (move layout, "$master</style:master-page>")
 }
 
-pub fn write_odt(move d: doc.Document) -> Vec<u8> {
-    let o = Odf { d: move d, known: Map.new(), autos: "", count: 0u64, begun: Map.new(), listed: 0u64, pictures: [], lists: [], page: "" }
+/// `how`: 0 for a packed file, 1 for a template, 2 for one piece of XML.
+pub fn write_odt_as(move d: doc.Document, how: u32) -> Vec<u8> {
+    let o = Odf { flat: how == 2u32, d: move d, known: Map.new(), autos: "", count: 0u64, begun: Map.new(), listed: 0u64, pictures: [], lists: [], page: "" }
     // Sections: the paragraphs of each, its page and how it starts.
     let (body, layouts, masters) = ("", "", "")
     let all = std.mem.take(mut o.d.paras)
@@ -552,7 +556,12 @@ pub fn write_odt(move d: doc.Document) -> Vec<u8> {
     let tags = ["dc:title", "dc:subject", "meta:initial-creator", "meta:keyword", "dc:description"]
     for i in 0..5u64 { if !o.d.about[i].is_empty() { about.push("<${tags[i]}>${docx.esc(o.d.about[i])}</${tags[i]}>") } }
     about.push("</office:meta></office:document-meta>")
-    let mime = "application/vnd.oasis.opendocument.text"
+    let mime = if how == 1u32 { "application/vnd.oasis.opendocument.text-template" } else { "application/vnd.oasis.opendocument.text" }
+    if how == 2u32 {
+        let meta = about.replace("$TOP<office:document-meta $NAMES>", "").replace("</office:document-meta>", "")
+        let all = "$TOP<office:document $NAMES office:mimetype=\"$mime\">$meta<office:styles>$styles</office:styles><office:automatic-styles>$lists${o.autos}$layouts</office:automatic-styles><office:master-styles>$masters</office:master-styles><office:body><office:text>$body</office:text></office:body></office:document>\n"
+        return std.bytes.of_str(all).clone()
+    }
     let list = "$TOP<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" manifest:version=\"1.3\"><manifest:file-entry manifest:full-path=\"/\" manifest:version=\"1.3\" manifest:media-type=\"$mime\"/>"
     for f in ["content.xml", "styles.xml", "meta.xml"] { list.push("<manifest:file-entry manifest:full-path=\"$f\" manifest:media-type=\"text/xml\"/>") }
     let z = zip.Archive.new()
@@ -571,3 +580,5 @@ pub fn write_odt(move d: doc.Document) -> Vec<u8> {
     z.put("META-INF/manifest.xml", std.bytes.of_str(list), .Deflated) catch { _ => return [] }
     z.to_bytes()
 }
+
+pub fn write_odt(move d: doc.Document) -> Vec<u8> { write_odt_as(move d, 0u32) }

@@ -1,0 +1,691 @@
+/// Reading LaTeX: what documents are written in, not what macros can do. Unknown commands are dropped
+/// and the words in their braces kept.
+namespace formats
+
+priv struct Tex {
+    b: Build, look: doc.CharProps, block: doc.ParaProps
+    /// The list each open environment stands for, or 0 for one without marks.
+    lists: Vec<u32>, item: bool
+    macros: Map<str, (u32, str)>, colors: Map<str, u32>
+    title: str, author: str, date: str
+    any: bool, space: bool, deep: u32, left: u64
+    extras: Extras, cites: Vec<str>
+    /// How many table cells the text read now is in.
+    cells: u32
+}
+
+/// Commands to drop, with how many arguments in braces go with them.
+priv const DROPPED: str = " usepackage1 documentclass1 RequirePackage1 setlength2 addtolength2 setcounter2 addtocounter2 newcounter1 stepcounter1 refstepcounter1 pagestyle1 thispagestyle1 pagenumbering1 bibliographystyle1 label1 vspace1 hspace1 vskip0 hskip0 geometry1 hypersetup1 captionsetup1 lstset1 graphicspath1 includeonly1 input1 include1 index1 hyphenation1 markboth2 markright1 fancyhead1 fancyfoot1 fancyhf1 selectlanguage1 setmainfont1 setsansfont1 setmonofont1 newfontfamily2 theoremstyle1 newtheorem2 numberwithin2 linespread1 setstretch1 addbibresource1 nocite1 addcontentsline3 hypertarget1 phantom1 vphantom1 hphantom1 rule2 settowidth2 settoheight2 settodepth2 enlargethispage1 newenvironment3 renewenvironment3 DeclareMathOperator2 fontsize2 cline1 cmidrule1 rowcolor1 arraystretch0 addlinespace0 bibliography1 cellcolor1 linewidth0 textwidth0 columnwidth0 protect0 noindent0 indent0 centering0 raggedright0 raggedleft0 toprule0 midrule0 bottomrule0 hline0 endhead0 endfirsthead0 endfoot0 endlastfoot0 tableofcontents0 listoffigures0 listoftables0 printbibliography0 frontmatter0 mainmatter0 backmatter0 appendix0 selectfont0 null0 relax0 leavevmode0 displaystyle0 strut0 smallskip0 medskip0 bigskip0 vfill0 sloppy0 fussy0 nobreak0 allowbreak0 hrule0 maketitle0 newlength1 onehalfspacing0 doublespacing0 singlespacing0 "
+
+/// Where the group opened at `i` ends, past its brace.
+priv fn past(t: str, i: u64, open: u8, close: u8) -> u64 {
+    let n: u64 = 0u64
+    let k = i
+    while k < t.len() {
+        let c = t.byte(k)
+        if c == '\\' { k += 2u64; continue }
+        if c == '%' { while k < t.len() && t.byte(k) != 10u8 { k += 1u64 }; continue }
+        if c == open { n += 1u64 } else if c == close { if n <= 1u64 { return k + 1u64 }; n -= 1u64 } else if open != '{' && c == '{' { k = past(t, k, '{', '}'); continue }
+        k += 1u64
+    }
+    t.len()
+}
+
+priv fn skip_space(t: str, i: u64) -> u64 { let k = i; while k < t.len() && t.byte(k) <= 32u8 { k += 1u64 }; k }
+
+/// The argument at `i`: what is in the braces there, or one letter or command. Moves past it.
+priv fn arg(t: str, mut i: u64) -> str {
+    i = std.num.min(skip_space(t, i), t.len())
+    if i >= t.len() { return "" }
+    if t.byte(i) == '{' {
+        let e = past(t, i, '{', '}')
+        let a = t[i + 1u64..std.num.max(if t.byte(e - 1u64) == '}' { e - 1u64 } else { e }, i + 1u64)].clone()
+        i = e
+        return a
+    }
+    let from = i
+    if t.byte(i) == '\\' {
+        i += 1u64
+        if i < t.len() { i += std.text.decode_char(t, i).len }
+        while i < t.len() && letters(t.byte(i)) && letters(t.byte(i - 1u64)) { i += 1u64 }
+    } else { i += std.text.decode_char(t, i).len }
+    t[from..i].clone()
+}
+
+/// The setting in square brackets at `i`, if there is one.
+priv fn option(t: str, mut i: u64) -> Option<str> {
+    let k = skip_space(t, i)
+    if k >= t.len() || t.byte(k) != '[' { return .None }
+    let e = past(t, k, '[', ']')
+    i = e
+    .Some(t[k + 1u64..std.num.max(if t.byte(e - 1u64) == ']' { e - 1u64 } else { e }, k + 1u64)].clone())
+}
+
+priv fn letters(b: u8) -> bool { (b | 32u8) >= 'a' && (b | 32u8) <= 'z' }
+
+/// Splits where `mark` stands outside braces and environments: `&` for cells, `\\` for rows.
+priv fn parts_at(t: str, row: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0u64
+    let i: u64 = 0u64
+    let deep: u32 = 0u32
+    while i < t.len() {
+        let c = t.byte(i)
+        if c == '{' { i = past(t, i, '{', '}'); continue }
+        if c == '%' { while i < t.len() && t.byte(i) != 10u8 { i += 1u64 }; continue }
+        if c == '\\' {
+            let rest = t[i..t.len()]
+            if rest.starts_with("\\begin{") { deep += 1u32 } else if rest.starts_with("\\end{") && deep > 0u32 { deep -= 1u32 }
+            if row && deep == 0u32 && (rest.starts_with("\\\\") || rest.starts_with("\\tabularnewline") || rest.starts_with("\\cr ")) {
+                out.push(t[from..i].clone())
+                i += if rest.starts_with("\\\\") { 2u64 } else if rest.starts_with("\\cr") { 3u64 } else { 15u64 }
+                if i < t.len() && t.byte(i) == '*' { i += 1u64 }
+                let _ = option(t, mut i)
+                from = i
+                continue
+            }
+            i += 1u64
+            if i < t.len() { i += std.text.decode_char(t, i).len }
+            continue
+        }
+        if c == '&' && !row && deep == 0u32 { out.push(t[from..i].clone()); from = i + 1u64 }
+        i += 1u64
+    }
+    out.push(t[from..t.len()].clone())
+    out
+}
+
+priv fn length_tex(t: str) -> f32 {
+    let s = t.trim().clone()
+    let i: u64 = 0u64
+    while i < s.len() && (s.byte(i) >= '0' && s.byte(i) <= '9' || s.byte(i) == '.') { i += 1u64 }
+    let n = if i == 0u64 { 1.0f32 } else { (std.num.parse_f64(s[0u64..i]) catch { std.Malformed { .. } => 0.0 }).to_f32() }
+    if !(n > 0.0 && n < 100000.0) { return 0.0 }
+    let u = s[i..s.len()].trim().clone()
+    if u.starts_with("\\textwidth") || u.starts_with("\\linewidth") || u.starts_with("\\columnwidth") { return n * 468.0 }
+    match u { "cm" => n * 28.346457, "mm" => n * 2.8346457, "in" => n * 72.0, "pt" | "bp" => n, "em" => n * 10.0, "ex" => n * 4.3, _ => 0.0 }
+}
+
+/// Column widths in points a table is given, 0 where it leaves them open, and how each stands.
+priv fn columns_in(spec: str) -> Vec<(f32, doc.Align)> {
+    let out: Vec<(f32, doc.Align)> = []
+    let i: u64 = 0u64
+    while i < spec.len() && out.len() < 63u64 {
+        let c = spec.byte(i)
+        i += 1u64
+        match c {
+            'l' | 'X' | 'L' | 'S' => out.push((0.0, .Left)), 'c' | 'C' => out.push((0.0, .Center)), 'r' | 'R' => out.push((0.0, .Right)), 'J' => out.push((0.0, .Justify))
+            'p' | 'm' | 'b' => out.push((length_tex(arg(spec, mut i)), .Left))
+            '@' | '!' | '>' | '<' => { let _ = arg(spec, mut i) }
+            '*' => {
+                let n = std.num.min(std.num.parse_u64(arg(spec, mut i).trim()) ?? 1u64, 63u64)
+                let inner = arg(spec, mut i)
+                for _ in 0..n { for x in columns_in(inner) { if out.len() < 63u64 { out.push(x) } } }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn read_tex(bytes: [u8]) -> doc.Document { read_tex_with(bytes, no_extras()) }
+
+/// Names of the pictures a LaTeX file asks for.
+pub fn tex_sources(bytes: [u8]) -> Vec<str> {
+    let t = decode(bytes)
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while (try t[i..t.len()].find("\\includegraphics")).ok() is .Some(k) {
+        i += k + 16u64
+        let _ = option(t, mut i)
+        let a = arg(t, mut i).trim().clone()
+        if !a.is_empty() && !out.contains(a) { out.push(move a) }
+    }
+    out
+}
+
+pub fn read_tex_with(bytes: [u8], extras: Extras) -> doc.Document {
+    let t = decode(bytes).replace("\r\n", "\n").replace("\r", "\n")
+    let x = Tex {
+        b: Build.new(), look: doc.CharProps {}, block: doc.ParaProps {}, lists: [], item: false, macros: Map.new(), colors: Map.new(), title: "", author: "", date: ""
+        any: false, space: true, deep: 0u32, left: 4000000u64, extras: Extras { files: extras.files.clone() }, cites: [], cells: 0u32
+    }
+    for c in [("black", 0u32), ("white", 0xffffffu32), ("red", 0xff0000u32), ("green", 0x00ff00u32), ("blue", 0x0000ffu32), ("cyan", 0x00ffffu32), ("magenta", 0xff00ffu32), ("yellow", 0xffff00u32), ("gray", 0x808080u32), ("darkgray", 0x404040u32), ("lightgray", 0xbfbfbfu32), ("orange", 0xff8000u32), ("purple", 0xbf0040u32), ("violet", 0x800080u32), ("brown", 0xbf8040u32), ("pink", 0xffbfbfu32), ("teal", 0x008080u32), ("olive", 0x808000u32), ("lime", 0xbfff00u32)] { x.colors.insert(c.0.clone(), doc.COLOR_SET | c.1) }
+    // The settings before the text say its title and its own commands.
+    x.go(t)
+    x.end_para()
+    x.b.done()
+}
+
+priv fn Tex.say(mut x: Tex, t: str) {
+    if t.is_empty() { return }
+    x.b.add(t, x.look)
+    x.any = true
+    x.space = false
+}
+
+priv fn Tex.end_para(mut x: Tex) {
+    if !x.any { x.space = true; return }
+    // Spaces before the end aren't part of the line.
+    let n = x.b.text.len()
+    if n > 0u64 && x.b.text.ends_with(" ") {
+        x.b.text = x.b.text[0u64..n - 1u64].clone()
+        while x.b.spans.len() > 1u64 && x.b.spans[x.b.spans.len() - 2u64].end.to_u64() >= n - 1u64 { let _ = x.b.spans.try_pop() }
+        let k = x.b.spans.len()
+        if k > 0u64 { x.b.spans[k - 1u64].end = (n - 1u64).to_u32() }
+    }
+    let p = x.block
+    let k = x.lists.len()
+    if k > 0u64 && p.style == 0u32 {
+        let level = (k - 1u64).to_i32()
+        if x.item && x.lists[k - 1u64] != 0u32 { p.num = x.lists[k - 1u64]; p.level = std.num.min(level, 8i32).to_u32() } else { p.left = 720i32 * (level + 1i32) }
+        p.after = 0i32
+        x.item = false
+    }
+    x.b.props = p
+    x.b.finish()
+    x.any = false
+    x.space = true
+}
+
+/// A paragraph of its own in one of the usual styles.
+priv fn Tex.titled(mut x: Tex, style: str, t: str) {
+    x.end_para()
+    let (block, lists) = (x.block, std.mem.take(mut x.lists))
+    let s = x.b.d.usual_style(style)
+    x.block = doc.ParaProps { style: s, align: block.align }
+    x.go(t)
+    x.end_para()
+    x.block = block
+    x.lists = move lists
+}
+
+/// Reads with a look changed, and puts the look back.
+priv fn Tex.with(mut x: Tex, t: str, c: doc.CharProps) {
+    let was = x.look
+    x.look = c.over(was)
+    x.go(t)
+    x.look = was
+}
+
+priv fn Tex.color(x: Tex, model: Option<str>, t: str) -> u32 {
+    let s = t.trim().clone()
+    let .Some(m) = model else { return x.colors.lookup(s.split("!")[0u64]) ?? 0u32 }
+    if m == "HTML" { return css_color("#$s") }
+    let v: [f64; 4] = [0.0f64, 0.0, 0.0, 0.0]
+    let i: u64 = 0u64
+    for p in s.split(",") { if i < 4u64 { v[i] = std.num.clamp(std.num.parse_f64(p.trim()) catch { std.Malformed { .. } => 0.0 }, 0.0, 255.0); i += 1u64 } }
+    match m {
+        "RGB" => doc.COLOR_SET | ((v[0u64].to_u32() & 255u32) << 16u32) | ((v[1u64].to_u32() & 255u32) << 8u32) | (v[2u64].to_u32() & 255u32)
+        "gray" => doc.COLOR_SET | (of(v[0u64]) * 0x010101u32)
+        "cmyk" => doc.COLOR_SET | (of((1.0 - v[0u64]) * (1.0 - v[3u64])) << 16u32) | (of((1.0 - v[1u64]) * (1.0 - v[3u64])) << 8u32) | of((1.0 - v[2u64]) * (1.0 - v[3u64]))
+        _ => doc.COLOR_SET | (of(v[0u64]) << 16u32) | (of(v[1u64]) << 8u32) | of(v[2u64])
+    }
+}
+
+priv fn of(a: f64) -> u32 { (std.num.clamp(a, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
+
+/// Reads one stretch of text, which may hold anything.
+priv fn Tex.go(mut x: Tex, t: str) {
+    if x.deep > 60u32 || t.len() > x.left { return }
+    x.left -= t.len()
+    x.deep += 1u32
+    let look = x.look
+    let align = x.block.align
+    let i: u64 = 0u64
+    while i < t.len() {
+        let c = t.byte(i)
+        match c {
+            '%' => { while i < t.len() && t.byte(i) != 10u8 { i += 1u64 }; i += 1u64; while i < t.len() && (t.byte(i) == ' ' || t.byte(i) == 9u8) { i += 1u64 } }
+            10u8 | ' ' | 9u8 => {
+                let from = i
+                i = skip_space(t, i)
+                let lines: u64 = 0u64
+                for k in from..i { if t.byte(k) == 10u8 { lines += 1u64 } }
+                if lines > 1u64 { x.end_para() } else if !x.space { x.b.add(" ", x.look); x.space = true }
+            }
+            '{' => { let a = arg(t, mut i); x.go(a) }
+            '}' => i += 1u64
+            '$' => {
+                let two = i + 1u64 < t.len() && t.byte(i + 1u64) == '$'
+                let from = i + if two { 2u64 } else { 1u64 }
+                let e = from
+                while e < t.len() && t.byte(e) != '$' { e += if t.byte(e) == '\\' { 2u64 } else { 1u64 } }
+                e = std.num.min(e, t.len())
+                x.sum(t[from..e], two)
+                i = std.num.min(e + if two { 2u64 } else { 1u64 }, t.len())
+            }
+            '~' => { x.say("\u{a0}"); i += 1u64 }
+            '&' | '#' | '^' | '_' => i += 1u64
+            '-' => {
+                let n: u64 = 1u64
+                while n < 3u64 && i + n < t.len() && t.byte(i + n) == '-' { n += 1u64 }
+                x.say(if n == 3u64 { "—" } else if n == 2u64 { "–" } else { "-" })
+                i += n
+            }
+            '`' => { let two = i + 1u64 < t.len() && t.byte(i + 1u64) == '`'; x.say(if two { "“" } else { "‘" }); i += if two { 2u64 } else { 1u64 } }
+            39u8 => { let two = i + 1u64 < t.len() && t.byte(i + 1u64) == 39u8; x.say(if two { "”" } else { "’" }); i += if two { 2u64 } else { 1u64 } }
+            '\\' => x.command(t, mut i)
+            _ => {
+                let from = i
+                while i < t.len() && !"%\n \t{}$~&#^_-`'\\".contains(t[i..i + std.text.decode_char(t, i).len]) { i += std.text.decode_char(t, i).len }
+                x.say(t[from..std.num.max(i, from + 1u64)])
+                i = std.num.max(i, from + 1u64)
+            }
+        }
+    }
+    x.look = look
+    x.block.align = align
+    x.deep -= 1u32
+}
+
+priv fn Tex.sum(mut x: Tex, t: str, display: bool) {
+    let s = t.trim().clone()
+    if s.is_empty() { return }
+    if display { x.end_para() }
+    let clean = without(without(s, "\\label"), "\\tag").replace("\\nonumber", "").replace("\\notag", "")
+    x.b.equation(clean, display)
+    x.any = true
+    x.space = false
+    if display { x.end_para() }
+}
+
+/// The text without a command and its argument.
+priv fn without(t: str, name: str) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while (try t[i..t.len()].find("$name{")).ok() is .Some(k) { out.push(t[i..i + k]); i += k + name.len(); let _ = arg(t, mut i) }
+    out.push(t[i..t.len()])
+    out
+}
+
+/// Signs made with a mark over or under a letter, by the mark's command.
+priv const MARKS: [(str, u32); 14] = [("'", 0x301u32), ("`", 0x300u32), ("^", 0x302u32), ("\"", 0x308u32), ("~", 0x303u32), ("=", 0x304u32), (".", 0x307u32), ("c", 0x327u32), ("v", 0x30cu32), ("u", 0x306u32), ("H", 0x30bu32), ("r", 0x30au32), ("k", 0x328u32), ("d", 0x323u32)]
+
+priv const SIGNS: str = " ss=ß ae=æ AE=Æ oe=œ OE=Œ o=ø O=Ø aa=å AA=Å l=ł L=Ł i=ı j=ȷ S=§ P=¶ copyright=© textcopyright=© textregistered=® texttrademark=™ pounds=£ textsterling=£ euro=€ texteuro=€ textdegree=° dag=† ddag=‡ dots=… ldots=… textellipsis=… textbackslash=\\ textasciitilde=~ textasciicircum=^ textunderscore=_ textbar=| textless=< textgreater=> textbullet=• textendash=– textemdash=— textquoteleft=‘ textquoteright=’ textquotedblleft=“ textquotedblright=” textperiodcentered=· textcent=¢ texteuro=€ guillemotleft=« guillemotright=» quotedblbase=„ LaTeX=LaTeX TeX=TeX LaTeXe=LaTeX2ε textordfeminine=ª textordmasculine=º textonehalf=½ textonequarter=¼ textthreequarters=¾ texttimes=× textdiv=÷ textpm=± textmu=µ textvisiblespace=␣ textquotesingle=' textquotedbl=\" textasciigrave=` lbrace={ rbrace=} "
+
+priv fn sign_named(w: str) -> Option<str> {
+    let at = (try SIGNS.find(" $w=")).ok() ?? return .None
+    let from = at + w.len() + 2u64
+    let to = from + ((try SIGNS[from..SIGNS.len()].find(" ")).ok() ?? 0u64)
+    .Some(SIGNS[from..to].clone())
+}
+
+priv fn Tex.command(mut x: Tex, t: str, mut i: u64) {
+    i += 1u64
+    if i >= t.len() { return }
+    let first = t.byte(i)
+    if !letters(first) {
+        let n = std.text.decode_char(t, i).len
+        let s = t[i..i + n].clone()
+        i += n
+        match first {
+            '\\' => { if i < t.len() && t.byte(i) == '*' { i += 1u64 }; let _ = option(t, mut i); if x.any { x.b.add("\u{b}", x.look); x.space = true } }
+            '%' | '&' | '#' | '_' | '{' | '}' | '$' => x.say(s)
+            ' ' | 10u8 => if !x.space { x.b.add(" ", x.look); x.space = true }
+            ',' | ';' | ':' => x.say("\u{2009}")
+            '(' | '[' => {
+                let end = if first == '(' { "\\)" } else { "\\]" }
+                let k = (try t[i..t.len()].find(end)).ok() ?? (t.len() - i)
+                x.sum(t[i..i + k], first == '[')
+                i = std.num.min(i + k + 2u64, t.len())
+            }
+            '-' => x.say("\u{ad}")
+            '/' | '!' | '@' => {}
+            _ => for m in MARKS { if m.0 == s { x.accent(t, mut i, m.1); return } }
+        }
+        return
+    }
+    let from = i
+    while i < t.len() && letters(t.byte(i)) { i += 1u64 }
+    let w = t[from..i].clone()
+    let star = i < t.len() && t.byte(i) == '*'
+    if star { i += 1u64 }
+    // Spaces after a command only end its name.
+    let after = i
+    while i < t.len() && (t.byte(i) == ' ' || t.byte(i) == 9u8) { i += 1u64 }
+    if i < t.len() && t.byte(i) == 10u8 && !(skip_space(t, i) > i + 1u64 && t[i + 1u64..skip_space(t, i)].contains("\n")) { i += 1u64 }
+    if x.macros.lookup(w) is .Some(m) {
+        let (count, body) = m
+        let text = body.clone()
+        for n in 0..count { let a = arg(t, mut i); text = text.replace("#${n + 1u32}", a) }
+        x.go(text)
+        return
+    }
+    if sign_named(w) is .Some(s) { x.say(s); if i > after && !(t.byte(after) == '{') {}; return }
+    if w.len() == 1u64 { for m in MARKS { if m.0 == w { x.accent(t, mut i, m.1); return } } }
+    match w {
+        "begin" => { let name = arg(t, mut i); x.environment(name, t, mut i) }
+        "end" => { let _ = arg(t, mut i) }
+        "part" | "chapter" | "section" | "subsection" | "subsubsection" | "paragraph" | "subparagraph" => {
+            let _ = option(t, mut i)
+            let a = arg(t, mut i)
+            x.titled("heading ${match w { "part" | "chapter" | "section" => 1u32, "subsection" => 2u32, "subsubsection" => 3u32, "paragraph" => 4u32, _ => 5u32 }}", a)
+        }
+        "title" => { let _ = option(t, mut i); x.title = arg(t, mut i) }
+        "author" => { let _ = option(t, mut i); x.author = arg(t, mut i) }
+        "date" => x.date = arg(t, mut i)
+        "maketitle" => {
+            let (a, b, c) = (x.title.clone(), x.author.clone(), x.date.clone())
+            if !a.is_empty() { x.titled("title", a); x.b.d.about[0u64] = plain_tex(a); x.b.d.about_changed = true }
+            for n in b.split("\\and") { if !n.trim().is_empty() { x.titled("subtitle", n) } }
+            if !b.is_empty() { x.b.d.about[2u64] = plain_tex(b).replace("\\and", ", ") }
+            if !c.trim().is_empty() && !c.contains("\\today") { x.titled("subtitle", c) }
+        }
+        "newcommand" | "renewcommand" | "providecommand" => {
+            let name = arg(t, mut i).replace("\\", "").trim().clone()
+            let n = std.num.parse_u32((option(t, mut i) ?? "0").trim()) ?? 0u32
+            let _ = option(t, mut i)
+            let body = arg(t, mut i)
+            // One that uses itself would never end.
+            if !body.contains("\\$name") && n < 10u32 && name != "marker" { x.macros.insert(name, (n, move body)) }
+        }
+        "def" | "let" => { let k = (try t[i..t.len()].find("{")).ok() ?? 0u64; if w == "def" { i += k; let _ = arg(t, mut i) } }
+        "definecolor" => { let n = arg(t, mut i); let m = arg(t, mut i); let v = arg(t, mut i); x.colors.insert(n, x.color(.Some(m), v)) }
+        "textbf" => x.with(arg(t, mut i), doc.CharProps { bold: .On }), "textit" | "textsl" | "emph" => { let on = !(x.look.italic is .On) || w != "emph"; x.with(arg(t, mut i), doc.CharProps { italic: doc.Tri.of(on) }) }
+        "textmd" => x.with(arg(t, mut i), doc.CharProps { bold: .Off }), "textup" => x.with(arg(t, mut i), doc.CharProps { italic: .Off })
+        "underline" | "uline" | "ul" => x.with(arg(t, mut i), doc.CharProps { underline: .Single }), "uuline" => x.with(arg(t, mut i), doc.CharProps { underline: .Double }), "uwave" => x.with(arg(t, mut i), doc.CharProps { underline: .Wave })
+        "sout" | "st" | "xout" => x.with(arg(t, mut i), doc.CharProps { strike: .On }), "textsc" => x.with(arg(t, mut i), doc.CharProps { small_caps: .On })
+        "hl" => x.with(arg(t, mut i), doc.CharProps { highlight: doc.COLOR_SET | 0xffff00u32 })
+        "texttt" | "path" | "code" => { let f = x.b.d.font_index("Courier New"); x.with(arg(t, mut i), doc.CharProps { font: f }) }
+        "textsf" => { let f = x.b.d.font_index("Arial"); x.with(arg(t, mut i), doc.CharProps { font: f }) }
+        "textsuperscript" => x.with(arg(t, mut i), doc.CharProps { vert: .Super }), "textsubscript" => x.with(arg(t, mut i), doc.CharProps { vert: .Sub })
+        "uppercase" | "MakeUppercase" => x.with(arg(t, mut i), doc.CharProps { caps: .On })
+        "bfseries" | "bf" => x.look.bold = .On, "mdseries" => x.look.bold = .Off, "itshape" | "it" | "em" | "slshape" | "sl" => x.look.italic = .On, "upshape" => x.look.italic = .Off, "scshape" | "sc" => x.look.small_caps = .On
+        "ttfamily" | "tt" => x.look.font = x.b.d.font_index("Courier New"), "sffamily" | "sf" => x.look.font = x.b.d.font_index("Arial"), "rmfamily" | "rm" => x.look.font = 0u32
+        "normalfont" => x.look = doc.CharProps { size: x.look.size, color: x.look.color }
+        "tiny" => x.look.size = 12u32, "scriptsize" => x.look.size = 16u32, "footnotesize" => x.look.size = 18u32, "small" => x.look.size = 20u32, "normalsize" => x.look.size = 0u32, "large" => x.look.size = 28u32, "Large" => x.look.size = 32u32, "LARGE" => x.look.size = 40u32, "huge" => x.look.size = 48u32, "Huge" => x.look.size = 56u32
+        "fontsize" => { let s = length_tex("${arg(t, mut i).replace("pt", "").trim()}pt"); let _ = arg(t, mut i); if s >= 1.0 && s < 1600.0 { x.look.size = (s * 2.0 + 0.5).to_u32() } }
+        "textcolor" => { let m = option(t, mut i); let c = x.color(m, arg(t, mut i)); x.with(arg(t, mut i), doc.CharProps { color: c }) }
+        "color" => { let m = option(t, mut i); let c = x.color(m, arg(t, mut i)); if c != 0u32 { x.look.color = c } }
+        "marker" => { let c = css_color("#${arg(t, mut i)}"); x.with(arg(t, mut i), doc.CharProps { highlight: c }) }
+        "colorbox" => { let m = option(t, mut i); let c = x.color(m, arg(t, mut i)); x.with(arg(t, mut i), doc.CharProps { shade: c }) }
+        "centering" => x.block.align = .Center, "raggedright" => x.block.align = .Left, "raggedleft" => x.block.align = .Right
+        "par" => x.end_para()
+        "newline" | "linebreak" => { let _ = option(t, mut i); if x.any { x.b.add("\u{b}", x.look); x.space = true } }
+        "newpage" | "clearpage" | "cleardoublepage" | "pagebreak" => { let _ = option(t, mut i); x.end_para(); x.b.add("\u{c}", doc.CharProps {}); x.any = true; x.end_para() }
+        "hfill" | "quad" | "qquad" | "enspace" => { x.b.add(if w == "hfill" { "\t" } else { "\u{2003}" }, x.look); x.space = true }
+        "item" => {
+            x.end_para()
+            x.item = true
+            if option(t, mut i) is .Some(m) { x.item = false; x.with(m, doc.CharProps { bold: .On }); x.say(" ") }
+        }
+        "href" => { let to = arg(t, mut i); let a = arg(t, mut i); let s = x.b.d.usual_style("hyperlink"); x.b.link(to.replace("\\%", "%").replace("\\#", "#").replace("\\_", "_")); x.with(a, doc.CharProps { style: s }); x.b.unlink(); x.any = true }
+        "url" | "nolinkurl" => { let to = arg(t, mut i).replace("\\%", "%").replace("\\#", "#").replace("\\_", "_"); let s = x.b.d.usual_style("hyperlink"); x.b.link(to); x.b.add(to, doc.CharProps { style: s, ..x.look }); x.b.unlink(); x.any = true; x.space = false }
+        "footnote" | "thanks" => { let _ = option(t, mut i); let a = arg(t, mut i); x.note(a) }
+        "ref" | "eqref" | "pageref" | "autoref" | "cref" | "Cref" | "nameref" => { let a = arg(t, mut i); x.say(if w == "eqref" { "($a)" } else { a }) }
+        "cite" | "citep" | "citet" | "autocite" | "parencite" | "textcite" => {
+            let note = option(t, mut i)
+            let _ = option(t, mut i)
+            let all = arg(t, mut i)
+            let said = ""
+            for k in all.split(",") { if !said.is_empty() { said.push(", ") }; said.push(x.cited(k.trim())) }
+            x.say("[$said${match note { .Some(n) => ", ${plain_tex(n)}", .None => "" }}]")
+        }
+        "bibitem" => { let _ = option(t, mut i); let k = arg(t, mut i); x.end_para(); x.say("[${x.cited(k.trim())}] ") }
+        "includegraphics" => {
+            let how = option(t, mut i) ?? ""
+            let name = arg(t, mut i).trim().clone()
+            let (wide, tall) = (0.0f32, 0.0f32)
+            for p in how.split(",") { if (try p.find("=")).ok() is .Some(k) { let v = length_tex(p[k + 1u64..p.len()]); match p[0u64..k].trim() { "width" => wide = v, "height" => tall = v, _ => {} } } }
+            let bytes = x.extras.find(name)
+            for e in [".png", ".jpg", ".jpeg"] { if bytes.is_empty() { bytes = x.extras.find("$name$e") } }
+            let done = false
+            if !bytes.is_empty() { done = x.b.picture(move bytes, wide, tall, name, x.look) }
+            if done { x.any = true; x.space = false } else { x.say("[$name]") }
+        }
+        "caption" => { let _ = option(t, mut i); let a = arg(t, mut i); x.titled("caption", a) }
+        "multirow" => { let _ = arg(t, mut i); let _ = arg(t, mut i); let a = arg(t, mut i); x.go(a) }
+        "multicolumn" => { let _ = arg(t, mut i); let _ = arg(t, mut i); let a = arg(t, mut i); x.go(a) }
+        "resizebox" | "parbox" | "raisebox" | "makebox" | "framebox" | "foreignlanguage" | "scalebox" | "rotatebox" => {
+            let _ = option(t, mut i)
+            if w != "makebox" && w != "framebox" { let _ = arg(t, mut i) }
+            if w == "resizebox" { let _ = arg(t, mut i) }
+            let _ = option(t, mut i)
+            let a = arg(t, mut i)
+            x.go(a)
+        }
+        "verb" => if i < t.len() {
+            let q = t.byte(after)
+            let e = after + 1u64
+            while e < t.len() && t.byte(e) != q { e += 1u64 }
+            let f = x.b.d.font_index("Courier New")
+            if t.is_char_boundary(after + 1u64) && t.is_char_boundary(e) && e > after { x.b.add(t[after + 1u64..e], doc.CharProps { font: f, ..x.look }); x.any = true; x.space = false }
+            i = std.num.min(e + 1u64, t.len())
+        }
+        "enquote" => { x.say("“"); let a = arg(t, mut i); x.go(a); x.say("”") }
+        _ => if (try DROPPED.find(" $w")).ok() is .Some(at) {
+            let n = DROPPED.byte(at + 1u64 + w.len())
+            if n >= '0' && n <= '9' {
+                let _ = option(t, mut i)
+                for _ in 0..(n - '0').to_u32() { let _ = option(t, mut i); let _ = arg(t, mut i) }
+                if n == '0' && (w == "vskip" || w == "hskip") { while i < t.len() && t.byte(i) > 32u8 { i += 1u64 } }
+            } else { let _ = option(t, mut i) }
+        } else { let _ = option(t, mut i) }
+    }
+}
+
+priv fn Tex.cited(mut x: Tex, key: str) -> str {
+    for i in 0..x.cites.len() { if x.cites[i] == key { return "${i + 1u64}" } }
+    x.cites.push(key.clone())
+    "${x.cites.len()}"
+}
+
+priv fn Tex.accent(mut x: Tex, t: str, mut i: u64, mark: u32) {
+    let a = arg(t, mut i)
+    let base = if a == "\\i" { "i" } else if a == "\\j" { "j" } else { plain_tex(a) }
+    if base.is_empty() { return }
+    let n = std.text.decode_char(base, 0u64).len
+    x.say("${joined(base[0u64..n], mark)}${base[n..base.len()]}")
+}
+
+/// A letter and its mark as one character where there is one.
+priv fn joined(letter: str, mark: u32) -> str {
+    let row = match mark {
+        0x301u32 => "aáeéiíoóuúyýAÁEÉIÍOÓUÚYÝcćCĆnńNŃsśSŚzźZŹlĺLĹrŕRŔ", 0x300u32 => "aàeèiìoòuùAÀEÈIÌOÒUÙ", 0x302u32 => "aâeêiîoôuûAÂEÊIÎOÔUÛcĉCĈgĝGĜhĥHĤjĵJĴsŝSŜwŵWŴyŷYŶ"
+        0x308u32 => "aäeëiïoöuüyÿAÄEËIÏOÖUÜYŸ", 0x303u32 => "aãnñoõAÃNÑOÕiĩIĨuũUŨ", 0x304u32 => "aāeēiīoōuūAĀEĒIĪOŌUŪ", 0x307u32 => "zżZŻeėEĖgġGĠcċCĊIİ"
+        0x327u32 => "cçCÇsşSŞtţTŢ", 0x30cu32 => "cčCČsšSŠzžZŽrřRŘeěEĚnňNŇdďDĎtťTŤlľLĽ", 0x306u32 => "aăAĂgğGĞuŭUŬ", 0x30bu32 => "oőOŐuűUŰ", 0x30au32 => "aåAÅuůUŮ", 0x328u32 => "aąAĄeęEĘiįIĮuųUŲ", _ => ""
+    }
+    let i: u64 = 0u64
+    while i < row.len() {
+        let n = std.text.decode_char(row, i).len
+        let m = std.text.decode_char(row, i + n).len
+        if row[i..i + n] == letter { return row[i + n..i + n + m].clone() }
+        i += n + m
+    }
+    "$letter${std.text.from_scalar(mark)}"
+}
+
+/// Words without commands or braces.
+priv fn plain_tex(t: str) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while i < t.len() {
+        let c = t.byte(i)
+        if c == '\\' { i += 1u64; let from = i; while i < t.len() && letters(t.byte(i)) { i += 1u64 }; if i == from && i < t.len() { i += std.text.decode_char(t, i).len; out.push(if t[from..i] == "\\" { " " } else { t[from..i] }) }; continue }
+        let n = std.text.decode_char(t, i).len
+        if c == '~' { out.push(" ") } else if c != '{' && c != '}' { out.push(t[i..i + n]) }
+        i += n
+    }
+    out.trim().clone()
+}
+
+priv fn Tex.note(mut x: Tex, t: str) {
+    let paras = std.mem.take(mut x.b.d.paras)
+    let (text, spans) = (std.mem.take(mut x.b.text), std.mem.take(mut x.b.spans))
+    let (look, block, lists, item, any, space) = (x.look, x.block, std.mem.take(mut x.lists), x.item, x.any, x.space)
+    x.look = doc.CharProps {}
+    x.block = doc.ParaProps {}
+    x.any = false
+    x.space = true
+    x.go(t)
+    x.end_para()
+    if x.b.d.paras.is_empty() || x.b.d.paras[x.b.d.paras.len() - 1u64].cell != 0u32 { x.b.finish() }
+    let made = std.mem.replace(mut x.b.d.paras, move paras)
+    x.b.text = move text
+    x.b.spans = move spans
+    x.look = look; x.block = block; x.lists = move lists; x.item = item; x.any = any; x.space = space
+    let id: i32 = 0i32
+    for s in x.b.d.stories { if s.kind is .Footnote { id = std.num.max(id, s.id) } }
+    x.b.d.stories.push(doc.Story { kind: .Footnote, paras: move made, part: "", root: "", changed: true, id: id + 1i32, author: "", date: "", width: 0.0, parent: 0u32, settled: false })
+    x.b.note((x.b.d.stories.len() - 1u64).to_u32(), true, x.look)
+    x.any = true
+    x.space = false
+}
+
+/// What stands between `\begin{name}` and its end. `i` is just past the beginning.
+priv fn Tex.environment(mut x: Tex, name: str, t: str, mut i: u64) {
+    let from = i
+    let (open, close) = ("\\begin{$name}", "\\end{$name}")
+    let deep: u32 = 1u32
+    let at = i
+    let end = t.len()
+    let raw = name.starts_with("verbatim") || name == "lstlisting" || name == "minted" || name == "Verbatim" || name == "comment"
+    while at < t.len() {
+        let rest = t[at..t.len()]
+        let e = (try rest.find(close)).ok() ?? break
+        let b = (try rest.find(open)).ok() ?? rest.len()
+        if b < e && !raw { deep += 1u32; at += b + open.len(); continue }
+        deep -= 1u32
+        if deep == 0u32 { end = at + e; break }
+        at += e + close.len()
+    }
+    i = std.num.min(end + close.len(), t.len())
+    let body = t[from..end].clone()
+    let k: u64 = 0u64
+    let base = if name.ends_with("*") { name[0u64..name.len() - 1u64].clone() } else { name.clone() }
+    match base {
+        // Whatever comes after the document isn't part of it.
+        "document" => { x.go(body); x.end_para(); i = t.len() }
+        "comment" => {}
+        "itemize" | "enumerate" | "description" | "compactitem" | "compactenum" | "inparaenum" | "list" | "thebibliography" => {
+            x.end_para()
+            let _ = option(body, mut k)
+            if base == "thebibliography" { let _ = arg(body, mut k); x.titled("heading 1", "References") }
+            if base == "list" { let _ = arg(body, mut k); let _ = arg(body, mut k) }
+            if x.lists.len() >= 9u64 { return }
+            let sort = if base == "itemize" || base == "compactitem" || base == "list" { 1u32 } else if base == "enumerate" || base == "compactenum" || base == "inparaenum" { 2u32 } else { 0u32 }
+            // A list inside one of its own kind goes on in its next level.
+            let n = x.lists.len()
+            let list = if sort == 0u32 { 0u32 } else if n > 0u64 && x.lists[n - 1u64] != 0u32 && (x.b.d.lists[x.lists[n - 1u64].to_u64()].levels[0u64].format is .Bullet) == (sort == 1u32) { x.lists[n - 1u64] } else { x.b.d.new_list(if sort == 1u32 { .Bullet } else { .Decimal }, "") }
+            let item = x.item
+            if base != "thebibliography" { x.lists.push(list) }
+            x.go(body[k..body.len()])
+            x.end_para()
+            if base != "thebibliography" { let _ = x.lists.try_pop() }
+            x.item = item && false
+        }
+        "quote" | "quotation" | "verse" | "displayquote" => { x.end_para(); let was = x.block; x.block = doc.ParaProps { style: x.b.d.usual_style("quote") }; x.go(body); x.end_para(); x.block = was }
+        "center" | "flushleft" | "flushright" => { x.end_para(); let was = x.block; x.block.align = if base == "center" { .Center } else if base == "flushright" { .Right } else { .Left }; x.go(body); x.end_para(); x.block = was }
+        "verbatim" | "verbatimtab" | "Verbatim" | "lstlisting" | "minted" => {
+            x.end_para()
+            let _ = option(body, mut k)
+            if base == "minted" { let _ = arg(body, mut k) }
+            let look = doc.CharProps { font: x.b.d.font_index("Courier New"), size: 20u32 }
+            let rest = body[k..body.len()].clone()
+            let lines = rest.split("\n")
+            for n in 0..lines.len() {
+                if (n == 0u64 || n + 1u64 == lines.len()) && lines[n].trim().is_empty() { continue }
+                x.b.add(lines[n], look)
+                x.b.props = doc.ParaProps { after: 0i32, line: 240i32, rule: .Multiple, shade: doc.COLOR_SET | 0xf2f2f2u32 }
+                x.b.finish()
+            }
+        }
+        "math" => x.sum(body, false)
+        "displaymath" | "equation" | "multline" | "dmath" => x.sum(body, true)
+        "align" | "gather" | "eqnarray" | "flalign" | "alignat" => {
+            if base == "alignat" { let _ = arg(body, mut k) }
+            for r in parts_at(body[k..body.len()], true) { let line = ""; for c in parts_at(r, false) { line.push(c) }; x.sum(line, true) }
+        }
+        "tabular" | "tabularx" | "tabulary" | "longtable" | "array" | "tblr" | "longtblr" => x.grid(base, body)
+        "abstract" => { x.titled("heading 2", "Abstract"); x.go(body); x.end_para() }
+        "figure" | "table" | "wrapfigure" | "subfigure" | "minipage" | "multicols" => {
+            x.end_para()
+            let _ = option(body, mut k)
+            if base == "wrapfigure" { let _ = arg(body, mut k) }
+            if base == "wrapfigure" || base == "minipage" || base == "multicols" || base == "subfigure" { let _ = arg(body, mut k) }
+            let was = x.block
+            x.go(body[k..body.len()])
+            x.end_para()
+            x.block = was
+        }
+        "tikzpicture" | "pgfpicture" | "picture" => x.say("[drawing]")
+        "theorem" | "lemma" | "proof" | "definition" | "corollary" | "proposition" | "remark" | "example" => {
+            x.end_para()
+            let title = "${base[0u64..1u64].upper()}${base[1u64..base.len()]}"
+            let more = option(body, mut k)
+            x.with("$title${match more { .Some(m) => " ($m)", .None => "" }}. ", doc.CharProps { bold: .On })
+            x.go(body[k..body.len()])
+            x.end_para()
+        }
+        _ => { x.go(body); }
+    }
+}
+
+priv fn Tex.grid(mut x: Tex, kind: str, body: str) {
+    x.end_para()
+    let k: u64 = 0u64
+    let _ = option(body, mut k)
+    if kind == "tabularx" || kind == "tabulary" { let _ = arg(body, mut k) }
+    let spec = arg(body, mut k)
+    if kind == "tblr" || kind == "longtblr" { if (try spec.find("colspec")).ok() is .Some(at) { let j = at + 7u64; while j < spec.len() && spec.byte(j) != '{' { j += 1u64 }; spec = arg(spec, mut j) } }
+    let cols = columns_in(spec)
+    let (block, lists, look) = (x.block, std.mem.take(mut x.lists), x.look)
+    let rows: Vec<Vec<Slot>> = []
+    let lines = spec.contains("|") || body.contains("\\hline") || kind == "tblr"
+    let all = parts_at(body[k..body.len()], true)
+    // By column: rows a cell above still covers. LaTeX writes empty cells under it.
+    let over: Vec<u32> = []
+    for n in 0..all.len() {
+        let line = all[n].clone()
+        for w in ["\\hline", "\\toprule", "\\midrule", "\\bottomrule", "\\endhead", "\\endfirsthead", "\\endfoot", "\\endlastfoot"] { line = line.replace(w, " ") }
+        if line.trim().is_empty() { continue }
+        let row: Vec<Slot> = []
+        let col: u64 = 0u64
+        for c in parts_at(line, false) {
+            let (span, down): (u32, u32) = (1u32, 1u32)
+            let text = c.trim().clone()
+            let align: Option<doc.Align> = if col < cols.len() { .Some(cols[col].1) } else { .None }
+            for _ in 0..2u32 {
+                if text.starts_with("\\multicolumn") {
+                    let j: u64 = 12u64
+                    span = std.num.clamp(std.num.parse_u32(arg(text, mut j).trim()) ?? 1u32, 1u32, 63u32)
+                    let s = columns_in(arg(text, mut j))
+                    if !s.is_empty() { align = .Some(s[0u64].1) }
+                    text = arg(text, mut j).trim().clone()
+                } else if text.starts_with("\\multirow") {
+                    let j: u64 = 9u64
+                    let _ = option(text, mut j)
+                    down = std.num.clamp(std.num.parse_u32(arg(text, mut j).trim()) ?? 1u32, 1u32, 1000u32)
+                    let _ = arg(text, mut j)
+                    text = arg(text, mut j).trim().clone()
+                }
+            }
+            while over.len() < col + span.to_u64() { over.push(0u32) }
+            if over[col] > 0u32 { for q in col..col + span.to_u64() { if over[q] > 0u32 { over[q] -= 1u32 } }; col += span.to_u64(); continue }
+            for q in col..col + span.to_u64() { over[q] = down - 1u32 }
+            let from = x.b.d.paras.len()
+            x.block = doc.ParaProps { align: match align { .Some(a) => if a is .Left { .Inherit } else { a }, .None => .Inherit } }
+            x.cells += 1u32
+            x.go(text)
+            x.end_para()
+            x.cells -= 1u32
+            let made = x.b.take(from)
+            row.push(Slot { paras: move made, span, down, fill: 0u32 })
+            col += span.to_u64()
+        }
+        rows.push(move row)
+        if rows.len() > 20000u64 { break }
+    }
+    x.block = block
+    x.lists = move lists
+    x.look = look
+    let widths: Vec<f32> = []
+    let known: f32 = 0.0
+    for c in cols { known += c.0 }
+    if known > 0.0 { for c in cols { widths.push(if c.0 > 0.0 { c.0 } else { std.num.max((468.0 - known) / cols.len().to_f32(), 40.0) }) } }
+    let from = x.b.d.paras.len()
+    x.b.place(move rows, widths, false, lines)
+    // One inside another's cell stands in it as a whole.
+    if x.cells > 0u32 { x.b.d.box_table(from) }
+}
