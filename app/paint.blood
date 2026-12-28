@@ -470,7 +470,10 @@ priv fn paint_edge(mut v: paper.Ink, b: doc.Border, x: f32, y: f32, len: f32, do
     let t = std.num.max(std.f32.round(b.size.to_f32() / 8.0 * k), 1.0)
     let a = std.f32.round(x - t / 2.0)
     let c = std.f32.round(y - t / 2.0)
-    v.shape(paper.Shape { x: a, y: c, w: if down { t } else { len + t }, h: if down { len + t } else { t }, fill: if b.color & doc.COLOR_SET != 0u32 { b.color & 0xffffffu32 } else { 0u32 } })
+    // Thinner than a dot, it is paler instead.
+    let ink = if b.color & doc.COLOR_SET != 0u32 { b.color & 0xffffffu32 } else { 0u32 }
+    if k < 0.6 { ink = blend(ink, 0xffffffu32, 1.0 - std.num.clamp(b.size.to_f32() / 8.0 * k * 1.7, 0.25, 1.0)) }
+    v.shape(paper.Shape { x: a, y: c, w: if down { t } else { len + t }, h: if down { len + t } else { t }, fill: ink })
 }
 
 priv fn paint_row(s: State, mut v: paper.Ink, r: layout.RowBox, ox: f32, oy: f32, k: f32, whole: bool) {
@@ -705,6 +708,12 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
     let ink = ink_color(c.color, b.faint)
     if c.shade & doc.COLOR_SET != 0u32 { v.shape(paper.Shape { x: x, y: base - size * 0.9, w: w, h: size * 1.15, fill: (c.shade) }) }
     if c.highlight & doc.COLOR_SET != 0u32 { v.shape(paper.Shape { x: x, y: base - size * 0.9, w: w, h: size * 1.15, fill: (c.highlight) }) }
+    // Letters this small can't be read, and a window full of them is a great many: a soft line stands for them.
+    if s.window && size * s.fine < 3.7 && c.object == 0u32 && !b.whole {
+        let t: view str = p.text[f.from.to_u64()..f.to.to_u64()]
+        if !t.trim().is_empty() { v.shape(paper.Shape { x, y: base - size * 0.55, w, h: size * 0.5, fill: s.toned(ink), alpha: if c.bold is .On { 0.55 } else { 0.34 } }) }
+        return
+    }
     let lift = match c.vert { .Super => size * 0.5, .Sub => 0.0 - size * 0.2, _ => 0.0 } + (if c.raise == doc.UNSET { 0.0 } else { c.raise.to_f32() / 2.0 * k })
     if c.object != 0u32 {
         let o: view doc.Object = s.e.d.objects[c.object.to_u64()]

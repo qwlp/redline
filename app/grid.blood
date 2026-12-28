@@ -276,6 +276,8 @@ priv fn frame(mut l: paper.Layer, x: f32, y: f32, w: f32, h: f32) {
 pub fn grips(s: State, mut v: ui.View<Msg>, all: Vec<Piece>, mut zones: Vec<Zone>) {
     // The grips stay while one is dragged, or the mouse would lose hold of it.
     if s.grid.pull is .Some(g) { if g.moved { pull_badge(s, mut v, g) } }
+    // On small pages they would be larger than the cells.
+    if s.zoom < 0.5 && s.grid.pull is .None { return }
     if s.grid.near == 0u32 || s.pressed && s.grid.pull is .None || s.grab is .Some(_) || !(s.hand.tool is .Text) || !s.touch.menu.is_empty() { return }
     if s.e.locked("table.insertRowAbove") is .Some(_) { return }
     let ours = s.e.in_table() && s.e.d.table_of(s.e.caret.para) == s.grid.near && s.e.has_selection()

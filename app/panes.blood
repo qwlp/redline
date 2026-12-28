@@ -73,6 +73,11 @@ pub fn State.largest(s: State) -> (f32, f32) {
 /// Pages in a row.
 pub fn State.across(s: State) -> u64 {
     if s.mode() is .Read { let (w, _) = s.largest(); return std.num.max(std.f32.floor((s.view_w - GAP + 1.0) / (w * s.k() + GAP)).to_u64(), 1u64) }
+    // Small pages stand side by side, as many as fit.
+    if s.window && s.panes.across == 1u64 && s.zoom <= 0.5 && s.mode() is .Print && !s.panes.sideways {
+        let (w, _) = s.largest()
+        return std.num.clamp(std.f32.floor((s.view_w - GAP) / (w * s.k() + GAP)).to_u64(), 1u64, std.num.max(s.page_count(), 1u64))
+    }
     s.panes.across
 }
 

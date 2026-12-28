@@ -46,7 +46,8 @@ UI_LINUX_DEP_LIB("wgpu_native");
 #define INITIAL_QUADS   4096u
 #define INITIAL_TRIS    4096u
 #define INITIAL_STROKES 4096u
-#define MAX_GLYPHS      32768u
+#define MAX_GLYPHS      131072u
+#define OVERLAY_GLYPHS  16384u
 #define MAX_CLIPS       16384u
 _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
 #define INITIAL_IMAGE_INSTS 1024u
@@ -1230,9 +1231,12 @@ static uint32_t shape_layer_glyphs(
     uint32_t max_band, const uint32_t g_mask[UI_BAND_MASK_WORDS],
     uint32_t *g_first, uint32_t *g_count
 ) {
+    // What lies over the page must not go without letters because the page has too many.
+    const uint32_t cap = overlay ? MAX_GLYPHS : MAX_GLYPHS - OVERLAY_GLYPHS;
+    if (start > cap) start = cap;
     if (max_band == 0u) {
         return ui_text_shape(text, runs, run_count, text_bytes, text_len, overlay,
-            glyphs, start, MAX_GLYPHS, clips, cn, MAX_CLIPS, fb_cn);
+            glyphs, start, cap, clips, cn, MAX_CLIPS, fb_cn);
     }
     memset(g_first, 0, (UI_MAX_DRAW_BAND + 1u) * sizeof(uint32_t));
     memset(g_count, 0, (UI_MAX_DRAW_BAND + 1u) * sizeof(uint32_t));
@@ -1240,10 +1244,10 @@ static uint32_t shape_layer_glyphs(
     for (uint32_t b = ui_band_mask_next(g_mask, 0u); b <= UI_MAX_DRAW_BAND; b = ui_band_mask_next(g_mask, b + 1u)) {
         uint32_t pos = start + total;
         g_first[b] = pos;
-        if (pos >= MAX_GLYPHS) break;
+        if (pos >= cap) break;
         uint32_t wrote = ui_text_shape_band(text, runs, run_count, text_bytes, text_len, overlay,
-            glyphs, pos, MAX_GLYPHS, clips, cn, MAX_CLIPS, fb_cn, (int32_t)b);
-        if (wrote > MAX_GLYPHS - pos) wrote = MAX_GLYPHS - pos;
+            glyphs, pos, cap, clips, cn, MAX_CLIPS, fb_cn, (int32_t)b);
+        if (wrote > cap - pos) wrote = cap - pos;
         g_count[b] = wrote;
         total += wrote;
     }
