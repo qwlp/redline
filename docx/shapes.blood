@@ -65,7 +65,7 @@ pub fn Reader.paint_in(r: Reader, raw: str) -> (u32, f32) fails { Error } {
             "srgbClr" => c = color(.Some(head_attr(e.1, "val")))
             "sysClr" => c = color(.Some(head_attr(e.1, "lastClr")))
             "prstClr" => c = named_color(head_attr(e.1, "val"))
-            "schemeClr" => { let n = head_attr(e.1, "val"); c = r.theme.colors.lookup(match n { "bg1" => "lt1", "tx1" => "dk1", "bg2" => "lt2", "tx2" => "dk2", _ => n }) ?? 0u32 }
+            "schemeClr" => { let n = head_attr(e.1, "val"); c = r.theme.color(match n { "bg1" => "lt1", "tx1" => "dk1", "bg2" => "lt2", "tx2" => "dk2", _ => n }) }
             _ => continue
         }
         if c & doc.COLOR_SET == 0u32 { c = doc.COLOR_SET | 0x4472c4u32 }

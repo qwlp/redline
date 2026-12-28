@@ -1,0 +1,47 @@
+/// The fonts and colours a document's look is built from.
+namespace doc
+
+pub const THEME_SLOTS: [str; 12] = ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"]
+
+pub struct Theme {
+    pub name: str
+    pub major: str
+    pub minor: str
+    /// In the order of `THEME_SLOTS`; empty when the document has none.
+    pub colors: Vec<u32>
+}
+
+pub fn Theme.none() -> Theme { Theme { name: "", major: "", minor: "", colors: [] } }
+
+pub fn Theme.color(t: Theme, slot: str) -> u32 {
+    let s = THEME_SLOTS
+    for i in 0..t.colors.len() { if s[i] == slot { return t.colors[i] } }
+    0u32
+}
+
+priv fn channel(c: u32, i: u32) -> i32 { ((c >> (16u32 - 8u32 * i)) & 255u32).to_i32() }
+
+/// What a colour made from one theme's becomes under another: the same share of the matching
+/// colour towards black or white. Colours that come from neither stay.
+pub fn recolored(c: u32, from: Theme, to: Theme) -> u32 {
+    if c & COLOR_SET == 0u32 || from.colors.len() != 12u64 || to.colors.len() != 12u64 { return c }
+    for i in 2..12u64 {
+        let (a, b) = (from.colors[i], to.colors[i])
+        if a == c { return b }
+        // The darker and lighter kinds colour menus offer.
+        for step in 1..20i32 {
+            for light in [false, true] {
+                let (hit, out) = (true, 0u32)
+                for k in 0..3u32 {
+                    let (x, y) = (channel(a, k), channel(b, k))
+                    let (p, q) = if light { (x + (255i32 - x) * step / 20i32, y + (255i32 - y) * step / 20i32) } else { (x * step / 20i32, y * step / 20i32) }
+                    let d = p - channel(c, k)
+                    if d > 2i32 || d < -2i32 { hit = false }
+                    out = (out << 8u32) | q.to_u32()
+                }
+                if hit { return out | COLOR_SET }
+            }
+        }
+    }
+    c
+}

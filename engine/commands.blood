@@ -116,6 +116,11 @@ layout.columns|Layout|Page setup|Columns||count:Columns:n:2;gap:Space between:n:
 layout.break|Layout|Page setup|Break||kind:Kind:c=page/column/nextPage/continuous/evenPage/oddPage:nextPage
 layout.verticalAlign|Layout|Page setup|Vertical alignment||place:Text sits at the:c=top/center/bottom:center
 layout.lineNumbers|Layout|Page setup|Line numbers||restart:Start again on each:c=page/section/never/none:page;every:Show every:n:1;from:Start at:n:1;gap:Distance from text (0 = usual):n:0
+design.theme|Design|Look|Theme||theme:Theme:c=Harbor/Meadow/Ember/Slate/Plum/Coast/Plain:Harbor
+design.themeColors|Design|Look|Theme colors||colors:Colors of:c=Harbor/Meadow/Ember/Slate/Plum/Coast/Plain:Harbor
+design.themeFonts|Design|Look|Theme fonts||fonts:Fonts of:c=Harbor/Meadow/Ember/Slate/Plum/Coast/Plain:Harbor;heading:Or a heading font:t:;body:And a text font:t:
+design.styleSet|Design|Look|Style set||set:Set:c=usual/small/bold/centered/lined/black and white:lined
+design.paragraphSpacing|Design|Look|Paragraph spacing||spacing:Spacing:c=usual/none/compact/tight/open/relaxed/double:compact
 design.watermark|Design|Page background|Watermark||text:Text (empty takes it away):t:DRAFT;font:Font:f:Calibri;color:Color:k:C0C0C0;strength:Strength %:n:50;layout:Layout:c=diagonal/level:diagonal
 design.pageColor|Design|Page background|Page color||color:Color (none takes it away):k:FFF8E7
 design.pageBorders|Design|Page background|Page borders||sides:Lines:c=all round/top and bottom/sides/none:all round;width:Width (points):n:1;color:Color:k:000000;gap:Distance:n:24;from:Measured from:c=page/text:page

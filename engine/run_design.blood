@@ -1,0 +1,130 @@
+/// Themes, sets of styles and spacing for the whole document.
+namespace engine
+
+/// `name|heading font|text font|twelve colours in the file's order`. The palettes are our own.
+priv const THEMES: str = "
+Harbor|Calibri|Calibri|1B1F23 FFFFFF 1D3B53 E8EEF2 2A6F97 E08E45 4B9A8D B4534B 7A6BA8 C9A93B 1F6FA8 7A4E8A
+Meadow|Georgia|Calibri|20241C FFFFFF 2F4A2C EFF3E6 4F8A3C B7862B 2E7D7A A6512F 6C7A3A 8A5A83 2C7A4B 6B5B8A
+Ember|Calibri|Georgia|241A17 FFFFFF 5A2A1E F6EBE4 B5472A D98E32 7C5A3C 8E3B5B 5E7360 3F6C8A A8432A 7A4B6B
+Slate|Arial|Arial|1C1E21 FFFFFF 343A42 ECEEF1 505B68 7F8C99 3E7CB1 A65E5E 6D8B74 B79A5B 3E6FA3 6F5F8F
+Plum|Cambria|Cambria|221A26 FFFFFF 46284F F3EDF5 7C4585 C2607A 4C6FA5 B58A3E 5A8F7B 9A5AA0 6A3FA0 A04A6A
+Coast|Arial|Times New Roman|16232B FFFFFF 124559 EAF4F4 1B8A9A F2A65A 4F6D7A D1495B 66A182 8E7DBE 14748A 7D5BA6
+"
+
+priv fn themes() -> Vec<doc.Theme> {
+    let out: Vec<doc.Theme> = []
+    for l in THEMES.lines() {
+        let p = l.split("|")
+        if p.len() != 4u64 { continue }
+        let t = doc.Theme { name: p[0u64].clone(), major: p[1u64].clone(), minor: p[2u64].clone(), colors: [] }
+        for c in p[3u64].split(" ") { t.colors.push(Args.none().with("c", c).color("c")) }
+        out.push(move t)
+    }
+    out
+}
+
+/// What a document without a theme is taken to use: the look of a new document.
+priv fn plain_theme() -> doc.Theme {
+    let t = doc.Theme { name: "Plain", major: "Aptos Display", minor: "Aptos", colors: [] }
+    for c in "000000 FFFFFF 0E2841 E8E8E8 156082 E97132 196B24 0F9ED5 A02B93 4EA72E 467886 96607D".split(" ") { t.colors.push(Args.none().with("c", c).color("c")) }
+    t
+}
+
+/// Changes every colour and font that came from the old theme.
+priv fn Editor.retheme(mut e: Editor, move next: doc.Theme) {
+    let was = if e.d.theme_now.colors.is_empty() { plain_theme() } else { e.d.theme_now.clone() }
+    let old = e.d.look()
+    let (major, minor) = (e.d.font_index(was.major), e.d.font_index(was.minor))
+    let (major_to, minor_to) = (e.d.font_index(next.major), e.d.font_index(next.minor))
+    let heading: Vec<bool> = []
+    for s in e.d.styles { let n = s.name.lower(); heading.push(n.starts_with("heading") || n == "title" || n == "subtitle" || n == "toc heading") }
+    let base = e.d.default_chars
+    if base.font == minor || base.font == 0u32 { base.font = minor_to }
+    base.color = doc.recolored(base.color, was, next)
+    if base != e.d.default_chars { e.d.default_chars = base; e.d.defaults_changed = true }
+    for i in 1..e.d.styles.len() {
+        let c = swapped(e.d.styles[i].chars, major, major_to, minor, minor_to, was, next)
+        // Headings take the heading font even when they had none of their own.
+        if heading[i] && (c.font == 0u32 && e.d.styles[i].id != "Normal") && !(next.major == next.minor) { c.font = major_to }
+        if c != e.d.styles[i].chars { e.d.styles[i].chars = c; e.d.styles[i].changed = true }
+    }
+    e.d.theme_now = next.clone()
+    e.d.theme_changed = true
+    e.looked(move old)
+    // Text formatted directly follows too.
+    let made: Vec<doc.Para> = []
+    let any = false
+    for p in e.d.paras { made.push(p.clone()) }
+    for p in mut made { for s in mut p.spans {
+        let c = e.d.formats[s.format.to_u64()]
+        let n = swapped(c, major, major_to, minor, minor_to, was, next)
+        if n != c { s.format = e.d.intern(n); any = true }
+    } }
+    if any { let n = made.len(); let (a, b) = (e.anchor, e.caret); e.put(0u64, n, move made); e.anchor = a; e.caret = b; e.join_steps(2u64) }
+}
+
+priv fn swapped(c: doc.CharProps, major: u32, major_to: u32, minor: u32, minor_to: u32, was: doc.Theme, next: doc.Theme) -> doc.CharProps {
+    let f = if c.font == 0u32 { 0u32 } else if c.font == major { major_to } else if c.font == minor { minor_to } else { c.font }
+    doc.CharProps { font: f, color: doc.recolored(c.color, was, next), ..c }
+}
+
+pub fn Editor.run_design(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let now = if e.d.theme_now.colors.is_empty() { plain_theme() } else { e.d.theme_now.clone() }
+    match id {
+        "design.theme" | "design.themeColors" | "design.themeFonts" => {
+            let want = a.text(if id == "design.themeFonts" { "fonts" } else if id == "design.themeColors" { "colors" } else { "theme" })
+            if id == "design.themeFonts" && (a.has("heading") || a.has("body")) {
+                if a.has("heading") { now.major = a.text("heading").trim().clone() }
+                if a.has("body") { now.minor = a.text("body").trim().clone() }
+                e.retheme(move now)
+                return done()
+            }
+            let all = themes()
+            all.push(plain_theme())
+            for t in all {
+                if t.name.lower() != want.lower() { continue }
+                let n = t.clone()
+                if id == "design.themeColors" { n.major = now.major.clone(); n.minor = now.minor.clone() }
+                if id == "design.themeFonts" { n.colors = now.colors.clone() }
+                e.retheme(move n)
+                return done()
+            }
+            return .Err("There is no theme called $want")
+        }
+        "design.paragraphSpacing" => {
+            let old = e.d.look()
+            let (after, line): (i32, i32) = match a.text("spacing") { "none" => (0i32, 240i32), "compact" => (80i32, 240i32), "tight" => (120i32, 276i32), "open" => (200i32, 276i32), "relaxed" => (120i32, 360i32), "double" => (160i32, 480i32), _ => (160i32, 278i32) }
+            e.d.default_paras = doc.ParaProps { before: 0i32, after, line, rule: .Multiple, ..e.d.default_paras }
+            e.d.defaults_changed = true
+            // Normal's own spacing would hide the document's.
+            let n = e.d.style_named("Normal").to_u64()
+            if n != 0u64 { let p = e.d.styles[n].paras; let q = doc.ParaProps { before: doc.UNSET, after: doc.UNSET, line: doc.UNSET, rule: doc.ParaProps {}.rule, ..p }; if q != p { e.d.styles[n].paras = q; e.d.styles[n].changed = true } }
+            e.looked(move old)
+        }
+        "design.styleSet" => {
+            let old = e.d.look()
+            let set = a.text("set")
+            let accent = now.color("accent1")
+            let deep = now.color("dk2")
+            for name in ["Title", "Subtitle", "heading 1", "heading 2", "heading 3"] {
+                let s = e.d.usual_style(name).to_u64()
+                let (c, p) = (e.d.styles[s].chars, e.d.styles[s].paras)
+                let k: u64 = match name { "Title" => 0u64, "Subtitle" => 1u64, "heading 1" => 2u64, "heading 2" => 3u64, _ => 4u64 }
+                let sizes: [u32; 5] = match set { "small" => [36u32, 24u32, 28u32, 24u32, 22u32], "bold" => [64u32, 28u32, 36u32, 30u32, 26u32], "centered" => [52u32, 26u32, 30u32, 26u32, 24u32], "lined" => [48u32, 26u32, 32u32, 28u32, 24u32], "black and white" => [48u32, 26u32, 32u32, 28u32, 24u32], _ => [56u32, 28u32, 40u32, 32u32, 28u32] }
+                c.size = sizes[k]
+                c.bold = if set == "bold" || set == "black and white" { .On } else { .Off }
+                c.color = match set { "black and white" => doc.COLOR_SET, "bold" => if k == 0u64 { deep } else { accent }, "lined" => deep, _ => if k == 1u64 { doc.COLOR_SET | 0x595959u32 } else { accent } }
+                c.small_caps = if set == "centered" && k != 1u64 { .On } else { .Off }
+                p.align = if set == "centered" && k < 3u64 { .Center } else { .Left }
+                let line = doc.Border { size: if k == 0u64 { 12i32 } else { 4i32 }, color: accent }
+                p.borders = if set == "lined" && (k == 0u64 || k == 2u64) { e.d.intern_borders([doc.Border {}, doc.Border {}, line, doc.Border {}, doc.Border {}]) } else { e.d.intern_borders([doc.Border { size: 0i32 }, doc.Border { size: 0i32 }, doc.Border { size: 0i32 }, doc.Border { size: 0i32 }, doc.Border {}]) }
+                e.d.styles[s].chars = c
+                e.d.styles[s].paras = p
+                e.d.styles[s].changed = true
+            }
+            e.looked(move old)
+        }
+        _ => return unknown(id)
+    }
+    done()
+}

@@ -63,13 +63,15 @@ pub struct Layout {
     pub stories: Vec<f32>
     /// Set when this lays out a story: one endless page this wide.
     pub strip: f32
+    /// Gaps between paragraphs are both spaces together instead of the larger, as some files ask.
+    pub sums: bool
     /// This paragraph starts the next page: what floats beside it would push it off this one.
     hold: u32
     /// One past the last paragraph broken again while filling the latest page.
     reach: u32
 }
 
-pub fn Layout.empty() -> Layout { Layout { lines: [], pages: [], geos: [], stories: [], strip: 0.0, hold: std.u32.MAX, reach: 0u32 } }
+pub fn Layout.empty() -> Layout { Layout { lines: [], pages: [], geos: [], stories: [], strip: 0.0, sums: false, hold: std.u32.MAX, reach: 0u32 } }
 
 /// Space above footnotes, with the line that separates them.
 pub const NOTE_GAP: f32 = 10.0
@@ -134,6 +136,7 @@ pub fn Layout.geo_at(l: Layout, para: u32) -> u64 {
 
 /// Everything from scratch, for a newly opened document.
 pub fn Layout.full(mut l: Layout, d: doc.Document, book: font.Book, faces: Faces) {
+    l.sums = d.sum_gaps
     l.geos = l.find_sections(d)
     l.lines.clear()
     let k: u64 = 0u64
@@ -337,9 +340,10 @@ priv fn Lines.same_shape(a: Lines, b: Lines) -> bool {
 
 /// Space between two paragraphs: the larger of the two, less what "don't add space between
 /// paragraphs of the same style" takes away.
-pub fn gap_between(a: Lines, b: Lines) -> f32 {
+pub fn Layout.gap_between(l: Layout, a: Lines, b: Lines) -> f32 {
     let same = a.style == b.style
-    std.num.max(if same && a.contextual { 0.0 } else { a.after }, if same && b.contextual { 0.0 } else { b.before })
+    let (x, y) = (if same && a.contextual { 0.0 } else { a.after }, if same && b.contextual { 0.0 } else { b.before })
+    if l.sums { x + y } else { std.num.max(x, y) }
 }
 
 @derive(Copy, Eq)
@@ -556,7 +560,7 @@ priv fn Layout.column(l: Layout, d: doc.Document, mut page: Page, g: Geo, move a
         let q: view Lines = l.lines[para.to_u64()]
         let n = q.lines.len().to_u32()
         if q.page_break && line == 0u32 && !fresh { stop = .Page; break }
-        let gap = if line > 0u32 { 0.0 } else if above >= 0i64 { gap_between(l.lines[above.to_u64()], q) } else if y > 0.0 || l.placed(g, para) { q.before } else { 0.0 }
+        let gap = if line > 0u32 { 0.0 } else if above >= 0i64 { l.gap_between(l.lines[above.to_u64()], q) } else if y > 0.0 || l.placed(g, para) { q.before } else { 0.0 }
         let top = y + gap
         let used = top
         let fit = line

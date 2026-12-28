@@ -244,7 +244,7 @@ priv fn paint_frame(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.
     let w = (q.width - q.left - q.right + 8.0) * k
     let top = oy + (sl.y - 1.0) * k
     // Between two that share a frame, the sides run on over the gap.
-    let gap = if down { std.num.max(q.after, l.lines[para + 1u64].before) } else { 0.0 }
+    let gap = if down { l.gap_between(q, l.lines[para + 1u64]) } else { 0.0 }
     let bottom = oy + (sl.y + h + 1.0 + gap) * k
     if sl.first == 0u32 { if up { paint_edge(mut v, b[4u64], x, top, w, false, k) } else { paint_edge(mut v, b[0u64], x, top, w, false, k) } }
     if !down && sl.last.to_u64() == q.lines.len() { paint_edge(mut v, b[2u64], x, bottom, w, false, k) }

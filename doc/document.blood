@@ -35,7 +35,7 @@ pub struct Style {
 }
 
 /// Everything about a document's look that isn't in its paragraphs, saved whole for undo.
-pub struct Look { pub styles: Vec<Style>, pub chars: CharProps, pub paras: ParaProps, pub even_heads: bool, pub tab_width: i32, pub page_color: u32, pub sources: Vec<Source>, pub cite_style: str }
+pub struct Look { pub styles: Vec<Style>, pub chars: CharProps, pub paras: ParaProps, pub even_heads: bool, pub tab_width: i32, pub page_color: u32, pub sources: Vec<Source>, pub cite_style: str, pub theme: Theme }
 
 /// Markup the editor carries without understanding, standing in the text as U+FFFC.
 @derive(Copy, Eq, Show)
@@ -133,6 +133,10 @@ pub struct Document {
     pub drawings: Vec<Drawing>
     /// Index 0 changes nothing.
     pub finishes: Vec<Finish>
+    /// The theme the file came with, which its markup refers to, and the one it has now.
+    pub theme: Theme
+    pub theme_now: Theme
+    pub theme_changed: bool
     /// Paper colour, or 0.
     pub page_color: u32
     pub sources: Vec<Source>
@@ -146,6 +150,8 @@ pub struct Document {
     pub tables: Vec<Table>
     /// Word 2013 and later line a table's edge up with the margin; earlier ones, its text.
     pub modern: bool
+    /// Both spaces between two paragraphs count, not just the larger.
+    pub sum_gaps: bool
     /// The file this came from, so saving keeps every part we do not rewrite.
     pub source: Vec<u8>
     /// The main part's root tag, verbatim.
@@ -172,10 +178,10 @@ pub fn Document.new() -> Document {
         media: [Media { part: "", bytes: [] }]
         even_heads: false, tab_width: 720i32
         objects: [Object.plain(.Hidden, "", "")]
-        places: [Place {}], drawings: [Drawing.new(.Shape, "")], finishes: [Finish {}], page_color: 0u32, sources: [], cite_style: "APA", sources_part: "", sources_changed: false
+        places: [Place {}], drawings: [Drawing.new(.Shape, "")], finishes: [Finish {}], page_color: 0u32, theme: Theme.none(), theme_now: Theme.none(), theme_changed: false, sources: [], cite_style: "APA", sources_part: "", sources_changed: false
         cells: [Cell { table: 0u32, row: 0u32, col: 0u32, span: 1u32, merge: .None, props: TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: false }]
         tables: [Table { rows: [], grid: [], props: TABLE_BASE, style: 0u32, raw: "" }]
-        modern: true
+        modern: true, sum_gaps: false
         source: [], root: ""
         next_rev: 1u64
     }
@@ -280,12 +286,13 @@ pub fn Document.resolve_chars(d: Document, format: u32, p: ParaProps) -> CharPro
     direct.over(d.style_chars(direct.style)).over(d.style_chars(d.para_style(p))).over(d.default_chars)
 }
 
-pub fn Document.look(d: Document) -> Look { Look { styles: d.styles.clone(), chars: d.default_chars, paras: d.default_paras, even_heads: d.even_heads, tab_width: d.tab_width, page_color: d.page_color, sources: d.sources.clone(), cite_style: d.cite_style.clone() } }
+pub fn Document.look(d: Document) -> Look { Look { styles: d.styles.clone(), chars: d.default_chars, paras: d.default_paras, even_heads: d.even_heads, tab_width: d.tab_width, page_color: d.page_color, sources: d.sources.clone(), cite_style: d.cite_style.clone(), theme: d.theme_now.clone() } }
 
 /// Puts a look in place and returns the one it replaces.
 pub fn Document.wear(mut d: Document, move k: Look) -> Look {
-    let Look { styles, chars, paras, even_heads, tab_width, page_color, sources, cite_style } = move k
-    let old = Look { styles: std.mem.replace(mut d.styles, move styles), chars: d.default_chars, paras: d.default_paras, even_heads: d.even_heads, tab_width: d.tab_width, page_color: d.page_color, sources: std.mem.replace(mut d.sources, move sources), cite_style: std.mem.replace(mut d.cite_style, move cite_style) }
+    let Look { styles, chars, paras, even_heads, tab_width, page_color, sources, cite_style, theme } = move k
+    let old = Look { styles: std.mem.replace(mut d.styles, move styles), chars: d.default_chars, paras: d.default_paras, even_heads: d.even_heads, tab_width: d.tab_width, page_color: d.page_color, sources: std.mem.replace(mut d.sources, move sources), cite_style: std.mem.replace(mut d.cite_style, move cite_style), theme: std.mem.replace(mut d.theme_now, move theme) }
+    if d.theme_now.name != old.theme.name || d.theme_now.colors != old.theme.colors || d.theme_now.major != old.theme.major || d.theme_now.minor != old.theme.minor { d.theme_changed = true }
     if d.sources.len() != old.sources.len() || d.cite_style != old.cite_style { d.sources_changed = true }
     if !(chars == d.default_chars && paras == d.default_paras) { d.defaults_changed = true }
     d.default_chars = chars

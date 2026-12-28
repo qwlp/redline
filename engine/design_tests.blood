@@ -1,0 +1,16 @@
+namespace engine
+
+test "a theme recolours what came from the old one, survives a file, and undoes" {
+    let e = start("Title here\nbody")
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    let _ = e.run("para.heading1", Args.none())
+    let h = e.d.style_named("heading 1").to_u64()
+    let was = e.d.styles[h].chars.color
+    let _ = e.run("design.theme", Args.none().with("theme", "Ember"))
+    let now = e.d.styles[h].chars.color
+    assert now != was
+    let d = again(mut e)
+    assert d.theme.name == "Ember" && d.styles[d.style_named("heading 1").to_u64()].chars.color == now
+    e.undo_once()
+    assert e.d.styles[h].chars.color == was
+}

@@ -58,7 +58,7 @@ priv fn Layout.pour(l: Layout, mut out: Vec<Slice>, at: (u32, u32), end: u32, x:
     let need = force
     while para < end {
         let q: view Lines = l.lines[para.to_u64()]
-        if line == 0u32 { y += if para == at.0 { q.before } else { gap_between(l.lines[para.to_u64() - 1u64], q) } }
+        if line == 0u32 { y += if para == at.0 { q.before } else { l.gap_between(l.lines[para.to_u64() - 1u64], q) } }
         let first = line
         let start = y
         let n = q.lines.len().to_u32()

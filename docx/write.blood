@@ -153,7 +153,7 @@ pub fn chars_xml(mut d: doc.Document, c: doc.CharProps) -> str fails { Error } {
     let order = CHAR_ORDER
     let raw = d.kept[c.kept.to_u64()].clone()
     // Names resolved from a theme must resolve the same way here, so compare against the read value.
-    let old = if raw.is_empty() { doc.CharProps {} } else { parse_chars(raw, mut d, source_theme(d)?)? }
+    let old = if raw.is_empty() { doc.CharProps {} } else { { let t = d.theme.clone(); parse_chars(raw, mut d, t)? } }
     let parts: Vec<(u64, str)> = []
     if !raw.is_empty() {
         for e in children(raw)? {
@@ -184,11 +184,32 @@ pub fn paras_xml(mut d: doc.Document, p: doc.ParaProps) -> str fails { Error } {
     assemble("pPr", move parts)
 }
 
-priv fn source_theme(d: doc.Document) -> Theme fails { Error } {
-    if d.source.is_empty() { return Theme { major: "", minor: "", colors: Map.new() } }
-    let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return Theme { major: "", minor: "", colors: Map.new() } }
-    let data = z.bytes("word/theme/theme1.xml", zip.Options.default()) catch { _ => return Theme { major: "", minor: "", colors: Map.new() } }
-    read_theme(move data)?
+/// The file's own theme, with our colours and fonts in it.
+priv fn Package.theme(mut p: Package, d: doc.Document) fails { Error } {
+    if !d.theme_changed { return }
+    let part = "word/theme/theme1.xml"
+    let t = p.text(part)
+    let now: view doc.Theme = d.theme_now
+    let colors = "<a:clrScheme name=\"${esc(now.name)}\">"
+    let slots = doc.THEME_SLOTS
+    for i in 0..now.colors.len() { colors.push("<a:${slots[i]}><a:srgbClr val=\"${hex(now.colors[i])}\"/></a:${slots[i]}>") }
+    colors.push("</a:clrScheme>")
+    let fonts = "<a:fontScheme name=\"${esc(now.name)}\"><a:majorFont><a:latin typeface=\"${esc(now.major)}\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"${esc(now.minor)}\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme>"
+    if t.is_empty() {
+        let fill = "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>"
+        let line = "<a:ln w=\"9525\">$fill</a:ln>"
+        let none = "<a:effectStyle><a:effectLst/></a:effectStyle>"
+        t = "$HEAD<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"${esc(now.name)}\"><a:themeElements>$colors$fonts<a:fmtScheme name=\"Plain\"><a:fillStyleLst>$fill$fill$fill</a:fillStyleLst><a:lnStyleLst>$line$line$line</a:lnStyleLst><a:effectStyleLst>$none$none$none</a:effectStyleLst><a:bgFillStyleLst>$fill$fill$fill</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"
+        p.declare(part, "application/vnd.openxmlformats-officedocument.theme+xml")?
+        let _ = p.relate(MAIN, "theme", part, false)?
+    } else {
+        for x in [("clrScheme", colors), ("fontScheme", fonts)] {
+            let a = (try t.find("<a:${x.0}")).ok() ?? continue
+            let z = (try t.find("</a:${x.0}>")).ok() ?? continue
+            t = "${t[0u64..a]}${x.1}${t[z + x.0.len() + 5u64..t.len()]}"
+        }
+    }
+    p.put(part, std.bytes.of_str(t))?
 }
 
 /// `gone` marks text a tracked change deleted.
@@ -467,6 +488,7 @@ pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
     if d.settings_changed { p.settings(d)? }
     p.lists(mut d)?
     p.sources(mut d)?
+    p.theme(d)?
     // Parts for headers and footers made here, and the ids the sections name them by.
     let refs: Map<u32, str> = Map.new()
     for i in 1..d.stories.len() {

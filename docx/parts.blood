@@ -61,7 +61,7 @@ priv fn plain_bullet(t: str) -> str {
     out
 }
 
-priv fn read_level(raw: str, mut d: doc.Document, theme: Theme) -> doc.Level fails { Error } {
+priv fn read_level(raw: str, mut d: doc.Document, theme: doc.Theme) -> doc.Level fails { Error } {
     let l = doc.Level { format: .Decimal, text: "", start: 1i32, suffix: .Tab, paras: doc.ParaProps {}, chars: doc.CharProps {}, style: "" }
     for e in children(raw)? {
         let v = own_attr(e.1, "val")? ?? ""
@@ -84,7 +84,7 @@ priv fn read_level(raw: str, mut d: doc.Document, theme: Theme) -> doc.Level fai
     l
 }
 
-pub fn read_numbering(mut d: doc.Document, theme: Theme, move data: Vec<u8>) fails { Error } {
+pub fn read_numbering(mut d: doc.Document, theme: doc.Theme, move data: Vec<u8>) fails { Error } {
     let c = Cursor.open(move data)
     let bases: Vec<(str, Vec<doc.Level>)> = []
     let groups: u32 = 0u32

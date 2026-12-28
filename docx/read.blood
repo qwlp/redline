@@ -89,13 +89,9 @@ priv fn highlight(name: str) -> u32 {
     n | doc.COLOR_SET
 }
 
-/// Names from the theme that `rFonts` can refer to.
-pub struct Theme { pub major: str, pub minor: str
-    /// By the names in the file: `dk1`, `accent1` and so on.
-    pub colors: Map<str, u32> }
 
 /// One child of `rPr` into `out`.
-priv fn char_prop(c: Cursor, name: str, mut d: doc.Document, theme: Theme, mut out: doc.CharProps) {
+priv fn char_prop(c: Cursor, name: str, mut d: doc.Document, theme: doc.Theme, mut out: doc.CharProps) {
     match name {
         "rStyle" => out.style = d.style_index(c.attr("val") ?? "")
         "rFonts" => {
@@ -163,7 +159,7 @@ priv fn para_prop(c: Cursor, name: str, mut d: doc.Document, mut out: doc.ParaPr
 }
 
 /// Reads the children of an `rPr` whose markup is `raw`.
-pub fn parse_chars(raw: str, mut d: doc.Document, theme: Theme) -> doc.CharProps fails { Error } {
+pub fn parse_chars(raw: str, mut d: doc.Document, theme: doc.Theme) -> doc.CharProps fails { Error } {
     let out = doc.CharProps {}
     let c = Cursor.open(std.bytes.of_str(raw))
     let depth: u64 = 0u64
@@ -239,7 +235,7 @@ pub fn children(raw: str) -> Vec<(str, str)> fails { Error } {
 }
 
 /// Formats already read, by their markup: most runs repeat a handful.
-pub struct Reader { pub d: doc.Document, pub cell: u32, pub z: zip.Archive, pub rels: Map<str, str>, pub theme: Theme, chars: Map<str, u32>, paras: Map<str, doc.ParaProps>
+pub struct Reader { pub d: doc.Document, pub cell: u32, pub z: zip.Archive, pub rels: Map<str, str>, pub theme: doc.Theme, chars: Map<str, u32>, paras: Map<str, doc.ParaProps>
     /// The tracked changes around the run being read.
     ins: u32, del: u32 }
 
@@ -432,7 +428,7 @@ priv fn Reader.run(mut r: Reader, mut c: Cursor, mut b: Build) fails { Error } {
     }
 }
 
-priv fn read_styles(mut d: doc.Document, theme: Theme, move data: Vec<u8>) fails { Error } {
+priv fn read_styles(mut d: doc.Document, theme: doc.Theme, move data: Vec<u8>) fails { Error } {
     let c = Cursor.open(move data)
     let nexts: Vec<str> = [""]
     let parents: Vec<str> = [""]
@@ -489,17 +485,20 @@ priv fn first_val(raw: str) -> str fails { Error } {
     c.attr("val") ?? ""
 }
 
-priv fn read_theme(move data: Vec<u8>) -> Theme fails { Error } {
-    let t = Theme { major: "", minor: "", colors: Map.new() }
-    let slot = ""
+priv fn read_theme(move data: Vec<u8>) -> doc.Theme fails { Error } {
+    let t = doc.Theme.none()
+    let slot = 0u64
+    t.colors = [doc.COLOR_SET, doc.COLOR_SET | 0xffffffu32, doc.COLOR_SET, doc.COLOR_SET | 0xffffffu32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32]
+    let names = doc.THEME_SLOTS
     let c = Cursor.open(move data)
     let major = true
     while c.next()? {
         if !(c.kind() is .StartTag | .EmptyTag) { continue }
         match c.name() {
-            "dk1" | "lt1" | "dk2" | "lt2" | "accent1" | "accent2" | "accent3" | "accent4" | "accent5" | "accent6" | "hlink" | "folHlink" => slot = c.name()
-            "srgbClr" => if !slot.is_empty() { t.colors.insert(std.mem.take(mut slot), color(c.attr("val"))) }
-            "sysClr" => if !slot.is_empty() { t.colors.insert(std.mem.take(mut slot), color(c.attr("lastClr"))) }
+            "dk1" | "lt1" | "dk2" | "lt2" | "accent1" | "accent2" | "accent3" | "accent4" | "accent5" | "accent6" | "hlink" | "folHlink" => for i in 0..12u64 { if names[i] == c.name() { slot = i + 1u64 } }
+            "theme" => t.name = c.attr("name") ?? ""
+            "srgbClr" => if slot > 0u64 { t.colors[slot - 1u64] = color(c.attr("val")); slot = 0u64 }
+            "sysClr" => if slot > 0u64 { t.colors[slot - 1u64] = color(c.attr("lastClr")); slot = 0u64 }
             "majorFont" => major = true
             "minorFont" => major = false
             "latin" => { let f = c.attr("typeface") ?? ""; if major && t.major.is_empty() { t.major = move f } else if !major && t.minor.is_empty() { t.minor = move f } }
@@ -516,6 +515,7 @@ priv fn read_settings(mut d: doc.Document, move data: Vec<u8>) fails { Error } {
         if !(c.kind() is .StartTag | .EmptyTag) { continue }
         match c.name() {
             "compatSetting" => if (c.attr("name") ?? "") == "compatibilityMode" { d.modern = int(c.attr("val")) >= 15i32 }
+            "doNotUseHTMLParagraphAutoSpacing" => d.sum_gaps = tri(c) is .On
             "trackRevisions" => d.track = tri(c) is .On
             "evenAndOddHeaders" => d.even_heads = tri(c) is .On
             "defaultTabStop" => d.tab_width = std.num.clamp(int(c.attr("val")), 20i32, 31680i32)
@@ -544,12 +544,14 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
     let zipped = zip.Archive.from_bytes(bytes.view_of()) catch { _ => fail .NotADocument { why: "it isn't a DOCX file, or it is damaged" } }
     let opts = zip.Options.default()
     let main = zipped.bytes(MAIN, opts) catch { _ => fail .NotADocument { why: "it has no readable main document part" } }
-    let theme = Theme { major: "", minor: "", colors: Map.new() }
+    let theme = doc.Theme.none()
     if zipped.find("word/theme/theme1.xml") is .Some(i) {
         let data = zipped.bytes_at(i, opts) catch { _ => [] }
         theme = read_theme(move data)?
     }
     let r = Reader { d: doc.Document.new(), cell: 0u32, z: move zipped, rels: Map.new(), theme: move theme, chars: Map.new(), paras: Map.new(), ins: 0u32, del: 0u32 }
+    r.d.theme = r.theme.clone()
+    r.d.theme_now = r.theme.clone()
     r.rels = r.rels_of(MAIN)?
     if r.z.find("word/numbering.xml") is .Some(i) {
         let data = r.z.bytes_at(i, opts) catch { _ => fail .NotADocument { why: "its lists are damaged" } }
