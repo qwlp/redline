@@ -115,11 +115,14 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     loop {
         let host = r.window_handle(ui.app.MAIN)
         if r.window(ui.app.MAIN) is .Some(info) {
+            let was = (s.view_w, s.view_h, s.fine)
             s.measure(info.w, info.h)
             s.fine = std.num.clamp(info.scale, 1.0, 4.0)
+            // What was drawn for the window's old size is wrong now.
+            if was != (s.view_w, s.view_h, s.fine) { r.invalidate(ui.app.MAIN) }
         }
         let more = r.next(mut s,
-            { _, mut sh => sh.window_with(ui.app.MAIN, "WordCraft", spec) },
+            { _, mut sh => { sh.window_with(ui.app.MAIN, "WordCraft", spec); sh.on_close(.Leave); sh.on_quit(.Leave) } },
             { _, st, mut v => draw(st, mut v) },
             { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) },
         )
@@ -132,7 +135,10 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             let done = s.e.edits()
             if every > 0u64 && done != s.prefs.mark && now > s.prefs.put_by + every * 60000000000u64 && now > s.prefs.busy + 2000000000u64 && s.e.active == 0u32 { put_by(mut s.e, s.no); s.prefs.put_by = now; s.prefs.mark = done }
         }
-        r.set_idle_wait_ms(if s.e.changed { 5000u64 } else { 60000u64 })
+        // A turn of the wheel glides to its end, a step for every frame.
+        if s.glide != 0.0 { s.roll_on(std.num.clamp((now - std.num.min(s.glided, now)).to_f32() / 1000000.0, 0.5, 12.0)); r.invalidate(ui.app.MAIN) }
+        s.glided = now
+        r.set_idle_wait_ms(if s.glide != 0.0 { 1u64 } else if s.e.changed { 5000u64 } else { 60000u64 })
         if s.e.d.fonts.len() > fonts {
             for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             fonts = s.e.d.fonts.len()
@@ -294,12 +300,13 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                 keep_version(s.e.path)
                 s.status = if save_as(mut s.e, s.e.path) is .Some(m) { "Not saved: $m" } else { s.e.changed = false; "Saved ${s.e.path}.${left_out(s.e.path)}" }
                 if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
+                if s.going { s.going = false; if !s.e.changed { let _ = r.send(mut s, ui.app.MAIN, .Leave, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) } }
             }
             if !s.orders.is_empty() { let _ = r.send(mut s, ui.app.MAIN, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
             r.invalidate(ui.app.MAIN)
         }
         if !more {
-            // Nothing asks before a window closes, so what wasn't saved is kept to recover.
+            // A window can still go without asking; what wasn't saved is kept to recover.
             if s.e.changed { put_by(mut s.e, s.no) } else { let_go(s.no) }
             while !s.others.is_empty() {
                 let i = s.others.len() - 1u64
@@ -503,7 +510,7 @@ priv fn new_state(move e: engine.Editor) -> State {
     }
 }
 
-/// Takes up the settings kept between runs: keys, colours and what the editor follows.
+/// Takes up the settings kept between runs: keys, colors and what the editor follows.
 pub fn State.adopt_prefs(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     s.prefs.apply(mut s.e)
     s.keys = Map.new()

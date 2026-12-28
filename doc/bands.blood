@@ -134,7 +134,7 @@ pub fn Document.restyle_tables(mut d: Document) {
     }
 }
 
-/// A ready-made table look in one accent colour, added to the styles once. 0 if unknown.
+/// A ready-made table look in one accent color, added to the styles once. 0 if unknown.
 pub fn Document.table_look(mut d: Document, name: str, accent: u32, theme: Theme) -> u32 {
     let full = if accent == 0u32 { name.clone() } else { "$name $accent" }
     let at = d.style_named(full)
@@ -204,7 +204,7 @@ pub fn Document.add_table_style(mut d: Document, name: str, table: TableProps, m
 
 priv fn name_char(c: u32) -> str { let all = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"; let i = (if c <= 57u32 { c - 48u32 } else if c <= 90u32 { c - 55u32 } else { c - 61u32 }).to_u64(); all[i..i + 1u64].clone() }
 
-/// A colour mixed with white; `by` 1 is white.
+/// A color mixed with white; `by` 1 is white.
 pub fn tint(c: u32, by: f32) -> u32 {
     let out = COLOR_SET
     for shift in [16u32, 8u32, 0u32] { let v = ((c >> shift) & 255u32).to_f32(); out |= std.num.clamp(v + (255.0 - v) * by, 0.0, 255.0).to_u32() << shift }

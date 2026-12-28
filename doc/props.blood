@@ -21,7 +21,7 @@ pub enum Align { Inherit, Left, Center, Right, Justify, Distribute }
 @derive(Copy, Eq, Hash, Show)
 pub enum LineRule { Inherit, Multiple, Exact, AtLeast }
 
-/// Colours are `0xRRGGBB` with `COLOR_SET`; zero inherits.
+/// Colors are `0xRRGGBB` with `COLOR_SET`; zero inherits.
 pub const COLOR_SET: u32 = 0x01000000u32
 pub const COLOR_AUTO: u32 = 0x02000000u32
 /// Twip fields use this to mean "inherit", so 0 stays a real value.

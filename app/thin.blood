@@ -70,7 +70,7 @@ priv fn shrunk(p: image.Image, x0: u32, y0: u32, x1: u32, y1: u32, w: u32, h: u3
     image.Image { w, h, pixels: move out }
 }
 
-/// Clears a plain background: whatever is close in colour to the edge and joined to it.
+/// Clears a plain background: whatever is close in color to the edge and joined to it.
 pub fn engine.Editor.clear_background(mut e: engine.Editor, a: engine.Args) -> Result<str, str> {
     let all = e.pictures_for(false)
     if all.is_empty() { return .Err("Choose a picture first") }
@@ -83,10 +83,10 @@ pub fn engine.Editor.clear_background(mut e: engine.Editor, a: engine.Args) -> R
     let seen: Vec<bool> = []
     for _ in 0..w * h { seen.push(false) }
     let todo: Vec<(u64, u64)> = []
-    // Every pixel on the edge starts a patch of its own colour.
+    // Every pixel on the edge starts a patch of its own color.
     for x in 0..w { todo.push((x, x)); todo.push(((h - 1u64) * w + x, (h - 1u64) * w + x)) }
     for y in 0..h { todo.push((y * w, y * w)); todo.push((y * w + w - 1u64, y * w + w - 1u64)) }
-    // Only the commonest edge colour counts as background.
+    // Only the commonest edge color counts as background.
     let main = commonest(px, todo)
     let gone: u64 = 0u64
     while todo.try_pop() is .Some(t) {

@@ -532,7 +532,7 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
     let w = f.width * k
     let change = s.e.d.review is .All && (c.ins != 0u32 || c.del != 0u32)
     if change {
-        // One colour per author, and the usual marks for each kind of change.
+        // One color per author, and the usual marks for each kind of change.
         c.color = author_color(s.e.d, if c.del != 0u32 { c.del } else { c.ins })
         if c.del != 0u32 { c.strike = .On } else { c.underline = .Single }
     }
@@ -625,7 +625,7 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
         let d = std.num.max(size / 22.0, 0.7)
         if c.shadow is .On { paint_words(s, mut v, p, f, size, c, (0xb0b0b0u32), x + d * 1.5, y + d * 1.5, w, k) }
         if c.emboss is .On || c.engrave is .On {
-            // Light from one side, shade from the other, over paper-coloured letters.
+            // Light from one side, shade from the other, over paper-colored letters.
             let o = if c.emboss is .On { d } else { 0.0 - d }
             paint_words(s, mut v, p, f, size, c, (0x909090u32), x + o, y + o, w, k)
             paint_words(s, mut v, p, f, size, c, (0xf4f4f4u32), x, y, w, k)

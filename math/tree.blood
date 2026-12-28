@@ -41,7 +41,7 @@ pub enum Kind {
 @derive(Eq, Show)
 pub struct Node { pub kind: Kind, pub text: str, pub open: str, pub close: str, pub flat: bool, pub cols: u32, pub kids: Vec<Node> }
 
-/// An equation: on a line of its own, where it stands there (0 centre, 1 left, 2 right), and its number.
+/// An equation: on a line of its own, where it stands there (0 center, 1 left, 2 right), and its number.
 pub struct Sum { pub node: Node, pub display: bool, pub side: u32, pub number: str }
 
 pub fn node(kind: Kind, text: str, move kids: Vec<Node>) -> Node { Node { kind, text: text.clone(), open: "", close: "", flat: false, cols: 0u32, kids: move kids } }

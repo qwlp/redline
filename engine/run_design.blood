@@ -1,7 +1,7 @@
 /// Themes, sets of styles and spacing for the whole document.
 namespace engine
 
-/// `name|heading font|text font|twelve colours in the file's order`. The palettes are our own.
+/// `name|heading font|text font|twelve colors in the file's order`. The palettes are our own.
 priv const THEMES: str = "
 Harbor|Calibri|Calibri|1B1F23 FFFFFF 1D3B53 E8EEF2 2A6F97 E08E45 4B9A8D B4534B 7A6BA8 C9A93B 1F6FA8 7A4E8A
 Meadow|Georgia|Calibri|20241C FFFFFF 2F4A2C EFF3E6 4F8A3C B7862B 2E7D7A A6512F 6C7A3A 8A5A83 2C7A4B 6B5B8A
@@ -30,7 +30,7 @@ priv fn plain_theme() -> doc.Theme {
     t
 }
 
-/// Changes every colour and font that came from the old theme.
+/// Changes every color and font that came from the old theme.
 priv fn Editor.retheme(mut e: Editor, move next: doc.Theme) {
     let was = if e.d.theme_now.colors.is_empty() { plain_theme() } else { e.d.theme_now.clone() }
     let old = e.d.look()

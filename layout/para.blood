@@ -239,7 +239,7 @@ priv fn Job.stop(j: Job, x: f32) -> doc.Tab {
     doc.Tab { at: (n * j.step * 20.0 + 0.5).to_i32(), kind: .Left, leader: 0u32 }
 }
 
-/// Where text after a tab at `x` begins. Right, centred and decimal stops look ahead.
+/// Where text after a tab at `x` begins. Right, centered and decimal stops look ahead.
 priv fn Job.after_tab(j: Job, para: doc.Para, book: font.Book, faces: Faces, x: f32, at: u64, span: u64) -> (f32, u32) {
     let t = j.stop(x)
     let to = twips(t.at)

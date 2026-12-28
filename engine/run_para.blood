@@ -191,7 +191,7 @@ pub fn Editor.run_para(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         }
         "para.addSpaceBefore" => e.format_paras(doc.ParaProps { before: if r.before == doc.UNSET || r.before == 0i32 { 240i32 } else { 0i32 } })
         "para.removeSpaceAfter" => e.format_paras(doc.ParaProps { after: 0i32 })
-        "para.shading" => { let k = a.color("color"); if k == 0u32 { return .Err("A colour is six hex digits, or none") }; e.format_paras(doc.ParaProps { shade: k }) }
+        "para.shading" => { let k = a.color("color"); if k == 0u32 { return .Err("A color is six hex digits, or none") }; e.format_paras(doc.ParaProps { shade: k }) }
         "para.borders" => {
             let b = side(eighths(a), a.color("color"))
             let off = doc.Border { size: 0i32 }
@@ -309,7 +309,7 @@ pub fn Editor.run_styles(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             let c = e.d.styles[s].chars
             if a.has("font") { c.font = e.d.font_index(a.text("font").trim()) }
             if a.has("size") { c.size = std.num.clamp(std.f64.round(a.num("size", 12.0) * 2.0), 2.0, 3276.0).to_u32() }
-            if a.has("color") { let k = a.color("color"); if k == 0u32 { return .Err("A colour is six hex digits, or auto") }; c.color = k }
+            if a.has("color") { let k = a.color("color"); if k == 0u32 { return .Err("A color is six hex digits, or auto") }; c.color = k }
             if a.has("bold") { c.bold = doc.Tri.of(a.yes("bold")) }
             if a.has("italic") { c.italic = doc.Tri.of(a.yes("italic")) }
             e.d.styles[s].chars = c

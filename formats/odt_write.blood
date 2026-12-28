@@ -225,7 +225,7 @@ priv fn Odf.frame(mut o: Odf, k: u64) -> str {
     let line = if g.line & doc.COLOR_SET == 0u32 { "none" } else { "solid" }
     let i = g.inset
     if g.story != 0u32 || g.chain != 0u32 {
-        // Boxes with text keep their text, their colours and their edges.
+        // Boxes with text keep their text, their colors and their edges.
         let pads = " fo:padding-left=\"${i[0u64]}pt\" fo:padding-top=\"${i[1u64]}pt\" fo:padding-right=\"${i[2u64]}pt\" fo:padding-bottom=\"${i[3u64]}pt\""
         let edge = if line == "none" { "none\" draw:stroke=\"none" } else { "${g.width}pt solid ${hex_of(g.line)}\" draw:stroke=\"solid\" svg:stroke-width=\"${g.width}pt\" svg:stroke-color=\"${hex_of(g.line)}" }
         let back = if g.fill & doc.COLOR_SET == 0u32 { " draw:fill=\"none\"" } else { " draw:fill=\"solid\" draw:fill-color=\"${hex_of(g.fill)}\" fo:background-color=\"${hex_of(g.fill)}\"${if g.alpha < 1.0 { " draw:opacity=\"${(g.alpha * 100.0).to_i32()}%\"" } else { "" }}" }

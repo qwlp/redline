@@ -1,4 +1,4 @@
-/// The fonts and colours a document's look is built from.
+/// The fonts and colors a document's look is built from.
 namespace doc
 
 pub const THEME_SLOTS: [str; 12] = ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"]
@@ -21,14 +21,14 @@ pub fn Theme.color(t: Theme, slot: str) -> u32 {
 
 priv fn channel(c: u32, i: u32) -> i32 { ((c >> (16u32 - 8u32 * i)) & 255u32).to_i32() }
 
-/// What a colour made from one theme's becomes under another: the same share of the matching
-/// colour towards black or white. Colours that come from neither stay.
+/// What a color made from one theme's becomes under another: the same share of the matching
+/// color towards black or white. Colors that come from neither stay.
 pub fn recolored(c: u32, from: Theme, to: Theme) -> u32 {
     if c & COLOR_SET == 0u32 || from.colors.len() != 12u64 || to.colors.len() != 12u64 { return c }
     for i in 2..12u64 {
         let (a, b) = (from.colors[i], to.colors[i])
         if a == c { return b }
-        // The darker and lighter kinds colour menus offer.
+        // The darker and lighter kinds color menus offer.
         for step in 1..20i32 {
             for light in [false, true] {
                 let (hit, out) = (true, 0u32)

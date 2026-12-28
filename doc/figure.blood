@@ -22,7 +22,7 @@ pub struct Chart {
     pub fresh: bool
 }
 
-/// Texts with how deep each is; `scheme` 0 is one colour, 1 many, 2 outlines.
+/// Texts with how deep each is; `scheme` 0 is one color, 1 many, 2 outlines.
 @derive(Eq, Show)
 pub struct Diagram { pub kind: str, pub scheme: u32, pub items: Vec<(u32, str)>, pub fresh: bool }
 

@@ -65,7 +65,7 @@ pub struct Drawing {
     pub kind: DrawKind
     /// The outline's name in the file format, such as `ellipse`.
     pub preset: str
-    /// `COLOR_SET` and a colour, or 0 for none.
+    /// `COLOR_SET` and a color, or 0 for none.
     pub fill: u32
     pub line: u32
     /// Points.

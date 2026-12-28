@@ -1,6 +1,6 @@
 namespace engine
 
-test "a theme recolours what came from the old one, survives a file, and undoes" {
+test "a theme recolors what came from the old one, survives a file, and undoes" {
     let e = start("Title here\nbody")
     e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
     let _ = e.run("para.heading1", Args.none())

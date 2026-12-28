@@ -2,7 +2,7 @@
 namespace engine
 
 /// One line each: `id|tab|group|label|shortcut|fields`. A field is `name:Label:kind:default`,
-/// where kind is `t` text, `n` number, `b` yes or no, `k` colour, `f` file or `c=a/b/c` a choice.
+/// where kind is `t` text, `n` number, `b` yes or no, `k` color, `f` file or `c=a/b/c` a choice.
 priv const TABLE: str = "
 edit.undo|Home|Undo|Undo|Ctrl+Z|
 edit.redo|Home|Undo|Redo|Ctrl+Y|
@@ -17,14 +17,14 @@ format.bold|Home|Font|Bold|Ctrl+B|
 format.italic|Home|Font|Italic|Ctrl+I|
 format.underline|Home|Font|Underline|Ctrl+U|style:Style:c=single/double/thick/dotted/dash/wave/words/none:
 format.doubleUnderline|Home|Font|Double underline|Ctrl+Shift+D|
-format.underlineColor|Home|Font|Underline colour||color:Colour:k:0070C0
+format.underlineColor|Home|Font|Underline color||color:Color:k:0070C0
 format.strikethrough|Home|Font|Strikethrough||
 format.doubleStrikethrough|Home|Font|Double strikethrough||
 format.subscript|Home|Font|Subscript|Ctrl+=|
 format.superscript|Home|Font|Superscript|Ctrl+Shift++|
-format.color|Home|Font|Font colour||color:Colour:k:C00000
-format.highlight|Home|Font|Highlight||color:Colour:k:FFFF00
-format.shading|Home|Font|Character shading||color:Colour:k:D9D9D9
+format.color|Home|Font|Font color||color:Color:k:C00000
+format.highlight|Home|Font|Highlight||color:Color:k:FFFF00
+format.shading|Home|Font|Character shading||color:Color:k:D9D9D9
 format.border|Home|Font|Character border||
 format.smallCaps|Home|Font|Small caps|Ctrl+Shift+K|
 format.allCaps|Home|Font|All caps|Ctrl+Shift+A|
@@ -52,14 +52,14 @@ para.outdent|Home|Paragraph|Decrease indent|Ctrl+Shift+M|
 para.indent|Home|Paragraph|Increase indent|Ctrl+M|
 para.sort|Home|Paragraph|Sort||by:Sort as:c=text/number:text;order:Order:c=ascending/descending:ascending
 para.alignLeft|Home|Paragraph|Left|Ctrl+L|
-para.alignCenter|Home|Paragraph|Centre|Ctrl+E|
+para.alignCenter|Home|Paragraph|Center|Ctrl+E|
 para.alignRight|Home|Paragraph|Right|Ctrl+R|
 para.justify|Home|Paragraph|Justify|Ctrl+J|
 para.lineSpacing|Home|Paragraph|Line spacing||lines:Lines:n:1.5
 para.addSpaceBefore|Home|Paragraph|Add space before||
 para.removeSpaceAfter|Home|Paragraph|Remove space after||
-para.shading|Home|Paragraph|Shading||color:Colour:k:DEEAF6
-para.borders|Home|Paragraph|Borders||sides:Sides:c=box/top/bottom/left/right/all/none:box;size:Width in points:n:0.5;color:Colour:k:000000
+para.shading|Home|Paragraph|Shading||color:Color:k:DEEAF6
+para.borders|Home|Paragraph|Borders||sides:Sides:c=box/top/bottom/left/right/all/none:box;size:Width in points:n:0.5;color:Color:k:000000
 insert.horizontalLine|Home|Paragraph|Horizontal line||
 para.tabs|Home|Paragraph|Tab stop||at:Position in points:n:72;kind:Kind:c=left/center/right/decimal/clear:left;leader:Leader:c=none/dots/dashes/line:none
 para.keepNext|Home|Paragraph|Keep with next||
@@ -75,7 +75,7 @@ para.heading1|Home|Styles|Heading 1|Ctrl+Alt+1|
 para.heading2|Home|Styles|Heading 2|Ctrl+Alt+2|
 para.heading3|Home|Styles|Heading 3|Ctrl+Alt+3|
 styles.create|Home|Styles|New style||name:Name:t:My style
-styles.modify|Home|Styles|Modify style||name:Style:t:Normal;font:Font:t:;size:Size:n:;color:Colour:k:;bold:Bold:c=/yes/no:;italic:Italic:c=/yes/no:
+styles.modify|Home|Styles|Modify style||name:Style:t:Normal;font:Font:t:;size:Size:n:;color:Color:k:;bold:Bold:c=/yes/no:;italic:Italic:c=/yes/no:
 styles.updateToMatch|Home|Styles|Update style to match||
 styles.delete|Home|Styles|Delete style||name:Style:t:
 edit.find|Home|Editing|Find|Ctrl+F|text:Find:t:;case:Match case:b:no;word:Whole words:b:no
@@ -115,7 +115,7 @@ equation.structure|Insert|Equations|Change equation||do:Do:c=add row/remove row/
 equation.convert|Insert|Equations|Convert equation||to:To:c=in a line/built up:in a line
 equation.normalText|Insert|Equations|Upright letters||
 equation.display|Insert|Equations|Equation in or out of the line||
-equation.justify|Insert|Equations|Place equation||side:Side:c=centre/left/right:centre
+equation.justify|Insert|Equations|Place equation||side:Side:c=center/left/right:center
 equation.number|Insert|Equations|Number equation||number:Number (blank for none):t:(1)
 equation.inputFormat|Insert|Equations|Equation writing||as:Write in:c=unicode/latex:unicode
 developer.richText|Insert|Controls|Rich text field||title:Title:t:;tag:Tag:t:
@@ -136,19 +136,19 @@ developer.control|Insert|Controls|About this field||
 developer.removeControl|Insert|Controls|Remove field, keep text||
 developer.designMode|Insert|Controls|Design mode||
 insert.chart|Insert|Illustrations|Chart||kind:Kind:c=column/stacked column/bar/stacked bar/line/area/stacked area/pie/ring/dots:column;title:Title:t:;names:Names along the bottom, with a semicolon between:t:;values:Numbers, such as Sales=1,2,3 (blank for an example or the table here):t:
-draw.stroke|||Draw a line||points:Points on the page, such as 72,72 100,90:t:;page:Page:n:1;color:Colour:k:111111;width:Width:n:1.5;clear:How clear (percent):n:0
+draw.stroke|||Draw a line||points:Points on the page, such as 72,72 100,90:t:;page:Page:n:1;color:Color:k:111111;width:Width:n:1.5;clear:How clear (percent):n:0
 insert.canvas|Draw|Turn into|Canvas to draw on||width:Width:n:432;height:Height:n:252
 draw.inkToShape|Draw|Turn into|Ink to shape||
 draw.inkToMath|Draw|Turn into|Ink to equation||
 insert.inkEquation|Insert|Equations|Written equation||
 insert.signatureLine|Insert|Text|Signature line||signer:Who signs:t:;title:Their title:t:
-insert.icon|Insert|Illustrations|Line drawing||name:Such as star heart house clock sun person book:t:star;color:Colour:k:2E5FA3;size:Size:n:48
+insert.icon|Insert|Illustrations|Line drawing||name:Such as star heart house clock sun person book:t:star;color:Color:k:2E5FA3;size:Size:n:48
 design.effects|Design|Document|Effects on shapes||kind:Every shape has:c=nothing/shadow:shadow
 view.numeral|View|Show|Digits||value:Digits look:c=western/eastern/context:western
 file.encrypt|File|About|Password||password:Password (nothing takes it away):t:;again:The same once more:t:
 table.draw|||Draw a table line||page:Page:n:1;x:From left:n:0;y:From top:n:0;x2:To left:n:0;y2:To top:n:0
 table.eraser|||Rub out a table line||page:Page:n:1;x:From left:n:0;y:From top:n:0
-table.borderPainter|||Paint a table line||page:Page:n:1;x:From left:n:0;y:From top:n:0;size:Width in points:n:0.5;color:Colour:k:000000
+table.borderPainter|||Paint a table line||page:Page:n:1;x:From left:n:0;y:From top:n:0;size:Width in points:n:0.5;color:Color:k:000000
 chart.type|Insert|Chart|Chart kind||kind:Kind:c=column/stacked column/bar/stacked bar/line/area/stacked area/pie/ring/dots:column
 chart.editData|Insert|Chart|Chart numbers||names:Names, with a semicolon between:t:;values:Numbers, such as Sales=1,2,3:t:
 chart.title|Insert|Chart|Chart title||title:Title (blank for none):t:
@@ -160,7 +160,7 @@ smartArt.layout|Insert|Diagram|Diagram kind||kind:Kind:c=list/process/cycle/hier
 smartArt.addShape|Insert|Diagram|Add to diagram||text:Text:t:;item:After number (blank for the last):n:
 smartArt.promote|Insert|Diagram|Raise item||item:Number (blank for the last):n:
 smartArt.demote|Insert|Diagram|Lower item||item:Number (blank for the last):n:
-smartArt.colors|Insert|Diagram|Diagram colours||colors:Colours:c=one colour/many colours/outlines:many colours
+smartArt.colors|Insert|Diagram|Diagram colors||colors:Colors:c=one color/many colors/outlines:many colors
 smartArt.reset|Insert|Diagram|Reset diagram||
 insert.symbol|Insert|Text|Symbol||text:Symbol:t:©
 layout.margins|Layout|Page setup|Margins||top:Top:n:72;bottom:Bottom:n:72;left:Left:n:72;right:Right:n:72
@@ -313,7 +313,7 @@ file.properties|File|About|Properties||title:Title:t:;subject:Subject:t:;author:
 insert.docProperty|Insert|Text|Document property||which:Property:c=title/author/subject/keywords/comments:title
 outline.promoteToHeading1|View|Outline|To heading 1||
 outline.level|View|Outline|Outline level||level:Level, 0 for body text:n:1
-format.fontDialog|Home|Font|All font settings||font:Font:f:;size:Size:n:;color:Colour:k:;bold:Bold:c=/yes/no:;italic:Italic:c=/yes/no:;underline:Underline:c=/none/single/double/dotted/dash/wave:;strike:Strikethrough:c=/yes/no:;doubleStrike:Double strikethrough:c=/yes/no:;raised:Raised or lowered:c=/superscript/subscript/neither:;smallCaps:Small caps:c=/yes/no:;allCaps:All caps:c=/yes/no:;hidden:Hidden:c=/yes/no:;scale:Letter width in percent:n:;spacing:Space between letters:n:;position:Raised by, in points:n:
+format.fontDialog|Home|Font|All font settings||font:Font:f:;size:Size:n:;color:Color:k:;bold:Bold:c=/yes/no:;italic:Italic:c=/yes/no:;underline:Underline:c=/none/single/double/dotted/dash/wave:;strike:Strikethrough:c=/yes/no:;doubleStrike:Double strikethrough:c=/yes/no:;raised:Raised or lowered:c=/superscript/subscript/neither:;smallCaps:Small caps:c=/yes/no:;allCaps:All caps:c=/yes/no:;hidden:Hidden:c=/yes/no:;scale:Letter width in percent:n:;spacing:Space between letters:n:;position:Raised by, in points:n:
 format.scale|Home|Font|Letter width||percent:Percent:n:150
 format.textEffects|Home|Font|Text effect||effect:Effect:c=shadow/outline/outline and shadow/raised/pressed in/none:shadow
 para.dialog|Home|Paragraph|All paragraph settings||align:Align:c=/left/center/right/justify/distribute:;left:Left indent:n:;right:Right indent:n:;first:First line (negative hangs):n:;before:Space before:n:;after:Space after:n:;line:Line spacing:n:;rule:Measured:c=in lines/at least/exactly:in lines;keepNext:Keep with next:c=/yes/no:;keepLines:Keep lines together:c=/yes/no:;pageBreak:Page break before:c=/yes/no:;widow:Widow control:c=/yes/no:;undivided:Don't divide words:c=/yes/no:;unnumbered:Leave out of line numbers:c=/yes/no:
@@ -347,10 +347,10 @@ outline.moveDown|View|Outline|Move section down||
 para.moveUp|View|Outline|Move paragraph up|Alt+Shift+Up|
 para.moveDown|View|Outline|Move paragraph down|Alt+Shift+Down|
 table.quick|Insert|Tables|Ready-made table||kind:Table:c=calendar/schedule/list/invoice/matrix:calendar
-table.style|Table|Style|Table style||style:Style:c=Striped Table/Ruled Table/Boxed Table/Solid Table/Table Grid:Striped Table;accent:Accent colour, 1 to 6:n:1
+table.style|Table|Style|Table style||style:Style:c=Striped Table/Ruled Table/Boxed Table/Solid Table/Table Grid:Striped Table;accent:Accent color, 1 to 6:n:1
 table.look|Table|Style|Parts of the style||headerRow:First row:b:yes;totalRow:Last row:b:no;firstColumn:First column:b:yes;lastColumn:Last column:b:no;bandedRows:Striped rows:b:yes;bandedColumns:Striped columns:b:no
-table.newStyle|Table|Style|New table style||name:Name:t:;lines:Lines:c=/all/rows/outside/none:;lineColor:Line colour:k:808080;size:Line width in points:n:0.5;headerFill:First row fill:k:;headerText:First row text:k:;headerBold:First row bold:b:yes;stripesFill:Stripes:k:;totalFill:Last row fill:k:
-table.modifyStyle|Table|Style|Change table style||style:Style, or blank for this table's:t:;lines:Lines:c=/all/rows/outside/none:;lineColor:Line colour:k:808080;size:Line width in points:n:0.5;headerFill:First row fill:k:;headerText:First row text:k:;stripesFill:Stripes:k:;totalFill:Last row fill:k:
+table.newStyle|Table|Style|New table style||name:Name:t:;lines:Lines:c=/all/rows/outside/none:;lineColor:Line color:k:808080;size:Line width in points:n:0.5;headerFill:First row fill:k:;headerText:First row text:k:;headerBold:First row bold:b:yes;stripesFill:Stripes:k:;totalFill:Last row fill:k:
+table.modifyStyle|Table|Style|Change table style||style:Style, or blank for this table's:t:;lines:Lines:c=/all/rows/outside/none:;lineColor:Line color:k:808080;size:Line width in points:n:0.5;headerFill:First row fill:k:;headerText:First row text:k:;stripesFill:Stripes:k:;totalFill:Last row fill:k:
 table.deleteStyle|Table|Style|Delete table style||style:Style, or blank for this table's:t:
 table.properties|Table|Size|Table properties||width:Width in points:n:;align:Align:c=/left/center/right:;indent:Indent from left:n:;padTop:Cell padding, top:n:;padBottom:Bottom:n:;padLeft:Left:n:;padRight:Right:n:;title:Title:t:;text:Description:t:
 table.altText|Table|Look|Description||title:Title:t:;text:Description:t:
@@ -378,8 +378,8 @@ table.cellAlign|Table|Alignment|Cell alignment||vertical:Vertical:c=top/center/b
 table.textDirection|Table|Alignment|Text direction||direction:Text runs:c=across/down/up:down
 table.align|Table|Alignment|Table alignment||where:Where:c=left/center/right:center
 table.cellMargins|Table|Alignment|Cell margins||top:Top:n:0;bottom:Bottom:n:0;left:Left:n:5.4;right:Right:n:5.4
-table.shading|Table|Look|Cell shading||color:Colour:k:DEEAF6
-table.borders|Table|Look|Borders||which:Which:c=all/outside/inside/none:all;size:Width in points:n:0.5;color:Colour:k:000000
+table.shading|Table|Look|Cell shading||color:Color:k:DEEAF6
+table.borders|Table|Look|Borders||which:Which:c=all/outside/inside/none:all;size:Width in points:n:0.5;color:Color:k:000000
 table.repeatHeader|Table|Data|Repeat header rows||
 table.sort|Table|Data|Sort||column:Column:n:1;by:Sort as:c=text/number:text;order:Order:c=ascending/descending:ascending;header:First row is a header:b:yes
 table.toText|Table|Data|Table to text||

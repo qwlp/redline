@@ -296,7 +296,7 @@ pub fn Editor.fit_boxes(mut e: Editor, from: u64, count: u64) {
     e.caret = c
 }
 
-/// Colours, lines and text of a shape.
+/// Colors, lines and text of a shape.
 priv fn Editor.restyle(mut e: Editor, id: str, a: Args, at: doc.Pos, move o: doc.Object) -> Result<str, str> {
     let g = e.d.drawings[o.drawing.to_u64()].clone()
     let letters = g.kind is .Letters

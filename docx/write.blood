@@ -71,7 +71,7 @@ priv fn char_markup(d: doc.Document, name: str, c: doc.CharProps) -> str {
 
 pub const HIGHLIGHTS: [(str, u32); 15] = [("yellow", 0xffff00u32), ("green", 0x00ff00u32), ("cyan", 0x00ffffu32), ("magenta", 0xff00ffu32), ("blue", 0x0000ffu32), ("red", 0xff0000u32), ("darkBlue", 0x000080u32), ("darkCyan", 0x008080u32), ("darkGreen", 0x008000u32), ("darkMagenta", 0x800080u32), ("darkRed", 0x800000u32), ("darkYellow", 0x808000u32), ("darkGray", 0x808080u32), ("lightGray", 0xc0c0c0u32), ("black", 0x000000u32)]
 
-/// The format only has named highlights, so another colour becomes the nearest.
+/// The format only has named highlights, so another color becomes the nearest.
 priv fn highlight_name(c: u32) -> str {
     if c & doc.COLOR_SET == 0u32 { return "none" }
     let best: u64 = 0u64
@@ -159,7 +159,7 @@ priv fn assemble(tag: str, move parts: Vec<(u64, str)>) -> str {
 }
 
 /// Original markup is reused for every property that still has the value it was read with, so
-/// details we do not model, such as theme colours, survive edits to other properties.
+/// details we do not model, such as theme colors, survive edits to other properties.
 pub fn chars_xml(mut d: doc.Document, c: doc.CharProps) -> str fails { Error } {
     let order = CHAR_ORDER
     let raw = d.kept[c.kept.to_u64()].clone()
@@ -195,7 +195,7 @@ pub fn paras_xml(mut d: doc.Document, p: doc.ParaProps) -> str fails { Error } {
     assemble("pPr", move parts)
 }
 
-/// The file's own theme, with our colours and fonts in it.
+/// The file's own theme, with our colors and fonts in it.
 priv fn Package.theme(mut p: Package, d: doc.Document) fails { Error } {
     if !d.theme_changed { return }
     let part = "word/theme/theme1.xml"

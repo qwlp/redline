@@ -35,6 +35,10 @@ pub enum Msg {
     /// Asks for an object's description.
     Describe { object: u32 }
     Hunt { edit: ui.FieldChange }
+    /// The window was asked to close.
+    Leave
+    /// What to do with unsaved work first: save, drop or stay.
+    Part { how: str }
 }
 
 /// `from` is the object as it was, `now` where it would go. `handle` 8 moves it.
@@ -47,6 +51,14 @@ pub struct State {
     pub zoom: f32
     /// Pages area in window points, as last drawn.
     pub view_w: f32
+    /// Asking what to do with unsaved work, and whether the window closes once it is saved.
+    pub leaving: bool = false
+    pub going: bool = false
+    /// Only this document closes, not the window.
+    pub shut: bool = false
+    /// How far the pages still have to roll, and when they last did.
+    pub glide: f32 = 0.0
+    pub glided: u64 = 0u64
     pub view_h: f32
     pub status: str
     /// The left button is held in the pages area.
@@ -202,6 +214,17 @@ pub fn State.story_height(s: State, ix: u32) -> f32 {
     if ix.to_u64() < h.len() { h[ix.to_u64()] } else { 0.0 }
 }
 
+/// Rolls the pages part of the way they still have to go: most of it at once, the rest ever slower.
+pub fn State.roll_on(mut s: State, ms: f32) {
+    if s.glide == 0.0 { return }
+    let step = s.glide * (1.0 - std.f32.exp(0.0 - ms / 22.0))
+    if std.f32.abs(s.glide) < 0.7 { step = s.glide }
+    s.glide -= step
+    let was = s.scroll
+    s.scroll = std.num.clamp(s.scroll + step, 0.0, s.max_scroll())
+    if s.scroll == was { s.glide = 0.0 }
+}
+
 /// Where a page's header or footer starts, in window points.
 pub fn State.head_top(s: State, i: u64, footer: bool) -> f32 {
     let t = s.sheet(i)
@@ -338,6 +361,7 @@ pub fn State.click_box(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) 
 
 /// Scrolls just enough to show the caret.
 pub fn State.reveal(mut s: State) {
+    s.glide = 0.0
     let (page, x, y, h) = s.caret_box()
     if s.panes.sideways {
         if x < 24.0 || x + 24.0 > s.view_w { s.scroll += s.sheet(page).x - GAP }
@@ -403,6 +427,12 @@ priv fn route(e: ui.InputEvent, pressed: bool, low: bool) -> ui.Reply<Msg> {
         .Up { .. } | .Cancel => .Send(.Up)
         .Wheel { dy, .. } => .Send(.Wheel { dy, zoom: e.mods.cmd, low })
         .Key { key, .. } => .Send(.Key { key, mods: e.mods })
+        // Alt with a letter comes as the letter it would type.
+        .Text { text } if e.mods.opt => {
+            let ch: u32 = 0u32
+            for c in text.lower().chars() { let u: u32 = c; ch = u }
+            .Send(.Key { key: .Char { ch: if ch == 95u32 { 45u32 } else { ch } }, mods: e.mods })
+        }
         .Text { text } => .Send(.Text { text: text.clone() })
         _ => .Pass
     }

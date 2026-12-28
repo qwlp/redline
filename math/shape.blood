@@ -65,7 +65,7 @@ priv fn class_of(t: str) -> u32 {
 }
 
 
-/// The height of the line fractions and signs centre on.
+/// The height of the line fractions and signs center on.
 priv const AXIS: f32 = 0.27
 priv const THIN: f32 = 0.055
 

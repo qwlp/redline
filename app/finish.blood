@@ -1,4 +1,4 @@
-/// Changes a picture's pixels: cropping, turning, edges, borders, shadow and colour.
+/// Changes a picture's pixels: cropping, turning, edges, borders, shadow and color.
 namespace app
 
 /// How far a finished picture reaches, from the corner of the plain one, in points.

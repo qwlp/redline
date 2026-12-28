@@ -151,7 +151,7 @@ priv fn light(c: u32) -> f64 {
     sum
 }
 
-/// How far apart two colours are in lightness, from 1 to 21.
+/// How far apart two colors are in lightness, from 1 to 21.
 pub fn contrast(a: u32, b: u32) -> f64 { let (x, y) = (light(a), light(b)); (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05) }
 
 /// What in the document other programs, or this one, treat differently.

@@ -183,7 +183,7 @@ pub struct Document {
     /// What may be edited, and the password check: hash, salt and rounds.
     pub guard: Guard
     pub guard_lock: str
-    /// Paper colour, or 0.
+    /// Paper color, or 0.
     pub page_color: u32
     pub sources: Vec<Source>
     /// How citations are written, by the name the file gives it.

@@ -236,7 +236,7 @@ pub fn Editor.run_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         "table.textDirection" | "table.cellAlign" | "table.shading" | "table.borders" | "table.cellMargins" => {
             let x = e.draft()
             let ink = a.color("color")
-            if id == "table.shading" && ink == 0u32 { return .Err("A colour is six hex digits, or none") }
+            if id == "table.shading" && ink == 0u32 { return .Err("A color is six hex digits, or none") }
             let line = side(eighths(a), ink)
             let off = doc.Border { size: 0i32 }
             let which = a.text("which")

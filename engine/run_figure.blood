@@ -157,7 +157,7 @@ pub fn Editor.run_figure(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         "smartArt.demote" => { if n == 0u64 || g.items[n].0 > g.items[n - 1u64].0 || g.items[n].0 >= 8u32 { return .Err("That can't go any lower") }; g.items[n].0 += 1u32 }
         "smartArt.textPane" => { let items = items_of(a.text("items")); if items.is_empty() { return .Err("Type the texts, with a semicolon between") }; g.items = move items }
         "smartArt.layout" => { if !is_diagram(a.text("kind")) { return .Err("There is no kind of diagram called ${a.text("kind")}") }; g.kind = a.text("kind").clone() }
-        "smartArt.colors" => g.scheme = match a.text("colors") { "many colours" => 1u32, "outlines" => 2u32, _ => 0u32 }
+        "smartArt.colors" => g.scheme = match a.text("colors") { "many colors" => 1u32, "outlines" => 2u32, _ => 0u32 }
         _ => g.scheme = 0u32
     }
     let was = g.fresh

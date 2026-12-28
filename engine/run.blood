@@ -356,9 +356,9 @@ priv fn Editor.run_format(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         "format.doubleStrikethrough" => e.format(doc.CharProps { double_strike: flip(c.double_strike), strike: .Off })
         "format.subscript" => e.format(doc.CharProps { vert: if c.vert is .Sub { .Base } else { .Sub } })
         "format.superscript" => e.format(doc.CharProps { vert: if c.vert is .Super { .Base } else { .Super } })
-        "format.color" => { let k = a.color("color"); if k == 0u32 { return .Err("A colour is six hex digits, or auto") }; e.format(doc.CharProps { color: k }) }
-        "format.highlight" => { let k = a.color("color"); if k == 0u32 { return .Err("A colour is six hex digits, or none") }; e.format(doc.CharProps { highlight: k }) }
-        "format.shading" => { let k = a.color("color"); if k == 0u32 { return .Err("A colour is six hex digits, or none") }; e.format(doc.CharProps { shade: k }) }
+        "format.color" => { let k = a.color("color"); if k == 0u32 { return .Err("A color is six hex digits, or auto") }; e.format(doc.CharProps { color: k }) }
+        "format.highlight" => { let k = a.color("color"); if k == 0u32 { return .Err("A color is six hex digits, or none") }; e.format(doc.CharProps { highlight: k }) }
+        "format.shading" => { let k = a.color("color"); if k == 0u32 { return .Err("A color is six hex digits, or none") }; e.format(doc.CharProps { shade: k }) }
         "format.border" => e.format(doc.CharProps { boxed: flip(c.boxed) })
         "format.smallCaps" => e.format(doc.CharProps { small_caps: flip(c.small_caps), caps: .Off })
         "format.allCaps" => e.format(doc.CharProps { caps: flip(c.caps), small_caps: .Off })

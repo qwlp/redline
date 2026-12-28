@@ -52,11 +52,11 @@ pub fn text_in(raw: str) -> str {
 
 priv fn channel(c: f64) -> u32 { std.num.clamp(c + 0.5, 0.0, 255.0).to_u32() }
 
-/// The colour in a fill, and how solid it is; 0 when there is none.
+/// The color in a fill, and how solid it is; 0 when there is none.
 pub fn Reader.paint_in(r: Reader, raw: str) -> (u32, f32) fails { Error } {
     if raw.is_empty() { return (0u32, 1.0) }
     let kids = children(raw)?
-    // A gradient or pattern is shown in its first colour.
+    // A gradient or pattern is shown in its first color.
     if raw.starts_with("<a:gradFill") { let stop = part_of(raw, "a:gs"); if stop.is_empty() { return (0u32, 1.0) }; return r.paint_in(stop)? }
     for e in kids {
         if e.0 == "fgClr" { return r.paint_in(e.1)? }
