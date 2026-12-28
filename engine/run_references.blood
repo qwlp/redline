@@ -23,6 +23,11 @@ pub fn Editor.field_value(e: Editor, code: str, para: u64) -> Option<str> {
         "SECTION" => .Some("${e.l.geo_at(para.to_u32()) + 1u64}")
         "NUMWORDS" => .Some("${e.count().words}")
         "NUMCHARS" => .Some("${e.count().letters}")
+        "TITLE" => .Some(e.d.about[0u64].clone())
+        "SUBJECT" => .Some(e.d.about[1u64].clone())
+        "AUTHOR" => .Some(e.d.about[2u64].clone())
+        "KEYWORDS" => .Some(e.d.about[3u64].clone())
+        "COMMENTS" => .Some(e.d.about[4u64].clone())
         "CITATION" => .Some(e.cite_text(code))
         "PAGEREF" | "REF" if parts.len() > 1u64 => {
             let at = e.find_bookmark(parts[1u64])?

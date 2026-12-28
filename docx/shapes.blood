@@ -227,7 +227,7 @@ priv fn Reader.read_shape(mut r: Reader, mut o: doc.Object, shape: str) fails { 
             a.fill = if c.color & doc.COLOR_SET != 0u32 { c.color } else { doc.COLOR_SET }
         } else {
             let w = std.num.max(o.w - a.inset[0u64] - a.inset[2u64], 1.0)
-            r.d.stories.push(doc.Story { kind: .Box, paras: move paras, part: "", root: "", changed: false, id: 0i32, author: "", date: "", width: w })
+            r.d.stories.push(doc.Story { kind: .Box, paras: move paras, part: "", root: "", changed: false, id: 0i32, author: "", date: "", width: w, parent: 0u32, settled: false })
             a.story = (r.d.stories.len() - 1u64).to_u32()
         }
     }

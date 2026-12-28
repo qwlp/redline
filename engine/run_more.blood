@@ -1,0 +1,165 @@
+/// Smaller commands: the spike, comments, document properties, going back.
+namespace engine
+
+priv const MORE: str = " text.tab edit.spike edit.insertSpike edit.goBack select.extend table.selectColumn insert.header insert.footer hf.next hf.previous hf.position references.notes review.reply review.resolveComment review.comments insert.docProperty file.properties outline.promoteToHeading1 select.stopExtending "
+
+pub fn is_more(id: str) -> bool { MORE.contains(" $id ") }
+
+pub fn Editor.run_more(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    match id {
+        "text.tab" => e.insert("\t")
+        "outline.promoteToHeading1" => return e.set_style("heading 1")
+        "edit.spike" => {
+            if !e.has_selection() { return .Err("Select something first") }
+            for p in e.copied() { e.spike.push(p.clone()) }
+            e.erase(false, false)
+            return .Ok("${e.spike.len()} paragraphs on the spike")
+        }
+        "edit.insertSpike" => {
+            if e.spike.is_empty() { return .Err("The spike is empty") }
+            let all = std.mem.take(mut e.spike)
+            e.insert_paras(all)
+            if a.yes("keep") { e.spike = move all }
+        }
+        "edit.goBack" => {
+            // The last places changed, nearest first.
+            let seen: u64 = 0u64
+            let i = e.undo.len()
+            let was = e.caret
+            while i > 0u64 {
+                i -= 1u64
+                if e.undo[i].story != e.active { continue }
+                let c = e.undo[i].caret
+                if c.para >= e.d.paras.len() || (c.para == was.para && seen == 0u64) { continue }
+                seen += 1u64
+                if seen <= e.back { continue }
+                e.back = if e.back >= 3u64 { 0u64 } else { e.back + 1u64 }
+                e.set_caret(doc.Pos { para: c.para, at: e.d.paras[c.para].text.floor_char_boundary(std.num.min(c.at, e.d.paras[c.para].text.len())) }, false)
+                return done()
+            }
+            e.back = 0u64
+            return .Err("There is no earlier place to go back to")
+        }
+        "select.extend" => {
+            // First it only starts; each time after, it takes in more.
+            if !e.extending { e.extending = true; return .Ok("Moving now extends the selection. Esc stops") }
+            let (x, y) = e.range()
+            let c = e.caret
+            e.select_word(x)
+            let grew = e.range()
+            if grew.1.before(y) || grew == (x, y) { e.set_caret(c, false); let _ = e.run("select.sentence", Args.none()); grew = e.range() }
+            if grew.1.before(y) || grew == (x, y) || x.para != y.para { e.anchor = doc.Pos { para: x.para, at: 0u64 }; e.caret = doc.Pos { para: y.para, at: e.d.paras[y.para].text.len() }; if e.range() == (x, y) { e.select_all() } }
+        }
+        "select.stopExtending" => e.extending = false
+        "table.selectColumn" => {
+            if !e.in_table() { return .Err("Put the caret in a table first") }
+            let p = e.caret.para
+            let t = e.d.table_of(p)
+            let col = e.d.cells[e.d.paras[p].cell.to_u64()].col
+            let (first, _) = e.d.table_range(p)
+            let rows = e.d.tables[t.to_u64()].rows.len()
+            let (x, y) = (e.d.cell_at(t, 0u64, col), e.d.cell_at(t, rows - 1u64, col))
+            let z = e.d.cell_range(first, y).1 - 1u64
+            e.anchor = doc.Pos { para: e.d.cell_range(first, x).0, at: 0u64 }
+            e.caret = doc.Pos { para: z, at: e.d.paras[z].text.len() }
+        }
+        "insert.header" | "insert.footer" => {
+            let ix = e.head(id == "insert.footer")
+            e.open_story(ix)
+            if a.has("text") { e.select_all(); e.insert(a.text("text")); e.format_paras(doc.ParaProps { align: match a.text("align") { "center" => .Center, "right" => .Right, _ => .Left } }); e.open_story(0u32) }
+        }
+        "hf.next" | "hf.previous" => {
+            if e.active == 0u32 { return .Err("Open a header or footer first") }
+            let foot = e.d.stories[e.active.to_u64()].kind is .Footer
+            let all: Vec<u32> = []
+            for g in e.aside.l.geos { for k in 0..3u64 { let h = g.heads[k + if foot { 3u64 } else { 0u64 }]; if h != 0u32 && !all.contains(h) { all.push(h) } } }
+            let here: u64 = 0u64
+            for i in 0..all.len() { if all[i] == e.active { here = i } }
+            if id == "hf.next" { if here + 1u64 >= all.len() { return .Err("This is the last one") }; here += 1u64 } else { if here == 0u64 { return .Err("This is the first one") }; here -= 1u64 }
+            e.open_story(all[here])
+        }
+        "hf.position" => {
+            let story = e.active
+            e.open_story(0u32)
+            let s = e.d.section_at(e.caret.para)
+            s.header = std.num.max(a.twips("header", s.header), 0i32)
+            s.footer = std.num.max(a.twips("footer", s.footer), 0i32)
+            e.set_section(s)
+            e.open_story(story)
+        }
+        "references.notes" => {
+            let all = e.objects_where(.Note, "")
+            if all.is_empty() { return .Err("There are no notes") }
+            let pick = all[0u64].1
+            for x in all { if !e.caret.before(x.0) || x.0.para == e.caret.para { pick = x.1 } }
+            let ix = e.d.objects[pick].story
+            e.open_story(ix)
+        }
+        "review.comments" => {
+            let t = ""
+            for i in 1..e.d.stories.len() { if e.d.stories[i].kind is .Comment && !e.d.stories[i].paras.is_empty() { t.push("${if t.is_empty() { "" } else { "; " }}${e.d.stories[i].author}${if e.d.stories[i].parent != 0u32 { " replied" } else { "" }}${if e.d.stories[i].settled { " (resolved)" } else { "" }}: ${e.story_text(i)}") } }
+            return if t.is_empty() { .Err("There are no comments") } else { .Ok(move t) }
+        }
+        "review.reply" | "review.resolveComment" => {
+            let ix = e.comment_here() ?? return .Err("There are no comments")
+            let top = if e.d.stories[ix].parent != 0u32 { e.d.stories[ix].parent.to_u64() } else { ix }
+            if id == "review.resolveComment" {
+                let old = e.d.look()
+                let was = e.d.stories[top].settled
+                for i in 1..e.d.stories.len() { if i == top || e.d.stories[i].parent.to_u64() == top { e.d.stories[i].settled = !was; e.d.stories[i].changed = true } }
+                let _ = old
+                e.changed = true
+                return .Ok(if was { "Opened again" } else { "Resolved" })
+            }
+            if !a.has("text") { return .Err("Type the reply") }
+            let style = e.d.usual_style("annotation text")
+            let t = e.today
+            let n = e.add_story(.Comment, [new_para(a.text("text"), style, 0u32)], if e.author.is_empty() { "Author" } else { e.author.clone() }, "${t.year}-${two(t.month)}-${two(t.day)}T${two(t.hour)}:${two(t.minute)}:00Z")
+            e.d.stories[n.to_u64()].parent = top.to_u32()
+            // It marks the same words as the comment it answers.
+            let (was, now) = (e.d.stories[top].id, e.d.stories[n.to_u64()].id)
+            let caret = e.caret
+            let base = doc.CharProps {}
+            for x in e.objects_where(.Hidden, "<w:commentRangeEnd w:id=\"$was\"") { e.set_caret(doc.Pos { para: x.0.para, at: x.0.at + 3u64 }, false); e.insert_object(doc.Object.plain(.Hidden, "<w:commentRangeEnd w:id=\"$now\"/><w:r><w:commentReference w:id=\"$now\"/></w:r>", ""), base) }
+            for x in e.objects_where(.Hidden, "<w:commentRangeStart w:id=\"$was\"") { e.set_caret(x.0, false); e.insert_object(doc.Object.plain(.Hidden, "<w:commentRangeStart w:id=\"$now\"/>", ""), base) }
+            e.join_steps(2u64)
+            e.set_caret(caret, false)
+        }
+        "file.properties" => {
+            let old = e.d.look()
+            let names = doc.ABOUT
+            let any = false
+            for i in 0..names.len { if a.has(names[i]) { e.d.about[i] = a.text(names[i]).trim().clone(); any = true } }
+            if !any { let t = ""; for i in 0..names.len { if !e.d.about[i].is_empty() { t.push("${if t.is_empty() { "" } else { "; " }}${names[i]}: ${e.d.about[i]}") } }; return .Ok(if t.is_empty() { "Nothing is filled in" } else { t }) }
+            e.d.about_changed = true
+            e.looked(move old)
+            let _ = e.update_fields()
+        }
+        "insert.docProperty" => {
+            let code = match a.text("which") { "author" => "AUTHOR", "subject" => "SUBJECT", "keywords" => "KEYWORDS", "comments" => "COMMENTS", _ => "TITLE" }
+            let v = e.field_value(code, 0u64) ?? ""
+            if v.is_empty() { return .Err("The document has no ${a.text("which")} yet. Fill it in under Properties") }
+            let base = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }
+            e.insert_object(field(code, v), base)
+        }
+        _ => return unknown(id)
+    }
+    done()
+}
+
+pub fn Editor.story_text(e: Editor, i: u64) -> str {
+    let t = ""
+    for p in e.d.stories[i].paras { if !t.is_empty() { t.push(" ") }; t.push(p.text.replace("\u{fffc}", "").trim()) }
+    t
+}
+
+/// The comment around the caret, or the nearest one before it, else the first.
+pub fn Editor.comment_here(e: Editor) -> Option<u64> {
+    let all = e.objects_where(.Hidden, "<w:commentRangeStart")
+    if all.is_empty() { return .None }
+    let pick: u64 = 0u64
+    for i in 0..all.len() { if !e.caret.before(all[i].0) { pick = i } }
+    let raw = e.d.objects[all[pick].1].raw.clone()
+    for i in 1..e.d.stories.len() { if e.d.stories[i].kind is .Comment && raw.contains("w:id=\"${e.d.stories[i].id}\"") { return .Some(i) } }
+    .None
+}

@@ -35,7 +35,7 @@ pub fn Editor.leave_box(mut e: Editor) {
 }
 
 /// A copy of an object to change. Text is not copied: both share it until one is given its own.
-priv fn copy(o: doc.Object) -> doc.Object { doc.Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: o.media, story: o.story, w: o.w, h: o.h, place: o.place, drawing: o.drawing, finish: o.finish, alt: o.alt.clone(), name: o.name.clone() } }
+pub fn copy(o: doc.Object) -> doc.Object { doc.Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: o.media, story: o.story, w: o.w, h: o.h, place: o.place, drawing: o.drawing, finish: o.finish, alt: o.alt.clone(), name: o.name.clone() } }
 
 /// Puts a changed object where the old one was and keeps it chosen.
 pub fn Editor.change_object(mut e: Editor, at: doc.Pos, move o: doc.Object) {
@@ -363,4 +363,21 @@ pub fn Editor.shift_object(mut e: Editor, at: doc.Pos, ix: u32, dx: f32, dy: f32
         o.place = e.d.add_place(p)
     }
     if kx != 1.0 || ky != 1.0 { let (w, h) = (o.w * kx, std.num.max(o.h, 1.0) * ky); e.resize(at, move o, w, h) } else { e.change_object(at, move o) }
+}
+
+/// Puts another picture in the chosen one's place, as wide, with its look kept.
+pub fn Editor.change_picture(mut e: Editor, move bytes: Vec<u8>, kind: str, w: u32, h: u32) -> Result<str, str> {
+    e.leave_box()
+    let (at, ix) = e.object_here() ?? return .Err("Choose a picture first")
+    let o = copy(e.d.objects[ix.to_u64()])
+    if o.media == 0u32 { return .Err("Choose a picture first") }
+    let m = e.d.media.len()
+    e.d.media.push(doc.Media { part: "word/media/wordcraft$m.$kind", bytes: move bytes })
+    o.media = m.to_u32()
+    o.h = std.num.clamp(o.w * h.to_f32() / std.num.max(w.to_f32(), 1.0), 1.0, 1584.0)
+    let f = e.d.finishes[o.finish.to_u64()]
+    f.crop = [0i32, 0i32, 0i32, 0i32]
+    o.finish = e.d.add_finish(f)
+    e.change_object(at, move o)
+    done()
 }

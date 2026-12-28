@@ -79,7 +79,7 @@ pub fn Editor.open_story(mut e: Editor, ix: u32) {
 pub fn Editor.add_story(mut e: Editor, kind: doc.StoryKind, move paras: Vec<doc.Para>, author: str, date: str) -> u32 {
     let id: i32 = 0i32
     for s in e.d.stories { if s.kind == kind { id = std.num.max(id, s.id) } }
-    e.d.stories.push(doc.Story { kind, paras: move paras, part: "", root: "", changed: true, id: id + 1i32, author: author.clone(), date: date.clone(), width: 0.0 })
+    e.d.stories.push(doc.Story { kind, paras: move paras, part: "", root: "", changed: true, id: id + 1i32, author: author.clone(), date: date.clone(), width: 0.0, parent: 0u32, settled: false })
     e.lay_stories()
     (e.d.stories.len() - 1u64).to_u32()
 }

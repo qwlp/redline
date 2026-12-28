@@ -71,6 +71,9 @@ pub struct Story {
     pub date: str
     /// Width in points of a box's text; 0 for the page's.
     pub width: f32
+    /// For a comment that answers another, that one's story. `settled`: marked as resolved.
+    pub parent: u32
+    pub settled: bool
 }
 
 @derive(Copy, Eq, Show)

@@ -1,7 +1,7 @@
 /// Commands that read or write files, shared by the window and the command line.
 namespace app
 
-priv const FILE_IDS: str = " insert.picture mailings.recipients mailings.finish mailings.printDocuments "
+priv const FILE_IDS: str = " insert.picture insert.textFromFile picture.change mailings.recipients mailings.finish mailings.printDocuments "
 
 pub fn needs_files(id: str) -> bool { FILE_IDS.contains(" $id ") }
 
@@ -16,6 +16,23 @@ pub fn file_command(mut e: engine.Editor, id: str, a: engine.Args) -> Result<str
     if path.is_empty() && id != "mailings.printDocuments" { return .Err("Type a file name") }
     match id {
         "insert.picture" => put_picture(mut e, path)
+        "insert.textFromFile" => match open_file(path) {
+            .Err(m) => .Err(m)
+            .Ok(d) => {
+                let other = move d
+                // Pictures are read from the other file while it is at hand.
+                for i in 1..other.media.len() { if other.media[i].bytes.is_empty() { let b = media_bytes(other, i); other.media[i].bytes = move b } }
+                let paras = e.d.import(other)
+                e.insert_paras(paras)
+                .Ok("")
+            }
+        }
+        "picture.change" => {
+            let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
+            let kind = picture_kind(bytes) ?? return .Err("Use a PNG, JPEG, GIF or BMP picture")
+            let p = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => return .Err("$path isn't a picture that can be shown") }
+            e.change_picture(move bytes, kind, p.w, p.h)
+        }
         "mailings.recipients" => match read_text_file(path) { .Err(m) => .Err(m), .Ok(t) => { let all = a.m.clone(); all.insert("data", move t); e.run(id, engine.Args { m: move all }) } }
         "mailings.finish" => e.finish_mail(a, path)
         _ => .Err("That can't be done here")
@@ -43,4 +60,15 @@ priv fn engine.Editor.finish_mail(mut e: engine.Editor, a: engine.Args, path: st
     e.caret = caret
     e.changed = changed
     if bad is .Some(m) { .Err(m) } else { .Ok("Saved ${to - from} records to $path.${left_out(path)}") }
+}
+
+/// The bytes of a picture that is still in its document's file.
+priv fn media_bytes(d: doc.Document, i: u64) -> Vec<u8> {
+    let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return [] }
+    z.bytes(d.media[i].part, zip.Options.default()) catch { _ => [] }
+}
+
+pub fn picture_kind(b: Vec<u8>) -> Option<str> {
+    if b.len() < 4u64 { return .None }
+    if b[0u64] == 0x89u8 { .Some("png") } else if b[0u64] == 0xffu8 { .Some("jpeg") } else if b[0u64] == 'G' { .Some("gif") } else if b[0u64] == 'B' { .Some("bmp") } else { .None }
 }

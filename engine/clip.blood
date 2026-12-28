@@ -1,0 +1,115 @@
+/// Text with its formatting, for the clipboard, the spike and text from other files.
+namespace engine
+
+/// Copied text as other programs see it, and as we do.
+pub struct Clip { pub text: str, pub paras: Vec<doc.Para> }
+
+/// The selection's paragraphs. Tables only partly selected come as their text.
+pub fn Editor.copied(e: Editor) -> Vec<doc.Para> {
+    let (a, b) = e.range()
+    let out: Vec<doc.Para> = []
+    for i in a.para..b.para + 1u64 {
+        let p: view doc.Para = e.d.paras[i]
+        let q = p.cut(if i == a.para { a.at } else { 0u64 }, if i == b.para { b.at } else { p.text.len() })
+        if q.cell != 0u32 { let (x, y) = e.d.table_range(i); if a.para == b.para || x < a.para || y > b.para + 1u64 { q.cell = 0u32 } }
+        q.props.section = 0u32
+        out.push(move q)
+    }
+    out
+}
+
+/// Puts paragraphs at the caret in place of the selection.
+pub fn Editor.insert_paras(mut e: Editor, paras: Vec<doc.Para>) {
+    if paras.is_empty() { return }
+    let steps: u64 = 1u64
+    if e.has_selection() { e.erase(true, false); steps = 2u64 }
+    let made = e.d.copy_paras(paras)
+    e.own_text(mut made)
+    let at = e.caret
+    let p = e.d.paras[at.para].clone()
+    // Inside a cell or a note there is no room for tables.
+    if p.cell != 0u32 || e.active != 0u32 { for q in mut made { q.cell = p.cell } }
+    let head = p.cut(0u64, at.at)
+    let tail = p.cut(at.at, p.text.len())
+    let n = made.len()
+    let out: Vec<doc.Para> = []
+    let end = doc.Pos { para: at.para, at: at.at }
+    if n == 1u64 && made[0u64].cell == p.cell {
+        end.at = at.at + made[0u64].text.len()
+        let own = made[0u64].props
+        if p.text.is_empty() { own.section = p.props.section; head.props = own }
+        doc.join(mut head, made[0u64])
+        doc.join(mut head, tail)
+        out.push(move head)
+    } else {
+        let k: u64 = 0u64
+        let open = made[0u64].cell == p.cell
+        if open && !head.text.is_empty() { head.props.section = 0u32; doc.join(mut head, made[0u64]); out.push(move head); k = 1u64 } else if !open && !head.text.is_empty() { head.props.section = 0u32; out.push(move head) }
+        let shut = made[n - 1u64].cell == p.cell
+        for i in k..n {
+            if i + 1u64 == n && shut {
+                let last = made[i].clone()
+                end = doc.Pos { para: at.para + out.len(), at: last.text.len() }
+                if !tail.text.is_empty() || last.text.is_empty() { last.props = p.props } else { last.props.section = p.props.section }
+                doc.join(mut last, tail)
+                out.push(move last)
+            } else { out.push(made[i].clone()) }
+        }
+        // A table is followed by a line to type on.
+        if !shut { end = doc.Pos { para: at.para + out.len(), at: 0u64 }; out.push(move tail) }
+    }
+    e.put(at.para, 1u64, move out)
+    e.set_caret(end, false)
+    e.join_steps(steps)
+}
+
+/// Gives copied notes and boxes text of their own, and drops marks that must stay unique.
+priv fn Editor.own_text(mut e: Editor, mut paras: Vec<doc.Para>) {
+    for p in mut paras {
+        let any = false
+        for s in p.spans { if e.d.formats[s.format.to_u64()].object != 0u32 { any = true } }
+        if !any { continue }
+        let old = p.clone()
+        let q = old.cut(0u64, 0u64)
+        q.spans.clear()
+        let from: u64 = 0u64
+        for s in old.spans {
+            let end = s.end.to_u64()
+            let f = e.d.formats[s.format.to_u64()]
+            let o = f.object.to_u64()
+            let one = old.cut(from, end)
+            from = end
+            if o != 0u64 {
+                let raw: view str = e.d.objects[o].raw
+                if e.d.objects[o].kind is .Hidden && (raw.contains("<w:bookmark") || raw.contains("<w:comment")) { continue }
+                let g = e.d.objects[o].drawing.to_u64()
+                let k = if e.d.objects[o].story != 0u32 { e.d.objects[o].story.to_u64() } else { e.d.drawings[g].story.to_u64() }
+                // One being edited has its text elsewhere just now.
+                if k != 0u64 && k != e.active.to_u64() {
+                    let text: Vec<doc.Para> = []
+                    for t in e.d.stories[k].paras { text.push(t.clone()) }
+                    let (kind, width) = (e.d.stories[k].kind, e.d.stories[k].width)
+                    let ix = e.add_story(kind, move text, "", "")
+                    e.d.stories[ix.to_u64()].width = width
+                    e.lay_stories()
+                    let n = copy(e.d.objects[o])
+                    if kind is .Box { let d = e.d.drawings[g].clone(); d.story = ix; n.drawing = e.d.add_drawing(move d); n.raw = docx.object_xml(e.d, n, 10000u64 + e.d.objects.len()) } else { n.story = ix }
+                    e.d.objects.push(move n)
+                    let c = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32(), ..f })
+                    one.spans = [doc.Span { end: 3u32, format: c }]
+                }
+            }
+            doc.join(mut q, one)
+        }
+        if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: 0u32 }) }
+        p = move q
+    }
+}
+
+/// Pastes: our own copy with its formatting if that is what the clipboard still holds, else the text.
+pub fn Editor.paste(mut e: Editor, text: str, plain: bool) {
+    if plain || text != e.clip.text || e.clip.paras.is_empty() { e.insert(text.replace("\r\n", "\n").replace("\r", "\n")); return }
+    let all: Vec<doc.Para> = []
+    for p in e.clip.paras { all.push(p.clone()) }
+    e.insert_paras(all)
+}

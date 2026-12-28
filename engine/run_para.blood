@@ -10,7 +10,7 @@ pub fn Editor.put(mut e: Editor, first: u64, count: u64, move made: Vec<doc.Para
     e.did(move patch)
 }
 
-priv fn Editor.set_style(mut e: Editor, name: str) -> Result<str, str> {
+pub fn Editor.set_style(mut e: Editor, name: str) -> Result<str, str> {
     let s = e.d.usual_style(name)
     if s == 0u32 || !(e.d.styles[s.to_u64()].kind is .Paragraph) { return .Err("There is no paragraph style called $name") }
     let (a, b) = e.range()

@@ -126,7 +126,7 @@ pub fn export(mut s: State, to: str, printing: bool) -> Result<str, str> needs {
 pub fn put_picture(mut e: engine.Editor, path: str) -> Result<str, str> needs { std.sys.Fs } {
     let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
     let p = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => return .Err("$path isn't a picture that can be shown") }
-    let kind = if bytes[0u64] == 0x89u8 { "png" } else if bytes[0u64] == 0xffu8 { "jpeg" } else if bytes[0u64] == 'G' { "gif" } else if bytes[0u64] == 'B' { "bmp" } else { return .Err("Use a PNG, JPEG, GIF or BMP picture") }
+    let kind = picture_kind(bytes) ?? return .Err("Use a PNG, JPEG, GIF or BMP picture")
     e.insert_picture(move bytes, kind, p.w, p.h, docx.leaf(path))
     .Ok("")
 }

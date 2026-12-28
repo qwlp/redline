@@ -580,6 +580,8 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
     r.notes("word/endnotes.xml", .Endnote)?
     r.notes("word/comments.xml", .Comment)?
     r.read_sources()?
+    r.read_threads()?
+    r.read_about()?
     let c = Cursor.open(move main)
     let inside = false
     let last: u32 = 0u32

@@ -217,6 +217,27 @@ mailings.findRecipient|Mailings|Preview|Find recipient||text:Find:t:
 mailings.checkErrors|Mailings|Preview|Check for errors||
 mailings.envelopes|Mailings|Create|Envelope||to:Address (/ starts a new line):t:;from:Return address:t:;size:Size:c=DL/C5/C6/10:DL
 mailings.labels|Mailings|Create|Labels||text:Text (empty uses the list):t:;columns:Across:n:3;rows:Down:n:7;width:Width (points):n:180;height:Height (points):n:108
+edit.spike|Home|Clipboard|Cut to spike|Ctrl+F3|
+edit.insertSpike|Home|Clipboard|Paste spike|Ctrl+Shift+F3|keep:Keep it on the spike:b:no
+edit.goBack|Home|Editing|Go back|Shift+F5|
+select.extend|Home|Editing|Extend selection|F8|
+table.selectColumn|Table|Select|Select column||
+insert.header|Insert|Header & footer|Header with text||text:Text:t:;align:Align:c=left/center/right:left
+insert.footer|Insert|Header & footer|Footer with text||text:Text:t:;align:Align:c=left/center/right:left
+hf.previous|Insert|Header & footer|Previous header||
+hf.next|Insert|Header & footer|Next header||
+hf.position|Insert|Header & footer|Distance from edge||header:Header from top:n:36;footer:Footer from bottom:n:36
+references.notes|References|Notes|Show notes||
+review.reply|Review|Comments|Reply||text:Reply:t:
+review.resolveComment|Review|Comments|Resolve||
+review.comments|Review|Comments|List comments||
+file.properties|File|About|Properties||title:Title:t:;subject:Subject:t:;author:Author:t:;keywords:Keywords:t:;comments:Comments:t:;category:Category:t:
+insert.docProperty|Insert|Text|Document property||which:Property:c=title/author/subject/keywords/comments:title
+outline.promoteToHeading1|View|Outline|To heading 1||
+outline.level|View|Outline|Outline level||level:Level, 0 for body text:n:1
+para.promote|||Promote||
+para.demote|||Demote||
+text.tab|||Tab character||
 outline.promote|View|Outline|Promote|Alt+Shift+Left|
 outline.demote|View|Outline|Demote|Alt+Shift+Right|
 outline.demoteToBody|View|Outline|To body text||

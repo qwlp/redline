@@ -9,8 +9,11 @@ file.save|File|File|Save|Ctrl+S|
 file.saveAs|File|File|Save as|F12|path:File:t:
 file.exportPdf|File|File|Export PDF||path:File:t:
 file.print|File|File|Print|Ctrl+P|printer:Printer (blank for the usual one):t:
+insert.textFromFile|Insert|Text|Text from file||path:File:t:
+picture.change|Picture|Adjust|Change picture||path:File:t:
 insert.picture|Insert|Illustrations|Picture||path:File:t:
 edit.paste|Home|Clipboard|Paste|Ctrl+V|
+edit.pasteText|Home|Clipboard|Paste text only|Ctrl+Alt+V|
 edit.cut|Home|Clipboard|Cut|Ctrl+X|
 edit.copy|Home|Clipboard|Copy|Ctrl+C|
 view.marks|Home|Paragraph|Show marks|Ctrl+Shift+*|
@@ -345,15 +348,16 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
             let ok = ui.WindowHost.clipboard_write(host, std.bytes.of_str(t)) == 1u64
             // Never delete text the clipboard did not take.
             if !ok { return .Err("The clipboard didn't take the text") }
+            s.e.clip = engine.Clip { text: t.clone(), paras: s.e.copied() }
             if id == "edit.cut" { s.e.erase(false, false) }
         }
-        "edit.paste" => {
+        "edit.paste" | "edit.pasteText" => {
             let buf = std.Vec.zeroed_u8(4194304u64)
             let n = ui.WindowHost.clipboard_read(host, mut buf.view_of_mut())
             buf.truncate(std.num.min(n, buf.len()))
             let t = buf.to_str() catch { std.Malformed { .. } => "" }
             if t.is_empty() { return .Err("There is no text to paste") }
-            s.e.insert(t.replace("\r\n", "\n").replace("\r", "\n"))
+            s.e.paste(t, id == "edit.pasteText")
             s.typed.push(t)
         }
         "view.marks" => s.marks = !s.marks
@@ -407,6 +411,7 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: 
             .Enter if !word && !shift => s.e.new_paragraph()
             .Tab if !word => if s.e.in_table() { s.e.next_cell(shift) } else if s.e.caret.at == 0u64 && !s.e.has_selection() && s.e.d.level_of(s.e.d.resolve_at(s.e.caret.para)) is .Some(_) { let _ = s.e.run(if shift { "para.outdent" } else { "para.indent" }, engine.Args.none()) } else { s.e.insert("\t") }
             .Space if !word => s.e.insert(" ")
+            .Escape if s.e.extending => { s.e.extending = false; s.status = "" }
             .Escape if s.e.active != 0u32 => if s.e.d.stories[s.e.active.to_u64()].kind is .Box { s.e.leave_box() } else { s.e.open_story(0u32) }
             _ => done = false
         }

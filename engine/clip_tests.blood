@@ -1,0 +1,50 @@
+namespace engine
+
+priv fn select(mut e: Editor, a: u64, x: u64, b: u64, y: u64) { e.anchor = doc.Pos { para: a, at: x }; e.caret = doc.Pos { para: b, at: y } }
+
+test "a paste keeps formatting, splits the line it lands in, and undoes in one step" {
+    let e = start("one two\nthree four\nend")
+    select(mut e, 0u64, 4u64, 1u64, 5u64)
+    let _ = e.run("format.bold", Args.none())
+    e.clip = Clip { text: e.selected_text(), paras: e.copied() }
+    let was = words(e)
+    e.set_caret(doc.Pos { para: 2u64, at: 1u64 }, false)
+    let t = e.clip.text.clone()
+    e.paste(t, false)
+    assert words(e) == "one two\nthree four\netwo\nthreend"
+    let p: view doc.Para = e.d.paras[2u64]
+    assert e.d.formats[p.format_at(3u64).to_u64()].bold is .On && !(e.d.formats[p.format_at(1u64).to_u64()].bold is .On)
+    e.undo_once()
+    assert words(e) == was
+}
+
+test "text from another document brings its styles, lists and tables" {
+    let a = start("heading\nitem")
+    a.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    let _ = a.run("para.heading1", Args.none())
+    a.set_caret(doc.Pos { para: 1u64, at: 0u64 }, false)
+    let _ = a.run("para.bullets", Args.none())
+    a.travel(.DocEnd, false)
+    a.insert_table(2u64, 2u64)
+    a.insert("cell")
+    let b = start("x")
+    b.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    let all = b.d.import(a.d)
+    b.insert_paras(all)
+    let d = again(mut b)
+    assert d.resolve_at(0u64).outline == 1u32
+    assert d.level_of(d.resolve_at(1u64)) is .Some(_)
+    assert d.tables.len() == 2u64 && d.tables[1u64].rows.len() == 2u64
+}
+
+test "a reply and a resolved mark survive a file" {
+    let e = start("some words")
+    e.select_all()
+    let _ = e.run("review.newComment", Args.none().with("text", "why?"))
+    let _ = e.run("review.reply", Args.none().with("text", "because"))
+    let _ = e.run("review.resolveComment", Args.none())
+    let d = again(mut e)
+    let (replies, settled): (u64, u64) = (0u64, 0u64)
+    for s in d.stories { if s.kind is .Comment { if s.parent != 0u32 && d.stories[s.parent.to_u64()].paras[0u64].text == "why?" { replies += 1u64 }; if s.settled { settled += 1u64 } } }
+    assert replies == 1u64 && settled == 2u64
+}

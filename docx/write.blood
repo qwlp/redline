@@ -500,6 +500,7 @@ pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
     p.lists(mut d)?
     p.sources(mut d)?
     p.theme(d)?
+    p.about(d)?
     // Parts for headers and footers made here, and the ids the sections name them by.
     let refs: Map<u32, str> = Map.new()
     for i in 1..d.stories.len() {
@@ -558,12 +559,22 @@ pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
             if d.stories[i].paras.is_empty() { out.push_str(d.stories[i].root); continue }
             let who = if kind is .Comment { " w:author=\"${esc(d.stories[i].author)}\" w:date=\"${esc(d.stories[i].date)}\"" } else { "" }
             out.push_str("<w:$one w:id=\"${d.stories[i].id}\"$who>")
-            story_blocks(mut d, i, mut out, m)?
+            if kind is .Comment {
+                // A comment's last paragraph carries the number answers name it by.
+                let one_story = std.bytes.Bytes.new()
+                story_blocks(mut d, i, mut one_story, m)?
+                let t = one_story.view_of().to_vec().to_str() catch { std.Malformed { .. } => "" }
+                let at: Option<u64> = .None
+                let k: u64 = 0u64
+                while (try t[k..t.len()].find("<w:p>")).ok() is .Some(q) { at = .Some(k + q); k = k + q + 5u64 }
+                out.push_str(if at is .Some(q) { "${t[0u64..q]}<w:p xmlns:w14=\"$W14\" w14:paraId=\"${thread_id(d.stories[i].id)}\">${t[q + 5u64..t.len()]}" } else { t })
+            } else { story_blocks(mut d, i, mut out, m)? }
             out.push_str("</w:$one>")
         }
         out.push_str("</w:$tag>")
         p.put(part, out.view_of())?
     }
+    p.threads(d)?
     let out = std.bytes.Bytes.new()
     out.push_str(HEAD)
     out.push_str(if d.root.is_empty() { new_root("document") } else { d.root.clone() })

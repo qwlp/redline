@@ -1,0 +1,103 @@
+/// Brings text from another document into this one.
+namespace doc
+
+priv struct Moves { fonts: Map<u32, u32>, styles: Map<u32, u32>, lists: Map<u32, u32>, objects: Map<u32, u32> }
+
+/// The other document's paragraphs, with their fonts, styles, lists, tables and pictures carried over.
+/// A style both have by name looks as it does here.
+pub fn Document.import(mut d: Document, from: Document) -> Vec<Para> {
+    let m = Moves { fonts: Map.new(), styles: Map.new(), lists: Map.new(), objects: Map.new() }
+    // Styles first get their places, so that they can name each other.
+    let fresh: Vec<u64> = []
+    for i in 1..from.styles.len() {
+        let s: view Style = from.styles[i]
+        if s.name.is_empty() { continue }
+        let at = d.style_named(s.name)
+        if at == 0u32 {
+            d.styles.push(Style { id: s.id.clone(), name: s.name.clone(), kind: s.kind, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: s.table, raw: "", changed: true })
+            at = (d.styles.len() - 1u64).to_u32()
+            fresh.push(i)
+        }
+        m.styles.insert(i.to_u32(), at)
+    }
+    for i in fresh {
+        let to = (m.styles.lookup(i.to_u32()) ?? 0u32).to_u64()
+        let c = d.chars_from(from, from.styles[i].chars, mut m)
+        let p = d.paras_from(from, from.styles[i].paras, mut m)
+        d.styles[to].chars = c
+        d.styles[to].paras = p
+        d.styles[to].based_on = m.styles.lookup(from.styles[i].based_on) ?? 0u32
+        d.styles[to].next = m.styles.lookup(from.styles[i].next) ?? 0u32
+    }
+    // Cells: the tables come over whole.
+    let (cells, tables) = (d.cells.len().to_u32(), d.tables.len().to_u32())
+    for i in 1..from.cells.len() { let c = from.cells[i].duplicate(); c.table = c.table + tables - 1u32; c.raw = ""; c.hidden = ""; c.resized = true; d.cells.push(move c) }
+    for i in 1..from.tables.len() {
+        let t = from.tables[i].clone()
+        for r in mut t.rows { r.raw = ""; r.trail = ""; for c in mut r.cells { c = c + cells - 1u32 } }
+        t.raw = ""
+        t.style = m.styles.lookup(t.style) ?? 0u32
+        d.tables.push(move t)
+    }
+    let out: Vec<Para> = []
+    for p in from.paras {
+        let q = p.clone()
+        q.props = d.paras_from(from, p.props, mut m)
+        q.cell = if p.cell == 0u32 { 0u32 } else { p.cell + cells - 1u32 }
+        for s in mut q.spans { let c = d.chars_from(from, from.formats[s.format.to_u64()], mut m); s.format = d.intern(c) }
+        q.rev = d.stamp()
+        out.push(move q)
+    }
+    out
+}
+
+priv fn Document.chars_from(mut d: Document, from: Document, c: CharProps, mut m: Moves) -> CharProps {
+    let font = if c.font == 0u32 { 0u32 } else { match m.fonts.lookup(c.font) { .Some(f) => f, .None => { let f = d.font_index(from.fonts[c.font.to_u64()]); m.fonts.insert(c.font, f); f } } }
+    let object = if c.object == 0u32 { 0u32 } else { match m.objects.lookup(c.object) { .Some(o) => o, .None => { let o = d.object_from(from, from.objects[c.object.to_u64()]); m.objects.insert(c.object, o); o } } }
+    CharProps { font, object, style: m.styles.lookup(c.style) ?? 0u32, kept: 0u32, ins: 0u32, del: 0u32, ..c }
+}
+
+priv fn Document.paras_from(mut d: Document, from: Document, p: ParaProps, mut m: Moves) -> ParaProps {
+    let num = p.num
+    if num != 0u32 && num != NOT_LISTED {
+        num = match m.lists.lookup(p.num) {
+            .Some(n) => n
+            .None => {
+                let id: i32 = 0i32
+                for l in d.lists { id = std.num.max(id, l.id) }
+                let levels: Vec<Level> = []
+                for l in from.lists[p.num.to_u64()].levels { let c = d.chars_from(from, l.chars, mut m); levels.push(Level { format: l.format, text: l.text.clone(), start: l.start, suffix: l.suffix, paras: ParaProps { kept: 0u32, num: 0u32, style: 0u32, tabs: 0u32, borders: 0u32, ..l.paras }, chars: c, style: "" }) }
+                d.lists.push(List { id: id + 1i32, group: 1000u32 + d.lists.len().to_u32(), levels: move levels, fresh: true })
+                let n = (d.lists.len() - 1u64).to_u32()
+                m.lists.insert(p.num, n)
+                n
+            }
+        }
+    }
+    let borders = if p.borders == 0u32 { 0u32 } else { d.intern_borders(from.borders[p.borders.to_u64()]) }
+    let tabs = if p.tabs == 0u32 { 0u32 } else { d.intern_tabs(from.tabs[p.tabs.to_u64()].clone()) }
+    ParaProps { style: m.styles.lookup(p.style) ?? 0u32, num, borders, tabs, section: 0u32, kept: 0u32, ins: 0u32, del: 0u32, ..p }
+}
+
+/// Pictures come with their bytes. What refers to other parts of its file comes as its label.
+priv fn Document.object_from(mut d: Document, from: Document, o: Object) -> u32 {
+    let n = Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: 0u32, story: 0u32, w: o.w, h: o.h, place: 0u32, drawing: 0u32, finish: 0u32, alt: o.alt.clone(), name: o.name.clone() }
+    if o.media != 0u32 && !from.media[o.media.to_u64()].bytes.is_empty() {
+        let x: view Media = from.media[o.media.to_u64()]
+        let k = d.media.len()
+        d.media.push(Media { part: "word/media/import$k.${x.part.split(".")[x.part.split(".").len() - 1u64]}", bytes: x.bytes.clone() })
+        n.media = k.to_u32()
+        n.finish = d.add_finish(from.finishes[o.finish.to_u64()])
+        if o.place != 0u32 { n.place = d.add_place(from.places[o.place.to_u64()]) }
+        n.raw = o.raw.replace("\"wc-media-${o.media}\"", "\"wc-media-$k\"")
+    } else if o.drawing != 0u32 && from.drawings[o.drawing.to_u64()].story == 0u32 {
+        n.drawing = d.add_drawing(from.drawings[o.drawing.to_u64()].clone())
+        if o.place != 0u32 { n.place = d.add_place(from.places[o.place.to_u64()]) }
+    } else if o.kind is .Field { } else if o.kind is .Open | .Close && !o.raw.contains("r:id=\"rId") { } else {
+        // Its markup means nothing without the parts it names.
+        n.kind = .Hidden
+        n.raw = ""
+    }
+    d.objects.push(move n)
+    (d.objects.len() - 1u64).to_u32()
+}

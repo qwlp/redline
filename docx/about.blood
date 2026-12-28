@@ -1,0 +1,88 @@
+/// Comment threads and the document's properties, each in a part of its own.
+namespace docx
+
+pub const W14: str = "http://schemas.microsoft.com/office/word/2010/wordml"
+priv const W15: str = "http://schemas.microsoft.com/office/word/2012/wordml"
+
+/// Eight hex digits that name a comment's paragraph.
+pub fn thread_id(n: i32) -> str {
+    let digits = "0123456789ABCDEF"
+    let v = 0x10000000u32 + (n + 1i32).to_i64().to_u64().to_u32() % 0x0fffffffu32
+    let out = ""
+    for i in 0..8u32 { let d = ((v >> (28u32 - 4u32 * i)) & 15u32).to_u64(); out.push(digits[d..d + 1u64]) }
+    out
+}
+
+/// Which comments answer which, and which are resolved.
+pub fn Reader.read_threads(mut r: Reader) fails { Error } {
+    let ext = r.z.bytes("word/commentsExtended.xml", zip.Options.default()) catch { _ => return }
+    let main = r.z.bytes("word/comments.xml", zip.Options.default()) catch { _ => return }
+    // The last paragraph of each comment names it.
+    let ids: Map<str, u32> = Map.new()
+    let c = Cursor.open(move main)
+    let story: u32 = 0u32
+    let last = ""
+    while c.next()? {
+        if !(c.kind() is .StartTag | .EmptyTag) { continue }
+        if c.name() == "comment" {
+            let id = int(c.attr("id"))
+            if story != 0u32 && !last.is_empty() { ids.insert(last.clone(), story) }
+            story = 0u32
+            last = ""
+            for i in 1..r.d.stories.len() { if r.d.stories[i].kind is .Comment && r.d.stories[i].id == id { story = i.to_u32() } }
+        } else if c.name() == "p" { if c.attr("paraId") is .Some(p) { last = p.clone() } }
+    }
+    if story != 0u32 && !last.is_empty() { ids.insert(last.clone(), story) }
+    let x = Cursor.open(move ext)
+    while x.next()? {
+        if !(x.kind() is .StartTag | .EmptyTag) || x.name() != "commentEx" { continue }
+        let i = ids.lookup(x.attr("paraId") ?? "") ?? continue
+        r.d.stories[i.to_u64()].settled = (x.attr("done") ?? "0") == "1"
+        if x.attr("paraIdParent") is .Some(p) { let q = ids.lookup(p) ?? 0u32; if q != i { r.d.stories[i.to_u64()].parent = q } }
+    }
+}
+
+pub fn Package.threads(mut p: Package, d: doc.Document) fails { Error } {
+    let changed = false
+    let any = false
+    for s in d.stories { if s.kind is .Comment { if s.changed { changed = true }; if s.parent != 0u32 || s.settled { any = true } } }
+    let part = "word/commentsExtended.xml"
+    if !changed || (!any && p.z.find(part) is .None) { return }
+    let out = "$HEAD<w15:commentsEx xmlns:w15=\"$W15\">"
+    for s in d.stories {
+        if !(s.kind is .Comment) || s.paras.is_empty() { continue }
+        let up = if s.parent != 0u32 { " w15:paraIdParent=\"${thread_id(d.stories[s.parent.to_u64()].id)}\"" } else { "" }
+        out.push("<w15:commentEx w15:paraId=\"${thread_id(s.id)}\"$up w15:done=\"${if s.settled { "1" } else { "0" }}\"/>")
+    }
+    if p.z.find(part) is .None {
+        p.declare(part, "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml")?
+        let _ = p.relate_as(MAIN, "http://schemas.microsoft.com/office/2011/relationships/commentsExtended", part, false)?
+    }
+    p.put(part, std.bytes.of_str("$out</w15:commentsEx>"))?
+}
+
+pub fn Reader.read_about(mut r: Reader) fails { Error } {
+    let data = r.z.bytes("docProps/core.xml", zip.Options.default()) catch { _ => return }
+    let t = data.to_str() catch { std.Malformed { .. } => return }
+    let tags = doc.ABOUT_TAGS
+    for i in 0..tags.len { r.d.about[i] = text_in(part_of(t, tags[i])) }
+}
+
+pub fn Package.about(mut p: Package, d: doc.Document) fails { Error } {
+    if !d.about_changed { return }
+    let part = "docProps/core.xml"
+    let t = p.text(part)
+    if t.is_empty() {
+        t = "$HEAD<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"></cp:coreProperties>"
+        p.declare(part, "application/vnd.openxmlformats-package.core-properties+xml")?
+        let _ = p.relate_as("", "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", part, false)?
+    }
+    let tags = doc.ABOUT_TAGS
+    let mine = ""
+    for i in 0..tags.len {
+        let old = part_of(t, tags[i])
+        if !old.is_empty() { t = t.replace(old, "") }
+        if !d.about[i].is_empty() { mine.push("<${tags[i]}>${esc(d.about[i])}</${tags[i]}>") }
+    }
+    p.put(part, std.bytes.of_str(t.replace("</cp:coreProperties>", "$mine</cp:coreProperties>")))?
+}
