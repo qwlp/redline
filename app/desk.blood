@@ -569,11 +569,10 @@ pub fn State.desk_command(mut s: State, id: str, a: engine.Args) -> Result<str, 
             return .Ok(if s.beside.sync { "Both scroll together" } else { "Each scrolls on its own" })
         }
         _ => {
-            // The last one gives way to an empty document.
             if s.drop_doc(s.no) { return .Ok("") }
+            // With the last one the window goes too. What to do with changes was asked before.
             s.e.changed = false
-            s.e.path = ""
-            s.want = .Some(("file.new", "instead"))
+            s.want = .Some(("window.close", ""))
             return .Ok("")
         }
     }

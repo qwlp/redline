@@ -356,6 +356,8 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse } 
                 let given = std.mem.replace(mut s.given, engine.Args.none())
                 s.status = match s.pen_command(w.0, given) { .Ok(m) => m, .Err(m) => m }
                 if s.hand.until is .Some(_) { let _ = r.send(mut s, ui.app.MAIN, .Replay, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
+            } else if w.0 == "window.close" {
+                let _ = r.send(mut s, ui.app.MAIN, .Leave, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) })
             } else if is_desk(w.0) {
                 let given = std.mem.replace(mut s.given, engine.Args.none())
                 let no = s.no
@@ -393,7 +395,7 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse } 
                     }
                     .Ok(d) => {
                         // The one being edited stays open, unless there is nothing in it.
-                        if s.untouched() && (w.0 != "file.new" || w.1 == "instead") { let_go(s.no) } else { s.shelve() }
+                        if s.untouched() && w.0 != "file.new" { let_go(s.no) } else { s.shelve() }
                         s.row.since = now
                         // Fonts already loaded stay; the new document's join them.
                         let (book, _) = (std.mem.replace(mut s.e.book, font.Book.new()), std.mem.replace(mut s.e.faces, layout.Faces.new()))
