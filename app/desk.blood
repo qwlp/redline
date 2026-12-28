@@ -20,6 +20,13 @@ pub struct Beside {
     /// Both pages should be made to fit their panes.
     pub fit: bool = false
     pub held: bool = false
+    /// How far it is open, and how fast that changes; closing, it goes once it is shut.
+    pub open: f32 = 0.0
+    pub pace: f32 = 0.0
+    pub shut: bool = false
+    /// The size of the pages in front before and after, and what was made to fit: whose, from, to.
+    pub sizes: (f32, f32)
+    pub back: Vec<(u32, f32, f32)>
     pub glide: f32 = 0.0
     pub speed: f32 = 0.0
     pub pull: f32 = 0.021
@@ -29,20 +36,30 @@ pub struct Beside {
 
 pub const SEAM: f32 = 7.0
 
-pub fn Beside.new() -> Beside { Beside { ink: paper.Ink.new(), drawn: ((0u32, 0u64), (0.0, 0.0), (0.0, 0.0, 0.0)) } }
+pub fn Beside.new() -> Beside { Beside { back: [], sizes: (1.0, 1.0), ink: paper.Ink.new(), drawn: ((0u32, 0u64), (0.0, 0.0), (0.0, 0.0, 0.0)) } }
 
 /// A tab being dragged. `to` is where it would go: 0 along the row, 1 the left pane, 2 the right
 /// one, 3 a window of its own.
 @derive(Copy)
 pub struct Haul { pub no: u32, pub x: f32, pub y: f32, pub grab: f32, pub live: bool, pub to: u32 }
 
+/// Something in the row on its way: where it is, how wide, and how fast both change. A tab that has
+/// gone keeps its name until it has closed up.
+pub struct Slip { pub no: u32 = 0u32, pub x: f32 = 0.0, pub w: f32 = 0.0, pub vx: f32 = 0.0, pub vw: f32 = 0.0, pub gone: bool = false, pub name: str = "" }
+
 /// The row of tabs: documents by number in their order.
 pub struct Strip {
     pub order: Vec<u32>
     pub was: u32 = 0u32
     pub haul: Option<Haul> = Option.None
-    /// The tab let go last and how far it was from its place.
-    pub loose: (u32, f32)
+    /// The tabs as drawn, the mark behind the one in front (place, width and their speeds), and
+    /// where the row ends.
+    pub slips: Vec<Slip>
+    pub mark: Slip
+    pub end: Slip
+    pub ticked: u64 = 0u64
+    pub going: bool = false
+    pub wide: f32 = 0.0
     /// The window's size.
     pub w: f32 = 0.0
     pub h: f32 = 0.0
@@ -52,7 +69,7 @@ pub struct Strip {
     pub queue: Vec<str>
 }
 
-pub fn Strip.new() -> Strip { Strip { order: [], loose: (0u32, 0.0), queue: [] } }
+pub fn Strip.new() -> Strip { Strip { order: [], slips: [], mark: Slip {}, end: Slip {}, queue: [] } }
 
 priv const DESK: str = " view.newWindow view.switchWindows view.nextTab view.previousTab view.moveToWindow view.dropTab view.sideBySide view.syncScroll file.close "
 pub fn is_desk(id: str) -> bool { DESK.contains(" $id ") }
@@ -82,6 +99,8 @@ pub fn State.untouched(s: State) -> bool { !s.e.changed && s.e.path.is_empty() }
 
 /// Nothing half done goes along to another document.
 priv fn State.let_loose(mut s: State) {
+    // Another document has other words to count.
+    s.tally.mark = 0u64
     s.hold()
     s.turn = .None
     s.lasts = Map.new()
@@ -116,6 +135,7 @@ priv fn State.trade(mut s: State, i: u64) {
 pub fn State.take_up(mut s: State, i: u64) {
     if i >= s.others.len() { return }
     s.e.open_story(0u32)
+    s.settle_open()
     s.zoom = s.aim()
     s.let_loose()
     s.trade(i)
@@ -174,7 +194,7 @@ pub fn State.side_width(s: State, w: f32) -> f32 {
     if s.panes.focus { return 0.0 }
     let list = if s.side.is_empty() { 0.0 } else { SIDE_W }
     if !s.shows_beside() { return list }
-    list + SEAM + pane_part(s.beside, w - list)
+    list + std.f32.floor((SEAM + pane_part(s.beside, w - list)) * s.beside.open)
 }
 
 priv fn pane_part(b: Beside, room: f32) -> f32 { std.f32.floor(std.num.max(room - SEAM, 2.0) * (if b.left { b.share } else { 1.0 - b.share })) }
@@ -188,9 +208,18 @@ pub fn State.measure_beside(mut s: State, w: f32, h: f32) {
     s.beside.h = h
     if s.beside.fit {
         s.beside.fit = false
-        s.zoom = std.num.min(s.zoom, fitting(s.e.l, s.view_w))
-        s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
-        if s.beside_ix() is .Some(i) { s.others[i].zoom = std.num.min(s.others[i].zoom, fitting(s.others[i].e.l, s.beside.w)) }
+        s.zoom = s.aim()
+        s.turn = .None
+        let to = std.num.min(s.zoom, fitting(s.e.l, room - SEAM - s.beside.w))
+        s.beside.sizes = (s.zoom, to)
+        s.beside.back = [(s.no, s.zoom, to)]
+        if s.beside_ix() is .Some(i) {
+            let was = s.others[i].zoom
+            s.others[i].zoom = std.num.min(was, fitting(s.others[i].e.l, s.beside.w))
+            s.others[i].scroll = s.others[i].scroll * s.others[i].zoom / was
+            s.beside.back.push((s.others[i].no, was, s.others[i].zoom))
+        }
+        if !s.glides() { s.settle_open() }
     }
 }
 
@@ -214,7 +243,120 @@ pub fn State.put_beside(mut s: State, no: u32, left: bool) {
     } else if s.at_no(no) is .Some(i) { s.take_up(i) }
     s.beside.on = true
     s.beside.glide = 0.0
-    if fresh { s.beside.share = 0.5; s.beside.fit = true }
+    if fresh { s.beside.share = 0.5; s.beside.fit = true; s.beside.open = 0.0; s.beside.pace = 0.0 }
+    s.beside.shut = false
+}
+
+/// The size a document had before it was made to fit beside another, unless it was sized since.
+priv fn State.size_before(s: State, no: u32, now: f32) -> f32 {
+    for b in s.beside.back { if b.0 == no && std.f32.abs(b.2 - now) < 0.002 { return b.1 } }
+    now
+}
+
+/// Closes the second pane.
+pub fn State.close_beside(mut s: State) {
+    if !s.shows_beside() { return }
+    s.settle_open()
+    s.zoom = s.aim()
+    s.turn = .None
+    s.beside.sizes = (s.size_before(s.no, s.zoom), s.zoom)
+    s.beside.shut = true
+    if !s.glides() { s.settle_open() }
+}
+
+priv fn State.size_to(mut s: State, z: f32) {
+    let was = s.zoom
+    s.zoom = z
+    s.scroll = s.scroll * z / was
+}
+
+/// Has the second pane at once where it was going.
+pub fn State.settle_open(mut s: State) {
+    if !s.beside.on || (s.beside.open == 1.0 && !s.beside.shut) || s.beside.fit { return }
+    s.beside.pace = 0.0
+    if s.beside.shut {
+        s.beside.open = 0.0
+        s.size_to(s.beside.sizes.0)
+        if s.beside_ix() is .Some(i) { s.others[i].zoom = s.size_before(s.others[i].no, s.others[i].zoom) }
+        s.beside.shut = false
+        s.beside.on = false
+    } else { s.beside.open = 1.0; s.size_to(s.beside.sizes.1) }
+}
+
+/// Opens or closes the second pane further. The pages in front change size along with it.
+pub fn State.move_open(mut s: State, ms: f32) -> bool {
+    if !s.shows_beside() || s.beside.fit { return false }
+    let to: f32 = if s.beside.shut { 0.0 } else { 1.0 }
+    if s.beside.open == to { return false }
+    let (left, pace) = spring(to - s.beside.open, s.beside.pace, 0.026, ms)
+    if std.f32.abs(left) < 0.0015 { s.settle_open(); return true }
+    s.beside.open = to - left
+    s.beside.pace = pace
+    let (a, b) = s.beside.sizes
+    s.size_to(a * std.f32.exp(std.f32.ln(b / a) * s.beside.open))
+    true
+}
+
+// The row in motion
+
+priv fn tend(mut q: Slip, x: f32, w: f32, ms: f32, at_once: bool) -> bool {
+    let (lx, vx) = spring(x - q.x, q.vx, 0.03, ms)
+    let (lw, vw) = spring(w - q.w, q.vw, 0.03, ms)
+    if at_once || (std.f32.abs(lx) < 0.3 && std.f32.abs(lw) < 0.3) {
+        let still = q.x == x && q.w == w
+        q.x = x; q.w = w; q.vx = 0.0; q.vw = 0.0
+        return !still
+    }
+    q.x = x - lx; q.w = w - lw; q.vx = vx; q.vw = vw
+    true
+}
+
+/// Moves tabs, panes and what the wheel started on to now. Returns whether anything moved.
+pub fn State.move_desk(mut s: State, now: u64) -> bool {
+    let ms = std.num.clamp((now - std.num.min(s.row.ticked, now)).to_f32() / 1000000.0, 0.5, 34.0)
+    if !s.row.going { ms = std.num.min(ms, 9.0) }
+    s.row.ticked = now
+    let any = s.move_open(ms)
+    if s.move_beside(ms) { any = true }
+    let (from, each) = s.tab_room(s.row.w)
+    let at_once = !s.glides() || s.row.slips.is_empty() || s.row.wide != s.row.w
+    s.row.wide = s.row.w
+    for i in 0..s.row.order.len() {
+        let no = s.row.order[i]
+        let there = false
+        for q in s.row.slips { if q.no == no { there = true } }
+        if !there { s.row.slips.push(Slip { no, x: from + i.to_f32() * each }); any = true }
+    }
+    let keep: Vec<Slip> = []
+    for i in 0..s.row.slips.len() {
+        let no = s.row.slips[i].no
+        let at: Option<u64> = .None
+        for j in 0..s.row.order.len() { if s.row.order[j] == no { at = .Some(j) } }
+        if at is .Some(j) {
+            let name = title_of(s.editor_of(no)).replace(" *", "")
+            if name != s.row.slips[i].name { s.row.slips[i].name = move name }
+            let x = from + j.to_f32() * each
+            if s.row.haul is .Some(h) && h.no == no && h.live && h.to == 0u32 {
+                s.row.slips[i].x = std.num.clamp(h.x - h.grab, 0.0, std.num.max(s.row.w - each, 0.0))
+                s.row.slips[i].vx = 0.0
+                s.row.slips[i].w = each
+            } else if tend(mut s.row.slips[i], x, each, ms, at_once) { any = true }
+            if no == s.no {
+                let (mx, mw) = if s.row.haul is .Some(h) && h.no == no && h.live && h.to == 0u32 { (s.row.slips[i].x, each) } else { (x, each) }
+                if tend(mut s.row.mark, mx, mw, ms, at_once || s.row.haul is .Some(_)) { any = true }
+            }
+            keep.push(s.row.slips[i].clone())
+        } else {
+            s.row.slips[i].gone = true
+            let x = s.row.slips[i].x
+            if tend(mut s.row.slips[i], x, 0.0, ms, at_once) { any = true }
+            if s.row.slips[i].w > 0.5 { keep.push(s.row.slips[i].clone()) }
+        }
+    }
+    s.row.slips = move keep
+    if tend(mut s.row.end, from + s.row.order.len().to_f32() * each, 0.0, ms, at_once) { any = true }
+    s.row.going = any
+    any
 }
 
 /// Moves the caret to the other pane. Both documents stay where they are.
@@ -329,8 +471,6 @@ pub fn State.haul(mut s: State, no: u32, x: f32, y: f32, far: f32, grab: f32, en
     if end == 0u32 { s.row.haul = .Some(h); return }
     s.row.haul = .None
     if !h.live { if end == 1u32 { s.pick_tab(no) }; return }
-    let (from, each) = s.tab_room(s.row.w)
-    for i in 0..s.row.order.len() { if s.row.order[i] == no { s.row.loose = (no, if h.to == 0u32 { x - grab - from - i.to_f32() * each } else { 0.0 }) } }
     if end == 2u32 { return }
     match h.to {
         1u32 => s.put_beside(no, true)
@@ -353,10 +493,12 @@ priv fn State.after_this(s: State) -> Option<u64> {
 priv fn State.drop_doc(mut s: State, no: u32) -> bool {
     if no == s.no {
         let Some(i) = s.after_this() else { return false }
-        s.beside.on = false
+        s.settle_open()
         s.take_up(i)
+        if s.beside.on { let z = s.size_before(s.no, s.zoom); s.size_to(z) }
+        s.beside.on = false
     }
-    if no == s.beside.no { s.beside.on = false }
+    if no == s.beside.no && s.beside.on { s.settle_open(); let z = s.size_before(s.no, s.zoom); s.size_to(z); s.beside.on = false }
     if s.at_no(no) is .Some(i) { let _ = s.others.remove(i) catch { _ => return false } }
     s.settle_row()
     true
@@ -415,7 +557,7 @@ pub fn State.desk_command(mut s: State, id: str, a: engine.Args) -> Result<str, 
             return .Err(t)
         }
         "view.sideBySide" => {
-            if s.shows_beside() { s.beside.on = false; return .Ok("") }
+            if s.shows_beside() { if s.beside.shut { s.beside.shut = false } else { s.close_beside() }; return .Ok("") }
             if s.others.is_empty() { return .Err("Open a second document to show two side by side") }
             let to = s.neighbor(false)
             s.put_beside(to, false)

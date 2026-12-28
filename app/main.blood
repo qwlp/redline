@@ -333,7 +333,7 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse } 
         }
         load_looks(mut s, mut r, near)
         if s.arriving() > 0.0 { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
-        if s.move_beside(s.beat) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
+        if s.move_desk(now) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
         if s.beside_due() {
             s.as_beside() { mut t => load_looks(mut t, mut r, ([], [])) }
             s.ink_beside()

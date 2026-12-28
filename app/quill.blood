@@ -27,7 +27,7 @@ pub struct Quill {
 pub fn Quill.new() -> Quill { Quill { to: (0.0, 0.0, 0.0), place: (0.0, 0.0, 0u32, 0u32), fresh: [] } }
 
 priv const MILLI: u64 = 1000000u64
-priv const INKING: u64 = 130u64
+priv const INKING: u64 = 70u64
 priv const REST: u64 = 600u64
 priv const BREATH: u64 = 1100u64
 priv const FADE: u64 = 150u64
@@ -52,15 +52,28 @@ pub fn State.inked(mut s: State, text: str) {
     s.quill.fresh.push((c.para, c.at - text.len(), c.at, s.prefs.busy))
 }
 
+/// The caret as it is drawn: around the letters, not the whole height of the line with its spacing.
+priv fn State.nib(s: State) -> layout.Rect {
+    let c = s.caret_rect().1
+    if c.w > 2.0 || s.e.caret_turn().0 != 0u32 { return c }
+    let q: view layout.Lines = s.e.l.lines[s.e.caret.para]
+    let ln = q.lines[s.e.caret_line()]
+    let size = s.e.chars_here().size.to_f32() / 2.0
+    if size < 1.0 || q.turned { return c }
+    let k = s.k()
+    // As far above the capitals as below the line they stand on.
+    layout.Rect { x: s.snap(c.x), y: s.snap(c.y + (ln.base - ln.skip - size * 0.93) * k), w: c.w, h: std.num.max(size * 1.22 * k, 4.0) }
+}
+
 /// Moves the caret on. Returns whether to draw again, and in how many milliseconds to ask next.
 pub fn State.quill_step(mut s: State, now: u64) -> (bool, u64) {
     let far: u64 = 60000u64
-    let c = s.caret_rect().1
+    let c = s.nib()
     let o = s.corner_of()
     let to = (c.x + o.0, c.y + o.1, c.h)
     let place = (s.k(), s.view_w, s.e.active, s.no)
     let ms = std.num.clamp((now - std.num.min(s.quill.now, now)).to_f32() / 1000000.0, 0.5, 34.0)
-    if !s.quill.going { ms = std.num.min(ms, 7.0) }
+    if !s.quill.going { ms = std.num.min(ms, 9.0) }
     s.quill.now = now
     if to != s.quill.to { s.quill.stirred = now }
     let sudden = !s.glides() || place != s.quill.place || c.w > 2.0 || s.e.has_selection() || s.turn is .Some(_) || std.f32.abs(to.1 - s.quill.y) > s.view_h * 0.9
@@ -74,10 +87,13 @@ pub fn State.quill_step(mut s: State, now: u64) -> (bool, u64) {
         // A jump along the line leaves a streak; a letter's step doesn't.
         if to != s.quill.to && !s.quill.going { s.quill.tail = s.quill.x }
         if std.f32.abs(to.0 - s.quill.tail) < 26.0 && std.f32.abs(to.0 - s.quill.x) < 26.0 { s.quill.tail = s.quill.x; s.quill.vt = 0.0 }
-        let (x, vx) = spring(to.0 - s.quill.x, s.quill.vx, 0.046, ms)
-        let (y, vy) = spring(to.1 - s.quill.y, s.quill.vy, 0.046, ms)
-        let (h, vh) = spring(to.2 - s.quill.h, s.quill.vh, 0.046, ms)
-        let (t, vt) = spring(to.0 - s.quill.tail, s.quill.vt, 0.024, ms)
+        // Typing and single steps keep up with the keys; only real jumps are seen to travel.
+        let near = std.f32.abs(to.0 - s.quill.x) < 40.0 && std.f32.abs(to.1 - s.quill.y) < 1.0
+        let pull: f32 = if near { 0.4 } else { 0.11 }
+        let (x, vx) = spring(to.0 - s.quill.x, s.quill.vx, pull, ms)
+        let (y, vy) = spring(to.1 - s.quill.y, s.quill.vy, pull, ms)
+        let (h, vh) = spring(to.2 - s.quill.h, s.quill.vh, pull, ms)
+        let (t, vt) = spring(to.0 - s.quill.tail, s.quill.vt, 0.06, ms)
         let there = std.f32.abs(x) < 0.15 && std.f32.abs(y) < 0.15 && std.f32.abs(h) < 0.15 && std.f32.abs(t) < 0.4
         let was = s.quill.going || !there
         if there { s.quill.x = to.0; s.quill.y = to.1; s.quill.h = to.2; s.quill.tail = to.0; s.quill.vx = 0.0; s.quill.vy = 0.0; s.quill.vh = 0.0; s.quill.vt = 0.0 } else {
@@ -111,6 +127,7 @@ priv fn ease(p: u64) -> f32 { let u = p.to_f32() / FADE.to_f32(); u * u * (3.0 -
 pub fn State.quill_ink(s: State, mut out: Vec<paper.Shape>) {
     let c = s.caret_rect().1
     if !s.window { out.push(paper.Shape { x: std.f32.floor(c.x), y: c.y, w: std.num.max(c.w, 1.5), h: std.num.max(c.h, 1.5), fill: 0x111111u32 }); return }
+    let c = s.nib()
     let q: view Quill = s.quill
     s.veil(c, mut out)
     if q.shown <= 0.01 { return }
@@ -119,7 +136,7 @@ pub fn State.quill_ink(s: State, mut out: Vec<paper.Shape>) {
     let (x, y, h) = if c.w > 2.0 { (c.x, c.y, c.h) } else { (q.x - o.0, q.y - o.1, q.h) }
     let back = q.tail - o.0
     if std.f32.abs(back - x) > 3.0 && std.f32.abs(q.y - q.to.1) < 1.0 { out.push(paper.Shape { x: std.num.min(back, x), y: y + 1.0, w: std.f32.abs(back - x), h: std.num.max(h - 2.0, 1.0), radius: 3.0, fill: color, alpha: 0.16 }) }
-    out.push(paper.Shape { x: if q.going { x } else { std.f32.floor(x) }, y, w: std.num.max(c.w, 2.0), h: std.num.max(h, 2.0), radius: 1.0, fill: color, alpha: std.num.min(q.shown, 0.99) })
+    out.push(paper.Shape { x: if q.going { x } else { s.snap(x) }, y, w: std.num.max(c.w, s.snap(std.num.clamp(h * 0.07, 1.5, 3.0))), h: std.num.max(h, 2.0), radius: 0.8, fill: color, alpha: std.num.min(q.shown, 0.99) })
 }
 
 priv fn State.veil(s: State, c: layout.Rect, mut out: Vec<paper.Shape>) {

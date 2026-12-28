@@ -360,14 +360,14 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
 
 priv fn tab_row(s: State, mut v: ui.View<Msg>) {
     let x: f32 = 10.0
-    // Before the buttons, as nothing painted after them shows. The line under the open tab slides to it.
+    // Before the buttons, as nothing painted after them shows. The mark behind the open tab slides to it.
     let first = wide(mut v, "File", 13.0) + 28.0
     let (from, across) = (x + first, 0.0f32)
     let k = x + first
-    for t in s.tabs() { let w = wide(mut v, t, 13.0) + 20.0; if t == s.tab { from = k + 9.0; across = w - 18.0 }; k += w + 2.0 }
-    let ux = v.spring("line x", from, motion.SETTLE)
-    let uw = v.spring("line w", across, motion.SETTLE)
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ux, 25.0, uw, 2.5), fill: s.accent(), radius: 1.2 })
+    for t in s.tabs() { let w = wide(mut v, t, 13.0) + 20.0; if t == s.tab { from = k; across = w }; k += w + 2.0 }
+    let ux = v.spring("line x", from, motion.SNAP)
+    let uw = v.spring("line w", across, motion.SNAP)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ux, 2.0, uw, 24.0), fill: s.tint(), radius: 7.0 })
     // File opens a page of its own.
     let w = wide(mut v, "File", 13.0) + 22.0
     let st = v.style(ui.Style { radius: 5.0, bg: .Some(rgb(s.skin.fill)), hover_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.16))), pressed_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.3))) })
@@ -383,9 +383,9 @@ priv fn tab_row(s: State, mut v: ui.View<Msg>) {
         let on = t == s.tab
         let own = !USUAL.contains(" $t ")
         let w = wide(mut v, t, 13.0) + 20.0
-        let st = s.press_style(mut v, false, 5.0)
+        let st = v.style(ui.Style { radius: 7.0, hover_bg: if on { .None } else { .Some(s.over()) }, pressed_bg: .Some(s.press()) })
         let g = at(mut v, t, x, 2.0)
-        let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
+        let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 24.0) })
         words(mut v, t, 0.0, 0.0, w, 24.0, 13.0, if on || own { s.accent() } else { s.ink() }, if on { STRONG } else { THIN }, .Center)
         v.end(move b)
         v.on_click(.Tab { name: t.clone() })
