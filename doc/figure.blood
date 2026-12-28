@@ -1,0 +1,207 @@
+/// Charts and diagrams: what they show, and where a diagram's boxes go.
+namespace doc
+
+@derive(Copy, Eq, Show)
+pub enum ChartKind { Column, Bar, Line, Area, Pie, Ring, Scatter }
+
+/// `color` 0 takes the theme's next one. A value may be missing.
+@derive(Eq, Show)
+pub struct Series { pub name: str, pub color: u32, pub values: Vec<Option<f64>> }
+
+@derive(Eq, Show)
+pub struct Chart {
+    pub kind: ChartKind
+    pub stacked: bool
+    pub title: str
+    /// 0 none, 1 right, 2 below, 3 above, 4 left.
+    pub legend: u32
+    pub labels: bool
+    pub names: Vec<str>
+    pub series: Vec<Series>
+    /// Made or changed here, so the file's own part no longer says what it is.
+    pub fresh: bool
+}
+
+/// Texts with how deep each is; `scheme` 0 is one colour, 1 many, 2 outlines.
+@derive(Eq, Show)
+pub struct Diagram { pub kind: str, pub scheme: u32, pub items: Vec<(u32, str)>, pub fresh: bool }
+
+pub const DIAGRAMS: [str; 7] = ["list", "process", "cycle", "hierarchy", "relationship", "matrix", "pyramid"]
+
+/// One shape of a diagram, in points from its corner.
+pub struct Piece { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub preset: str, pub text: str, pub fill: u32, pub line: u32, pub ink: u32, pub size: f32, pub turn: f32 }
+
+/// The nth accent, whatever the theme has.
+pub fn accent(t: Theme, n: u64) -> u32 {
+    let usual: [u32; 6] = [0x4472c4u32, 0xed7d31u32, 0xa5a5a5u32, 0xffc000u32, 0x5b9bd5u32, 0x70ad47u32]
+    let c = t.color("accent${n % 6u64 + 1u64}")
+    let base = if c & COLOR_SET != 0u32 { c & 0xffffffu32 } else if c != 0u32 { c } else { usual[n % 6u64] }
+    // Past the sixth they come round again, darker.
+    if n >= 6u64 { mix(base, 0u32, 0.3) } else { base }
+}
+
+pub fn mix(a: u32, b: u32, k: f32) -> u32 {
+    let out: u32 = 0u32
+    for s in [16u32, 8u32, 0u32] { let (x, y) = (((a >> s) & 255u32).to_f32(), ((b >> s) & 255u32).to_f32()); out = out | (std.num.clamp(x + (y - x) * k, 0.0, 255.0).to_u32() << s) }
+    out
+}
+
+/// The size at which a text fits a box, by the usual width of letters.
+priv fn fit(t: str, w: f32, h: f32) -> f32 {
+    let z: f32 = 24.0
+    while z > 5.0 {
+        let room = std.num.max((w - 9.0) / (z * 0.56), 1.0)
+        let lines: f32 = 0.0
+        let fits = true
+        for para in t.split("\n") {
+            let at: f32 = 0.0
+            lines += 1.0
+            for word in para.split(" ") {
+                let k: f32 = 0.0
+                for _ in word.chars() { k += 1.0 }
+                if k > room { fits = false }
+                if at > 0.0 && at + 1.0 + k > room { lines += 1.0; at = k } else { at += k + 1.0 }
+            }
+        }
+        if fits && lines * z * 1.25 <= h - 4.0 { break }
+        z -= 0.5
+    }
+    z
+}
+
+struct Draft { out: Vec<Piece>, scheme: u32, theme: Theme, size: f32 }
+
+priv fn Draft.add(mut p: Draft, preset: str, x: f32, y: f32, w: f32, h: f32, text: str, n: u64, deep: bool) {
+    let base = accent(p.theme, if p.scheme == 1u32 { n } else { 0u64 })
+    let (fill, line, ink) = if p.scheme == 2u32 { (COLOR_SET | 0xffffffu32, COLOR_SET | base, COLOR_SET) } else if deep { (COLOR_SET | mix(base, 0xffffffu32, 0.8), COLOR_SET | mix(base, 0xffffffu32, 0.5), COLOR_SET) } else { (COLOR_SET | base, COLOR_SET | 0xffffffu32, COLOR_SET | 0xffffffu32) }
+    let room = match preset { "ellipse" => 0.72, "triangle" => 0.5, "chevron" | "homePlate" => 0.65, _ => 1.0 }
+    let size = fit(text, w * room, h * (if preset == "ellipse" { 0.75 } else { 1.0 }))
+    p.out.push(Piece { x, y, w: std.num.max(w, 1.0), h: std.num.max(h, 1.0), preset: preset.clone(), text: text.clone(), fill, line, ink, size, turn: 0.0 })
+}
+
+priv fn Draft.link(mut p: Draft, preset: str, x: f32, y: f32, w: f32, h: f32, turn: f32) {
+    let c = COLOR_SET | mix(accent(p.theme, 0u64), 0xffffffu32, 0.55)
+    p.out.push(Piece { x, y, w: std.num.max(w, 1.0), h: std.num.max(h, 1.0), preset: preset.clone(), text: "", fill: c, line: 0u32, ink: 0u32, size: 0.0, turn })
+}
+
+/// Where everything in a diagram goes at a size.
+pub fn Diagram.parts(g: Diagram, w: f32, h: f32, theme: Theme) -> Vec<Piece> {
+    let p = Draft { out: [], scheme: g.scheme, theme: theme.clone(), size: 0.0 }
+    // What stands under each main item is shown with it.
+    let tops: Vec<(str, Vec<str>)> = []
+    for i in g.items { if i.0 == 0u32 || tops.is_empty() { tops.push((i.1.clone(), [])) } else { let n = tops.len() - 1u64; tops[n].1.push(i.1.clone()) } }
+    let n = tops.len()
+    if n == 0u64 { return [] }
+    let nf = n.to_f32()
+    match g.kind {
+        "process" => {
+            let gap = w * 0.06
+            let one = (w - gap * (nf - 1.0)) / nf
+            for i in 0..n {
+                let x = i.to_f32() * (one + gap)
+                let tall = std.num.min(h * 0.6, one * 0.9)
+                p.add("roundRect", x, (h - tall) / 2.0, one, tall, with_kids(tops[i]), i, false)
+                if i + 1u64 < n { p.link("rightArrow", x + one + gap * 0.15, h / 2.0 - gap * 0.4, gap * 0.7, gap * 0.8, 0.0) }
+            }
+        }
+        "cycle" => {
+            let r = std.num.min(w, h) / 2.0
+            let one = if n < 3u64 { r * 0.75 } else { std.num.min(r * 0.8, r * 2.0 * std.f32.sin(3.14159265 / nf) * 0.68) }
+            let far = r - one / 2.0
+            for i in 0..n {
+                let a = i.to_f32() / nf * 6.2831853 - 1.5707963
+                let (x, y) = (w / 2.0 + far * std.f32.cos(a), h / 2.0 + far * std.f32.sin(a))
+                p.add("ellipse", x - one / 2.0, y - one / 2.0, one, one, with_kids(tops[i]), i, false)
+                if n > 1u64 {
+                    let b = a + 3.14159265 / nf
+                    let z = std.num.min(one * 0.28, r * 0.25)
+                    let (mx, my) = (w / 2.0 + far * std.f32.cos(b), h / 2.0 + far * std.f32.sin(b))
+                    p.link("rightArrow", mx - z / 2.0, my - z / 2.0, z, z, (b * 57.29578 + 90.0))
+                }
+            }
+        }
+        "hierarchy" => g.tree(mut p, w, h)
+        "relationship" => {
+            // Circles that share some ground.
+            let one = std.num.min(h, w / (1.0 + (nf - 1.0) * 0.72))
+            let from = (w - one * (1.0 + (nf - 1.0) * 0.72)) / 2.0
+            for i in 0..n { p.add("ellipse", from + i.to_f32() * one * 0.72, (h - one) / 2.0, one, one, with_kids(tops[i]), i, false) }
+        }
+        "matrix" => {
+            let cols = std.f32.ceil(std.f32.sqrt(nf))
+            let rows = std.f32.ceil(nf / cols)
+            let gap = std.num.min(w, h) * 0.03
+            let (cw, ch) = ((w - gap * (cols - 1.0)) / cols, (h - gap * (rows - 1.0)) / rows)
+            for i in 0..n { let (c, r) = ((i % cols.to_u64()).to_f32(), (i / cols.to_u64()).to_f32()); p.add("roundRect", c * (cw + gap), r * (ch + gap), cw, ch, with_kids(tops[i]), i, false) }
+        }
+        "pyramid" => {
+            let side = std.num.min(w, h * 1.3)
+            let left = (w - side) / 2.0
+            p.add("triangle", left, 0.0, side, h, "", 0u64, false)
+            let row = h / nf
+            for i in 0..n { p.add("roundRect", w / 2.0, row * i.to_f32() + row * 0.1, w / 2.0, row * 0.8, with_kids(tops[i]), i, true) }
+        }
+        _ => {
+            let gap = h * 0.04
+            let one = (h - gap * (nf - 1.0)) / nf
+            for i in 0..n {
+                let y = i.to_f32() * (one + gap)
+                if tops[i].1.is_empty() { p.add("roundRect", 0.0, y, w, one, tops[i].0, i, false) } else {
+                    let side = w * 0.36
+                    p.add("roundRect", 0.0, y, side, one, tops[i].0, i, false)
+                    p.add("rect", side, y + one * 0.08, w - side, one * 0.84, bulleted(tops[i].1), i, true)
+                }
+            }
+        }
+    }
+    let Draft { out, .. } = move p
+    out
+}
+
+priv fn bulleted(kids: Vec<str>) -> str { let t = ""; for k in kids { if !t.is_empty() { t.push("\n") }; t.push("• $k") }; t }
+priv fn with_kids(t: (str, Vec<str>)) -> str { if t.1.is_empty() { t.0.clone() } else { "${t.0}\n${bulleted(t.1)}" } }
+
+/// A family tree: each item over those that follow it one step deeper.
+priv fn Diagram.tree(g: Diagram, mut p: Draft, w: f32, h: f32) {
+    let n = g.items.len()
+    let ups: Vec<u64> = []
+    let deep: Vec<u32> = []
+    let most: u32 = 0u32
+    for i in 0..n {
+        // Nobody can be more than one step below the one before.
+        let d = if i == 0u64 { 0u32 } else { std.num.min(g.items[i].0, deep[i - 1u64] + 1u32) }
+        let up = n
+        let k = i
+        while k > 0u64 && up == n { k -= 1u64; if deep[k] + 1u32 == d { up = k } }
+        ups.push(up)
+        deep.push(d)
+        most = std.num.max(most, d)
+    }
+    // Leaves share the width; the others stand over the middle of theirs.
+    let at: Vec<f32> = []
+    let kids: Vec<u32> = []
+    for _ in 0..n { at.push(0.0); kids.push(0u32) }
+    for i in 0..n { if ups[i] < n { kids[ups[i]] += 1u32 } }
+    let leaves: f32 = 0.0
+    for i in 0..n { if kids[i] == 0u32 { at[i] = leaves + 0.5; leaves += 1.0 } }
+    let i = n
+    while i > 0u64 {
+        i -= 1u64
+        if kids[i] == 0u32 { continue }
+        let (lo, hi): (f32, f32) = (1.0e9, -1.0e9)
+        for k in i + 1u64..n { if ups[k] == i { lo = std.num.min(lo, at[k]); hi = std.num.max(hi, at[k]) } }
+        at[i] = (lo + hi) / 2.0
+    }
+    let one = w / std.num.max(leaves, 1.0)
+    let row = h / (most.to_f32() + 1.0)
+    let (bw, bh) = (one * 0.86, row * (if most == 0u32 { 1.0 } else { 0.62 }))
+    for i in 0..n { if ups[i] < n {
+        let (x, y) = (at[i] * one, deep[i].to_f32() * row)
+        let (ux, uy) = (at[ups[i]] * one, (deep[i].to_f32() - 1.0) * row + bh)
+        let mid = (uy + y) / 2.0
+        p.link("rect", ux - 0.6, uy, 1.2, mid - uy, 0.0)
+        p.link("rect", std.num.min(ux, x) - 0.6, mid - 0.6, std.f32.abs(ux - x) + 1.2, 1.2, 0.0)
+        p.link("rect", x - 0.6, mid, 1.2, y - mid, 0.0)
+    } }
+    for i in 0..n { p.add("roundRect", at[i] * one - bw / 2.0, deep[i].to_f32() * row, bw, bh, g.items[i].1, deep[i].to_u64(), false) }
+}

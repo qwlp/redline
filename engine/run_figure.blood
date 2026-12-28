@@ -1,0 +1,180 @@
+/// Commands about charts and diagrams.
+namespace engine
+
+priv const FIGURES: str = " insert.chart chart.type chart.editData chart.title chart.legend chart.dataLabels insert.smartArt smartArt.addShape smartArt.promote smartArt.demote smartArt.textPane smartArt.layout smartArt.colors smartArt.reset "
+pub fn is_figure(id: str) -> bool { FIGURES.contains(" $id ") }
+
+priv fn kind_of_chart(t: str) -> Option<(doc.ChartKind, bool)> {
+    .Some(match t {
+        "column" => (.Column, false), "stacked column" => (.Column, true), "bar" => (.Bar, false), "stacked bar" => (.Bar, true), "line" => (.Line, false)
+        "area" => (.Area, false), "stacked area" => (.Area, true), "pie" => (.Pie, false), "ring" => (.Ring, false), "dots" => (.Scatter, false), _ => return .None
+    })
+}
+
+priv fn pieces_of(t: str) -> Vec<str> { let out: Vec<str> = []; for x in t.split(";") { out.push(x.trim().clone()) }; if out.len() > 1u64 && out[out.len() - 1u64].is_empty() { out.truncate(out.len() - 1u64) }; out }
+
+/// `Sales=1,2,3; Costs=4,,6`: a value left out is missing.
+priv fn series_in(t: str, old: Vec<doc.Series>) -> Result<Vec<doc.Series>, str> {
+    let out: Vec<doc.Series> = []
+    for part in pieces_of(t) {
+        if part.is_empty() { continue }
+        let at = (try part.find("=")).ok()
+        let s = doc.Series { name: match at { .Some(k) => part[0u64..k].trim().clone(), .None => "Series ${out.len() + 1u64}" }, color: if out.len() < old.len() { old[out.len()].color } else { 0u32 }, values: [] }
+        let numbers = match at { .Some(k) => part[k + 1u64..part.len()].clone(), .None => part.clone() }
+        for n in numbers.split(",") {
+            let w = n.trim().clone()
+            if w.is_empty() { s.values.push(.None); continue }
+            let v = (try std.num.parse_f64(w)).ok()
+            if v is .Some(x) { if !(std.f64.abs(x) < 1.0e300) { return .Err("$w is too large a number") }; s.values.push(.Some(x)) } else { return .Err("$w isn't a number") }
+        }
+        if s.values.len() > 4000u64 || out.len() >= 64u64 { return .Err("That is more than a chart can show") }
+        out.push(move s)
+    }
+    if out.is_empty() { .Err("Write the numbers, such as Sales=1,2,3; Costs=4,5,6") } else { .Ok(move out) }
+}
+
+pub fn chart_names(c: doc.Chart) -> str { let t = ""; for n in c.names { if !t.is_empty() { t.push("; ") }; t.push(n) }; t }
+pub fn chart_numbers(c: doc.Chart) -> str {
+    let t = ""
+    for s in c.series { if !t.is_empty() { t.push("; ") }; t.push("${s.name}="); for i in 0..s.values.len() { if i > 0u64 { t.push(",") }; if s.values[i] is .Some(v) { t.push(docx.number_of(v)) } } }
+    t
+}
+
+pub fn Editor.chart_here(e: Editor) -> Option<(doc.Pos, u32)> { if e.object_here() is .Some(at) { if e.d.objects[at.1.to_u64()].chart != 0u32 { return .Some(at) } }; .None }
+pub fn Editor.diagram_here(e: Editor) -> Option<(doc.Pos, u32)> { if e.object_here() is .Some(at) { if e.d.objects[at.1.to_u64()].diagram != 0u32 { return .Some(at) } }; .None }
+
+/// A diagram's texts in a line: `>` before one for each step it is under another.
+pub fn diagram_line(g: doc.Diagram) -> str { let t = ""; for i in g.items { if !t.is_empty() { t.push("; ") }; for _ in 0..i.0 { t.push(">") }; t.push(i.1.replace(";", ",")) }; t }
+
+priv fn items_of(t: str) -> Vec<(u32, str)> {
+    let out: Vec<(u32, str)> = []
+    for x in pieces_of(t.replace("\n", ";")) {
+        let k: u64 = 0u64
+        while k < x.len() && (x.byte(k) == '>' || x.byte(k) == 32u8) { k += 1u64 }
+        let deep: u32 = 0u32
+        for i in 0..k { if x.byte(i) == '>' { deep += 1u32 } }
+        if k < x.len() && out.len() < 200u64 { out.push((std.num.min(deep, if out.is_empty() { 0u32 } else { out[out.len() - 1u64].0 + 1u32 }), x[k..x.len()].clone())) }
+    }
+    out
+}
+
+/// The table round the caret as names and numbers, its first row and column being names.
+priv fn Editor.table_data(e: Editor) -> Option<(Vec<str>, Vec<doc.Series>)> {
+    let cell = e.d.paras[e.caret.para].cell
+    if cell == 0u32 { return .None }
+    let t: view doc.Table = e.d.tables[e.d.cells[cell.to_u64()].table.to_u64()]
+    let texts: Map<u32, str> = Map.new()
+    for p in e.d.paras { if p.cell != 0u32 { let was = texts.lookup(p.cell) ?? ""; texts.insert(p.cell, if was.is_empty() { p.text.trim().clone() } else { "$was ${p.text.trim()}" }) } }
+    let names: Vec<str> = []
+    let out: Vec<doc.Series> = []
+    let any = false
+    for r in 0..t.rows.len() { for c in 0..t.rows[r].cells.len() {
+        let x = texts.lookup(t.rows[r].cells[c]) ?? ""
+        if r == 0u64 { if c > 0u64 { out.push(doc.Series { name: move x, color: 0u32, values: [] }) } } else if c == 0u64 { names.push(move x) } else if c <= out.len() {
+            let v = (try std.num.parse_f64(x.replace(",", "").replace("$", "").replace("%", ""))).ok()
+            if v is .Some(_) { any = true }
+            while out[c - 1u64].values.len() < r - 1u64 { out[c - 1u64].values.push(.None) }
+            out[c - 1u64].values.push(v)
+        }
+    } }
+    if any { .Some((move names, move out)) } else { .None }
+}
+
+pub fn Editor.run_figure(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    if id == "insert.chart" || id == "insert.smartArt" {
+        e.leave_box()
+        if e.has_selection() && e.object_here() is .Some(_) { let (_, z) = e.range(); e.set_caret(z, false) }
+    }
+    if id == "insert.chart" {
+        let kind = if a.has("kind") { a.text("kind") } else { "column" }
+        let (k, stacked) = kind_of_chart(kind) ?? return .Err("There is no kind of chart called $kind")
+        let c = doc.Chart { kind: k, stacked, title: a.text("title").trim().clone(), legend: 2u32, labels: false, names: ["First", "Second", "Third", "Fourth"], series: [], fresh: true }
+        let said = ""
+        if a.has("values") { match series_in(a.text("values"), []) { .Err(m) => return .Err(m), .Ok(s) => c.series = move s }; if a.has("names") { c.names = pieces_of(a.text("names")) } } else if e.table_data() is .Some(t) {
+            c.names = t.0.clone()
+            c.series = t.1.clone()
+            // It goes after the table, not in the cell.
+            let (_, end) = e.d.table_range(e.caret.para)
+            e.set_caret(doc.Pos { para: end, at: 0u64 }, false)
+            said = "The chart shows the table's numbers as they are now"
+        } else {
+            c.series = [doc.Series { name: "One", color: 0u32, values: [.Some(4.3), .Some(2.5), .Some(3.5), .Some(4.5)] }, doc.Series { name: "Two", color: 0u32, values: [.Some(2.4), .Some(4.4), .Some(1.8), .Some(2.8)] }]
+        }
+        fill_names(mut c)
+        if c.kind is .Pie { c.series.truncate(1u64) }
+        e.d.charts.push(move c)
+        let o = doc.Object.plain(.Inline, "", "Chart")
+        o.chart = (e.d.charts.len() - 1u64).to_u32()
+        o.w = 425.0
+        o.h = 212.5
+        o.name = "Chart ${e.d.objects.len()}"
+        e.add_object(move o)
+        return .Ok(said)
+    }
+    if id == "insert.smartArt" {
+        let kind = if a.has("kind") { a.text("kind").clone() } else { "list" }
+        if !is_diagram(kind) { return .Err("There is no kind of diagram called $kind") }
+        let items = items_of(if a.has("items") { a.text("items") } else if kind == "hierarchy" { "Top; >First; >Second; >Third" } else { "First; Second; Third" })
+        if items.is_empty() { return .Err("Type the texts, with a semicolon between") }
+        e.d.diagrams.push(doc.Diagram { kind: move kind, scheme: 0u32, items: move items, fresh: true })
+        let o = doc.Object.plain(.Inline, "", "Diagram")
+        o.diagram = (e.d.diagrams.len() - 1u64).to_u32()
+        o.w = 432.0
+        o.h = 216.0
+        o.name = "Diagram ${e.d.objects.len()}"
+        e.add_object(move o)
+        return done()
+    }
+    if id.starts_with("chart.") {
+        let (at, ix) = e.chart_here() ?? return .Err("Choose a chart first")
+        let c = e.d.charts[e.d.objects[ix.to_u64()].chart.to_u64()].clone()
+        match id {
+            "chart.type" => { let (k, st) = kind_of_chart(a.text("kind")) ?? return .Err("There is no kind of chart called ${a.text("kind")}"); c.kind = k; c.stacked = st }
+            "chart.editData" => {
+                match series_in(a.text("values"), c.series) { .Err(m) => return .Err(m), .Ok(s) => c.series = move s }
+                if a.has("names") { c.names = pieces_of(a.text("names")) }
+                fill_names(mut c)
+            }
+            "chart.title" => c.title = a.text("title").trim().clone()
+            "chart.legend" => c.legend = match a.text("place") { "none" => 0u32, "right" => 1u32, "above" => 3u32, "left" => 4u32, _ => 2u32 }
+            _ => c.labels = if a.has("on") { a.yes("on") } else { !c.labels }
+        }
+        let was = c.fresh
+        c.fresh = true
+        e.d.charts.push(move c)
+        let o = copy(e.d.objects[ix.to_u64()])
+        o.chart = (e.d.charts.len() - 1u64).to_u32()
+        e.change_object(at, move o)
+        return if was { done() } else { .Ok("The chart is drawn anew from its numbers. Looks the file gave it that aren't known here are gone; undo brings them back") }
+    }
+    let (at, ix) = e.diagram_here() ?? return .Err("Choose a diagram first")
+    let g = e.d.diagrams[e.d.objects[ix.to_u64()].diagram.to_u64()].clone()
+    // Which item: by number from one, the last without one.
+    let n = std.num.clamp(a.int("item", g.items.len().to_i32()), 1i32, g.items.len().to_i32()).to_i64().to_u64() - 1u64
+    match id {
+        "smartArt.addShape" => { let deep = g.items[n].0; let all: Vec<(u32, str)> = []; for i in 0..g.items.len() { all.push(g.items[i].clone()); if i == n { all.push((deep, if a.has("text") { a.text("text").trim().clone() } else { "New" })) } }; g.items = move all }
+        "smartArt.promote" => { if g.items[n].0 == 0u32 { return .Err("That is at the top already") }; g.items[n].0 -= 1u32 }
+        "smartArt.demote" => { if n == 0u64 || g.items[n].0 > g.items[n - 1u64].0 || g.items[n].0 >= 8u32 { return .Err("That can't go any lower") }; g.items[n].0 += 1u32 }
+        "smartArt.textPane" => { let items = items_of(a.text("items")); if items.is_empty() { return .Err("Type the texts, with a semicolon between") }; g.items = move items }
+        "smartArt.layout" => { if !is_diagram(a.text("kind")) { return .Err("There is no kind of diagram called ${a.text("kind")}") }; g.kind = a.text("kind").clone() }
+        "smartArt.colors" => g.scheme = match a.text("colors") { "many colours" => 1u32, "outlines" => 2u32, _ => 0u32 }
+        _ => g.scheme = 0u32
+    }
+    let was = g.fresh
+    g.fresh = true
+    e.d.diagrams.push(move g)
+    let o = copy(e.d.objects[ix.to_u64()])
+    o.diagram = (e.d.diagrams.len() - 1u64).to_u32()
+    if id == "smartArt.reset" { o.w = 432.0; o.h = 216.0 }
+    e.change_object(at, move o)
+    if was { done() } else { .Ok("The diagram is drawn anew as shapes. Undo brings back the one from the file") }
+}
+
+/// As many names as there are values, and no more than one series' worth of empty ones.
+priv fn fill_names(mut c: doc.Chart) {
+    let most: u64 = 0u64
+    for s in c.series { most = std.num.max(most, s.values.len()) }
+    while c.names.len() < most { c.names.push("${c.names.len() + 1u64}") }
+}
+
+priv fn is_diagram(t: str) -> bool { for d in doc.DIAGRAMS { if d == t { return true } }; false }

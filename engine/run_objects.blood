@@ -35,7 +35,7 @@ pub fn Editor.leave_box(mut e: Editor) {
 }
 
 /// A copy of an object to change. Text is not copied: both share it until one is given its own.
-pub fn copy(o: doc.Object) -> doc.Object { doc.Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: o.media, story: o.story, w: o.w, h: o.h, place: o.place, drawing: o.drawing, finish: o.finish, alt: o.alt.clone(), name: o.name.clone(), sum: o.sum } }
+pub fn copy(o: doc.Object) -> doc.Object { doc.Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: o.media, story: o.story, w: o.w, h: o.h, place: o.place, drawing: o.drawing, finish: o.finish, alt: o.alt.clone(), name: o.name.clone(), sum: o.sum, chart: o.chart, diagram: o.diagram } }
 
 /// Puts a changed object where the old one was and keeps it chosen.
 pub fn Editor.change_object(mut e: Editor, at: doc.Pos, move o: doc.Object) {
@@ -54,7 +54,7 @@ pub fn Editor.change_object(mut e: Editor, at: doc.Pos, move o: doc.Object) {
     e.caret = doc.Pos { para: at.para, at: at.at + 3u64 }
 }
 
-priv fn Editor.add_object(mut e: Editor, move o: doc.Object) {
+pub fn Editor.add_object(mut e: Editor, move o: doc.Object) {
     let n = 10000u64 + e.d.objects.len()
     o.raw = docx.object_xml(e.d, o, n)
     let base = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }

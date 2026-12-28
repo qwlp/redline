@@ -1,0 +1,29 @@
+namespace engine
+
+test "a chart keeps its numbers through a file, and undo brings back the old ones" {
+    let e = start("")
+    assert e.run("insert.chart", Args.none().with("kind", "stacked bar").with("names", "A & B; C").with("values", "Sales=1.5,,3; Costs=-2,4")) is .Ok(_)
+    let d = again(mut e)
+    assert d.charts.len() == 2u64
+    let c: view doc.Chart = d.charts[1u64]
+    assert c.kind is .Bar && c.stacked && c.series.len() == 2u64 && c.names[0u64] == "A & B"
+    assert c.names.len() == 3u64
+    assert chart_numbers(d.charts[1u64]) == "Sales=1.5,,3; Costs=-2,4"
+    assert e.run("chart.editData", Args.none().with("values", "Sales=x")) is .Err(_)
+    assert e.run("chart.editData", Args.none().with("values", "Sales=7")) is .Ok(_)
+    assert chart_numbers(e.d.charts[e.d.objects[chosen(e)].chart.to_u64()]) == "Sales=7"
+    e.undo_once()
+    let after = again(mut e)
+    assert after.charts[1u64].series.len() == 2u64
+}
+
+test "a diagram's parts stay inside it, whatever it holds, and it reads back the same" (seed: u64, mut random: std.Tape) {
+    let g = doc.Diagram { kind: doc.DIAGRAMS[random.pick(7u64)].clone(), scheme: random.pick(3u64).to_u32(), items: [], fresh: true }
+    let deep: u32 = 0u32
+    for i in 0..random.pick(9u64) + 1u64 { g.items.push((deep, ["One", "Two words", "A < b"][random.pick(3u64)].clone())); deep = random.pick(deep.to_u64() + 2u64).to_u32(); let _ = i }
+    for p in g.parts(300.0, 200.0, doc.Theme.none()) { assert p.x > -1.0 && p.y > -1.0 && p.x + p.w < 301.0 && p.y + p.h < 201.0 }
+    let back = docx.own_diagram("<wp:docPr>${docx.diagram_note(g)}</wp:docPr>")
+    assert back is .Some(b) && b == g
+}
+
+priv fn chosen(e: Editor) -> u64 { if e.chart_here() is .Some(at) { at.1.to_u64() } else { 0u64 } }

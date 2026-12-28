@@ -31,6 +31,8 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
         }
         return
     }
+    if o.chart != 0u32 { paint_chart(s, mut v, s.e.d.charts[o.chart.to_u64()], x, y, w, h, k); return }
+    if o.diagram != 0u32 { paint_diagram(s, mut v, s.e.d.diagrams[o.diagram.to_u64()], x, y, w, h, k); return }
     if s.drawable.contains(o.media) {
         let p = paper.Pic { media: o.media, x, y, w, h }
         if o.finish != 0u32 {

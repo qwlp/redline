@@ -137,6 +137,11 @@ pub fn Reader.drawn(mut r: Reader, raw: str, inner: str) -> doc.Object fails { E
     if !pic.is_empty() { r.read_picture(mut o, pic)?; return o }
     let shape = child(data, "wsp")?
     if !shape.is_empty() { r.read_shape(mut o, shape)?; return o }
+    let to = r.rels.lookup(head_attr(part_of(data, "c:chart"), "r:id")) ?? ""
+    if !to.is_empty() { if read_chart(r.part_text(to)) is .Some(c) { r.d.charts.push(move c); o.chart = (r.d.charts.len() - 1u64).to_u32(); o.label = "Chart"; return o } }
+    let dm = r.rels.lookup(head_attr(part_of(data, "dgm:relIds"), "r:dm")) ?? ""
+    let found = if dm.is_empty() { own_diagram(about) } else { read_diagram(r.part_text(dm)) }
+    if found is .Some(g) { r.d.diagrams.push(move g); o.diagram = (r.d.diagrams.len() - 1u64).to_u32(); o.label = "Diagram"; return o }
     o.label = if data.contains("/chart") { "Chart" } else if data.contains("/diagram") { "Diagram" } else { "Drawing" }
     o
 }
@@ -304,6 +309,8 @@ pub fn object_xml(d: doc.Document, o: doc.Object, n: u64) -> str {
     let title = if o.name.is_empty() { "$n" } else { o.name.clone() }
     let graphic = ""
     let shape = false
+    let group = false
+    let note = ""
     if o.media != 0u32 {
         let f = d.finishes[o.finish.to_u64()]
         let edits = ""
@@ -315,6 +322,13 @@ pub fn object_xml(d: doc.Document, o: doc.Object, n: u64) -> str {
         let line = if f.line & doc.COLOR_SET != 0u32 && f.width > 0i32 { "<a:ln w=\"${f.width.to_i64() * 12700i64 / 8i64}\">${fill_xml(f.line, 1.0)}</a:ln>" } else { "" }
         let form = match f.edge { 1u32 => "roundRect", 2u32 => "ellipse", _ => "rect" }
         graphic = "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$PIC\"><pic:pic xmlns:pic=\"$PIC\"><pic:nvPicPr><pic:cNvPr id=\"$n\" name=\"${esc(title)}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:embed=\"wc-media-${o.media}\">$edits</a:blip>$cut<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>${form_xml(f.turn.to_f32(), f.flip_h, f.flip_v, o.w, o.h)}<a:prstGeom prst=\"$form\"><a:avLst/></a:prstGeom>$line${if f.shadow { SHADOW } else { "" }}</pic:spPr></pic:pic></a:graphicData></a:graphic>"
+    } else if o.chart != 0u32 && d.charts[o.chart.to_u64()].fresh {
+        graphic = chart_graphic(o.chart)
+    } else if o.diagram != 0u32 && d.diagrams[o.diagram.to_u64()].fresh {
+        shape = true
+        group = true
+        note = diagram_note(d.diagrams[o.diagram.to_u64()])
+        graphic = diagram_graphic(d.diagrams[o.diagram.to_u64()], o.w, o.h, d.theme_now, n)
     } else if o.drawing != 0u32 {
         shape = true
         graphic = shape_graphic(d.drawings[o.drawing.to_u64()], o.w, o.h, n)
@@ -323,7 +337,7 @@ pub fn object_xml(d: doc.Document, o: doc.Object, n: u64) -> str {
         graphic = part_of(o.raw, "a:graphic")
         shape = o.raw.contains("AlternateContent")
     }
-    let about = "<wp:docPr id=\"$n\" name=\"${esc(title)}\"${if o.alt.is_empty() { "" } else { " descr=\"${esc(o.alt)}\"" }}/>"
+    let about = "<wp:docPr id=\"$n\" name=\"${esc(title)}\"${if o.alt.is_empty() { "" } else { " descr=\"${esc(o.alt)}\"" }}${if note.is_empty() { "/>" } else { ">$note</wp:docPr>" }}"
     let size = "<wp:extent cx=\"${emu_of(o.w)}\" cy=\"${emu_of(o.h)}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>"
     let frame = if o.place == 0u32 { "<wp:inline xmlns:wp=\"$WP\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">$size$about$graphic</wp:inline>" } else {
         let p = d.places[o.place.to_u64()]
@@ -335,7 +349,7 @@ pub fn object_xml(d: doc.Document, o: doc.Object, n: u64) -> str {
         let pad = "distT=\"${p.pad[1u64].to_i64() * 635i64}\" distB=\"${p.pad[3u64].to_i64() * 635i64}\" distL=\"${p.pad[0u64].to_i64() * 635i64}\" distR=\"${p.pad[2u64].to_i64() * 635i64}\""
         "<wp:anchor xmlns:wp=\"$WP\" $pad simplePos=\"0\" relativeHeight=\"${std.num.max(p.z, 0i32)}\" behindDoc=\"${if p.wrap is .Behind { "1" } else { "0" }}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"$across\">$h</wp:positionH><wp:positionV relativeFrom=\"$down\">$v</wp:positionV>$size$wrap$about$graphic</wp:anchor>"
     }
-    if shape { "<w:r><mc:AlternateContent xmlns:mc=\"$MC\"><mc:Choice xmlns:wps=\"$WPS\" Requires=\"wps\"><w:drawing>$frame</w:drawing></mc:Choice></mc:AlternateContent></w:r>" } else { "<w:r><w:drawing>$frame</w:drawing></w:r>" }
+    if shape { "<w:r><mc:AlternateContent xmlns:mc=\"$MC\"><mc:Choice xmlns:wps=\"$WPS\" Requires=\"${if group { "wpg" } else { "wps" }}\"${if group { " xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\"" } else { "" }}><w:drawing>$frame</w:drawing></mc:Choice></mc:AlternateContent></w:r>" } else { "<w:r><w:drawing>$frame</w:drawing></w:r>" }
 }
 
 priv fn shape_graphic(a: doc.Drawing, w: f32, h: f32, n: u64) -> str {
@@ -379,4 +393,10 @@ pub fn with_text(raw: str, content: str) -> str {
     }
     out.push(raw[from..raw.len()])
     out
+}
+
+/// A part's text, or nothing.
+priv fn Reader.part_text(r: Reader, part: str) -> str {
+    let b = r.z.bytes(part, zip.Options.default()) catch { _ => return "" }
+    b.to_str() catch { std.Malformed { .. } => "" }
 }

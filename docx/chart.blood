@@ -1,0 +1,229 @@
+/// Charts in the file, with the small workbook that holds their numbers, and diagrams.
+namespace docx
+
+priv const CH: str = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+priv const REL: str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+priv const WPG: str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"
+priv const OWN: str = "urn:wordcraft:diagram"
+
+/// The points a cache holds, by their numbers.
+priv fn points(raw: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let cache = part_of(raw, "c:strCache")
+    if cache.is_empty() { cache = part_of(raw, "c:numCache") }
+    if cache.is_empty() { cache = part_of(raw, "c:strLit") }
+    if cache.is_empty() { cache = part_of(raw, "c:numLit") }
+    if cache.is_empty() { return out }
+    for k in (try children(cache)).ok() ?? [] { if k.0 == "pt" { let i = (try std.num.parse_u64(head_attr(k.1, "idx"))).ok() ?? 0u64; if i < 4096u64 { out.push((i, text_in(part_of(k.1, "c:v")))) } } }
+    out
+}
+
+priv fn words_in(raw: str) -> str {
+    let out = ""
+    let from: u64 = 0u64
+    while (try raw[from..raw.len()].find("<a:t>")).ok() is .Some(q) { let a = from + q; out.push(spaced(raw[a..raw.len()])); from = a + 5u64 }
+    out
+}
+
+/// The text up to the next tag, with its spaces.
+priv fn spaced(raw: str) -> str { let a = (try raw.find(">")).ok() ?? return ""; let b = a + 1u64; while b < raw.len() && raw.byte(b) != 60u8 { b += 1u64 }; xml.decode(std.bytes.of_str(raw[a + 1u64..b])) }
+
+pub fn read_chart(t: str) -> Option<doc.Chart> {
+    let kinds = [("c:barChart", doc.ChartKind.Column), ("c:lineChart", doc.ChartKind.Line), ("c:areaChart", doc.ChartKind.Area), ("c:pieChart", doc.ChartKind.Pie), ("c:doughnutChart", doc.ChartKind.Ring), ("c:scatterChart", doc.ChartKind.Scatter), ("c:bar3DChart", doc.ChartKind.Column), ("c:pie3DChart", doc.ChartKind.Pie), ("c:line3DChart", doc.ChartKind.Line), ("c:area3DChart", doc.ChartKind.Area)]
+    let c = doc.Chart { kind: .Column, stacked: false, title: "", legend: 0u32, labels: false, names: [], series: [], fresh: false }
+    let body = ""
+    for k in kinds { body = part_of(t, k.0); if !body.is_empty() { c.kind = k.1; break } }
+    if body.is_empty() { return .None }
+    if c.kind is .Column && head_attr(part_of(body, "c:barDir"), "val") == "bar" { c.kind = .Bar }
+    let group = head_attr(part_of(body, "c:grouping"), "val")
+    c.stacked = group == "stacked" || group == "percentStacked"
+    let title = part_of((try child(t_chart(t), "title")).ok() ?? "", "c:tx")
+    c.title = words_in(title)
+    let legend = part_of(t, "c:legend")
+    if !legend.is_empty() { c.legend = match head_attr(part_of(legend, "c:legendPos"), "val") { "b" => 2u32, "t" => 3u32, "l" => 4u32, _ => 1u32 } }
+    c.labels = head_attr(part_of(body, "c:showVal"), "val") == "1" || head_attr(part_of(body, "c:showPercent"), "val") == "1"
+    for k in (try children(body)).ok() ?? [] {
+        if k.0 != "ser" || c.series.len() >= 64u64 { continue }
+        let s = doc.Series { name: "", color: 0u32, values: [] }
+        for q in (try children(k.1)).ok() ?? [] {
+            match q.0 {
+                "tx" => for p in points(q.1) { s.name.push(p.1) }
+                "cat" | "xVal" => if c.names.is_empty() { for p in points(q.1) { while c.names.len() <= p.0 { c.names.push("") }; c.names[p.0] = p.1.clone() } }
+                "val" | "yVal" => for p in points(q.1) { while s.values.len() <= p.0 { s.values.push(.None) }; let v: Option<f64> = (try std.num.parse_f64(p.1)).ok(); s.values[p.0] = v }
+                "spPr" => { let v = head_attr(part_of(q.1, "a:srgbClr"), "val"); if v.len() == 6u64 { s.color = color(.Some(v)) } }
+                _ => {}
+            }
+        }
+        c.series.push(move s)
+    }
+    if c.series.is_empty() { .None } else { .Some(move c) }
+}
+
+/// The `c:chart` element inside the chart space.
+priv fn t_chart(t: str) -> str { part_of(t, "c:chart") }
+
+pub fn column_name(n: u64) -> str { let out = ""; let k = n + 1u64; while k > 0u64 { let r = (k - 1u64) % 26u64; out = "${math.sign(65u32 + r.to_u32())}$out"; k = (k - 1u64) / 26u64 }; out }
+
+/// A number without a needless `.0`.
+pub fn number_of(v: f64) -> str { let t = "$v"; if t.ends_with(".0") { t[0u64..t.len() - 2u64].clone() } else { t } }
+
+pub fn chart_part(c: doc.Chart, theme: doc.Theme) -> str {
+    let round = c.kind is .Pie | .Ring
+    let rows = c.names.len()
+    let sers = ""
+    let labels = "<c:dLbls><c:showLegendKey val=\"0\"/><c:showVal val=\"${if c.labels { 1u32 } else { 0u32 }}\"/><c:showCatName val=\"0\"/><c:showSerName val=\"0\"/><c:showPercent val=\"0\"/><c:showBubbleSize val=\"0\"/></c:dLbls>"
+    for i in 0..c.series.len() {
+        let s: view doc.Series = c.series[i]
+        let col = column_name(i + 1u64)
+        let hue = hex(if s.color != 0u32 { s.color } else { doc.COLOR_SET | doc.accent(theme, i) })
+        let paint = "<a:solidFill><a:srgbClr val=\"$hue\"/></a:solidFill>"
+        let look = match c.kind { .Line => "<c:spPr><a:ln w=\"28575\" cap=\"rnd\">$paint<a:round/></a:ln></c:spPr><c:marker><c:symbol val=\"none\"/></c:marker>", .Scatter => "<c:spPr><a:ln w=\"19050\"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val=\"circle\"/><c:size val=\"6\"/><c:spPr>$paint</c:spPr></c:marker>", _ => if round { "" } else { "<c:spPr>$paint</c:spPr>${if c.kind is .Area { "" } else { "<c:invertIfNegative val=\"0\"/>" }}" } }
+        if round { for k in 0..rows { look.push("<c:dPt><c:idx val=\"$k\"/><c:bubble3D val=\"0\"/><c:spPr><a:solidFill><a:srgbClr val=\"${hex(doc.COLOR_SET | doc.accent(theme, k))}\"/></a:solidFill></c:spPr></c:dPt>") } }
+        let (names, values) = ("", "")
+        for k in 0..rows { names.push("<c:pt idx=\"$k\"><c:v>${esc(c.names[k])}</c:v></c:pt>") }
+        for k in 0..s.values.len() { if s.values[k] is .Some(v) { values.push("<c:pt idx=\"$k\"><c:v>${number_of(v)}</c:v></c:pt>") } }
+        let numbers = c.kind is .Scatter
+        let cat = "<c:${if numbers { "num" } else { "str" }}Ref><c:f>Sheet1!A2:A${rows + 1u64}</c:f><c:${if numbers { "num" } else { "str" }}Cache>${if numbers { "<c:formatCode>General</c:formatCode>" } else { "" }}<c:ptCount val=\"$rows\"/>$names</c:${if numbers { "num" } else { "str" }}Cache></c:${if numbers { "num" } else { "str" }}Ref>"
+        let val = "<c:numRef><c:f>Sheet1!${col}2:$col${rows + 1u64}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val=\"$rows\"/>$values</c:numCache></c:numRef>"
+        sers.push("<c:ser><c:idx val=\"$i\"/><c:order val=\"$i\"/><c:tx><c:strRef><c:f>Sheet1!${col}1</c:f><c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>${esc(s.name)}</c:v></c:pt></c:strCache></c:strRef></c:tx>$look$labels${if numbers { "<c:xVal>$cat</c:xVal><c:yVal>$val</c:yVal><c:smooth val=\"0\"/>" } else { "<c:cat>$cat</c:cat><c:val>$val</c:val>${if c.kind is .Line { "<c:smooth val=\"0\"/>" } else { "" }}" }}</c:ser>")
+    }
+    let group = if c.stacked { "stacked" } else { "standard" }
+    let ax = "<c:axId val=\"111\"/><c:axId val=\"222\"/>"
+    let plot = match c.kind {
+        .Column | .Bar => "<c:barChart><c:barDir val=\"${if c.kind is .Bar { "bar" } else { "col" }}\"/><c:grouping val=\"${if c.stacked { "stacked" } else { "clustered" }}\"/><c:varyColors val=\"0\"/>$sers$labels<c:gapWidth val=\"80\"/>${if c.stacked { "<c:overlap val=\"100\"/>" } else { "" }}$ax</c:barChart>"
+        .Line => "<c:lineChart><c:grouping val=\"$group\"/><c:varyColors val=\"0\"/>$sers$labels<c:marker val=\"1\"/>$ax</c:lineChart>"
+        .Area => "<c:areaChart><c:grouping val=\"$group\"/><c:varyColors val=\"0\"/>$sers$labels$ax</c:areaChart>"
+        .Pie => "<c:pieChart><c:varyColors val=\"1\"/>$sers$labels<c:firstSliceAng val=\"0\"/></c:pieChart>"
+        .Ring => "<c:doughnutChart><c:varyColors val=\"1\"/>$sers$labels<c:firstSliceAng val=\"0\"/><c:holeSize val=\"55\"/></c:doughnutChart>"
+        .Scatter => "<c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:varyColors val=\"0\"/>$sers$labels$ax</c:scatterChart>"
+    }
+    let grid = "<c:majorGridlines><c:spPr><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"D9D9D9\"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"
+    let (low, side) = if c.kind is .Bar { ("l", "b") } else { ("b", "l") }
+    let axes = if round { "" } else {
+        let first = if c.kind is .Scatter { "valAx" } else { "catAx" }
+        "<c:$first><c:axId val=\"111\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$low\"/><c:numFmt formatCode=\"General\" sourceLinked=\"1\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"low\"/><c:crossAx val=\"222\"/><c:crosses val=\"autoZero\"/></c:$first><c:valAx><c:axId val=\"222\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$side\"/>$grid<c:numFmt formatCode=\"General\" sourceLinked=\"1\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"111\"/><c:crosses val=\"autoZero\"/></c:valAx>"
+    }
+    let title = if c.title.is_empty() { "<c:autoTitleDeleted val=\"1\"/>" } else { "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz=\"1400\" b=\"0\"/></a:pPr><a:r><a:rPr lang=\"en-US\" sz=\"1400\" b=\"0\"/><a:t>${esc(c.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>" }
+    let legend = if c.legend == 0u32 { "" } else { "<c:legend><c:legendPos val=\"${match c.legend { 2u32 => "b", 3u32 => "t", 4u32 => "l", _ => "r" }}\"/><c:overlay val=\"0\"/></c:legend>" }
+    "$HEAD<c:chartSpace xmlns:c=\"$CH\" xmlns:a=\"$DML\" xmlns:r=\"$REL\"><c:roundedCorners val=\"0\"/><c:chart>$title<c:plotArea><c:layout/>$plot$axes</c:plotArea>$legend<c:plotVisOnly val=\"1\"/><c:dispBlanksAs val=\"gap\"/></c:chart><c:spPr><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr><c:externalData r:id=\"rId1\"><c:autoUpdate val=\"0\"/></c:externalData></c:chartSpace>"
+}
+
+/// A workbook with the chart's table in it, so its numbers can be edited elsewhere too.
+pub fn workbook(c: doc.Chart) -> Vec<u8> fails { Error } {
+    let rows = "<row r=\"1\">"
+    rows.push(cell_text("A1", ""))
+    for i in 0..c.series.len() { rows.push(cell_text("${column_name(i + 1u64)}1", c.series[i].name)) }
+    rows.push("</row>")
+    for k in 0..c.names.len() {
+        let r = k + 2u64
+        rows.push("<row r=\"$r\">")
+        let v: Option<f64> = if c.kind is .Scatter { (try std.num.parse_f64(c.names[k])).ok() } else { .None }
+        rows.push(if v is .Some(x) { "<c r=\"A$r\"><v>${number_of(x)}</v></c>" } else { cell_text("A$r", c.names[k]) })
+        for i in 0..c.series.len() { if k < c.series[i].values.len() { if c.series[i].values[k] is .Some(x) { rows.push("<c r=\"${column_name(i + 1u64)}$r\"><v>${number_of(x)}</v></c>") } } }
+        rows.push("</row>")
+    }
+    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    let p = Package { z: zip.Archive.new() }
+    let types = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    p.put("[Content_Types].xml", std.bytes.of_str("$HEAD<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"$types.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"$types.worksheet+xml\"/></Types>"))?
+    p.put("_rels/.rels", std.bytes.of_str("$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$REL/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"))?
+    p.put("xl/workbook.xml", std.bytes.of_str("$HEAD<workbook xmlns=\"$main\" xmlns:r=\"$REL\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"))?
+    p.put("xl/_rels/workbook.xml.rels", std.bytes.of_str("$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$REL/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>"))?
+    p.put("xl/worksheets/sheet1.xml", std.bytes.of_str("$HEAD<worksheet xmlns=\"$main\"><sheetData>$rows</sheetData></worksheet>"))?
+    p.z.to_bytes()
+}
+
+priv fn cell_text(at: str, t: str) -> str { "<c r=\"$at\" t=\"inlineStr\"><is><t xml:space=\"preserve\">${esc(t)}</t></is></c>" }
+
+/// The parts of charts made here.
+pub fn Package.charts(mut p: Package, d: doc.Document) fails { Error } {
+    for i in 1..d.charts.len() {
+        if !d.charts[i].fresh { continue }
+        let used = false
+        for o in d.objects { if o.chart.to_u64() == i { used = true } }
+        if !used { continue }
+        let part = "word/charts/wordcraft$i.xml"
+        let book = "word/embeddings/wordcraft$i.xlsx"
+        p.put(part, std.bytes.of_str(chart_part(d.charts[i], d.theme_now)))?
+        p.declare(part, "application/vnd.openxmlformats-officedocument.drawingml.chart+xml")?
+        let sheet = workbook(d.charts[i])?
+        p.put(book, sheet.view_of())?
+        p.declare(book, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")?
+        p.put("word/charts/_rels/wordcraft$i.xml.rels", std.bytes.of_str("$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$REL/package\" Target=\"../embeddings/wordcraft$i.xlsx\"/></Relationships>"))?
+    }
+}
+
+pub fn chart_graphic(n: u32) -> str { "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$CH\"><c:chart xmlns:c=\"$CH\" xmlns:r=\"$REL\" r:id=\"wc-chart-$n\"/></a:graphicData></a:graphic>" }
+
+/// A diagram as a group of shapes any program can show, with what it was made from beside it.
+pub fn diagram_graphic(g: doc.Diagram, w: f32, h: f32, theme: doc.Theme, n: u64) -> str {
+    let kids = ""
+    let k = n * 100u64
+    for p in g.parts(w, h, theme) {
+        k += 1u64
+        let text = ""
+        for line in p.text.split("\n") { text.push("<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/><w:jc w:val=\"${if line.starts_with("•") { "left" } else { "center" }}\"/></w:pPr><w:r><w:rPr><w:color w:val=\"${hex(p.ink)}\"/><w:sz w:val=\"${(p.size * 2.0).to_i32()}\"/></w:rPr><w:t xml:space=\"preserve\">${esc(line)}</w:t></w:r></w:p>") }
+        let line = if p.line == 0u32 { "<a:ln><a:noFill/></a:ln>" } else { "<a:ln w=\"12700\">${fill_xml(p.line, 1.0)}</a:ln>" }
+        kids.push("<wps:wsp><wps:cNvPr id=\"$k\" name=\"Part $k\"/><wps:cNvSpPr/><wps:spPr><a:xfrm${if p.turn != 0.0 { " rot=\"${(p.turn * 60000.0).to_i64()}\"" } else { "" }}><a:off x=\"${emu_of(p.x)}\" y=\"${emu_of(p.y)}\"/><a:ext cx=\"${emu_of(p.w)}\" cy=\"${emu_of(p.h)}\"/></a:xfrm><a:prstGeom prst=\"${p.preset}\"><a:avLst/></a:prstGeom>${fill_xml(p.fill, 1.0)}$line</wps:spPr>${if p.text.is_empty() { "" } else { "<wps:txbx><w:txbxContent>$text</w:txbxContent></wps:txbx>" }}<wps:bodyPr lIns=\"36000\" tIns=\"18000\" rIns=\"36000\" bIns=\"18000\" anchor=\"ctr\"/></wps:wsp>")
+    }
+    let (cx, cy) = (emu_of(w), emu_of(h))
+    // Some programs size a group by what is in it, so something unseen fills it.
+    kids = "<wps:wsp><wps:cNvPr id=\"${n * 100u64}\" name=\"Ground\"/><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"$cx\" cy=\"$cy\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp>$kids"
+    "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$WPG\"><wpg:wgp xmlns:wpg=\"$WPG\"><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"$cx\" cy=\"$cy\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"$cx\" cy=\"$cy\"/></a:xfrm></wpg:grpSpPr>$kids</wpg:wgp></a:graphicData></a:graphic>"
+}
+
+/// What a diagram was made from, for the frame's own description.
+pub fn diagram_note(g: doc.Diagram) -> str {
+    let items = ""
+    for i in g.items { items.push("<wc:item level=\"${i.0}\">${esc(i.1)}</wc:item>") }
+    "<a:extLst xmlns:a=\"$DML\"><a:ext uri=\"{7E0C5B0A-52D4-4C0C-9E43-77D1A5E0C0B1}\"><wc:diagram xmlns:wc=\"$OWN\" kind=\"${esc(g.kind)}\" scheme=\"${g.scheme}\">$items</wc:diagram></a:ext></a:extLst>"
+}
+
+pub fn own_diagram(about: str) -> Option<doc.Diagram> {
+    let raw = part_of(about, "wc:diagram")
+    if raw.is_empty() { return .None }
+    let g = doc.Diagram { kind: head_attr(raw, "kind"), scheme: to_small((try std.num.parse_u64(head_attr(raw, "scheme"))).ok() ?? 0u64), items: [], fresh: true }
+    for k in (try children(raw)).ok() ?? [] { if k.0 == "item" { g.items.push((to_small((try std.num.parse_u64(head_attr(k.1, "level"))).ok() ?? 0u64), text_in(k.1))) } }
+    if g.items.is_empty() { .None } else { .Some(move g) }
+}
+
+priv fn to_small(n: u64) -> u32 { std.num.min(n, 8u64).to_u32() }
+
+/// A diagram as other programs keep it: points, and which belongs under which.
+pub fn read_diagram(t: str) -> Option<doc.Diagram> {
+    let g = doc.Diagram { kind: "list", scheme: 0u32, items: [], fresh: false }
+    let names: Map<str, u64> = Map.new()
+    let texts: Vec<str> = []
+    let root = ""
+    for k in (try children(part_of(t, "dgm:ptLst"))).ok() ?? [] {
+        let kind = head_attr(k.1, "type")
+        let id = head_attr(k.1, "modelId")
+        if kind == "doc" {
+            root = id.clone()
+            let look = part_of(k.1, "dgm:prSet")
+            let l = head_attr(look, "loTypeId").lower()
+            for w in [("process", "process"), ("chevron", "process"), ("arrow", "process"), ("cycle", "cycle"), ("orgchart", "hierarchy"), ("hierarchy", "hierarchy"), ("pyramid", "pyramid"), ("matrix", "matrix"), ("venn", "relationship"), ("radial", "relationship")] { if l.contains(w.0) { g.kind = w.1.clone(); break } }
+            if head_attr(look, "csTypeId").contains("colorful") { g.scheme = 1u32 }
+        }
+        if kind.is_empty() || kind == "node" || kind == "asst" || kind == "doc" { names.insert(id, texts.len()); texts.push(words_in(k.1)) }
+    }
+    if root.is_empty() { return .None }
+    let links: Vec<(str, str, u64)> = []
+    for k in (try children(part_of(t, "dgm:cxnLst"))).ok() ?? [] {
+        let kind = head_attr(k.1, "type")
+        if kind.is_empty() || kind == "parOf" { links.push((head_attr(k.1, "srcId"), head_attr(k.1, "destId"), (try std.num.parse_u64(head_attr(k.1, "srcOrd"))).ok() ?? 0u64)) }
+    }
+    under(mut g, names, texts, links, root, 0u32)
+    if g.items.is_empty() { .None } else { .Some(move g) }
+}
+
+priv fn under(mut g: doc.Diagram, names: Map<str, u64>, texts: Vec<str>, links: Vec<(str, str, u64)>, id: str, deep: u32) {
+    if deep > 8u32 { return }
+    let kids: Vec<(u64, str)> = []
+    for l in links { if l.0 == id { kids.push((l.2, l.1.clone())) } }
+    kids.sort_by_key() { k => k.0 }
+    for k in kids {
+        if g.items.len() >= 200u64 { return }
+        if names.lookup(k.1) is .Some(i) { g.items.push((deep, texts[i].clone())); under(mut g, names, texts, links, k.1, deep + 1u32) }
+    }
+}

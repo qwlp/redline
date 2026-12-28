@@ -350,7 +350,7 @@ pub struct Markup { pub chars: Vec<str>, pub paras: Map<doc.ParaProps, str>, pub
 /// Stand-ins for a part's own numbers in some markup: `wc-media-3`, `wc-link:address`.
 priv fn stand_ins(raw: str) -> Vec<str> {
     let out: Vec<str> = []
-    for key in ["\"wc-media-", "\"wc-link:"] {
+    for key in ["\"wc-media-", "\"wc-link:", "\"wc-chart-"] {
         let from: u64 = 0u64
         loop {
             let at = from + ((try raw[from..raw.len()].find(key)).ok() ?? break) + 1u64
@@ -381,7 +381,7 @@ priv fn relate_all(d: doc.Document, mut p: Package, mut m: Markup, part: str, st
             let id = if x.starts_with("wc-media-") {
                 let n = std.num.parse_f64(x[9u64..x.len()]) catch { std.Malformed { .. } => 0.0 }
                 p.relate(part, "image", d.media[std.num.min(n.to_u64(), d.media.len() - 1u64)].part, false)?
-            } else { p.relate(part, "hyperlink", xml.decode(std.bytes.of_str(x[8u64..x.len()])), true)? }
+            } else if x.starts_with("wc-chart-") { p.relate(part, "chart", "word/charts/wordcraft${x[9u64..x.len()]}.xml", false)? } else { p.relate(part, "hyperlink", xml.decode(std.bytes.of_str(x[8u64..x.len()])), true)? }
             m.ids.insert(x.clone(), move id)
         }
         let a = d.objects[o].drawing.to_u64()
@@ -547,6 +547,7 @@ pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
         d.stories[i].part = move part
         refs.insert(i.to_u32(), move id)
     }
+    p.charts(d)?
     // Pictures added here.
     for i in 1..d.media.len() {
         if d.media[i].bytes.is_empty() || p.z.find(d.media[i].part) is .Some(_) { continue }

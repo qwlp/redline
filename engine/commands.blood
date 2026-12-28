@@ -135,6 +135,20 @@ developer.properties|Insert|Controls|Field properties||title:Title:t:;tag:Tag:t:
 developer.control|Insert|Controls|About this field||
 developer.removeControl|Insert|Controls|Remove field, keep text||
 developer.designMode|Insert|Controls|Design mode||
+insert.chart|Insert|Illustrations|Chart||kind:Kind:c=column/stacked column/bar/stacked bar/line/area/stacked area/pie/ring/dots:column;title:Title:t:;names:Names along the bottom, with a semicolon between:t:;values:Numbers, such as Sales=1,2,3 (blank for an example or the table here):t:
+chart.type|Insert|Chart|Chart kind||kind:Kind:c=column/stacked column/bar/stacked bar/line/area/stacked area/pie/ring/dots:column
+chart.editData|Insert|Chart|Chart numbers||names:Names, with a semicolon between:t:;values:Numbers, such as Sales=1,2,3:t:
+chart.title|Insert|Chart|Chart title||title:Title (blank for none):t:
+chart.legend|Insert|Chart|Chart key||place:Where:c=below/right/above/left/none:below
+chart.dataLabels|Insert|Chart|Numbers on the chart||
+insert.smartArt|Insert|Illustrations|Diagram||kind:Kind:c=list/process/cycle/hierarchy/relationship/matrix/pyramid:list;items:Texts, with a semicolon between and > before those under another:t:
+smartArt.textPane|Insert|Diagram|Diagram texts||items:Texts, with a semicolon between and > before those under another:t:
+smartArt.layout|Insert|Diagram|Diagram kind||kind:Kind:c=list/process/cycle/hierarchy/relationship/matrix/pyramid:list
+smartArt.addShape|Insert|Diagram|Add to diagram||text:Text:t:;item:After number (blank for the last):n:
+smartArt.promote|Insert|Diagram|Raise item||item:Number (blank for the last):n:
+smartArt.demote|Insert|Diagram|Lower item||item:Number (blank for the last):n:
+smartArt.colors|Insert|Diagram|Diagram colours||colors:Colours:c=one colour/many colours/outlines:many colours
+smartArt.reset|Insert|Diagram|Reset diagram||
 insert.symbol|Insert|Text|Symbol||text:Symbol:t:©
 layout.margins|Layout|Page setup|Margins||top:Top:n:72;bottom:Bottom:n:72;left:Left:n:72;right:Right:n:72
 layout.orientation|Layout|Page setup|Orientation||
