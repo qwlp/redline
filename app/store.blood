@@ -149,8 +149,8 @@ pub fn keep_version(path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } 
 }
 
 /// Puts unsaved work by, so that a crash or a lost window loses little.
-pub fn put_by(mut e: engine.Editor) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
-    let me = std.sys.Process.pid()
+pub fn put_by(mut e: engine.Editor, no: u32) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let me = own_name(no)
     let story = e.active
     let (anchor, caret) = (e.anchor, e.caret)
     e.open_story(0u32)
@@ -161,7 +161,10 @@ pub fn put_by(mut e: engine.Editor) needs { std.sys.Fs, std.sys.Env, std.sys.Pro
 }
 
 /// Forgets this run's own copy, once the work is saved.
-pub fn let_go() needs { std.sys.Fs, std.sys.Env, std.sys.Process } { drop_copy("${std.sys.Process.pid()}") }
+pub fn let_go(no: u32) needs { std.sys.Fs, std.sys.Env, std.sys.Process } { drop_copy(own_name(no)) }
+
+/// What copies of this run's documents are called: its number, then theirs.
+priv fn own_name(no: u32) -> str needs { std.sys.Process } { if no == 0u32 { "${std.sys.Process.pid()}" } else { "${std.sys.Process.pid()}-$no" } }
 
 priv fn drop_copy(n: str) needs { std.sys.Fs, std.sys.Env } {
     for end in ["docx", "from"] {
@@ -173,7 +176,7 @@ priv fn drop_copy(n: str) needs { std.sys.Fs, std.sys.Env } {
 /// Copies left by runs that are over.
 pub fn left_behind() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
     let out: Vec<str> = []
-    for n in listed(state_dir("unsaved"), ".docx") { if !(std.sys.Fs.exists("/proc/$n") catch { std.sys.IoError { .. } => false }) { out.push(n.clone()) } }
+    for n in listed(state_dir("unsaved"), ".docx") { if !(std.sys.Fs.exists("/proc/${n.split("-")[0u64]}") catch { std.sys.IoError { .. } => false }) { out.push(n.clone()) } }
     out
 }
 

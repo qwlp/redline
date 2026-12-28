@@ -36,7 +36,10 @@ pub fn State.body(s: State) -> view layout.Layout { if s.e.active == 0u32 { s.e.
 
 /// Works out the pages area from the window's size, and lays out again if the mode depends on it.
 pub fn State.measure(mut s: State, w: f32, h: f32) {
-    s.view_w = std.num.max(w - (if s.panes.nav && !s.panes.focus { NAV } else { 0.0 }) - (if !s.side.is_empty() && !s.panes.focus { SIDE_W } else { 0.0 }), 1.0)
+    let room = w - (if s.panes.nav && !s.panes.focus { NAV } else { 0.0 })
+    let was = s.view_w
+    s.view_w = std.num.max(room - s.side_width(room), 1.0)
+    if was != s.view_w { s.forget_shots() }
     let tall = std.num.max(h - s.bar() - s.foot() - (if s.panes.ruler && !s.panes.focus { RULE } else { 0.0 }), 1.0)
     s.view_h = if s.panes.split { std.num.max((tall - 6.0) / 2.0, 1.0) } else { tall }
     let mode = s.mode()

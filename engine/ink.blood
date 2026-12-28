@@ -205,7 +205,8 @@ priv fn within(p: Vec<(f32, f32)>, x: f32, y: f32) -> bool {
 /// The strokes of the chosen ink, from the corner of its box, or of all ink on the caret's page.
 priv fn Editor.ink_strokes(e: Editor) -> (Vec<Vec<(f32, f32)>>, Vec<doc.Pos>) {
     let out: Vec<Vec<(f32, f32)>> = []
-    if e.object_here() is .Some(x) {
+    // Only ink that is chosen, not ink the caret happens to be beside.
+    if e.has_selection() && e.object_here() is .Some(x) {
         let o: view doc.Object = e.d.objects[x.1.to_u64()]
         if is_ink(o) { for s in e.d.drawings[o.drawing.to_u64()].strokes { out.push(s.clone()) } }
         if o.group != 0u32 { for m in e.d.groups[o.group.to_u64()] { let q: view doc.Object = e.d.objects[m.object.to_u64()]; if is_ink(q) { for s in e.d.drawings[q.drawing.to_u64()].strokes { let one: Vec<(f32, f32)> = []; for p in s { one.push((p.0 + m.x, p.1 + m.y)) }; out.push(move one) } } } }

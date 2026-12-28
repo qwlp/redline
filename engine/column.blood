@@ -1,0 +1,132 @@
+/// Selecting a block of columns: the same stretch across, on every line from one corner to the other.
+namespace engine
+
+/// A block between two corners, and how far across they are on the page's text area.
+@derive(Copy)
+pub struct Block { pub from: doc.Pos, pub to: doc.Pos, pub ax: f32, pub bx: f32 }
+
+/// A piece of one line in a block.
+@derive(Copy, Eq, Show)
+pub struct Strip { pub para: u64, pub from: u64, pub to: u64 }
+
+/// Most lines a block takes in.
+priv const MOST: u64 = 20000u64
+
+/// Whether a block is selected. Moving the selection some other way ends it.
+pub fn Editor.has_block(e: Editor) -> bool { match e.block { .Some(b) => b.from == e.anchor && b.to == e.caret && !e.strips.is_empty(), .None => false } }
+
+/// Selects the block from the anchor to a place, `x` across.
+pub fn Editor.block_to(mut e: Editor, from: doc.Pos, ax: f32, to: doc.Pos, bx: f32) {
+    let (left, right) = (std.num.min(ax, bx), std.num.max(ax, bx))
+    let (a, b) = if to.before(from) { (to, from) } else { (from, to) }
+    e.strips.clear()
+    let first = e.l.lines[a.para].line_at(a.at)
+    let last = e.l.lines[b.para].line_at(b.at)
+    for p in a.para..b.para + 1u64 {
+        let n = e.l.lines[p].lines.len()
+        for k in (if p == a.para { first } else { 0u64 })..(if p == b.para { last + 1u64 } else { n }) {
+            if e.strips.len() >= MOST { break }
+            let ox = e.l.find(e.d, p.to_u32(), k.to_u32()).1.x
+            let ln = e.l.lines[p].lines[k]
+            // A line that ends before the block starts has none of it.
+            if ox + ln.x + ln.width < left - 0.5 { e.strips.push(Strip { para: p, from: ln.to.to_u64(), to: ln.to.to_u64() }); continue }
+            let (x, y) = (e.l.near(e.d, e.book, p, k, left - ox), e.l.near(e.d, e.book, p, k, right - ox))
+            e.strips.push(Strip { para: p, from: std.num.min(x, y), to: std.num.max(x, y) })
+        }
+    }
+    e.anchor = from
+    e.caret = to
+    e.block = .Some(Block { from, to, ax, bx })
+}
+
+/// After the caret moved with the block mode on: the block reaches to it.
+pub fn Editor.stretch_block(mut e: Editor, x: f32) {
+    let (from, ax): (doc.Pos, f32) = match e.block { .Some(b) if b.from == e.anchor => (b.from, b.ax), _ => (e.anchor, -1.0) }
+    let to = e.caret
+    if ax < 0.0 { e.caret = from; ax = e.caret_x(); e.caret = to }
+    e.block_to(from, ax, to, x)
+}
+
+/// Each line's piece of the block.
+pub fn Editor.block_text(e: Editor) -> str {
+    let out = ""
+    for i in 0..e.strips.len() { if i > 0u64 { out.push("\n") }; let s = e.strips[i]; out.push(e.d.paras[s.para].text[s.from..s.to]) }
+    out
+}
+
+pub fn Editor.block_paras(e: Editor) -> Vec<doc.Para> {
+    let out: Vec<doc.Para> = []
+    for s in e.strips { let q = e.d.paras[s.para].cut(s.from, s.to); q.cell = 0u32; q.props.section = 0u32; out.push(move q) }
+    out
+}
+
+/// Does something to every piece in turn, from the last to the first, as one step to undo.
+priv fn Editor.each_strip(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let .Some(b) = e.block else { return done() }
+    let all = e.strips.clone()
+    let said = done()
+    let steps: u64 = 0u64
+    // They all do what the first one does, so bold is not turned on here and off there.
+    e.anchor = doc.Pos { para: all[0u64].para, at: all[0u64].from }
+    e.caret = doc.Pos { para: all[0u64].para, at: all[0u64].to }
+    for s in all { if s.to > s.from { e.anchor = doc.Pos { para: s.para, at: s.from }; e.caret = doc.Pos { para: s.para, at: s.to }; break } }
+    let lead = e.chars_here()
+    e.block = .None
+    let i = all.len()
+    while i > 0u64 {
+        i -= 1u64
+        let s = all[i]
+        if s.from == s.to { continue }
+        e.seal()
+        e.anchor = doc.Pos { para: s.para, at: s.from }
+        e.caret = doc.Pos { para: s.para, at: s.to }
+        e.lead = .Some(lead)
+        let n = e.undo.len()
+        let r = e.run_as_is(id, a)
+        e.lead = .None
+        if e.undo.len() > n { steps += e.undo.len() - n }
+        if r is .Err(_) { said = r; break }
+    }
+    e.join_steps(steps)
+    e.seal()
+    e.anchor = b.from
+    e.caret = b.to
+    if e.d.track || id != "text.delete" { e.block = .Some(b) } else { let s = all[0u64]; e.set_caret(doc.Pos { para: s.para, at: s.from }, false); e.strips.clear() }
+    said
+}
+
+/// Takes the block's text away and leaves the caret at its top left corner. Returns whether there was one.
+pub fn Editor.drop_block(mut e: Editor) -> bool {
+    if !e.has_block() { return false }
+    let s = e.strips[0u64]
+    let _ = e.each_strip("text.delete", Args.none())
+    e.block = .None
+    e.block_mode = false
+    e.set_caret(doc.Pos { para: s.para, at: std.num.min(s.from, e.d.paras[s.para].text.len()) }, false)
+    true
+}
+
+/// Commands that work on a block piece by piece.
+pub fn Editor.run_block(mut e: Editor, id: str, a: Args) -> Option<Result<str, str>> {
+    if !e.has_block() { return .None }
+    if id == "text.delete" || id == "text.backspace" { let _ = e.drop_block(); return .Some(done()) }
+    if id.starts_with("format.") && id != "format.enclose" && id != "format.phonetic" || id == "review.language" || id == "edit.pasteFormat" { return .Some(e.each_strip(id, a)) }
+    .None
+}
+
+pub fn Editor.start_block(mut e: Editor, a: Args) -> Result<str, str> {
+    if a.has("from") {
+        let (from, to) = (e.place(a.int("from", 0i32), a.int("fromAt", 0i32)), e.place(a.int("to", 0i32), a.int("toAt", 0i32)))
+        e.set_caret(from, false)
+        let ax = e.caret_x()
+        e.set_caret(to, false)
+        let bx = e.caret_x()
+        e.block_to(from, ax, to, bx)
+        return done()
+    }
+    e.block_mode = !e.block_mode
+    if !e.block_mode { e.block = .None; return done() }
+    let (c, x) = (e.caret, e.caret_x())
+    e.block_to(c, x, c, x)
+    .Ok("The arrow keys now select a block. Esc stops")
+}

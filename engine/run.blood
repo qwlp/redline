@@ -12,6 +12,7 @@ pub fn Editor.run(mut e: Editor, id: str, a: Args) -> Result<str, str> {
 
 pub fn Editor.run_as_is(mut e: Editor, id: str, a: Args) -> Result<str, str> {
     if e.locked(id) is .Some(why) { return .Err(why) }
+    if e.run_block(id, a) is .Some(r) { return r }
     let r = if is_ink_command(id) { e.run_ink(id, a) } else if is_extra(id) { e.run_extra(id, a) } else if is_figure(id) { e.run_figure(id, a) } else if is_control_command(id) { e.run_control(id, a) } else if is_math(id) { e.run_math(id, a) } else if is_proof(id) { e.run_proof(id, a) } else if is_mode(id) { e.run_modes(id, a) } else if is_text(id) { e.run_text(id, a) } else if is_more(id) { e.run_more(id, a) } else if id.starts_with("format.") { e.run_format(id, a) } else if id.starts_with("para.") || id.starts_with("outline.") { e.run_para(id, a) } else if id.starts_with("styles.") { e.run_styles(id, a) } else if is_table_look(id) { e.run_table_look(id, a) } else if id.starts_with("table.") { e.run_table(id, a) } else if id.starts_with("mailings.") { e.run_mail(id, a) } else if id.starts_with("design.theme") || id == "design.styleSet" || id == "design.paragraphSpacing" { e.run_design(id, a) } else if id.starts_with("layout.") || id.starts_with("design.") { e.run_layout(id, a) } else if id.starts_with("references.") || id.starts_with("fields.") || id.starts_with("review.") { e.run_references(id, a) } else if id.starts_with("arrange.") || id.starts_with("picture.") || id.starts_with("shape.") || id.starts_with("object.") || id.starts_with("wordArt.") || id == "select.objects" || id == "insert.shape" || id == "insert.textBox" || id == "insert.wordArt" { e.run_objects(id, a) } else if id.starts_with("insert.") { e.run_insert(id, a) } else { e.run_edit(id, a) }
     if r is .Ok(_) && !(id == "edit.repeat" || id == "edit.undo" || id == "edit.redo" || id == "edit.undoTo" || id.starts_with("caret.") || id.starts_with("select.")) { e.last = .Some((id.clone(), a.m.clone())) }
     if r is .Ok(_) && !id.starts_with("tools.") { e.note(id, a) }
@@ -53,6 +54,7 @@ priv fn Editor.run_edit(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         "select.sentence" => e.select_sentence()
         "select.paragraph" => { e.anchor = doc.Pos { para: here.para, at: 0u64 }; e.caret = doc.Pos { para: here.para, at: e.d.paras[here.para].text.len() } }
         "select.range" => { e.anchor = e.place(a.int("from", 0i32), a.int("fromAt", 0i32)); e.caret = e.place(a.int("to", 0i32), a.int("toAt", 0i32)) }
+        "select.column" => return e.start_block(a)
         "select.similar" => return e.select_similar()
         "edit.undo" => { if e.undo.is_empty() { return .Err("Nothing to undo") }; e.undo_once() }
         "edit.redo" => { if e.redo.is_empty() { return .Err("Nothing to redo") }; e.redo_once() }
@@ -94,7 +96,7 @@ priv fn Editor.run_edit(mut e: Editor, id: str, a: Args) -> Result<str, str> {
 }
 
 /// A position from outside, moved to the nearest real one.
-priv fn Editor.place(e: Editor, para: i32, at: i32) -> doc.Pos {
+pub fn Editor.place(e: Editor, para: i32, at: i32) -> doc.Pos {
     let p = std.num.min(std.num.max(para, 0i32).to_i64().to_u64(), e.d.paras.len() - 1u64)
     let t: view str = e.d.paras[p].text
     doc.Pos { para: p, at: t.floor_char_boundary(std.num.min(std.num.max(at, 0i32).to_i64().to_u64(), t.len())) }

@@ -70,3 +70,15 @@ test "ink is drawn, kept in the file, made neat, and rubbed out" {
     assert e.lasso(0u64, [(50.0, 50.0), (400.0, 50.0), (400.0, 500.0), (50.0, 500.0)]) is .Ok(_)
     assert e.ink_on(0u64).is_empty() && e.d.groups.len() == 2u64
 }
+
+test "all the ink on a page is read as one equation" {
+    let e = start("x")
+    let pen = Pen { color: 0u32, width: 1.5, alpha: 1.0 }
+    let lines: Vec<Vec<(f32, f32)>> = [[(100.0, 200.0), (125.0, 230.0)], [(125.0, 200.0), (100.0, 230.0)], [(150.0, 200.0), (150.0, 230.0)], [(135.0, 215.0), (165.0, 215.0)], [(185.0, 200.0), (185.0, 230.0)]]
+    for l in lines { assert e.add_stroke(0u64, l, pen) is .Ok(_) }
+    assert e.run_ink("draw.inkToMath", Args.none()) is .Ok(_)
+    assert e.ink_on(0u64).is_empty()
+    assert e.d.sums[e.d.sums.len() - 1u64].node.line(false) == "x+1"
+    e.undo_once()
+    assert e.ink_on(0u64).len() == 5u64
+}

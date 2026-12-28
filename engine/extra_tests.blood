@@ -65,3 +65,20 @@ test "reading guides, ringed letters, locks and note numbers are kept in the fil
     assert note
     assert locked
 }
+
+test "a block of columns is made bold, copied and deleted line by line" {
+    let e = start("abcdef\nabcdef\nabcdef")
+    let a = Args.none().with("from", "0").with("fromAt", "2").with("to", "2").with("toAt", "4")
+    assert e.run("select.column", a) is .Ok(_)
+    assert e.selected_text() == "cd\ncd\ncd"
+    assert e.run("format.bold", Args.none()) is .Ok(_)
+    assert e.has_block()
+    for i in 0..3 { assert e.d.paras[i].spans.len() == 3u64 }
+    e.undo_once()
+    for i in 0..3 { assert e.d.paras[i].spans.len() == 1u64 }
+    assert e.run("select.column", a) is .Ok(_)
+    e.type_text("X")
+    assert e.d.paras[0u64].text == "abXef" && e.d.paras[1u64].text == "abef" && e.d.paras[2u64].text == "abef"
+    e.undo_once()
+    assert e.d.paras[0u64].text == "abcdef" && e.d.paras[2u64].text == "abcdef"
+}

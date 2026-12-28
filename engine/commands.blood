@@ -286,6 +286,7 @@ mailings.labels|Mailings|Create|Labels||text:Text (empty uses the list):t:;colum
 edit.spike|Home|Clipboard|Cut to spike|Ctrl+F3|
 edit.insertSpike|Home|Clipboard|Paste spike|Ctrl+Shift+F3|keep:Keep it on the spike:b:no
 edit.goBack|Home|Editing|Go back|Shift+F5|
+select.column|Home|Editing|Select a block|Ctrl+Shift+F8|
 select.extend|Home|Editing|Extend selection|F8|
 table.selectColumn|Table|Select|Select column||
 insert.header|Insert|Header & footer|Header with text||text:Text:t:;align:Align:c=left/center/right:left

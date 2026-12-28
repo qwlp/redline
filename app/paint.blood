@@ -208,6 +208,7 @@ priv fn paint_story(s: State, mut v: paper.Ink, ix: u32, page: u64, ox: f32, top
 pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.Layout, page: u64, ox: f32, oy: f32, live: bool, b: Brush) {
     let k = b.k
     let (from, to) = s.e.range()
+    let blocked = live && s.e.has_block()
     let selecting = live && from != to
     for f in l.pages[page].floats { paint_float(s, mut v, f, (oy - s.sheet(b.page).y) / k, b) }
     for r in l.pages[page].rows { paint_row(s, mut v, r, ox, oy, k) }
@@ -243,7 +244,10 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
             let over = if s.panes.split { std.f32.abs(s.panes.other - s.scroll) + s.view_h } else { 0.0 }
             if top + ln.height * k < -over || top > s.view_h + over || li >= q.shown { continue }
             if li == 0u32 && paras[para].shut && s.window { v.run("+", paper.PLAIN, 13.0 * k, ox + (ln.x - 14.0) * k, top + ln.base * k, 12.0 * k, 0x1a5fb4u32) }
-            if selecting && para >= from.para && para <= to.para {
+            if blocked { for st in s.e.strips { if st.para == para && st.from >= ln.from.to_u64() && st.to <= ln.to.to_u64() && st.to > st.from {
+                let (xa, xb) = (l.x_at(s.e.d, s.e.book, para, li.to_u64(), st.from), l.x_at(s.e.d, s.e.book, para, li.to_u64(), st.to))
+                v.shape(paper.Shape { x: ox + std.num.min(xa, xb) * k, y: top + ln.skip * k, w: std.f32.abs(xb - xa) * k, h: std.num.max(ln.height - ln.skip, 12.0) * k, fill: 0xb7d3fbu32 })
+            } } } else if selecting && para >= from.para && para <= to.para {
                 let a = if para == from.para { from.at } else { 0u64 }
                 let z = if para == to.para { to.at } else { std.u32.MAX.to_u64() }
                 if a <= ln.to.to_u64() && z >= ln.from.to_u64() && (z > ln.from.to_u64() || para < to.para) {

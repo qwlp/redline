@@ -91,6 +91,10 @@ view.focus|View|Show|Only the pages|F11|
 view.vertical|View|Zoom|Pages one above another||
 view.sideToSide|View|Zoom|Pages in a row||
 view.multiplePages|View|Zoom|Several pages||pages:Side by side:n:2
+view.newWindow|View|Window|New window||
+view.switchWindows|View|Window|Switch documents|Ctrl+F6|name:Document (the next one if empty):t:
+view.sideBySide|View|Window|Side by side||
+view.syncScroll|View|Window|Scroll together||
 view.split|View|Window|Split|Ctrl+Alt+S|
 outline.close|View|Outline|Close outline||
 mailings.recipients|Mailings|Start|Choose recipients||path:List (CSV or tab-separated text):t:
@@ -339,18 +343,27 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
     match move m {
         .Ready => {
             cmds.focus(pages_id())
-            for x in move std.mem.take(mut s.orders) { let (id, a) = parse_call(x); if id == "open" { start_command(mut s, a.text("command"), host, mut cmds); continue }; s.status = match s.perform(id, a, host) { .Ok(m) => m, .Err(m) => m } }
+            // One that needs the main loop goes before the ones after it.
+            while !s.orders.is_empty() && s.want is .None {
+                let x = s.orders.remove(0u64) catch { _ => break }
+                let (id, a) = parse_call(x)
+                if id == "open" { start_command(mut s, a.text("command"), host, mut cmds); continue }
+                s.status = match s.perform(id, a, host) { .Ok(m) => m, .Err(m) => m }
+            }
         }
         .Text { text } if s.mode() is .Read => { let _ = text; s.status = "Reading. Esc goes back to editing" }
         .Go { para } => { s.e.open_story(0u32); s.e.set_caret(doc.Pos { para, at: 0u64 }, false); let (_, _, y, _) = s.caret_box(); s.scroll = std.num.clamp(s.scroll + y - 40.0, 0.0, s.max_scroll()); if s.panes.sideways { s.reveal() }; cmds.focus(pages_id()) }
         .Text { text } => { if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }; if s.e.held_shut() is .Some(why) { s.status = move why; return }; s.e.type_text(text); s.typed.push(text); s.reveal() }
         .Key { key, mods } => if on_key(mut s, key, mods, host, mut cmds) { s.reveal() }
+        .Roll { dy } => { s.roll_beside(dy); if s.beside.sync { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()) } }
         .Replay => if s.replay_step() { cmds.after(std.time.millis(160i64), .Replay) }
-        .Down { x, y, clicks, shift, low } if !(s.hand.tool is .Text) => { let _ = (clicks, shift); s.use_pane(low); s.pressed = true; s.hand_down(x, y) }
+        .Down { x, y, clicks, shift, block, low } if !(s.hand.tool is .Text) => { let _ = (clicks, shift, block); s.use_pane(low); s.pressed = true; s.hand_down(x, y) }
         .Drag { x, y } if !(s.hand.tool is .Text) => s.hand_move(x, y)
         .Up if !(s.hand.tool is .Text) => { s.pressed = false; match s.hand_up() { .Err(m) => s.status = move m, .Ok(m) => if !m.is_empty() { s.status = move m } } }
-        .Down { x, y, clicks, shift, low } => {
+        .Down { x, y, clicks, shift, block, low } => {
             s.use_pane(low)
+            s.blocking = block && clicks == 1u32
+            s.e.block_mode = false
             click(mut s, x, y, shift, clicks)
             // Double and triple clicks keep the word or paragraph they chose.
             s.pressed = clicks == 1u32 || s.grab is .Some(_)
@@ -388,7 +401,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             start_command(mut s, "object.altText", host, mut cmds)
         }
         .Drag { x, y } => drag(mut s, x, y)
-        .Wheel { dy, zoom, low } => if s.panes.split && low != s.panes.low { let was = std.mem.replace(mut s.scroll, s.panes.other); s.panes.other = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()); s.scroll = was } else if zoom { s.set_zoom(s.zoom + if dy < 0.0 { 0.1 } else { -0.1 }) } else { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()) }
+        .Wheel { dy, zoom, low } => if s.panes.split && low != s.panes.low { let was = std.mem.replace(mut s.scroll, s.panes.other); s.panes.other = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()); s.scroll = was } else if zoom { s.set_zoom(s.zoom + if dy < 0.0 { 0.1 } else { -0.1 }) } else { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()); if s.shows_beside() && s.beside.sync { s.roll_beside(dy) } }
         .Tab { name } => { s.tab = move name; cmds.focus(pages_id()) }
         .More { group } => s.more = move group
         .Do { id } => { start_command(mut s, id, host, mut cmds); s.reveal() }
@@ -520,7 +533,6 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
         "file.saveAs" => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some(("file.save", a.text("path").trim().clone())) }
         "file.open" => {
             if !a.has("path") { return .Err("Type a file name") }
-            if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Press OK again to open the other one and lose the changes.") }
             s.want = .Some(("file.open", a.text("path").trim().clone()))
         }
         "file.exportPdf" => { if !a.has("path") && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())) }
@@ -533,8 +545,12 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
         "file.info" => return .Ok(s.about_file())
         "view.fullScreenView" => { let _ = ui.WindowHost.toggle_fullscreen(host) }
         x if needs_files(x) => { if !a.has("path") && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())); s.given = engine.Args { m: a.m.clone() } }
-        "file.new" | "file.close" => {
-            if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Choose New again to lose the changes.") }
+        "file.close" => {
+            if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Choose Close again to lose the changes.") }
+            s.want = .Some(("file.close", ""))
+        }
+        x if is_desk(x) => { s.want = .Some((id.clone(), "")); s.given = engine.Args { m: a.m.clone() } }
+        "file.new" => {
             s.want = .Some(("file.new", ""))
         }
         "edit.copy" | "edit.cut" => {
@@ -618,6 +634,7 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: 
             .Escape if s.panes.focus && s.e.active == 0u32 => s.panes.focus = false
             .Escape if !(s.hand.tool is .Text) => { s.hand.tool = .Text; s.hand.line = []; s.status = "" }
             .Escape if s.painter != 0u32 => { s.painter = 0u32; s.status = "" }
+            .Escape if s.e.block_mode => { s.e.block_mode = false; let c = s.e.caret; s.e.set_caret(c, false); s.status = "" }
             .Escape if s.e.extending => { s.e.extending = false; s.status = "" }
             .Escape if s.e.active != 0u32 => if s.e.d.stories[s.e.active.to_u64()].kind is .Box { s.e.leave_box() } else { s.e.open_story(0u32) }
             _ => done = false

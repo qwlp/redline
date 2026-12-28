@@ -6,6 +6,7 @@ pub struct Clip { pub text: str, pub paras: Vec<doc.Para> }
 
 /// The selection's paragraphs. Tables only partly selected come as their text.
 pub fn Editor.copied(e: Editor) -> Vec<doc.Para> {
+    if e.has_block() { return e.block_paras() }
     let (a, b) = e.range()
     let out: Vec<doc.Para> = []
     for i in a.para..b.para + 1u64 {
@@ -108,6 +109,7 @@ priv fn Editor.own_text(mut e: Editor, mut paras: Vec<doc.Para>) {
 
 /// Pastes: our own copy with its formatting if that is what the clipboard still holds, else the text.
 pub fn Editor.paste(mut e: Editor, text: str, plain: bool) {
+    if e.drop_block() { let n = e.undo.len(); e.paste(text, plain); if e.undo.len() > n { e.join_steps(e.undo.len() - n + 1u64) }; return }
     if plain || text != e.clip.text || e.clip.paras.is_empty() { e.insert(text.replace("\r\n", "\n").replace("\r", "\n")); return }
     let all: Vec<doc.Para> = []
     for p in e.clip.paras { all.push(p.clone()) }

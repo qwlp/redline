@@ -6,7 +6,7 @@ pub enum Msg {
     Key { key: ui.KeyIn, mods: ui.Mods }
     Text { text: str }
     /// `low` tells which pane, when there are two.
-    Down { x: f32, y: f32, clicks: u32, shift: bool, low: bool }
+    Down { x: f32, y: f32, clicks: u32, shift: bool, block: bool, low: bool }
     Drag { x: f32, y: f32 }
     Up
     Wheel { dy: f32, zoom: bool, low: bool }
@@ -22,6 +22,8 @@ pub enum Msg {
     Submit
     Close
     CloseReport
+    /// The wheel over the document beside.
+    Roll { dy: f32 }
     /// Shows the next line of a replay.
     Replay
     /// Opens a pane at the side, or closes it when empty.
@@ -84,6 +86,13 @@ pub struct State {
     pub window: bool
     pub panes: Panes
     pub hand: Hand
+    /// Other open documents, the one beside, this one's number and how many there have been.
+    pub others: Vec<Shelved>
+    pub beside: Beside
+    pub no: u32
+    pub count: u32
+    /// The mouse is selecting a block.
+    pub blocking: bool
     /// The pane at the right, by its command, and what was copied, the newest last.
     pub side: str
     pub clips: Vec<engine.Clip>
@@ -305,7 +314,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.on_input() { move e => route(e, s.pressed, s.panes.low) }
             if s.panes.split && !s.panes.low { other_pane(s, mut v, area) }
             }
-            if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v) }
+            if s.shows_beside() && !s.panes.focus { beside_pane(s, mut v) } else if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v) }
             }
             if s.panes.focus { return }
             let foot = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(12.0, 4.0) })
@@ -334,7 +343,7 @@ priv fn other_pane(s: State, mut v: ui.View<Msg>, area: ui.StyleId) {
 
 priv fn route(e: ui.InputEvent, pressed: bool, low: bool) -> ui.Reply<Msg> {
     match e.kind {
-        .Down { button: .Left, clicks } => .Send(.Down { x: e.x, y: e.y, clicks, shift: e.mods.shift, low })
+        .Down { button: .Left, clicks } => .Send(.Down { x: e.x, y: e.y, clicks, shift: e.mods.shift, block: e.mods.opt, low })
         // Moving without the button held changes nothing, so it must not cause a frame.
         .Move => if pressed { .Send(.Drag { x: e.x, y: e.y }) } else { .Pass }
         .Up { .. } | .Cancel => .Send(.Up)

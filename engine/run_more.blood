@@ -50,7 +50,7 @@ pub fn Editor.run_more(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             if grew.1.before(y) || grew == (x, y) { e.set_caret(c, false); let _ = e.run("select.sentence", Args.none()); grew = e.range() }
             if grew.1.before(y) || grew == (x, y) || x.para != y.para { e.anchor = doc.Pos { para: x.para, at: 0u64 }; e.caret = doc.Pos { para: y.para, at: e.d.paras[y.para].text.len() }; if e.range() == (x, y) { e.select_all() } }
         }
-        "select.stopExtending" => e.extending = false
+        "select.stopExtending" => { e.extending = false; e.block_mode = false }
         "table.selectColumn" => {
             if !e.in_table() { return .Err("Put the caret in a table first") }
             let p = e.caret.para

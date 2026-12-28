@@ -60,6 +60,12 @@ pub struct Editor {
     pub recording: Option<Vec<str>>
     /// Moving the caret extends the selection.
     pub extending: bool
+    /// A block of columns, its pieces, and whether moving the caret stretches it.
+    pub block: Option<Block> = .None
+    pub strips: Vec<Strip> = []
+    pub block_mode: bool = false
+    /// What a block's pieces all start from, while a command runs on each.
+    pub lead: Option<doc.CharProps> = .None
     /// Story being edited; 0 is the body.
     pub active: u32
     pub aside: Aside
@@ -105,6 +111,7 @@ pub fn Editor.format_here(e: Editor) -> u32 {
 }
 
 pub fn Editor.chars_here(e: Editor) -> doc.CharProps {
+    if e.lead is .Some(c) { return c }
     e.d.resolve_text(e.format_here(), e.d.paras[e.range().0.para])
 }
 
@@ -140,6 +147,7 @@ priv fn Editor.after_change(mut e: Editor, p: doc.Patch) {
 
 pub fn Editor.insert(mut e: Editor, text: str) {
     if e.locked("text.insert") is .Some(_) || e.held_shut() is .Some(_) { return }
+    if e.drop_block() { let n = e.undo.len(); e.insert(text); if e.undo.len() > n { e.join_steps(2u64) }; return }
     if e.leave_prompt() { e.insert(text); e.join_steps(2u64); return }
     // Text typed beside a picture is text, not another picture.
     let c = e.fresh(doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] })
@@ -169,6 +177,7 @@ pub fn Editor.insert(mut e: Editor, text: str) {
 
 pub fn Editor.erase(mut e: Editor, forward: bool, word: bool) {
     if e.locked("text.delete") is .Some(_) || e.held_shut() is .Some(_) || e.holds_fast() { return }
+    if e.drop_block() { return }
     if !e.has_selection() {
         let m: Move = if forward { if word { .WordRight } else { .Right } } else { if word { .WordLeft } else { .Left } }
         let to = e.target(m)
@@ -214,7 +223,7 @@ pub fn Editor.set_caret(mut e: Editor, to: doc.Pos, extend: bool) {
 
 pub fn Editor.travel(mut e: Editor, m: Move, shift: bool) {
     e.seal()
-    let extend = shift || e.extending
+    let extend = shift || e.extending || e.block_mode
     // Left and Right first collapse a selection to its edge.
     if !extend && e.has_selection() && m is .Left | .Right {
         let (a, b) = e.range()
@@ -227,6 +236,7 @@ pub fn Editor.travel(mut e: Editor, m: Move, shift: bool) {
     let to = e.target(m)
     e.set_caret(to, extend)
     if vertical { e.goal = goal }
+    if e.block_mode { let x = if vertical { goal } else { e.caret_x() }; e.stretch_block(x) }
 }
 
 pub fn Editor.caret_line(e: Editor) -> u64 { e.l.lines[e.caret.para].line_at(e.caret.at) }
@@ -414,6 +424,7 @@ pub fn Editor.format_paras(mut e: Editor, patch: doc.ParaProps) {
 }
 
 pub fn Editor.selected_text(e: Editor) -> str {
+    if e.has_block() { return e.block_text() }
     let (a, b) = e.range()
     e.d.text_of(a, b)
 }
