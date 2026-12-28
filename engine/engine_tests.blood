@@ -63,3 +63,28 @@ test "up and down keep the column through a short line" {
     e.travel(.Down, false)
     assert e.caret == doc.Pos { para: 2u64, at: 10u64 }
 }
+
+test "a link written as a field, one to a bookmark and a line of the contents all lead somewhere" {
+    let e = open("One\nTwo\nThree")
+    let h = e.d.usual_style("heading 1")
+    e.d.paras[2u64].props.style = h
+    e.relayout()
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    let _ = e.run("insert.bookmark", Args.none().with("name", "spot"))
+    e.set_caret(doc.Pos { para: 1u64, at: 0u64 }, false)
+    let _ = e.run("insert.link", Args.none().with("address", "#spot").with("text", "there"))
+    let _ = e.run("insert.link", Args.none().with("address", "https://example.org/").with("text", "web"))
+    let bytes = docx.write(mut e.d) catch { _ => { assert false; return } }
+    let back = Editor.new(docx.read(move bytes) catch { _ => { assert false; return } }, move e.book, move e.faces)
+    let w = back.places()
+    let all = back.links_in(1u64, w)
+    assert all.len() == 2u64
+    let (inside, out) = if all[0u64].label.starts_with("#") { (0u64, 1u64) } else { (1u64, 0u64) }
+    assert all[inside].goes == .Some(0u64) && all[out].label == "https://example.org/" && all[out].goes is .None
+    back.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    let _ = back.run("references.toc", Args.none())
+    let v = back.places()
+    let line = back.links_in(0u64, v)
+    assert line.len() == 1u64
+    assert back.d.paras[line[0u64].goes ?? 0u64].text == "Three"
+}

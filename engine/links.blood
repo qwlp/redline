@@ -1,0 +1,75 @@
+/// Links in the text, and where they lead.
+namespace engine
+
+/// Bytes `[from, to)` of a paragraph lead to `label`, an address, or to paragraph `goes`.
+pub struct Link { pub from: u64, pub to: u64, pub label: str, pub goes: Option<u64> }
+
+/// Bookmarks by name, and entries of generated lists by paragraph, with the paragraph each is about.
+pub struct Places { pub marks: Map<str, u64>, pub lists: Map<u64, u64> }
+
+pub fn Editor.places(e: Editor) -> Places {
+    let out = Places { marks: Map.new(), lists: Map.new() }
+    for i in 0..e.d.paras.len() { for s in e.d.paras[i].spans {
+        let o = e.d.formats[s.format.to_u64()].object.to_u64()
+        if o == 0u64 || !e.d.objects[o].raw.starts_with("<w:bookmarkStart") { continue }
+        out.marks.insert(docx.head_attr(e.d.objects[o].raw, "w:name"), i)
+    } }
+    let at: u64 = 0u64
+    while e.find_block("TOC ", at) is .Some(b) {
+        let all = e.entries(b.2)
+        for k in 0..all.len() { if b.0 + k <= b.1 { out.lists.insert(b.0 + k, all[k].2) } }
+        at = b.1 + 1u64
+    }
+    out
+}
+
+/// The links in a paragraph of the main text.
+pub fn Editor.links_in(e: Editor, para: u64, w: Places) -> Vec<Link> {
+    let out: Vec<Link> = []
+    let p: view doc.Para = e.d.paras[para]
+    let from: u64 = 0u64
+    let open: Vec<(u64, u64)> = []
+    for s in p.spans {
+        let o = e.d.formats[s.format.to_u64()].object.to_u64()
+        let end = s.end.to_u64()
+        if o != 0u64 {
+            let x: view doc.Object = e.d.objects[o]
+            match x.kind {
+                .Open => open.push((end, if x.raw.starts_with("<w:hyperlink") { o } else { 0u64 }))
+                .Close => if open.try_pop() is .Some(q) { if q.1 != 0u64 && from > q.0 {
+                    let label = e.d.objects[q.1].label.clone()
+                    let goes: Option<u64> = if label.starts_with("#") { if label == "#_top" { .Some(0u64) } else { w.marks.lookup(label[1u64..label.len()].clone()) } } else { .None }
+                    out.push(Link { from: q.0, to: from, label: move label, goes })
+                } }
+                .Field => {
+                    // Numbers and titles that stand for a bookmark lead to it.
+                    let word = x.code.trim().split(" ")
+                    let kind = word[0u64].upper()
+                    if (kind == "REF" || kind == "PAGEREF" || kind == "NOTEREF") && word.len() > 1u64 && open.is_empty() {
+                        if w.marks.lookup(word[1u64].clone()) is .Some(at) { out.push(Link { from, to: end, label: "#${word[1u64]}", goes: .Some(at) }) }
+                    }
+                }
+                _ => {}
+            }
+        }
+        from = end
+    }
+    // A line in the contents leads to its heading.
+    if out.is_empty() && !p.text.is_empty() { if w.lists.lookup(para) is .Some(at) { out.push(Link { from: 0u64, to: p.text.len(), label: "", goes: .Some(at) }) } }
+    out
+}
+
+/// The link at the caret.
+pub fn Editor.link_here(e: Editor) -> Option<Link> {
+    if !e.near_link() { return .None }
+    let w = e.places()
+    for l in e.links_in(e.caret.para, w) { if e.caret.at >= l.from && e.caret.at <= l.to { return .Some(Link { from: l.from, to: l.to, label: l.label.clone(), goes: l.goes }) } }
+    .None
+}
+
+/// Whether the caret's paragraph may hold a link, which is quick to tell.
+priv fn Editor.near_link(e: Editor) -> bool {
+    if e.d.styles[e.d.para_style(e.d.paras[e.caret.para].props).to_u64()].name.lower().starts_with("toc") { return true }
+    for s in e.d.paras[e.caret.para].spans { let o = e.d.formats[s.format.to_u64()].object.to_u64(); if o != 0u64 { if e.d.objects[o].kind is .Open | .Field { return true } } }
+    e.find_block("TOC ", 0u64) is .Some(_)
+}

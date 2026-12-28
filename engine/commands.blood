@@ -94,6 +94,7 @@ table.fromText|Insert|Tables|Text to table||separator:Columns separated by:c=tab
 insert.video|Insert|Illustrations|Online video||address:Its address:t:https://;title:Title:t:
 insert.link|Insert|Links|Link|Ctrl+K|address:Address:t:https://;text:Text to show:t:
 insert.removeLink|Insert|Links|Remove link||
+insert.openLink|Insert|Links|Open link||
 insert.bookmark|Insert|Links|Bookmark||name:Name:t:
 insert.crossReference|Insert|Links|Cross-reference||name:Bookmark:t:;show:Show:c=text/page:text
 review.newComment|Insert|Comments|Comment|Ctrl+Alt+M|text:Comment:t:

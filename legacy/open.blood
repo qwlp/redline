@@ -670,21 +670,8 @@ fn symbol(u: u32) -> str {
     match u & 255u32 { 0xb7u32 => "\u{2022}", 0xa7u32 => "\u{25aa}", 0xd8u32 => "\u{27a2}", 0xfcu32 => "\u{2713}", 0xfbu32 => "\u{2717}", 0xe0u32 => "\u{2192}", 0xdfu32 => "\u{2190}", 0x4au32 => "\u{263a}", 0xfeu32 => "\u{2611}", 0xa8u32 => "\u{2610}", 0xd4u32 => "\u{2122}", 0xd3u32 => "\u{a9}", 0xd2u32 => "\u{ae}", _ => formats.letter(u) }
 }
 
-/// The address in a link's instruction: outside, or a place inside after `#`.
-fn address(code: str) -> str {
-    let parts = code.split("\"")
-    let to = ""
-    let i: u64 = 1u64
-    while i < parts.len() {
-        if parts[i - 1u64].trim().ends_with("\\l") { to.push("#${parts[i]}") } else if to.is_empty() && !parts[i - 1u64].trim().ends_with("\\o") && !parts[i - 1u64].trim().ends_with("\\t") { to = parts[i].clone() }
-        i += 2u64
-    }
-    if to.is_empty() { for w in code.split(" ") { if !w.is_empty() && !w.starts_with("\\") && w.trim().upper() != "HYPERLINK" { to = w.trim().clone(); break } } }
-    to
-}
-
 fn Word.open_link(mut r: Word, code: str) {
-    let to = address(code)
+    let to = docx.address(code)
     if to.starts_with("#") { r.b.object(doc.Object.plain(.Open, "<w:hyperlink w:anchor=\"${docx.esc(to[1u64..to.len()])}\">", to), doc.CharProps {}) } else { r.b.link(to) }
 }
 

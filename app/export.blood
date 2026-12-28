@@ -111,10 +111,10 @@ priv fn leaves(mut s: State, only: Option<u64>) -> Vec<paper.Leaf> {
         s.scroll = s.sheet(n).y
         let t = s.sheet(n)
         s.view_h = t.h
-        if only is .None && s.e.l.blank_before(n) { out.push(paper.Leaf { ink: paper.Ink.new(), w: t.geo.page_w, h: t.geo.page_h, left: t.x, top: t.y }) }
+        if only is .None && s.e.l.blank_before(n) { out.push(paper.Leaf { ink: paper.Ink.new(), w: t.geo.page_w, h: t.geo.page_h, left: t.x, top: t.y, page: std.u64.MAX, links: [] }) }
         let ink = paper.Ink.new()
         paint_sheet(s, mut ink, n)
-        out.push(paper.Leaf { ink: move ink, w: t.geo.page_w, h: t.geo.page_h, left: t.x, top: t.y })
+        out.push(paper.Leaf { ink: move ink, w: t.geo.page_w, h: t.geo.page_h, left: t.x, top: t.y, page: n, links: [] })
     }
     s.panes = move panes
     s.zoom = old.0
@@ -129,6 +129,12 @@ priv fn leaves(mut s: State, only: Option<u64>) -> Vec<paper.Leaf> {
     out
 }
 
+/// Which sheet of paper a paragraph starts on, and how far down in points.
+priv fn State.place_on(s: State, para: u64, leaf_of: Vec<u64>) -> (u64, f32) {
+    let (page, at) = s.e.l.find(s.e.d, para.to_u32(), 0u32)
+    (if page < leaf_of.len() { leaf_of[page] } else { 0u64 }, s.e.l.pages[page].top + at.y)
+}
+
 priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs } {
     let photos: Map<u64, paper.Photo> = Map.new()
     let kept = s.drawable.clone()
@@ -139,6 +145,8 @@ priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs } {
         }
     }
     s.load_outlines()
+    let w = s.e.places()
+    s.leads = move w.lists
     let pages = leaves(mut s, .None)
     let wants: Vec<u32> = []
     for p in pages { for w in p.ink.wants { if !wants.contains(w) { wants.push(w) } } }
@@ -157,7 +165,34 @@ priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs } {
         let bytes: Vec<u8> = if !need[i] || f.file.is_empty() { [] } else { std.sys.Fs.read(f.file) catch { std.sys.IoError { .. } => [] } }
         sources.push(paper.Source { bytes: move bytes, index: f.index })
     }
-    paper.write(pages, s.e.book, sources, photos, docx.leaf(s.e.path))
+    s.leads = Map.new()
+    // Where each page went, now that empty ones are among them.
+    let leaf_of: Vec<u64> = []
+    for i in 0..pages.len() { if pages[i].page != std.u64.MAX { leaf_of.push(i) } }
+    for p in mut pages {
+        for h in p.ink.hot {
+            let to = ""
+            let goal: Option<u64> = if h.object == 0u32 { .Some(h.para) } else { .None }
+            if h.object != 0u32 {
+                let o: view doc.Object = s.e.d.objects[h.object.to_u64()]
+                if o.kind is .Field { goal = w.marks.lookup(o.code.trim().split(" ")[1u64].clone()) } else if o.label.starts_with("#") { goal = if o.label == "#_top" { .Some(0u64) } else { w.marks.lookup(o.label[1u64..o.label.len()].clone()) } } else { to = o.label.clone() }
+            }
+            if to.is_empty() && goal is .None { continue }
+            let (leaf, down) = if goal is .Some(g) { s.place_on(g, leaf_of) } else { (0u64, 0.0f32) }
+            p.links.push(paper.Lead { x: (h.x - p.left) / paper.SCALE, y: (h.y - p.top) / paper.SCALE, w: h.w / paper.SCALE, h: h.h / paper.SCALE, to: move to, leaf, down })
+        }
+    }
+    let marks: Vec<paper.Heading> = []
+    for i in 0..s.e.d.paras.len() {
+        let level = s.e.d.resolve_at(i).outline
+        if level == 0u32 || level > 9u32 { continue }
+        let name = s.e.shown_text(i).trim().clone()
+        if name.is_empty() { continue }
+        let (leaf, down) = s.place_on(i, leaf_of)
+        let mark: view str = s.e.l.lines[i].label
+        marks.push(paper.Heading { level, name: if mark.is_empty() { move name } else { "$mark $name" }, leaf, down })
+    }
+    paper.write(pages, s.e.book, sources, photos, docx.leaf(s.e.path), marks)
 }
 
 /// Writes the document as a PDF, or prints it, in which case `to` names the printer.

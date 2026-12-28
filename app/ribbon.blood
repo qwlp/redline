@@ -436,16 +436,20 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         }
         .Roll { dy } => { s.roll_beside(dy); if s.beside.sync { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()) } }
         .Replay => if s.replay_step() { cmds.after(std.time.millis(160i64), .Replay) }
-        .Down { x, y, clicks, shift, block, low } if !(s.hand.tool is .Text) => { let _ = (clicks, shift, block); s.use_pane(low); s.pressed = true; s.hand_down(x, y) }
+        .Down { x, y, clicks, shift, block, low, .. } if !(s.hand.tool is .Text) => { let _ = (clicks, shift, block); s.use_pane(low); s.pressed = true; s.hand_down(x, y) }
         .Drag { x, y } if !(s.hand.tool is .Text) => s.hand_move(x, y)
         .Up if !(s.hand.tool is .Text) => { s.pressed = false; match s.hand_up() { .Err(m) => s.status = move m, .Ok(m) => if !m.is_empty() { s.status = move m } } }
-        .Down { x, y, clicks, shift, block, low } => {
+        .Down { x, y, clicks, shift, block, low, follow } => {
             s.use_pane(low)
             s.blocking = block && clicks == 1u32
             s.e.block_mode = false
             click(mut s, x, y, shift, clicks)
             // Double and triple clicks keep the word or paragraph they chose.
             s.pressed = clicks == 1u32 || s.grab is .Some(_)
+            if clicks == 1u32 && !shift && !s.e.has_selection() && s.e.link_here() is .Some(l) {
+                if follow { s.pressed = false; start_command(mut s, "insert.openLink", host, mut cmds); return }
+                s.status = if l.label.is_empty() || l.goes is .Some(_) { "Ctrl+click goes there" } else { "Ctrl+click opens ${l.label}" }
+            } else if s.status.starts_with("Ctrl+click ") { s.status = "" }
             // A click on a box to tick ticks it.
             if clicks == 1u32 && !shift && !s.e.design && s.e.held() is .Some(h) {
                 if s.e.caret.at >= h.from && s.e.caret.at <= h.to && s.e.control_in(h).kind is .Check { s.pressed = false; s.status = match s.perform("developer.toggleCheckBox", engine.Args.none(), host) { .Ok(m) => m, .Err(m) => m } }

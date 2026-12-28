@@ -6,7 +6,7 @@ pub enum Msg {
     Key { key: ui.KeyIn, mods: ui.Mods }
     Text { text: str }
     /// `low` tells which pane, when there are two.
-    Down { x: f32, y: f32, clicks: u32, shift: bool, block: bool, low: bool }
+    Down { x: f32, y: f32, clicks: u32, shift: bool, block: bool, low: bool, follow: bool }
     Drag { x: f32, y: f32 }
     Up
     Wheel { dy: f32, zoom: bool, low: bool }
@@ -121,6 +121,8 @@ pub struct State {
     pub orders: Vec<str>
     /// Text put in since the fonts were last checked.
     pub typed: str
+    /// Lines of generated lists and the paragraphs they are about, while a PDF is made.
+    pub leads: Map<u64, u64>
 }
 
 pub const BAR: f32 = 104.0
@@ -431,7 +433,7 @@ priv fn other_pane(s: State, mut v: ui.View<Msg>, area: ui.StyleId) {
 
 priv fn route(e: ui.InputEvent, pressed: bool, low: bool) -> ui.Reply<Msg> {
     match e.kind {
-        .Down { button: .Left, clicks } => .Send(.Down { x: e.x, y: e.y, clicks, shift: e.mods.shift, block: e.mods.opt, low })
+        .Down { button: .Left, clicks } => .Send(.Down { x: e.x, y: e.y, clicks, shift: e.mods.shift, block: e.mods.opt, low, follow: e.mods.ctrl || e.mods.cmd })
         // Moving without the button held changes nothing, so it must not cause a frame.
         .Move => if pressed { .Send(.Drag { x: e.x, y: e.y }) } else { .Pass }
         .Up { .. } | .Cancel => .Send(.Up)

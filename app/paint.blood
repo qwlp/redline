@@ -15,6 +15,22 @@ pub struct Brush { pub k: f32, number: i32, pages: u64, numbers: doc.NumFormat, 
 
 priv const WHOLE: (f32, f32) = (0.0f32, 1.0e9f32)
 
+/// Links in a paragraph: where each starts and ends, and its object.
+priv fn hot_in(d: doc.Document, p: doc.Para) -> Vec<(u64, u64, u32)> {
+    let out: Vec<(u64, u64, u32)> = []
+    let open: Vec<(u64, u32)> = []
+    let from: u64 = 0u64
+    for s in p.spans {
+        let o = d.formats[s.format.to_u64()].object
+        if o != 0u32 {
+            let x: view doc.Object = d.objects[o.to_u64()]
+            if x.kind is .Open { open.push((s.end.to_u64(), if x.raw.starts_with("<w:hyperlink") { o } else { 0u32 })) } else if x.kind is .Close { if open.try_pop() is .Some(q) { if q.1 != 0u32 && from > q.0 { out.push((q.0, from, q.1)) } } } else if x.kind is .Field && open.is_empty() && (x.code.starts_with("REF ") || x.code.starts_with("PAGEREF ")) { out.push((from, s.end.to_u64(), o)) }
+        }
+        from = s.end.to_u64()
+    }
+    out
+}
+
 priv fn has_change(d: doc.Document, p: doc.Para) -> bool {
     if p.props.ins != 0u32 || p.props.del != 0u32 { return true }
     for s in p.spans { let c = d.formats[s.format.to_u64()]; if c.ins != 0u32 || c.del != 0u32 { return true } }
@@ -322,6 +338,14 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
                     }
                     if xb > xa { v.shape(paper.Shape { x: ox + xa * k, y: top + ln.skip * k, w: (xb - xa) * k, h: std.num.max(ln.height - ln.skip, 12.0) * k, fill: (0xb7d3fbu32) }) }
                 }
+            }
+            if !s.window {
+                for h in hot_in(s.e.d, paras[para]) {
+                    if h.1 <= ln.from.to_u64() || h.0 >= ln.to.to_u64() { continue }
+                    let (xa, xb) = (l.x_at(s.e.d, s.e.book, para, li.to_u64(), std.num.max(h.0, ln.from.to_u64())), if h.1 >= ln.to.to_u64() { ln.x + ln.width } else { l.x_at(s.e.d, s.e.book, para, li.to_u64(), h.1) })
+                    v.hot.push(paper.Hot { object: h.2, para: 0u64, x: ox + std.num.min(xa, xb) * k, y: top, w: std.f32.abs(xb - xa) * k, h: ln.height * k })
+                }
+                if live { if s.leads.lookup(para) is .Some(to) { v.hot.push(paper.Hot { object: 0u32, para: to, x: ox + ln.x * k, y: top, w: ln.width * k, h: ln.height * k }) } }
             }
             if li == 0u32 && !q.label.is_empty() { paint_label(s, mut v, paras[para], q, ox, top + ln.base * k, b) }
             if live && s.window && s.e.spell.on && !s.e.spell.books.is_empty() {

@@ -293,6 +293,15 @@ pub fn Build.add(mut b: Build, text: str, format: u32) {
     if n > 0u64 && b.spans[n - 1u64].format == format { b.spans[n - 1u64].end = end } else { b.spans.push(doc.Span { end, format }) }
 }
 
+/// Where a link goes: an address, or a place inside after `#`.
+priv fn Reader.leads(r: Reader, raw: str) -> str {
+    if !raw.starts_with("<w:hyperlink") { return "" }
+    let to = r.rels.lookup(head_attr(raw, "r:id")) ?? ""
+    let mark = head_attr(raw, "w:anchor")
+    if !mark.is_empty() { to.push("#$mark") }
+    to
+}
+
 priv fn Reader.object(mut r: Reader, mut b: Build, kind: doc.ObjectKind, move raw: str, label: str, format: u32) {
     r.place(mut b, doc.Object.plain(kind, move raw, label), format)
 }
@@ -357,7 +366,7 @@ priv fn Reader.paragraph(mut r: Reader, mut c: Cursor) fails { Error } {
             "r" => if k is .StartTag { r.run(mut c, mut b)? }
             _ if is_change(name) => if k is .StartTag { r.change(c, name) }
             "moveFromRangeStart" | "moveFromRangeEnd" | "moveToRangeStart" | "moveToRangeEnd" => { let _ = c.element()? }
-            "hyperlink" | "smartTag" if k is .StartTag => { let raw = c.raw(c.from); r.object(mut b, .Open, move raw, "", 0u32) }
+            "hyperlink" | "smartTag" if k is .StartTag => { let raw = c.raw(c.from); let to = r.leads(raw); r.object(mut b, .Open, move raw, to, 0u32) }
             // Word writes these again itself.
             "proofErr" => { let _ = c.element()? }
             "oMath" | "oMathPara" => {

@@ -100,7 +100,7 @@ pub fn Editor.find_block(e: Editor, word: str, after: u64) -> Option<(u64, u64, 
 }
 
 /// Entries for a generated list: text, level from 1, and paragraph.
-priv fn Editor.entries(e: Editor, code: str) -> Vec<(str, u32, u64)> {
+fn Editor.entries(e: Editor, code: str) -> Vec<(str, u32, u64)> {
     let out: Vec<(str, u32, u64)> = []
     let top: u32 = 3u32
     let label = ""

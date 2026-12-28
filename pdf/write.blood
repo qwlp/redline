@@ -8,7 +8,51 @@ pub struct Source { pub bytes: Vec<u8>, pub index: u64 }
 pub struct Photo { pub w: u32, pub h: u32, pub pixels: Vec<u8> }
 
 /// A page in points, drawn at `SCALE` units a point from `(left, top)`.
-pub struct Leaf { pub ink: Ink, pub w: f32, pub h: f32, pub left: f32, pub top: f32 }
+pub struct Leaf { pub ink: Ink, pub w: f32, pub h: f32, pub left: f32, pub top: f32
+    /// The document's page; the largest number for an empty one put in.
+    pub page: u64
+    pub links: Vec<Lead> }
+
+/// A place on a page that leads to an address, or, if that is empty, to a height on another page.
+pub struct Lead { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub to: str, pub leaf: u64, pub down: f32 }
+
+/// A heading for the list beside the pages.
+pub struct Heading { pub level: u32, pub name: str, pub leaf: u64, pub down: f32 }
+
+priv fn wide(t: str) -> str { let out = "FEFF"; for ch in t.chars() { out.push(utf16(ch)) }; out }
+
+priv fn bytes_hex(t: str) -> str { let out = ""; for i in 0..t.len() { out.push(hex4(t.byte(i).to_u32())[2u64..4u64]) }; out }
+
+/// Writes the headings as a tree and returns its root, or 0 if there are none.
+priv fn Out.outline(mut o: Out, marks: Vec<Heading>, leaves: Vec<Leaf>, first: u64) -> u64 {
+    if marks.is_empty() { return 0u64 }
+    let root = o.at.len() + 1u64
+    let n = marks.len()
+    // Each one's parent, neighbours and children; n stands for none, or for the root as a parent.
+    let (parent, prev, next, head, tail, kids): (Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>) = ([], [], [], [], [], [])
+    for _ in 0..n + 1u64 { parent.push(n); prev.push(n); next.push(n); head.push(n); tail.push(n); kids.push(0u64) }
+    let over: Vec<u64> = []
+    for i in 0..n {
+        while over.len() > 0u64 && marks[over[over.len() - 1u64]].level >= marks[i].level { let _ = over.try_pop() }
+        let up = if over.is_empty() { n } else { over[over.len() - 1u64] }
+        parent[i] = up
+        if head[up] == n { head[up] = i } else { prev[i] = tail[up]; next[tail[up]] = i }
+        tail[up] = i
+        kids[up] += 1u64
+        over.push(i)
+    }
+    let _ = o.object("<</Type /Outlines /First ${root + 1u64 + head[n]} 0 R /Last ${root + 1u64 + tail[n]} 0 R /Count ${kids[n]}>>")
+    for i in 0..n {
+        let t = "<</Title <${wide(marks[i].name)}> /Parent ${if parent[i] == n { root } else { root + 1u64 + parent[i] }} 0 R"
+        if prev[i] != n { t.push(" /Prev ${root + 1u64 + prev[i]} 0 R") }
+        if next[i] != n { t.push(" /Next ${root + 1u64 + next[i]} 0 R") }
+        if head[i] != n { t.push(" /First ${root + 1u64 + head[i]} 0 R /Last ${root + 1u64 + tail[i]} 0 R /Count -${kids[i]}") }
+        let l = std.num.min(marks[i].leaf, leaves.len() - 1u64)
+        t.push(" /Dest [${first + l} 0 R /XYZ 0 ${num(std.num.max(leaves[l].h - marks[i].down, 0.0))} null]>>")
+        let _ = o.object(t)
+    }
+    root
+}
 
 /// Fine enough that rounding to whole units doesn't show.
 pub const SCALE: f32 = 8.0
@@ -66,7 +110,7 @@ pub struct Pdf { pub bytes: Vec<u8>
     /// Some font couldn't be embedded, so its text is missing.
     pub lost: bool }
 
-pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: Map<u64, Photo>, title: str) -> Pdf {
+pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: Map<u64, Photo>, title: str, marks: Vec<Heading>) -> Pdf {
     let out = Out { b: std.bytes.Bytes.new(), at: [] }
     let rough = false
     let lost = false
@@ -158,11 +202,21 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
     let res = out.object("<</ExtGState <<$soft>> /Font <<$fonts>> /XObject <<$shown>>>>")
     let root = out.at.len() + pages.len() + 1u64
     let kids = ""
-    for p in pages { kids.push(" ${out.object("<</Type /Page /Parent $root 0 R /MediaBox [0 0 ${num(p.1)} ${num(p.2)}] /Resources $res 0 R /Contents ${p.0} 0 R>>")} 0 R") }
+    let first = out.at.len() + 1u64
+    for i in 0..pages.len() {
+        let p = pages[i]
+        let spots = ""
+        for l in leaves[i].links {
+            spots.push("<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [${num(l.x)} ${num(p.2 - l.y - l.h)} ${num(l.x + l.w)} ${num(p.2 - l.y)}]")
+            if l.to.is_empty() { let k = std.num.min(l.leaf, leaves.len() - 1u64); spots.push(" /Dest [${first + k} 0 R /XYZ 0 ${num(std.num.max(leaves[k].h - l.down, 0.0))} null]>>") } else { spots.push(" /A <</S /URI /URI <${bytes_hex(l.to)}>>>>>") }
+        }
+        let extra = if spots.is_empty() { "" } else { " /Annots [$spots]" }
+        kids.push(" ${out.object("<</Type /Page /Parent $root 0 R /MediaBox [0 0 ${num(p.1)} ${num(p.2)}] /Resources $res 0 R /Contents ${p.0} 0 R$extra>>")} 0 R")
+    }
     let _ = out.object("<</Type /Pages /Count ${pages.len()} /Kids [$kids]>>")
-    let cat = out.object("<</Type /Catalog /Pages $root 0 R>>")
-    let name = "FEFF"
-    for ch in title.chars() { name.push(utf16(ch)) }
+    let tree = out.outline(marks, leaves, first)
+    let cat = out.object("<</Type /Catalog /Pages $root 0 R${if tree == 0u64 { "" } else { " /Outlines $tree 0 R" }}>>")
+    let name = wide(title)
     let info = out.object("<</Title <$name> /Producer (WordCraft)>>")
     let start = out.b.len()
     out.b.push_str("xref\n0 ${out.at.len() + 1u64}\n0000000000 65535 f \n")

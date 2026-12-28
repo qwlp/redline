@@ -117,7 +117,7 @@ priv fn RtfOut.runs(mut w: RtfOut, mut d: doc.Document, i: u64) -> str {
         let (kind, raw, label, code, story, media) = { let o: view doc.Object = d.objects[x.object]; (o.kind, o.raw.clone(), o.label.clone(), o.code.clone(), o.story, o.media) }
         match kind {
             .Open => if raw.starts_with("<w:hyperlink") {
-                let to = named_in(raw, "w:anchor")
+                let to = if label.starts_with("#") { label[1u64..label.len()].clone() } else { "" }
                 let rule = if to.is_empty() { label.replace("\"", "") } else { "" }
                 out.push("{\\field{\\*\\fldinst{HYPERLINK ${if to.is_empty() { "\"${escaped(rule)}\"" } else { "\\\\l \"${escaped(to)}\"" }}}}{\\fldrslt ")
                 open += 1u64

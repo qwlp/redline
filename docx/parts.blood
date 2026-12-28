@@ -302,6 +302,19 @@ pub fn known_field(code: str) -> bool {
     false
 }
 
+/// The address in a link's instruction: outside, or a place inside after `#`.
+pub fn address(code: str) -> str {
+    let parts = code.split("\"")
+    let to = ""
+    let i: u64 = 1u64
+    while i < parts.len() {
+        if parts[i - 1u64].trim().ends_with("\\l") { to.push("#${parts[i]}") } else if to.is_empty() && !parts[i - 1u64].trim().ends_with("\\o") && !parts[i - 1u64].trim().ends_with("\\t") { to = parts[i].clone() }
+        i += 2u64
+    }
+    if to.is_empty() { for w in code.split(" ") { if !w.is_empty() && !w.starts_with("\\") && w.trim().upper() != "HYPERLINK" { to = w.trim().clone(); break } } }
+    to
+}
+
 /// Turns the marks and text of a simple field inside one paragraph into a single object.
 pub fn Reader.fold_fields(mut r: Reader, mut b: Build) {
     let any = false
@@ -311,6 +324,8 @@ pub fn Reader.fold_fields(mut r: Reader, mut b: Build) {
     let spans = std.mem.take(mut b.spans)
     let from: u64 = 0u64
     let i: u64 = 0u64
+    // Where the links being read end.
+    let ends: Vec<u64> = []
     while i < spans.len() {
         let s = spans[i]
         let o = r.d.formats[s.format.to_u64()].object.to_u64()
@@ -355,10 +370,44 @@ pub fn Reader.fold_fields(mut r: Reader, mut b: Build) {
                 continue
             }
         }
+        // A link written as a field: its opening and end become a link's own.
+        if o != 0u64 && r.d.objects[o].raw.contains("w:fldCharType=\"begin\"") {
+            let code = ""
+            let (k, depth, start, stop): (u64, u64, u64, u64) = (i + 1u64, 0u64, 0u64, 0u64)
+            while k < spans.len() {
+                let raw: view str = r.d.objects[r.d.formats[spans[k].format.to_u64()].object.to_u64()].raw
+                if raw.contains("w:fldCharType=\"begin\"") { depth += 1u64 } else if raw.contains("w:fldCharType=\"end\"") { if depth == 0u64 { stop = k; break }; depth -= 1u64 } else if depth == 0u64 && start == 0u64 && raw.contains("w:fldCharType=\"separate\"") { start = k } else if start == 0u64 { code.push(words_of(raw)) }
+                k += 1u64
+            }
+            if start != 0u64 && stop != 0u64 && code.trim().upper().starts_with("HYPERLINK") {
+                let to = address(code)
+                r.place(mut b, doc.Object.plain(.Open, if to.starts_with("#") { "<w:hyperlink w:anchor=\"${esc(to[1u64..to.len()])}\">" } else { "<w:hyperlink r:id=\"wc-link:${esc(to)}\">" }, to), 0u32)
+                ends.push(stop)
+                from = spans[start].end.to_u64()
+                i = start + 1u64
+                continue
+            }
+        }
+        if ends.len() > 0u64 && ends[ends.len() - 1u64] == i {
+            let _ = ends.try_pop()
+            r.place(mut b, doc.Object.plain(.Close, "", ""), 0u32)
+            from = s.end.to_u64()
+            i += 1u64
+            continue
+        }
         b.add(old[from..s.end.to_u64()], s.format)
         from = s.end.to_u64()
         i += 1u64
     }
+}
+
+/// The instruction a field's mark holds.
+priv fn words_of(raw: str) -> str {
+    let p = (try raw.find("<w:instrText")).ok() ?? return ""
+    let t = raw[p..raw.len()].clone()
+    let a = (t.find(">") ?? 0u64) + 1u64
+    let z = t.find("</w:instrText>") ?? a
+    if z > a { xml.decode(std.bytes.of_str(t[a..z])) } else { "" }
 }
 
 /// Changes to a package: parts to write, and entries for its two kinds of index.

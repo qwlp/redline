@@ -340,8 +340,7 @@ priv fn Odf.runs(mut o: Odf, p: doc.Para) -> str {
         let (kind, raw, label, code, story) = { let x: view doc.Object = o.d.objects[k]; (x.kind, x.raw.clone(), x.label.clone(), x.code.clone(), x.story) }
         match kind {
             .Open => if raw.starts_with("<w:hyperlink") {
-                let to = named_in(raw, "w:anchor")
-                out.push("<text:a xlink:type=\"simple\" xlink:href=\"${if to.is_empty() { docx.esc(label) } else { "#$to" }}\">")
+                out.push("<text:a xlink:type=\"simple\" xlink:href=\"${docx.esc(label)}\">")
                 links += 1u64
             }
             .Close => if links > 0u64 { out.push("</text:a>"); links -= 1u64 }

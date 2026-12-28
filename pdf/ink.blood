@@ -36,7 +36,11 @@ pub struct Layer { pub arts: Vec<Art>, pub pics: Vec<Pic>, pub ops: Vec<Op>, pub
 @derive(Copy)
 pub struct Spot { pub object: u32, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub page: u64, pub floats: bool }
 
-pub struct Ink { pub spots: Vec<Spot>, pub sheet: Layer, pub behind: Vec<Layer>, pub body: Layer, pub front: Vec<Layer>, pub text: str, pub at: Depth
+/// Where a link was drawn on paper: the link's object, or the paragraph a line of the contents is about.
+@derive(Copy)
+pub struct Hot { pub object: u32, pub para: u64, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+pub struct Ink { pub spots: Vec<Spot>, pub hot: Vec<Hot>, pub sheet: Layer, pub behind: Vec<Layer>, pub body: Layer, pub front: Vec<Layer>, pub text: str, pub at: Depth
     /// Faces whose outlines were needed but aren't loaded.
     pub wants: Vec<u32> }
 
@@ -45,7 +49,7 @@ pub enum Depth { Sheet, Behind, Body, Front }
 
 pub fn Layer.new() -> Layer { Layer { arts: [], pics: [], ops: [], late: [] } }
 
-pub fn Ink.new() -> Ink { Ink { spots: [], sheet: Layer.new(), behind: [], body: Layer.new(), front: [], text: "", at: .Body, wants: [] } }
+pub fn Ink.new() -> Ink { Ink { spots: [], hot: [], sheet: Layer.new(), behind: [], body: Layer.new(), front: [], text: "", at: .Body, wants: [] } }
 
 /// What is drawn next goes here, in a layer of its own if behind or before the text.
 pub fn Ink.go(mut i: Ink, d: Depth) {
