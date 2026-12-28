@@ -1,0 +1,162 @@
+/// Edits. Each one replaces a run of whole paragraphs, which makes undo a swap.
+namespace doc
+
+pub struct Patch {
+    /// First paragraph replaced.
+    pub at: u64
+    /// How many paragraphs now stand where `old` was.
+    pub now: u64
+    pub old: Vec<Para>
+}
+
+pub fn Para.format_at(p: Para, at: u64) -> u32 {
+    // Typing at a boundary continues the text before it, as Word does.
+    for s in p.spans {
+        if at <= s.end.to_u64() { return s.format }
+    }
+    p.spans[p.spans.len() - 1u64].format
+}
+
+priv fn push_span(mut out: Vec<Span>, end: u32, format: u32) {
+    let n = out.len()
+    let start = if n == 0u64 { 0u32 } else { out[n - 1u64].end }
+    if end <= start { return }
+    if n > 0u64 && out[n - 1u64].format == format { out[n - 1u64].end = end } else { out.push(Span { end, format }) }
+}
+
+/// Copies the spans covering `[from, to)` onto `out`, moved so they start at `base`.
+pub fn copy_spans(mut out: Vec<Span>, spans: Vec<Span>, from: u32, to: u32, base: u32) {
+    let start: u32 = 0u32
+    for s in spans {
+        let a = std.num.max(start, from)
+        let b = std.num.min(s.end, to)
+        if a < b { push_span(mut out, base + (b - from), s.format) }
+        start = s.end
+    }
+}
+
+pub fn seal(mut spans: Vec<Span>, len: u64, format: u32) {
+    if spans.len() == 0u64 { spans.push(Span { end: len.to_u32(), format }) }
+}
+
+/// Replaces `[from, to)` with `text`; `\n` in `text` starts a new paragraph.
+pub fn Document.replace(mut d: Document, from: Pos, to: Pos, text: str, format: u32) -> (Patch, Pos) {
+    let head = d.paras[from.para].text[0..from.at].clone()
+    let tail = d.paras[to.para].text[to.at..d.paras[to.para].text.len()].clone()
+    let head_format = d.paras[from.para].format_at(from.at)
+    let tail_len = tail.len()
+
+    let head_spans: Vec<Span> = []
+    copy_spans(mut head_spans, d.paras[from.para].spans, 0u32, from.at.to_u32(), 0u32)
+    let props = d.paras[from.para].props
+    let cell = d.paras[from.para].cell
+    let made: Vec<Para> = []
+    let cur = move head
+    let spans = move head_spans
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        if i > 0u64 {
+            seal(mut spans, cur.len(), head_format)
+            let rev = d.stamp()
+            // A section break belongs to the end of its paragraph, so only the last part keeps it.
+            let part = if d.kept[props.kept.to_u64()].contains("<w:sectPr") { ParaProps { kept: 0u32, ..props } } else { props }
+            made.push(Para { text: std.mem.take(mut cur), spans: std.mem.take(mut spans), props: part, cell, rev })
+        }
+        cur.push(lines[i])
+        push_span(mut spans, cur.len().to_u32(), format)
+    }
+    let end = Pos { para: from.para + made.len(), at: cur.len() }
+    let base = cur.len().to_u32()
+    copy_spans(mut spans, d.paras[to.para].spans, to.at.to_u32(), to.at.to_u32() + tail_len.to_u32(), base)
+    cur.push(tail)
+    seal(mut spans, cur.len(), if text.is_empty() { head_format } else { format })
+    let rev = d.stamp()
+    made.push(Para { text: move cur, spans: move spans, props, cell, rev })
+    (d.swap(from.para, to.para - from.para + 1u64, move made), end)
+}
+
+/// Puts `with` where `count` paragraphs from `at` were. Undo and redo are this same call.
+pub fn Document.swap(mut d: Document, at: u64, count: u64, move with: Vec<Para>) -> Patch {
+    let now = with.len()
+    let old: Vec<Para> = []
+    if count == now {
+        let i = at
+        for p in move with {
+            old.push(std.mem.replace(mut d.paras[i], move p))
+            i += 1u64
+        }
+        return Patch { at, now, old: move old }
+    }
+    let all = std.mem.take(mut d.paras)
+    let out: Vec<Para> = Vec.with_capacity(all.len() - count + now)
+    let i: u64 = 0
+    let fresh = move with
+    for p in move all {
+        if i == at { out.append_move(std.mem.take(mut fresh)) }
+        if i >= at && i < at + count { old.push(move p) } else { out.push(move p) }
+        i += 1u64
+    }
+    if at >= i { out.append_move(std.mem.take(mut fresh)) }
+    d.paras = move out
+    Patch { at, now, old: move old }
+}
+
+pub fn Document.apply(mut d: Document, move p: Patch) -> Patch {
+    let Patch { at, now, old } = move p
+    for q in mut old { q.rev = d.stamp() }
+    d.swap(at, now, move old)
+}
+
+/// Lays `patch` over the formatting of `[from, to)`.
+pub fn Document.format_range(mut d: Document, from: Pos, to: Pos, patch: CharProps) -> Patch {
+    let made: Vec<Para> = []
+    for i in from.para..to.para + 1u64 {
+        let p = d.paras[i].clone()
+        let len = p.text.len()
+        let a = if i == from.para { from.at.to_u32() } else { 0u32 }
+        let b = if i == to.para { to.at.to_u32() } else { len.to_u32() }
+        let out: Vec<Span> = []
+        copy_spans(mut out, p.spans, 0u32, a, 0u32)
+        let start: u32 = 0u32
+        for s in p.spans {
+            let x = std.num.max(start, a)
+            let y = std.num.min(s.end, b)
+            if x < y {
+                let f = d.intern(patch.over(d.formats[s.format.to_u64()]))
+                push_span(mut out, y, f)
+            }
+            start = s.end
+        }
+        copy_spans(mut out, p.spans, b, len.to_u32(), b)
+        if len == 0u64 {
+            let f = d.intern(patch.over(d.formats[p.spans[0u64].format.to_u64()]))
+            out.push(Span { end: 0u32, format: f })
+        }
+        p.spans = move out
+        p.rev = d.stamp()
+        made.push(move p)
+    }
+    d.swap(from.para, to.para - from.para + 1u64, move made)
+}
+
+pub fn Document.format_paras(mut d: Document, first: u64, last: u64, patch: ParaProps) -> Patch {
+    let made: Vec<Para> = []
+    for i in first..last + 1u64 {
+        let p = d.paras[i].clone()
+        p.props = patch.over(p.props)
+        p.rev = d.stamp()
+        made.push(move p)
+    }
+    d.swap(first, last - first + 1u64, move made)
+}
+
+pub fn Document.text_of(d: Document, from: Pos, to: Pos) -> str {
+    let out = ""
+    for i in from.para..to.para + 1u64 {
+        let a = if i == from.para { from.at } else { 0u64 }
+        let b = if i == to.para { to.at } else { d.paras[i].text.len() }
+        if i > from.para { out.push("\n") }
+        out.push(d.paras[i].text[a..b])
+    }
+    out
+}

@@ -1,0 +1,347 @@
+/// The editor without a window: caret, selection, undo and commands over one document.
+namespace engine
+
+@derive(Copy, Eq, Show)
+pub enum Move { Left, Right, WordLeft, WordRight, Up, Down, LineStart, LineEnd, DocStart, DocEnd, PageUp, PageDown }
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Typing, Erasing, Other }
+
+priv struct Step {
+    /// Steps with the same number undo together.
+    group: u64
+    patch: doc.Patch
+    anchor: doc.Pos
+    caret: doc.Pos
+    kind: Kind
+}
+
+pub struct Editor {
+    pub d: doc.Document
+    pub l: layout.Layout
+    pub book: font.Book
+    pub faces: layout.Faces
+    pub anchor: doc.Pos
+    pub caret: doc.Pos
+    /// Column Up and Down aim for; negative when the caret moved some other way.
+    goal: f32
+    /// Formatting chosen with nothing selected, used by the next character typed.
+    pub pending: Option<u32>
+    group: u64
+    undo: Vec<Step>
+    redo: Vec<Step>
+    pub changed: bool
+    pub path: str
+}
+
+pub fn Editor.new(move d: doc.Document, move book: font.Book, move faces: layout.Faces) -> Editor {
+    let zero = doc.Pos { para: 0u64, at: 0u64 }
+    let e = Editor {
+        d: move d, l: layout.Layout.empty(), book: move book, faces: move faces
+        anchor: zero, caret: zero, goal: -1.0, pending: .None, group: 0u64, undo: [], redo: [], changed: false, path: ""
+    }
+    e.relayout()
+    e
+}
+
+pub fn Editor.relayout(mut e: Editor) { e.l.full(e.d, e.book, e.faces) }
+
+pub fn Editor.range(e: Editor) -> (doc.Pos, doc.Pos) {
+    if e.caret.before(e.anchor) { (e.caret, e.anchor) } else { (e.anchor, e.caret) }
+}
+
+pub fn Editor.has_selection(e: Editor) -> bool { e.anchor != e.caret }
+
+/// Formatting the next typed character takes.
+pub fn Editor.format_here(e: Editor) -> u32 {
+    if e.pending is .Some(f) { return f }
+    let (a, b) = e.range()
+    // Replacing a selection takes the formatting of its first character.
+    if a.para == b.para && a.at < b.at { return e.d.paras[a.para].format_at(a.at + 1u64) }
+    e.d.paras[a.para].format_at(a.at)
+}
+
+pub fn Editor.chars_here(e: Editor) -> doc.CharProps {
+    e.d.resolve_chars(e.format_here(), e.d.paras[e.range().0.para].props)
+}
+
+pub fn Editor.commit(mut e: Editor, move patch: doc.Patch, anchor: doc.Pos, caret: doc.Pos, kind: Kind) {
+    e.l.update(e.d, e.book, e.faces, patch.at, patch.old.len(), patch.now)
+    e.redo.clear()
+    e.changed = true
+    // A burst of typing in one paragraph is one undo step that keeps the oldest text.
+    let n = e.undo.len()
+    if !(kind is .Other) && n > 0u64 && patch.now == 1u64 && patch.old.len() == 1u64 {
+        let top = e.undo[n - 1u64].kind == kind && e.undo[n - 1u64].patch.at == patch.at && e.undo[n - 1u64].patch.now == 1u64
+        if top { return }
+    }
+    e.group += 1u64
+    e.undo.push(Step { group: e.group, patch: move patch, anchor, caret, kind })
+}
+
+/// Ends the current typing burst, so the next edit undoes separately.
+pub fn Editor.seal(mut e: Editor) {
+    let n = e.undo.len()
+    if n > 0u64 { e.undo[n - 1u64].kind = .Other }
+}
+
+pub fn Editor.insert(mut e: Editor, text: str) {
+    // Text typed beside a picture is text, not another picture.
+    let format = e.d.intern(doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] })
+    let (a, b) = e.range()
+    let (anchor, caret) = (e.anchor, e.caret)
+    if crosses(e.d, a, b) {
+        e.erase(true, false)
+        e.insert(text)
+        let n = e.undo.len()
+        e.undo[n - 1u64].group = e.undo[n - 2u64].group
+        return
+    }
+    if a != b { e.seal() }
+    let (patch, end) = e.d.replace(a, b, text, format)
+    e.commit(move patch, anchor, caret, if text.contains("\n") { .Other } else { .Typing })
+    e.set_caret(end, false)
+}
+
+pub fn Editor.erase(mut e: Editor, forward: bool, word: bool) {
+    if !e.has_selection() {
+        let m: Move = if forward { if word { .WordRight } else { .Right } } else { if word { .WordLeft } else { .Left } }
+        let to = e.target(m)
+        if to == e.caret { return }
+        let caret = e.caret
+        let (a, b) = if forward { (caret, to) } else { (to, caret) }
+        // Backspace and Delete stop at a cell's edge.
+        if e.d.paras[a.para].cell != e.d.paras[b.para].cell { return }
+        let (patch, end) = e.d.replace(a, b, "", 0u32)
+        e.commit(move patch, caret, caret, if a.para == b.para { .Erasing } else { .Other })
+        e.set_caret(end, false)
+        return
+    }
+    let (a, b) = e.range()
+    let (anchor, caret) = (e.anchor, e.caret)
+    if crosses(e.d, a, b) {
+        let patch = e.d.clear_across(a, b)
+        e.commit(move patch, anchor, caret, .Other)
+        let para = std.num.min(a.para, e.d.paras.len() - 1u64)
+        e.set_caret(doc.Pos { para, at: std.num.min(a.at, e.d.paras[para].text.len()) }, false)
+        return
+    }
+    let (patch, end) = e.d.replace(a, b, "", 0u32)
+    e.commit(move patch, anchor, caret, .Other)
+    e.set_caret(end, false)
+}
+
+/// Whether a range touches more than one cell, or a cell and the body.
+priv fn crosses(d: doc.Document, a: doc.Pos, b: doc.Pos) -> bool {
+    for i in a.para..b.para + 1u64 { if d.paras[i].cell != d.paras[a.para].cell { return true } }
+    false
+}
+
+pub fn Editor.set_caret(mut e: Editor, to: doc.Pos, extend: bool) {
+    e.caret = to
+    if !extend { e.anchor = to }
+    e.goal = -1.0
+    e.pending = .None
+}
+
+pub fn Editor.travel(mut e: Editor, m: Move, extend: bool) {
+    e.seal()
+    // Left and Right first collapse a selection to its edge.
+    if !extend && e.has_selection() && m is .Left | .Right {
+        let (a, b) = e.range()
+        e.set_caret(if m is .Left { a } else { b }, false)
+        return
+    }
+    let vertical = m is .Up | .Down | .PageUp | .PageDown
+    let goal = if vertical && e.goal >= 0.0 { e.goal } else { e.caret_x() }
+    e.goal = goal
+    let to = e.target(m)
+    e.set_caret(to, extend)
+    if vertical { e.goal = goal }
+}
+
+pub fn Editor.caret_line(e: Editor) -> u64 { e.l.lines[e.caret.para].line_at(e.caret.at) }
+
+pub fn Editor.caret_x(e: Editor) -> f32 { e.l.para_x(e.d, e.caret.para) + e.l.x_at(e.d, e.book, e.caret.para, e.caret_line(), e.caret.at) }
+
+priv fn is_word(b: u8) -> bool {
+    b >= 128u8 || (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b == 39u8
+}
+
+priv fn Editor.target(e: Editor, m: Move) -> doc.Pos {
+    let p = e.caret.para
+    let at = e.caret.at
+    let text: view str = e.d.paras[p].text
+    let last = e.d.paras.len() - 1u64
+    match m {
+        .Left => if at > 0u64 { doc.Pos { para: p, at: std.text.prev_grapheme(text, at) } } else if p > 0u64 { doc.Pos { para: p - 1u64, at: e.d.paras[p - 1u64].text.len() } } else { e.caret }
+        .Right => if at < text.len() { doc.Pos { para: p, at: std.text.next_grapheme(text, at) } } else if p < last { doc.Pos { para: p + 1u64, at: 0u64 } } else { e.caret }
+        .WordLeft => {
+            if at == 0u64 { return if p > 0u64 { doc.Pos { para: p - 1u64, at: e.d.paras[p - 1u64].text.len() } } else { e.caret } }
+            let i = at
+            while i > 0u64 && text.byte(i - 1u64) == 32u8 { i -= 1u64 }
+            if i > 0u64 {
+                let w = is_word(text.byte(i - 1u64))
+                while i > 0u64 && text.byte(i - 1u64) != 32u8 && is_word(text.byte(i - 1u64)) == w { i -= 1u64 }
+            }
+            doc.Pos { para: p, at: i }
+        }
+        .WordRight => {
+            let n = text.len()
+            if at == n { return if p < last { doc.Pos { para: p + 1u64, at: 0u64 } } else { e.caret } }
+            let i = at
+            let w = is_word(text.byte(i))
+            while i < n && text.byte(i) != 32u8 && is_word(text.byte(i)) == w { i += 1u64 }
+            while i < n && text.byte(i) == 32u8 { i += 1u64 }
+            doc.Pos { para: p, at: i }
+        }
+        .LineStart => doc.Pos { para: p, at: e.l.lines[p].lines[e.caret_line()].from.to_u64() }
+        .LineEnd => {
+            let k = e.caret_line()
+            let end = e.l.lines[p].lines[k].to.to_u64()
+            if k + 1u64 < e.l.lines[p].lines.len() { doc.Pos { para: p, at: std.text.prev_grapheme(text, end) } } else { doc.Pos { para: p, at: end } }
+        }
+        .DocStart => doc.Pos { para: 0u64, at: 0u64 }
+        .DocEnd => doc.Pos { para: last, at: e.d.paras[last].text.len() }
+        .Up => e.step_lines(-1i64)
+        .Down => e.step_lines(1i64)
+        .PageUp => e.step_lines(-30i64)
+        .PageDown => e.step_lines(30i64)
+    }
+}
+
+priv fn Editor.step_lines(e: Editor, by: i64) -> doc.Pos {
+    let p = e.caret.para
+    let k = e.caret_line()
+    let left = by
+    while left < 0i64 {
+        if k > 0u64 { k -= 1u64 } else if e.beyond(p, true) is .Some(q) { p = q; k = e.l.lines[p].lines.len() - 1u64 } else { break }
+        left += 1i64
+    }
+    while left > 0i64 {
+        if k + 1u64 < e.l.lines[p].lines.len() { k += 1u64 } else if e.beyond(p, false) is .Some(q) { p = q; k = 0u64 } else { break }
+        left -= 1i64
+    }
+    doc.Pos { para: p, at: e.l.near(e.d, e.book, p, k, e.goal - e.l.para_x(e.d, p)) }
+}
+
+/// The paragraph drawn directly above or below one, at the column the caret is keeping.
+priv fn Editor.beyond(e: Editor, p: u64, up: bool) -> Option<u64> {
+    let cell = e.d.paras[p].cell
+    let q = p
+    if up { if p == 0u64 { if cell == 0u32 { return .None } } else { q = p - 1u64 } } else { q = p + 1u64 }
+    if q != p && q < e.d.paras.len() && e.d.paras[q].cell == cell { return .Some(q) }
+    let row: u64 = 0u64
+    if cell != 0u32 {
+        let c: view doc.Cell = e.d.cells[cell.to_u64()]
+        let (a, b) = e.d.table_range(p)
+        let n = e.d.tables[c.table.to_u64()].rows.len()
+        row = c.row.to_u64()
+        if up && row == 0u64 { return if a > 0u64 { .Some(a - 1u64) } else { .None } }
+        if !up { while row + 1u64 < n && e.d.covered(c.table, row + 1u64, c.col) { row += 1u64 } }
+        if !up && row + 1u64 >= n { return if b < e.d.paras.len() { .Some(b) } else { .None } }
+        row = if up { row - 1u64 } else { row + 1u64 }
+        q = p
+    } else {
+        if q >= e.d.paras.len() { return .None }
+        row = e.d.cells[e.d.paras[q].cell.to_u64()].row.to_u64()
+    }
+    let to = e.l.cell_under(e.d, e.d.table_of(q), row.to_u32(), e.goal)
+    let (first, end) = e.d.cell_range(q, to)
+    .Some(if up { end - 1u64 } else { first })
+}
+
+pub fn Editor.click(mut e: Editor, page: u64, x: f32, y: f32, extend: bool, clicks: u32) {
+    e.seal()
+    let to = e.l.hit(e.d, e.book, page, x, y)
+    e.set_caret(to, extend)
+    if clicks == 2u32 {
+        let text: view str = e.d.paras[to.para].text
+        let a = to.at
+        let b = to.at
+        while a > 0u64 && is_word(text.byte(a - 1u64)) { a -= 1u64 }
+        while b < text.len() && is_word(text.byte(b)) { b += 1u64 }
+        e.anchor = doc.Pos { para: to.para, at: a }
+        e.caret = doc.Pos { para: to.para, at: b }
+    }
+    if clicks >= 3u32 {
+        e.anchor = doc.Pos { para: to.para, at: 0u64 }
+        e.caret = doc.Pos { para: to.para, at: e.d.paras[to.para].text.len() }
+    }
+}
+
+pub fn Editor.select_all(mut e: Editor) {
+    let last = e.d.paras.len() - 1u64
+    e.anchor = doc.Pos { para: 0u64, at: 0u64 }
+    e.caret = doc.Pos { para: last, at: e.d.paras[last].text.len() }
+}
+
+pub fn Editor.undo_once(mut e: Editor) {
+    loop {
+        let .Some(s) = e.undo.try_pop() else { return }
+        let group = s.group
+        let r = e.revert(move s)
+        e.redo.push(move r)
+        let n = e.undo.len()
+        if n == 0u64 || e.undo[n - 1u64].group != group { return }
+    }
+}
+
+pub fn Editor.redo_once(mut e: Editor) {
+    loop {
+        let .Some(s) = e.redo.try_pop() else { return }
+        let group = s.group
+        let r = e.revert(move s)
+        e.undo.push(move r)
+        let n = e.redo.len()
+        if n == 0u64 || e.redo[n - 1u64].group != group { return }
+    }
+}
+
+priv fn Editor.revert(mut e: Editor, move s: Step) -> Step {
+    let Step { group, patch, anchor, caret, kind: _ } = move s
+    let back = Step { group, patch: e.d.apply(move patch), anchor: e.anchor, caret: e.caret, kind: .Other }
+    e.l.update(e.d, e.book, e.faces, back.patch.at, back.patch.old.len(), back.patch.now)
+    e.anchor = anchor
+    e.caret = caret
+    e.goal = -1.0
+    e.pending = .None
+    e.changed = true
+    back
+}
+
+/// Applies character formatting to the selection, or to what is typed next.
+pub fn Editor.format(mut e: Editor, patch: doc.CharProps) {
+    if !e.has_selection() {
+        let now = e.d.formats[e.format_here().to_u64()]
+        e.pending = .Some(e.d.intern(patch.over(now)))
+        return
+    }
+    let (a, b) = e.range()
+    let p = e.d.format_range(a, b, patch)
+    e.commit(move p, e.anchor, e.caret, .Other)
+}
+
+pub fn Editor.format_paras(mut e: Editor, patch: doc.ParaProps) {
+    let (a, b) = e.range()
+    let p = e.d.format_paras(a.para, b.para, patch)
+    e.commit(move p, e.anchor, e.caret, .Other)
+}
+
+pub fn Editor.selected_text(e: Editor) -> str {
+    let (a, b) = e.range()
+    e.d.text_of(a, b)
+}
+
+/// Page and top of the caret's line on it, both for drawing and for scrolling to it.
+pub fn Editor.caret_place(e: Editor) -> (u64, f32, f32) {
+    let k = e.caret_line().to_u32()
+    let page = e.l.page_of(e.d, e.caret.para.to_u32(), k)
+    for s in e.l.pages[page].slices {
+        if s.para.to_u64() != e.caret.para || k < s.first || k >= s.last { continue }
+        let y = s.y
+        for i in s.first..k { y += e.l.lines[e.caret.para].lines[i.to_u64()].height }
+        return (page, y, e.l.lines[e.caret.para].lines[k.to_u64()].height)
+    }
+    (page, 0.0, 14.0)
+}

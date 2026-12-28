@@ -1,0 +1,89 @@
+namespace doc
+
+priv fn sample(text: str) -> Document {
+    let d = Document.blank()
+    let zero = Pos { para: 0u64, at: 0u64 }
+    let _ = d.replace(zero, zero, text, 0u32)
+    d
+}
+
+priv fn whole(d: Document) -> str {
+    let last = d.paras.len() - 1u64
+    d.text_of(Pos { para: 0u64, at: 0u64 }, Pos { para: last, at: d.paras[last].text.len() })
+}
+
+/// Spans rise strictly and cover the text exactly.
+priv fn sound(d: Document) -> bool {
+    for p in d.paras {
+        if p.spans.len() == 0u64 { return false }
+        if p.spans[p.spans.len() - 1u64].end.to_u64() != p.text.len() { return false }
+        for i in 1..p.spans.len() {
+            if p.spans[i].end <= p.spans[i - 1u64].end { return false }
+        }
+    }
+    true
+}
+
+test "typing newlines splits paragraphs and undo joins them" {
+    let d = sample("hello world")
+    let at = Pos { para: 0u64, at: 5u64 }
+    let (undo, end) = d.replace(at, at, "\nbig\n", 0u32)
+    assert whole(d) == "hello\nbig\n world"
+    assert end == Pos { para: 2u64, at: 0u64 }
+    let redo = d.apply(move undo)
+    assert whole(d) == "hello world"
+    let _ = d.apply(move redo)
+    assert whole(d) == "hello\nbig\n world"
+    assert sound(d)
+}
+
+test "deleting across paragraphs keeps the formatting of both ends" {
+    let d = sample("one\ntwo\nthree")
+    let _ = d.format_range(Pos { para: 2u64, at: 0u64 }, Pos { para: 2u64, at: 5u64 }, CharProps { bold: .On })
+    let _ = d.replace(Pos { para: 0u64, at: 1u64 }, Pos { para: 2u64, at: 2u64 }, "", 0u32)
+    assert whole(d) == "oree"
+    assert d.formats[d.paras[0u64].format_at(1u64).to_u64()].bold == .Inherit
+    assert d.formats[d.paras[0u64].format_at(4u64).to_u64()].bold == .On
+    assert sound(d)
+}
+
+test "formatting part of a run splits it and clearing merges it back" {
+    let d = sample("abcdef")
+    let a = Pos { para: 0u64, at: 2u64 }
+    let b = Pos { para: 0u64, at: 4u64 }
+    let undo = d.format_range(a, b, CharProps { italic: .On })
+    assert d.paras[0u64].spans.len() == 3u64
+    let _ = d.apply(move undo)
+    assert d.paras[0u64].spans.len() == 1u64
+}
+
+test "a style loop ends" {
+    let d = Document.blank()
+    d.styles[1u64].based_on = 1u32
+    let p = d.resolve_para(ParaProps {})
+    assert p.after == 160i32
+}
+
+test "random edits keep spans sound and undo restores the text" (seed: u64, mut random: std.Tape) {
+    let d = sample("The quick brown fox\njumps over\nthe lazy dog")
+    let before = whole(d)
+    let undos: Vec<Patch> = []
+    for _ in 0..12 {
+        let p = random.pick(d.paras.len())
+        let a = random.pick(d.paras[p].text.len() + 1u64)
+        let q = p + random.pick(d.paras.len() - p)
+        let low = if q == p { a } else { 0u64 }
+        let b = low + random.pick(d.paras[q].text.len() - low + 1u64)
+        let from = Pos { para: p, at: a }
+        let to = Pos { para: q, at: b }
+        if random.pick(3u64) == 0u64 {
+            undos.push(d.format_range(from, to, CharProps { bold: .On }))
+        } else {
+            let (u, _) = d.replace(from, to, if random.pick(2u64) == 0u64 { "x\ny" } else { "" }, 0u32)
+            undos.push(move u)
+        }
+        assert sound(d)
+    }
+    while (try undos.pop()).ok() is .Some(u) { let _ = d.apply(move u) }
+    assert whole(d) == before
+}

@@ -1,0 +1,292 @@
+/// Tables. A paragraph names its cell, and cells, rows and tables are records that are only ever
+/// added: changing a table's structure makes a new record, so undo is still a paragraph swap.
+namespace doc
+
+@derive(Copy, Eq, Show)
+pub enum Merge {
+    None
+    Start
+    /// Covered by the cell above; has no paragraphs of its own.
+    Continue
+}
+
+/// A line's width in eighths of a point; -1 inherits, 0 draws nothing.
+@derive(Copy, Eq, Show)
+pub struct Border { pub size: i32 = -1i32, pub color: u32 = 0u32 }
+
+@derive(Copy, Eq, Show)
+pub struct TableProps {
+    pub top: Border = Border {}
+    pub left: Border = Border {}
+    pub bottom: Border = Border {}
+    pub right: Border = Border {}
+    pub across: Border = Border {}
+    pub down: Border = Border {}
+    /// Space between a cell's edge and its text, in twips.
+    pub pad_top: i32 = UNSET
+    pub pad_left: i32 = UNSET
+    pub pad_bottom: i32 = UNSET
+    pub pad_right: i32 = UNSET
+    pub indent: i32 = UNSET
+    pub align: Align = .Inherit
+}
+
+pub fn Border.over(a: Border, b: Border) -> Border { if a.size >= 0i32 { a } else { b } }
+
+priv fn either(a: i32, b: i32) -> i32 { if a == UNSET { b } else { a } }
+
+pub fn TableProps.over(a: TableProps, b: TableProps) -> TableProps {
+    TableProps {
+        top: a.top.over(b.top), left: a.left.over(b.left), bottom: a.bottom.over(b.bottom)
+        right: a.right.over(b.right), across: a.across.over(b.across), down: a.down.over(b.down)
+        pad_top: either(a.pad_top, b.pad_top), pad_left: either(a.pad_left, b.pad_left)
+        pad_bottom: either(a.pad_bottom, b.pad_bottom), pad_right: either(a.pad_right, b.pad_right)
+        indent: either(a.indent, b.indent), align: if a.align is .Inherit { b.align } else { a.align }
+    }
+}
+
+pub struct Cell {
+    pub table: u32
+    pub row: u32
+    /// First grid column and how many it covers.
+    pub col: u32
+    pub span: u32
+    pub merge: Merge
+    /// Own borders and padding; unset fields use the table's.
+    pub props: TableProps
+    pub fill: u32
+    /// Where the text sits in a taller row: 0 top, 0.5 middle, 1 bottom.
+    pub anchor: f32
+    /// `tcPr` as read, and the content of a `Continue` cell.
+    pub raw: str
+    pub hidden: str
+    /// The width or span changed since `raw` was read.
+    pub resized: bool
+}
+
+pub struct Row {
+    pub cells: Vec<u32>
+    /// Twips; 0 lets the text decide.
+    pub height: i32
+    pub exact: bool
+    /// Repeated at the top of each page.
+    pub header: bool
+    pub whole: bool
+    /// Row properties as read, and markup that followed the row.
+    pub raw: str
+    pub trail: str
+}
+
+pub struct Table {
+    pub rows: Vec<Row>
+    /// Column widths in twips.
+    pub grid: Vec<i32>
+    /// Resolved: every field is set.
+    pub props: TableProps
+    pub style: u32
+    pub raw: str
+}
+
+pub const TABLE_BASE: TableProps = TableProps {
+    top: Border { size: 0i32 }, left: Border { size: 0i32 }, bottom: Border { size: 0i32 }
+    right: Border { size: 0i32 }, across: Border { size: 0i32 }, down: Border { size: 0i32 }
+    pad_top: 0i32, pad_left: 108i32, pad_bottom: 0i32, pad_right: 108i32, indent: 0i32, align: .Left
+}
+
+pub fn Document.table_of(d: Document, para: u64) -> u32 { d.cells[d.paras[para].cell.to_u64()].table }
+
+/// First and one past the last paragraph of the table around `para`.
+pub fn Document.table_range(d: Document, para: u64) -> (u64, u64) {
+    let t = d.table_of(para)
+    let a = para
+    let b = para + 1u64
+    while a > 0u64 && d.table_of(a - 1u64) == t { a -= 1u64 }
+    while b < d.paras.len() && d.table_of(b) == t { b += 1u64 }
+    (a, b)
+}
+
+/// First paragraph of the row around `para`.
+pub fn Document.row_start(d: Document, para: u64) -> u64 {
+    let c: view Cell = d.cells[d.paras[para].cell.to_u64()]
+    if c.table == 0u32 { return para }
+    let a = para
+    while a > 0u64 {
+        let q: view Cell = d.cells[d.paras[a - 1u64].cell.to_u64()]
+        if q.table != c.table || q.row != c.row { break }
+        a -= 1u64
+    }
+    a
+}
+
+/// Left edge and width of a cell from the table's own left edge, in twips.
+pub fn Document.cell_extent(d: Document, cell: u32) -> (i32, i32) {
+    let c: view Cell = d.cells[cell.to_u64()]
+    let grid: view Vec<i32> = d.tables[c.table.to_u64()].grid
+    let x: i32 = 0i32
+    let w: i32 = 0i32
+    for i in 0..grid.len() {
+        if i < c.col.to_u64() { x += grid[i] } else if i < (c.col + c.span).to_u64() { w += grid[i] }
+    }
+    (x, w)
+}
+
+/// The cell of `row` covering grid column `col`, following a merge up to the cell with the text.
+pub fn Document.cell_at(d: Document, table: u32, row: u64, col: u32) -> u32 {
+    let t: view Table = d.tables[table.to_u64()]
+    let r = std.num.min(row, t.rows.len() - 1u64)
+    loop {
+        let found: u32 = 0u32
+        for c in t.rows[r].cells {
+            if found == 0u32 || d.cells[c.to_u64()].col <= col { found = c }
+        }
+        if !(d.cells[found.to_u64()].merge is .Continue) || r == 0u64 { return found }
+        r -= 1u64
+    }
+}
+
+/// Paragraphs `[first, end)` of `cell`, looking through the table around `near`.
+pub fn Document.cell_range(d: Document, near: u64, cell: u32) -> (u64, u64) {
+    let (a, b) = d.table_range(near)
+    while a < b && d.paras[a].cell != cell { a += 1u64 }
+    let e = a
+    while e < b && d.paras[e].cell == cell { e += 1u64 }
+    (a, e)
+}
+
+/// How a changed table is made: each new cell either takes an old cell's text or starts empty.
+pub struct Plan { pub from: u32, pub cell: Cell }
+
+pub fn Cell.duplicate(c: Cell) -> Cell { c.clone() }
+
+/// Replaces the table around `para`. `rows[i]` pairs with `plans[i]`.
+pub fn Document.rebuild(mut d: Document, para: u64, move grid: Vec<i32>, move rows: Vec<Row>, move plans: Vec<Vec<Plan>>) -> Patch {
+    let (a, b) = d.table_range(para)
+    let old = d.table_of(para).to_u64()
+    let id = d.tables.len().to_u32()
+    let made: Vec<Para> = []
+    let ri: u64 = 0u64
+    for plan in move plans {
+        rows[ri].cells.clear()
+        for p in move plan {
+            let Plan { from, cell } = move p
+            let ix = d.cells.len().to_u32()
+            cell.table = id
+            cell.row = ri.to_u32()
+            let shown = !(cell.merge is .Continue)
+            rows[ri].cells.push(ix)
+            d.cells.push(move cell)
+            if !shown { continue }
+            let n = made.len()
+            if from != 0u32 {
+                for i in a..b {
+                    if d.paras[i].cell == from {
+                        let q = d.paras[i].clone()
+                        q.cell = ix
+                        q.rev = d.stamp()
+                        made.push(move q)
+                    }
+                }
+            }
+            if made.len() == n {
+                let rev = d.stamp()
+                made.push(Para { text: "", spans: [Span { end: 0u32, format: 0u32 }], props: ParaProps {}, cell: ix, rev })
+            }
+        }
+        ri += 1u64
+    }
+    let (props, style, raw) = (d.tables[old].props, d.tables[old].style, d.tables[old].raw.clone())
+    d.tables.push(Table { rows: move rows, grid: move grid, props, style, raw: move raw })
+    d.swap(a, b - a, move made)
+}
+
+/// A bordered table of empty cells after paragraph `para`, `width` twips across.
+pub fn Document.new_table(mut d: Document, para: u64, rows: u64, cols: u64, width: i32) -> Patch {
+    let line = Border { size: 4i32, color: COLOR_AUTO }
+    let id = d.tables.len().to_u32()
+    let grid: Vec<i32> = []
+    for _ in 0..cols { grid.push(width / cols.to_i32()) }
+    let made: Vec<Para> = [d.paras[para].clone()]
+    let list: Vec<Row> = []
+    for r in 0..rows {
+        let row = Row { cells: [], height: 0i32, exact: false, header: false, whole: false, raw: "", trail: "" }
+        for c in 0..cols {
+            let ix = d.cells.len().to_u32()
+            row.cells.push(ix)
+            d.cells.push(Cell { table: id, row: r.to_u32(), col: c.to_u32(), span: 1u32, merge: .None, props: TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: true })
+            let rev = d.stamp()
+            made.push(Para { text: "", spans: [Span { end: 0u32, format: 0u32 }], props: ParaProps { after: 0i32, line: 240i32, rule: .Multiple }, cell: ix, rev })
+        }
+        list.push(move row)
+    }
+    d.tables.push(Table {
+        rows: move list, grid: move grid, style: 0u32, raw: ""
+        props: TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line, ..TABLE_BASE }
+    })
+    // A table is always followed by an ordinary paragraph, so there is somewhere to type after it.
+    if para + 1u64 >= d.paras.len() || d.paras[para + 1u64].cell != 0u32 {
+        let rev = d.stamp()
+        made.push(Para { text: "", spans: [Span { end: 0u32, format: 0u32 }], props: ParaProps {}, cell: 0u32, rev })
+    }
+    d.swap(para, 1u64, move made)
+}
+
+priv fn Para.cut(p: Para, from: u64, to: u64) -> Para {
+    let spans: Vec<Span> = []
+    copy_spans(mut spans, p.spans, from.to_u32(), to.to_u32(), 0u32)
+    seal(mut spans, to - from, p.format_at(from))
+    Para { text: p.text[from..to].clone(), spans: move spans, props: p.props, cell: p.cell, rev: p.rev }
+}
+
+/// Deletes a selection that crosses cell edges. Tables wholly inside it go; in others the
+/// selected cells are emptied but stay.
+pub fn Document.clear_across(mut d: Document, from: Pos, to: Pos) -> Patch {
+    let made: Vec<Para> = []
+    for i in from.para..to.para + 1u64 {
+        let cell = d.paras[i].cell
+        let a = if i == from.para { from.at } else { 0u64 }
+        let b = if i == to.para { to.at } else { d.paras[i].text.len() }
+        let len = d.paras[i].text.len()
+        if cell != 0u32 {
+            let (first, end) = d.table_range(i)
+            if to.para >= end && (from.para < first || (from.para == first && from.at == 0u64)) { continue }
+        } else if i != from.para && i != to.para { continue }
+        let left = d.paras[i].cut(0u64, a)
+        let right = d.paras[i].cut(b, len)
+        let n = made.len()
+        // What is left joins the paragraph before it when both are in the same place.
+        if n > 0u64 && made[n - 1u64].cell == cell { join(mut made[n - 1u64], right) } else {
+            join(mut left, right)
+            made.push(move left)
+        }
+    }
+    for p in mut made { p.rev = d.stamp() }
+    d.swap(from.para, to.para - from.para + 1u64, move made)
+}
+
+priv fn join(mut a: Para, b: Para) {
+    if b.text.is_empty() { return }
+    let base = a.text.len().to_u32()
+    if base == 0u32 { a.spans.clear() }
+    copy_spans(mut a.spans, b.spans, 0u32, b.text.len().to_u32(), base)
+    a.text.push(b.text)
+}
+
+/// Whether the cell at grid column `col` of a row continues the one above.
+pub fn Document.covered(d: Document, table: u32, row: u64, col: u32) -> bool {
+    for c in d.tables[table.to_u64()].rows[row].cells {
+        let q: view Cell = d.cells[c.to_u64()]
+        if q.col == col && q.merge is .Continue { return true }
+    }
+    false
+}
+
+pub fn Document.style_table(d: Document, style: u32) -> TableProps {
+    let out = TableProps {}
+    let at = style.to_u64()
+    for _ in 0..32 {
+        if at == 0u64 || at >= d.styles.len() { break }
+        out = out.over(d.styles[at].table)
+        at = d.styles[at].based_on.to_u64()
+    }
+    out
+}

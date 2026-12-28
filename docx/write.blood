@@ -1,0 +1,247 @@
+/// Writes a DOCX: a new main part inside the original package, or a small new package.
+namespace docx
+
+priv const W: str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+/// Element order the schema requires inside `rPr` and `pPr`.
+priv const CHAR_ORDER: [str; 39] = ["rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike", "dstrike", "outline", "shadow", "emboss", "imprint", "noProof", "snapToGrid", "vanish", "webHidden", "color", "spacing", "w", "kern", "position", "sz", "szCs", "highlight", "u", "effect", "bdr", "shd", "fitText", "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout", "specVanish", "oMath"]
+priv const PARA_ORDER: [str; 34] = ["pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr", "widowControl", "numPr", "suppressLineNumbers", "pBdr", "shd", "tabs", "suppressAutoHyphens", "kinsoku", "wordWrap", "overflowPunct", "topLinePunct", "autoSpaceDE", "autoSpaceDN", "bidi", "adjustRightInd", "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents", "suppressOverlap", "jc", "textDirection", "textAlignment", "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr"]
+
+priv fn rank(order: [str], name: str) -> u64 {
+    for i in 0..order.len { if order[i] == name { return i } }
+    order.len
+}
+
+priv fn esc(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    xml.escape_attr(mut b, s)
+    b.to_str() catch { std.Malformed { .. } => "" }
+}
+
+priv fn toggle(name: str, t: doc.Tri) -> str { match t { .Inherit => "", .On => "<w:$name/>", .Off => "<w:$name w:val=\"0\"/>" } }
+
+pub fn hex(c: u32) -> str {
+    if c & doc.COLOR_SET == 0u32 { return "auto" }
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..6u32 { let n = ((c >> (20u32 - i * 4u32)) & 15u32).to_u64(); out.push(digits[n..n + 1u64]) }
+    out
+}
+
+/// Markup for one of the properties we model; empty when it inherits.
+priv fn char_markup(d: doc.Document, name: str, c: doc.CharProps) -> str {
+    match name {
+        "rStyle" => if c.style == 0u32 { "" } else { "<w:rStyle w:val=\"${esc(d.styles[c.style.to_u64()].id)}\"/>" }
+        "rFonts" => if c.font == 0u32 { "" } else { let f = esc(d.fonts[c.font.to_u64()]); "<w:rFonts w:ascii=\"$f\" w:hAnsi=\"$f\" w:cs=\"$f\"/>" }
+        "b" => toggle("b", c.bold)
+        "i" => toggle("i", c.italic)
+        "caps" => toggle("caps", c.caps)
+        "smallCaps" => toggle("smallCaps", c.small_caps)
+        "strike" => toggle("strike", c.strike)
+        "vanish" => toggle("vanish", c.hidden)
+        "color" => if c.color == 0u32 { "" } else { "<w:color w:val=\"${hex(c.color)}\"/>" }
+        "spacing" => if c.spacing == doc.UNSET { "" } else { "<w:spacing w:val=\"${c.spacing}\"/>" }
+        "sz" => if c.size == 0u32 { "" } else { "<w:sz w:val=\"${c.size}\"/>" }
+        "u" => match c.underline {
+            .Inherit => "", .None => "<w:u w:val=\"none\"/>", .Single => "<w:u w:val=\"single\"/>", .Double => "<w:u w:val=\"double\"/>"
+            .Thick => "<w:u w:val=\"thick\"/>", .Dotted => "<w:u w:val=\"dotted\"/>", .Dash => "<w:u w:val=\"dash\"/>", .Wave => "<w:u w:val=\"wave\"/>", .Words => "<w:u w:val=\"words\"/>"
+        }
+        "vertAlign" => match c.vert { .Inherit => "", .Base => "<w:vertAlign w:val=\"baseline\"/>", .Super => "<w:vertAlign w:val=\"superscript\"/>", .Sub => "<w:vertAlign w:val=\"subscript\"/>" }
+        _ => ""
+    }
+}
+
+priv fn at(name: str, v: i32) -> str { if v == doc.UNSET { "" } else { " w:$name=\"$v\"" } }
+
+priv fn para_markup(d: doc.Document, name: str, p: doc.ParaProps) -> str {
+    match name {
+        "pStyle" => if p.style == 0u32 { "" } else { "<w:pStyle w:val=\"${esc(d.styles[p.style.to_u64()].id)}\"/>" }
+        "keepNext" => toggle("keepNext", p.keep_next)
+        "keepLines" => toggle("keepLines", p.keep_lines)
+        "pageBreakBefore" => toggle("pageBreakBefore", p.page_break)
+        "widowControl" => toggle("widowControl", p.widow)
+        "contextualSpacing" => toggle("contextualSpacing", p.contextual)
+        "spacing" => {
+            let rule = match p.rule { .Exact => " w:lineRule=\"exact\"", .AtLeast => " w:lineRule=\"atLeast\"", .Multiple => " w:lineRule=\"auto\"", .Inherit => "" }
+            let a = "${at("before", p.before)}${at("after", p.after)}${at("line", p.line)}$rule"
+            if a.is_empty() { "" } else { "<w:spacing$a/>" }
+        }
+        "ind" => {
+            let first = if p.first == doc.UNSET { "" } else if p.first < 0i32 { at("hanging", 0i32 - p.first) } else { at("firstLine", p.first) }
+            let a = "${at("left", p.left)}${at("right", p.right)}$first"
+            if a.is_empty() { "" } else { "<w:ind$a/>" }
+        }
+        "jc" => match p.align { .Inherit => "", .Left => "<w:jc w:val=\"left\"/>", .Center => "<w:jc w:val=\"center\"/>", .Right => "<w:jc w:val=\"right\"/>", .Justify => "<w:jc w:val=\"both\"/>" }
+        _ => ""
+    }
+}
+
+/// Puts elements in schema order and joins them.
+priv fn assemble(tag: str, move parts: Vec<(u64, str)>) -> str {
+    if parts.is_empty() { return "" }
+    parts.sort_by_key({ p => p.0 })
+    let out = "<w:$tag>"
+    for p in parts { out.push(p.1) }
+    out.push("</w:$tag>")
+    out
+}
+
+/// Original markup is reused for every property that still has the value it was read with, so
+/// details we do not model, such as theme colours, survive edits to other properties.
+priv fn chars_xml(mut d: doc.Document, c: doc.CharProps) -> str fails { Error } {
+    let order = CHAR_ORDER
+    let raw = d.kept[c.kept.to_u64()].clone()
+    // Names resolved from a theme must resolve the same way here, so compare against the read value.
+    let old = if raw.is_empty() { doc.CharProps {} } else { parse_chars(raw, mut d, source_theme(d)?)? }
+    let parts: Vec<(u64, str)> = []
+    if !raw.is_empty() {
+        for e in children(raw)? {
+            if char_markup(d, e.0, old) == char_markup(d, e.0, c) { parts.push((rank(order, e.0), e.1.clone())) }
+        }
+    }
+    for i in 0..order.len {
+        let now = char_markup(d, order[i], c)
+        if !now.is_empty() && now != char_markup(d, order[i], old) { parts.push((i, move now)) }
+    }
+    assemble("rPr", move parts)
+}
+
+priv fn paras_xml(d: doc.Document, p: doc.ParaProps) -> str fails { Error } {
+    let order = PARA_ORDER
+    let raw: view str = d.kept[p.kept.to_u64()]
+    let old = if raw.is_empty() { doc.ParaProps {} } else { parse_para(raw, d)? }
+    let parts: Vec<(u64, str)> = []
+    if !raw.is_empty() {
+        for e in children(raw)? {
+            if para_markup(d, e.0, old) == para_markup(d, e.0, p) { parts.push((rank(order, e.0), e.1.clone())) }
+        }
+    }
+    for i in 0..order.len {
+        let now = para_markup(d, order[i], p)
+        if !now.is_empty() && now != para_markup(d, order[i], old) { parts.push((i, move now)) }
+    }
+    assemble("pPr", move parts)
+}
+
+priv fn source_theme(d: doc.Document) -> Theme fails { Error } {
+    if d.source.is_empty() { return Theme { major: "", minor: "" } }
+    let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return Theme { major: "", minor: "" } }
+    let data = z.bytes("word/theme/theme1.xml", zip.Options.default()) catch { _ => return Theme { major: "", minor: "" } }
+    read_theme(move data)?
+}
+
+priv fn write_text(mut out: std.bytes.Bytes, text: str, rpr: str) {
+    let part = std.bytes.Bytes.new()
+    let start: u64 = 0u64
+    out.push_str("<w:r>")
+    out.push_str(rpr)
+    for i in 0..text.len() + 1u64 {
+        let b: u8 = if i < text.len() { text.byte(i) } else { 11u8 }
+        if b != 9u8 && b != 11u8 && b != 12u8 { continue }
+        if i > start {
+            part.clear()
+            xml.escape_text(mut part, text[start..i])
+            out.push_str("<w:t xml:space=\"preserve\">")
+            out.push_bytes(part.view_of())
+            out.push_str("</w:t>")
+        }
+        if i < text.len() { out.push_str(if b == 9u8 { "<w:tab/>" } else if b == 11u8 { "<w:br/>" } else { "<w:br w:type=\"page\"/>" }) }
+        start = i + 1u64
+    }
+    out.push_str("</w:r>")
+}
+
+/// `<w:ins ...>` to `w:ins`.
+priv fn tag_name(raw: str) -> str {
+    let i: u64 = 1u64
+    while i < raw.len() && raw.byte(i) != 32u8 && raw.byte(i) != 62u8 && raw.byte(i) != 10u8 { i += 1u64 }
+    raw[1u64..i].clone()
+}
+
+pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, rprs: Vec<str>, i: u64) fails { Error } {
+    let p: view doc.Para = d.paras[i]
+    if p.spans.len() == 1u64 {
+        let o = d.formats[p.spans[0u64].format.to_u64()].object.to_u64()
+        // A block object is its own element, not something inside a paragraph.
+        if o != 0u64 && p.text.len() == 3u64 && (d.objects[o].kind is .Block || !(d.objects[o].raw.starts_with("<w:r>")) && d.objects[o].kind is .Hidden && p.props == doc.ParaProps {}) {
+            out.push_str(d.objects[o].raw)
+            return
+        }
+    }
+    out.push_str("<w:p>")
+    out.push_str(paras_xml(d, p.props)?)
+    let from: u64 = 0u64
+    // Edits can remove one end of a link; close what is open and drop a stray end.
+    let open: Vec<str> = []
+    for s in p.spans {
+        let end = s.end.to_u64()
+        if end == from { continue }
+        let o = d.formats[s.format.to_u64()].object.to_u64()
+        if o == 0u64 { write_text(mut out, p.text[from..end], rprs[s.format.to_u64()]) } else {
+            match d.objects[o].kind {
+                .Open => { out.push_str(d.objects[o].raw); open.push(tag_name(d.objects[o].raw)) }
+                .Close => if open.try_pop() is .Some(t) { out.push_str("</$t>") }
+                .Block => {}
+                _ => out.push_str(d.objects[o].raw)
+            }
+        }
+        from = end
+    }
+    while open.try_pop() is .Some(t) { out.push_str("</$t>") }
+    out.push_str("</w:p>")
+}
+
+priv fn body(mut d: doc.Document) -> std.bytes.Bytes fails { Error } {
+    let rprs: Vec<str> = []
+    for i in 0..d.formats.len() { let f = d.formats[i]; rprs.push(chars_xml(mut d, f)?) }
+    let out = std.bytes.Bytes.new()
+    if d.root.is_empty() { out.push_str("<w:document xmlns:w=\"$W\">") } else { out.push_str(d.root) }
+    out.push_str("<w:body>")
+    let i: u64 = 0u64
+    while i < d.paras.len() {
+        if d.paras[i].cell != 0u32 {
+            let (a, b) = d.table_range(i)
+            write_table(d, mut out, rprs, a, b)?
+            i = b
+        } else { write_para(d, mut out, rprs, i)?; i += 1u64 }
+    }
+    if d.tail.is_empty() {
+        let s = d.section
+        out.push_str("<w:sectPr><w:pgSz w:w=\"${s.width}\" w:h=\"${s.height}\"/><w:pgMar w:top=\"${s.top}\" w:right=\"${s.right}\" w:bottom=\"${s.bottom}\" w:left=\"${s.left}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>")
+    } else { out.push_str(d.tail) }
+    out.push_str("</w:body></w:document>")
+    out
+}
+
+priv const HEAD: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+
+priv fn styles_xml(mut d: doc.Document) -> str fails { Error } {
+    let c = d.default_chars
+    let rpr = chars_xml(mut d, c)?
+    let ppr = paras_xml(d, d.default_paras)?
+    "$HEAD<w:styles xmlns:w=\"$W\"><w:docDefaults><w:rPrDefault>$rpr</w:rPrDefault><w:pPrDefault>$ppr</w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style></w:styles>"
+}
+
+pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
+    let main = std.bytes.Bytes.new()
+    main.push_str(HEAD)
+    main.push_bytes(body(mut d)?.view_of())
+    let z = if d.source.is_empty() { zip.Archive.new() } else { zip.Archive.from_bytes(d.source.view_of()) catch { _ => fail .NotADocument { why: "the original file could not be reread" } } }
+    if d.source.is_empty() {
+        let styles = styles_xml(mut d)?
+        let types = "$HEAD<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>"
+        let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        let top = "$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$rel/officeDocument\" Target=\"word/document.xml\"/></Relationships>"
+        let sub = "$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$rel/styles\" Target=\"styles.xml\"/></Relationships>"
+        put(mut z, "[Content_Types].xml", types)?
+        put(mut z, "_rels/.rels", top)?
+        put(mut z, "word/_rels/document.xml.rels", sub)?
+        put(mut z, "word/styles.xml", styles)?
+    }
+    z.put(MAIN, main.view_of(), .Deflated) catch { _ => fail .NotADocument { why: "the document is too large to save" } }
+    z.to_bytes()
+}
+
+priv fn put(mut z: zip.Archive, path: str, text: str) fails { Error } {
+    z.put(path, std.bytes.of_str(text), .Deflated) catch { _ => fail .NotADocument { why: "the file could not be built" } }
+}

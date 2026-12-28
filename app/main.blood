@@ -1,0 +1,227 @@
+/// Entry point and commands.
+namespace app
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } { start() }
+}
+
+priv fn why(e: docx.Error) -> str { match e { .NotADocument { why } => why.clone() } }
+
+/// Opens `path`; a missing file is a new document that will be saved there.
+priv fn open_file(path: str) -> Result<doc.Document, str> needs { std.sys.Fs } {
+    if path.is_empty() { return .Ok(doc.Document.blank()) }
+    let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => return .Err("Can't look at $path") }
+    if !there { return .Ok(doc.Document.blank()) }
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
+    let d = docx.read(move bytes) catch { e => return .Err("Can't open $path: ${why(e)}") }
+    .Ok(move d)
+}
+
+/// Returns what went wrong, or `None` once the file is safely in place.
+priv fn save_file(mut d: doc.Document, path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = docx.write(mut d) catch { e => return .Some(why(e)) }
+    std.sys.Fs.write_atomic(path, bytes.view_of()) catch { std.sys.IoError { .. } => return .Some("$path can't be written") }
+    .None
+}
+
+priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
+    let args = std.os.args()
+    if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
+    if args.len() == 2u64 && args[0u64] == "--bench" { return bench(args[1u64]) }
+    let path = ""
+    let i: u64 = 0u64
+    while i < args.len() {
+        // These two belong to the window host.
+        if args[i] == "--headless-render" || args[i] == "--frames" { i += 2u64; continue }
+        path = args[i].clone()
+        i += 1u64
+    }
+    let d = match open_file(path) {
+        .Ok(d) => d
+        .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 }
+    }
+    let Loaded { book, faces, files } = load_fonts(d)
+    let s = State {
+        e: engine.Editor.new(move d, move book, move faces)
+        scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, save: false
+    }
+    s.e.path = move path
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    for i in 0..files.len() { if !files[i].is_empty() { r.font((SLOT_BASE + i.to_u32()).to_u8(), files[i]) } }
+    let spec = ui.app.WindowSpec { theme: .Light, capacity: 512u64, ..ui.app.WindowSpec.standard(1200.0, 800.0) }
+    let first = true
+    loop {
+        let host = r.window_handle(ui.app.MAIN)
+        if r.window(ui.app.MAIN) is .Some(info) {
+            s.view_w = info.w
+            s.view_h = std.num.max(info.h - BAR - FOOT, 1.0)
+        }
+        let more = r.next(mut s,
+            { _, mut sh => sh.window_with(ui.app.MAIN, "WordCraft", spec) },
+            { _, st, mut v => draw(st, mut v) },
+            { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) },
+        )
+        if s.save {
+            s.save = false
+            s.status = if s.e.path.is_empty() { "Not saved: start with a file name, as in wordcraft letter.docx" } else {
+                if save_file(mut s.e.d, s.e.path) is .Some(m) { "Not saved: $m" } else { s.e.changed = false; "Saved ${s.e.path}" }
+            }
+            r.invalidate(ui.app.MAIN)
+        }
+        if !more { return 0u8 }
+        if first {
+            first = false
+            if !r.is_open(ui.app.MAIN) { std.sys.Stdio.eprintln("Can't open a window"); return 2u8 }
+            let _ = r.send(mut s, ui.app.MAIN, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) })
+        }
+    }
+}
+
+priv fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
+    match move m {
+        .Ready => cmds.focus(ui.key("root").child("pages"))
+        .Text { text } => { s.e.insert(text); s.reveal() }
+        .Key { key, mods } => {
+            if on_key(mut s, key, mods, host) { s.reveal() }
+        }
+        .Down { x, y, clicks, shift } => {
+            let (page, tx, ty) = s.locate(x, y)
+            s.e.click(page, tx, ty, shift, clicks)
+            // Double and triple clicks keep the word or paragraph they chose.
+            s.pressed = clicks == 1u32
+        }
+        .Up => {
+            s.pressed = false
+        }
+        .Drag { x, y } => {
+            let (page, tx, ty) = s.locate(x, y)
+            s.e.click(page, tx, ty, true, 1u32)
+        }
+        .Wheel { dy, zoom } => {
+            if zoom { act(mut s, if dy < 0.0 { .ZoomIn } else { .ZoomOut }, host) } else {
+                s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll())
+            }
+        }
+        .Do(a) => { act(mut s, a, host); s.reveal() }
+    }
+}
+
+priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64) -> bool needs { ui.WindowHost } {
+    let shift = mods.shift
+    let word = mods.cmd
+    match key {
+        .Left => s.e.travel(if word { .WordLeft } else { .Left }, shift)
+        .Right => s.e.travel(if word { .WordRight } else { .Right }, shift)
+        .Up => s.e.travel(.Up, shift)
+        .Down => s.e.travel(.Down, shift)
+        .Home => s.e.travel(if word { .DocStart } else { .LineStart }, shift)
+        .End => s.e.travel(if word { .DocEnd } else { .LineEnd }, shift)
+        .PageUp => s.e.travel(.PageUp, shift)
+        .PageDown => s.e.travel(.PageDown, shift)
+        .Backspace => s.e.erase(false, word)
+        .Delete => s.e.erase(true, word)
+        .Enter => s.e.insert(if word { "\u{c}\n" } else if shift { "\u{b}" } else { "\n" })
+        .Tab => if s.e.in_table() && !word { s.e.next_cell(shift) } else { s.e.insert("\t") }
+        .Space => s.e.insert(" ")
+        .Char { ch } if word => {
+            let a: Act = match ch {
+                98u32 => .Bold, 105u32 => .Italic, 117u32 => .Underline, 122u32 => if shift { .Redo } else { .Undo }, 121u32 => .Redo
+                99u32 => .Copy, 120u32 => .Cut, 118u32 => .Paste, 97u32 => .SelectAll, 115u32 => .Save
+                108u32 => .Left, 101u32 => .Center, 114u32 => .Right, 106u32 => .Justify
+                93u32 => .Bigger, 91u32 => .Smaller, 61u32 => .ZoomIn, 45u32 => .ZoomOut
+                _ => return false
+            }
+            act(mut s, a, host)
+        }
+        _ => return false
+    }
+    true
+}
+
+priv fn flip(on: bool) -> doc.Tri { if on { .Off } else { .On } }
+
+priv fn act(mut s: State, a: Act, host: u64) needs { ui.WindowHost } {
+    let c = s.e.chars_here()
+    match a {
+        .Bold => s.e.format(doc.CharProps { bold: flip(c.bold is .On) })
+        .Italic => s.e.format(doc.CharProps { italic: flip(c.italic is .On) })
+        .Underline => s.e.format(doc.CharProps { underline: if c.underline is .Inherit | .None { .Single } else { .None } })
+        .Strike => s.e.format(doc.CharProps { strike: flip(c.strike is .On) })
+        .Bigger => s.e.format(doc.CharProps { size: std.num.min(c.size + 2u32, 3276u32) })
+        .Smaller => s.e.format(doc.CharProps { size: std.num.max(c.size, 4u32) - 2u32 })
+        .Left => s.e.format_paras(doc.ParaProps { align: .Left })
+        .Center => s.e.format_paras(doc.ParaProps { align: .Center })
+        .Right => s.e.format_paras(doc.ParaProps { align: .Right })
+        .Justify => s.e.format_paras(doc.ParaProps { align: .Justify })
+        .Undo => s.e.undo_once()
+        .Redo => s.e.redo_once()
+        .SelectAll => s.e.select_all()
+        .Copy | .Cut => {
+            if s.e.has_selection() {
+                let t = s.e.selected_text()
+                let ok = ui.WindowHost.clipboard_write(host, std.bytes.of_str(t)) == 1u64
+                // Never delete text the clipboard did not take.
+                if a is .Cut && ok { s.e.erase(false, false) }
+            }
+        }
+        .Paste => {
+            let buf = std.Vec.zeroed_u8(4194304u64)
+            let n = ui.WindowHost.clipboard_read(host, mut buf.view_of_mut())
+            buf.truncate(std.num.min(n, buf.len()))
+            let t = buf.to_str() catch { std.Malformed { .. } => "" }
+            if !t.is_empty() { s.e.insert(t.replace("\r\n", "\n").replace("\r", "\n")) }
+        }
+        .ZoomIn => s.zoom = std.num.min(s.zoom + 0.1, 5.0)
+        .ZoomOut => s.zoom = std.num.max(s.zoom - 0.1, 0.1)
+        .Save => s.save = true
+        .PageBreak => s.e.insert("\u{c}\n")
+        .Table => s.e.insert_table(3u64, 3u64)
+        .RowBelow => s.e.edit_table(.RowBelow)
+        .ColumnRight => s.e.edit_table(.ColumnRight)
+        .DeleteRow => s.e.edit_table(.DeleteRow)
+        .DeleteColumn => s.e.edit_table(.DeleteColumn)
+        .DeleteTable => s.e.edit_table(.DeleteTable)
+    }
+}
+
+priv fn resave(from: str, to: str) -> u8 needs { std.sys.Host } {
+    match open_file(from) {
+        .Err(m) => { std.sys.Stdio.eprintln(m); 1u8 }
+        .Ok(d) => {
+            let e = move d
+            if save_file(mut e, to) is .Some(m) { std.sys.Stdio.eprintln(m); 1u8 } else { 0u8 }
+        }
+    }
+}
+
+/// Times opening and typing, without a window.
+priv fn bench(path: str) -> u8 needs { std.sys.Host } {
+    let t0 = std.perf.now_ns()
+    let d = match open_file(path) { .Ok(d) => d, .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 } }
+    let t1 = std.perf.now_ns()
+    let Loaded { book, faces, .. } = load_fonts(d)
+    let t2 = std.perf.now_ns()
+    let e = engine.Editor.new(move d, move book, move faces)
+    let t3 = std.perf.now_ns()
+    std.sys.Stdio.eprintln("${e.l.pages.len()} pages, ${e.d.paras.len()} paragraphs")
+    std.sys.Stdio.eprintln("read ${us(t0, t1)} us, fonts ${us(t1, t2)} us, full layout ${us(t2, t3)} us")
+    // The first paragraph is the worst place to type: every later page may have to move.
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    time_keys(mut e, "letters", "x")
+    time_keys(mut e, "new paragraphs", "\n")
+    0u8
+}
+
+priv fn us(a: u64, b: u64) -> u64 { (b - a) / 1000u64 }
+
+priv fn time_keys(mut e: engine.Editor, label: str, key: str) needs { std.sys.Host } {
+    let times: Vec<u64> = []
+    for _ in 0..500 {
+        let a = std.perf.now_ns()
+        e.insert(key)
+        times.push(std.perf.now_ns() - a)
+    }
+    times.sort()
+    std.sys.Stdio.eprintln("$label: median ${times[250u64] / 1000u64} us, 99% ${times[495u64] / 1000u64} us, worst ${times[499u64] / 1000u64} us")
+}

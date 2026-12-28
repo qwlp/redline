@@ -1,0 +1,229 @@
+/// TrueType and OpenType metrics: enough to measure text exactly without a GPU or a C library.
+namespace font
+
+@derive(Copy, Eq, Show)
+pub enum Error { NotAFont, Truncated }
+
+/// Cached so ordinary text never searches the character map.
+priv const FAST: u64 = 0x600u64
+
+pub struct Face {
+    pub units: u32
+    /// Font units, both positive.
+    pub ascent: i32
+    pub descent: i32
+    pub gap: i32
+    pub glyphs: u32
+    /// The `hhea` values, which is what the window's text drawing centres a line on.
+    pub draw_ascent: i32
+    pub draw_descent: i32
+    /// Advance widths in font units for characters below `FAST`.
+    fast: Vec<u32>
+    /// Character ranges sorted by `last`.
+    ranges: Vec<Range>
+    advances: Vec<u32>
+}
+
+/// Characters `first..=last` map to glyphs from `glyph` up, or through `Face.advances`' own map.
+@derive(Copy, Eq, Show)
+pub struct Range { pub first: u32, pub last: u32, pub glyph: u32 }
+
+priv fn u16_at(b: [u8], at: u64) -> u32 fails { Error } {
+    if at + 2u64 > b.len() { fail .Truncated }
+    std.bytes.load_u16_be(b, at).to_u32()
+}
+
+priv fn i16_at(b: [u8], at: u64) -> i32 fails { Error } {
+    let v = u16_at(b, at)?
+    if v >= 0x8000u32 { v.to_i32() - 65536i32 } else { v.to_i32() }
+}
+
+priv fn u32_at(b: [u8], at: u64) -> u32 fails { Error } {
+    if at + 4u64 > b.len() { fail .Truncated }
+    std.bytes.load_u32_be(b, at)
+}
+
+/// Offset of table `tag`, or `None` when the font has none.
+priv fn table(b: [u8], base: u64, tag: u32) -> Option<u64> fails { Error } {
+    let n = u16_at(b, base + 4u64)?.to_u64()
+    for i in 0..n {
+        let rec = base + 12u64 + i * 16u64
+        if u32_at(b, rec)? == tag { return .Some(u32_at(b, rec + 8u64)?.to_u64()) }
+    }
+    .None
+}
+
+priv const HEAD: u32 = 0x68656164u32
+priv const HHEA: u32 = 0x68686561u32
+priv const HMTX: u32 = 0x686d7478u32
+priv const MAXP: u32 = 0x6d617870u32
+priv const CMAP: u32 = 0x636d6170u32
+priv const OS2: u32 = 0x4f532f32u32
+
+/// Reads face `index` of a font file or collection.
+pub fn Face.parse(b: [u8], index: u64) -> Face fails { Error } {
+    let base: u64 = 0u64
+    let magic = u32_at(b, 0u64)?
+    if magic == 0x74746366u32 {
+        if index >= u32_at(b, 8u64)?.to_u64() { fail .NotAFont }
+        base = u32_at(b, 12u64 + index * 4u64)?.to_u64()
+    } else if magic != 0x00010000u32 && magic != 0x4f54544fu32 && magic != 0x74727565u32 {
+        fail .NotAFont
+    }
+    let .Some(head) = table(b, base, HEAD)? else { fail .NotAFont }
+    let .Some(hhea) = table(b, base, HHEA)? else { fail .NotAFont }
+    let .Some(hmtx) = table(b, base, HMTX)? else { fail .NotAFont }
+    let .Some(maxp) = table(b, base, MAXP)? else { fail .NotAFont }
+    let .Some(cmap) = table(b, base, CMAP)? else { fail .NotAFont }
+    let units = u16_at(b, head + 18u64)?
+    if units == 0u32 { fail .NotAFont }
+    let glyphs = u16_at(b, maxp + 4u64)?
+    let long = u16_at(b, hhea + 34u64)?.to_u64()
+    if long == 0u64 { fail .NotAFont }
+    let advances: Vec<u32> = Vec.with_capacity(long)
+    for i in 0..long { advances.push(u16_at(b, hmtx + i * 4u64)?) }
+
+    let ascent = i16_at(b, hhea + 4u64)?
+    let descent = 0i32 - i16_at(b, hhea + 6u64)?
+    let gap = i16_at(b, hhea + 8u64)?
+    let draw_ascent = ascent
+    let draw_descent = descent
+    if table(b, base, OS2)? is .Some(os2) {
+        // USE_TYPO_METRICS picks the typographic values; otherwise Word uses the Windows ones.
+        if u16_at(b, os2 + 62u64)? & 128u32 != 0u32 {
+            ascent = i16_at(b, os2 + 68u64)?
+            descent = 0i32 - i16_at(b, os2 + 70u64)?
+            gap = i16_at(b, os2 + 72u64)?
+        } else {
+            let wa = u16_at(b, os2 + 74u64)?.to_i32()
+            let wd = u16_at(b, os2 + 76u64)?.to_i32()
+            gap = std.num.max(0i32, gap - ((wa + wd) - (ascent + descent)))
+            ascent = wa
+            descent = wd
+        }
+    }
+    let f = Face { units, ascent, descent, gap: std.num.max(gap, 0i32), glyphs, draw_ascent, draw_descent, fast: [], ranges: [], advances: move advances }
+    read_cmap(b, cmap, mut f.ranges)?
+    for c in 0..FAST {
+        let g = f.glyph(c.to_u32())
+        f.fast.push(f.glyph_advance(g))
+    }
+    f
+}
+
+priv fn read_cmap(b: [u8], cmap: u64, mut out: Vec<Range>) fails { Error } {
+    let n = u16_at(b, cmap + 2u64)?.to_u64()
+    let best: u64 = 0u64
+    let rank: u32 = 0u32
+    for i in 0..n {
+        let rec = cmap + 4u64 + i * 8u64
+        let platform = u16_at(b, rec)?
+        let encoding = u16_at(b, rec + 2u64)?
+        let at = cmap + u32_at(b, rec + 4u64)?.to_u64()
+        let format = u16_at(b, at)?
+        let r: u32 = if format == 12u32 { 3u32 } else if format == 4u32 && (platform == 0u32 || encoding == 1u32) { 2u32 } else if format == 4u32 { 1u32 } else { 0u32 }
+        if r > rank { rank = r; best = at }
+    }
+    if rank == 0u32 { fail .NotAFont }
+    if rank == 3u32 {
+        let count = u32_at(b, best + 12u64)?.to_u64()
+        for i in 0..count {
+            let g = best + 16u64 + i * 12u64
+            out.push(Range { first: u32_at(b, g)?, last: u32_at(b, g + 4u64)?, glyph: u32_at(b, g + 8u64)? })
+        }
+        return
+    }
+    let segs = u16_at(b, best + 6u64)?.to_u64() / 2u64
+    let ends = best + 14u64
+    let starts = ends + segs * 2u64 + 2u64
+    let deltas = starts + segs * 2u64
+    let offsets = deltas + segs * 2u64
+    for i in 0..segs {
+        let last = u16_at(b, ends + i * 2u64)?
+        let first = u16_at(b, starts + i * 2u64)?
+        let delta = u16_at(b, deltas + i * 2u64)?
+        let slot = offsets + i * 2u64
+        let offset = u16_at(b, slot)?.to_u64()
+        if first > last || first == 0xffffu32 { continue }
+        if offset == 0u64 {
+            // The sum wraps at 16 bits, so a segment can need splitting where it does.
+            let g = (first + delta) & 0xffffu32
+            let room = 0xffffu32 - g
+            if last - first <= room {
+                out.push(Range { first, last, glyph: g })
+            } else {
+                out.push(Range { first, last: first + room, glyph: g })
+                out.push(Range { first: first + room + 1u32, last, glyph: 0u32 })
+            }
+            continue
+        }
+        for c in first..last + 1u32 {
+            let raw = u16_at(b, slot + offset + (c - first).to_u64() * 2u64)?
+            if raw == 0u32 { continue }
+            let g = (raw + delta) & 0xffffu32
+            let k = out.len()
+            if k > 0u64 && out[k - 1u64].last + 1u32 == c && out[k - 1u64].glyph + (c - out[k - 1u64].first) == g && out[k - 1u64].first >= first {
+                out[k - 1u64].last = c
+            } else {
+                out.push(Range { first: c, last: c, glyph: g })
+            }
+        }
+    }
+}
+
+/// Glyph for a character; 0 when the font has none.
+pub fn Face.glyph(f: Face, c: u32) -> u32 {
+    let lo: u64 = 0u64
+    let hi = f.ranges.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        if f.ranges[mid].last < c { lo = mid + 1u64 } else { hi = mid }
+    }
+    if lo == f.ranges.len() || f.ranges[lo].first > c { return 0u32 }
+    f.ranges[lo].glyph + (c - f.ranges[lo].first)
+}
+
+priv fn Face.glyph_advance(f: Face, g: u32) -> u32 {
+    let last = f.advances.len() - 1u64
+    f.advances[std.num.min(g.to_u64(), last)]
+}
+
+/// Advance width in font units.
+@inline
+pub fn Face.advance(f: Face, c: u32) -> u32 {
+    if c.to_u64() < f.fast.len() { return f.fast[c.to_u64()] }
+    f.glyph_advance(f.glyph(c))
+}
+
+/// Line height in points at `size` points, as Word's single spacing.
+pub fn Face.line_height(f: Face, size: f32) -> f32 { (f.ascent + f.descent + f.gap).to_f32() * size / f.units.to_f32() }
+
+pub fn Face.ascent_at(f: Face, size: f32) -> f32 { f.ascent.to_f32() * size / f.units.to_f32() }
+
+/// The faces a document uses. Slot numbers match the ones registered with the window.
+pub struct Book { pub faces: Vec<Face> }
+
+pub fn Book.new() -> Book { Book { faces: [] } }
+
+/// A face whose characters all have the same width, for tests and for a missing font.
+pub fn Face.fixed(units: u32, advance: u32, ascent: i32, descent: i32) -> Face {
+    Face { units, ascent, descent, gap: 0i32, glyphs: 1u32, draw_ascent: ascent, draw_descent: descent, fast: [], ranges: [], advances: [advance] }
+}
+
+/// Hides embedded bitmaps by renaming their tables; true if there were any. The window toolkit
+/// draws nothing for a black-and-white bitmap, and such fonts have them at ordinary text sizes.
+pub fn hide_bitmaps(mut b: Vec<u8>, index: u64) -> bool fails { Error } {
+    let base: u64 = if u32_at(b, 0u64)? == 0x74746366u32 { u32_at(b, 12u64 + index * 4u64)?.to_u64() } else { 0u64 }
+    let n = u16_at(b, base + 4u64)?.to_u64()
+    let found = false
+    for i in 0..n {
+        let rec = base + 12u64 + i * 16u64
+        let tag = u32_at(b, rec)?
+        // EBDT and EBLC. The new last letter keeps the directory sorted.
+        if tag == 0x45424454u32 || tag == 0x45424c43u32 {
+            b[rec + 3u64] = 'X'
+            found = true
+        }
+    }
+    found
+}

@@ -1,0 +1,270 @@
+/// Breaks one paragraph into lines. All lengths are in points.
+namespace layout
+
+/// Text `[from, to)` drawn at `x` from the paragraph's left edge, in one format.
+@derive(Copy, Eq, Show)
+pub struct Frag { pub from: u32, pub to: u32, pub x: f32, pub width: f32, pub format: u32, pub face: u32, pub size: f32 }
+
+@derive(Copy, Eq, Show)
+pub struct Line {
+    pub from: u32
+    /// End of the text on this line, trailing spaces included.
+    pub to: u32
+    /// Range in `Lines.frags`.
+    pub first: u32
+    pub count: u32
+    pub height: f32
+    /// Top of the line to its baseline.
+    pub base: f32
+    pub x: f32
+    pub width: f32
+    /// Ends with a page break.
+    pub cut: bool
+}
+
+pub struct Lines {
+    pub rev: u64
+    pub width: f32
+    pub lines: Vec<Line>
+    pub frags: Vec<Frag>
+    pub height: f32
+    pub before: f32
+    pub after: f32
+    pub keep_next: bool
+    pub keep_lines: bool
+    pub page_break: bool
+    pub widow: bool
+    pub contextual: bool
+    pub style: u32
+}
+
+/// What a run needs for measuring, worked out once per format per paragraph.
+@derive(Copy)
+pub struct Ink { pub format: u32, pub face: u32, pub size: f32, pub scale: f32, pub spacing: f32, pub ascent: f32, pub height: f32
+    /// Width of the object this run stands for; negative for ordinary text.
+    pub object: f32 }
+
+pub const OBJECT_WIDTH: f32 = 90.0
+
+@inline
+priv fn Ink.width(k: Ink, book: font.Book, c: u32) -> f32 {
+    if k.object >= 0.0 { return k.object }
+    book.faces[k.face.to_u64()].advance(c).to_f32() * k.scale + k.spacing
+}
+
+pub fn twips(t: i32) -> f32 { t.to_f32() / 20.0 }
+
+priv fn set_or(t: i32) -> f32 { if t == doc.UNSET { 0.0 } else { twips(t) } }
+
+/// Chooses a face slot for resolved formatting; the engine owns the choice.
+pub struct Faces {
+    /// `(font, bold, italic)` packed as `font * 4 + bold * 2 + italic`, to a slot in the book.
+    pub slots: Map<u32, u32>
+}
+
+pub fn face_key(c: doc.CharProps) -> u32 {
+    c.font * 4u32 + (if c.bold is .On { 2u32 } else { 0u32 }) + (if c.italic is .On { 1u32 } else { 0u32 })
+}
+
+pub fn Faces.slot(f: Faces, c: doc.CharProps) -> u32 { f.slots.lookup(face_key(c)) ?? 0u32 }
+
+priv fn ink_of(d: doc.Document, book: font.Book, faces: Faces, p: doc.ParaProps, format: u32) -> Ink {
+    let c = d.resolve_chars(format, p)
+    let slot = faces.slot(c)
+    let full = std.num.max(c.size, 2u32).to_f32() / 2.0
+    let size = if c.vert is .Super | .Sub { full * 0.65 } else { full }
+    let f = book.faces[slot.to_u64()]
+    Ink {
+        format, face: slot, size
+        scale: size / f.units.to_f32()
+        spacing: set_or(c.spacing)
+        ascent: f.ascent_at(full)
+        height: f.line_height(full)
+        object: if c.object == 0u32 { -1.0 } else if d.objects[c.object.to_u64()].kind is .Inline | .Block { OBJECT_WIDTH } else { 0.0 }
+    }
+}
+
+@inline
+priv fn scalar(d: std.text.Decoded) -> u32 {
+    let c: u32 = d.c
+    c
+}
+
+/// Default tab stops are every half inch.
+priv const TAB: f32 = 36.0
+/// Rounding slack so text measured to fit exactly still fits.
+priv const SLACK: f32 = 0.01
+
+pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, width: f32) -> Lines {
+    let para: view doc.Para = d.paras[index]
+    let p = d.resolve_at(index)
+    let left = set_or(p.left)
+    let right = set_or(p.right)
+    let first = set_or(p.first)
+    let out = Lines {
+        rev: para.rev, width, lines: [], frags: [], height: 0.0
+        before: set_or(p.before), after: set_or(p.after)
+        keep_next: p.keep_next is .On, keep_lines: p.keep_lines is .On
+        page_break: p.page_break is .On, widow: p.widow is .On
+        contextual: p.contextual is .On, style: d.para_style(para.props)
+    }
+    let inks: Vec<Ink> = []
+    for s in para.spans { inks.push(ink_of(d, book, faces, para.props, s.format)) }
+
+    let text: [u8] = para.text
+    let len = para.text.len()
+    let line_from: u64 = 0u64
+    let span: u64 = 0u64
+    loop {
+        let indent = left + (if line_from == 0u64 { first } else { 0.0 })
+        let room = std.num.max(width - indent - right, 1.0)
+        let x: f32 = 0.0
+        // The last place this line may end, and the state to return to there.
+        let brk: u64 = line_from
+        let brk_ink: f32 = 0.0
+        let at = line_from
+        while span + 1u64 < para.spans.len() && para.spans[span].end.to_u64() <= at { span += 1u64 }
+        let sp = span
+        let hard = false
+        let cut = false
+        // Width up to the last character that is not a space: trailing spaces hang in the margin.
+        let inked: f32 = 0.0
+        while at < len {
+            while para.spans[sp].end.to_u64() <= at { sp += 1u64 }
+            let ink = inks[sp]
+            let b = text[at]
+            let step: u64 = 1u64
+            let c = b.to_u32()
+            if b >= 128u8 {
+                let dec = std.text.decode_char(para.text, at)
+                c = scalar(dec)
+                step = dec.len
+            }
+            if c == 11u32 || c == 12u32 {
+                at += step
+                brk = at
+                brk_ink = inked
+                cut = c == 12u32
+                hard = true
+                break
+            }
+            if c == 9u32 {
+                let next = (std.f32.floor((indent + x) / TAB + 0.001) + 1.0) * TAB - indent
+                x = next
+                inked = x
+                at += step
+                brk = at
+                brk_ink = inked
+                if x > room { break }
+                continue
+            }
+            let w = ink.width(book, c)
+            if c == 32u32 {
+                x += w
+                at += step
+                brk = at
+                brk_ink = inked
+                continue
+            }
+            if x + w > room + SLACK && at > line_from { break }
+            x += w
+            inked = x
+            at += step
+            // A line may also end after a hyphen, and beside a CJK character.
+            if c == 45u32 || c == 0x2013u32 || c == 0x2014u32 || (c >= 0x2e80u32 && c < 0xfb00u32) {
+                brk = at
+                brk_ink = inked
+            }
+        }
+        let to = if at >= len || hard { at } else if brk > line_from { brk } else { at }
+        let ink_width = if at >= len && !hard { inked } else if brk > line_from { brk_ink } else { inked }
+        // A page break at the end leaves the paragraph's mark beside it, not on a line of its own.
+        let last = to >= len && (!hard || cut)
+        place_line(mut out, para, book, inks, p, line_from, to, span, indent, room, ink_width, last || hard, cut)
+        line_from = to
+        if last { break }
+    }
+    let h: f32 = 0.0
+    for l in out.lines { h += l.height }
+    out.height = h
+    out
+}
+
+/// Splits `[from, to)` into fragments and positions them for the paragraph's alignment.
+priv fn place_line(
+    mut out: Lines, para: doc.Para, book: font.Book, inks: Vec<Ink>, p: doc.ParaProps,
+    from: u64, to: u64, span: u64, indent: f32, room: f32, ink_width: f32, ends: bool, cut: bool,
+) {
+    let text: [u8] = para.text
+    let spare = std.num.max(room - ink_width, 0.0)
+    let stretch: f32 = 0.0
+    if p.align is .Justify && !ends {
+        // Spaces after the last word take no share.
+        let end = to
+        while end > from && text[end - 1u64] == 32u8 { end -= 1u64 }
+        let gaps: u64 = 0u64
+        for i in from..end { if text[i] == 32u8 { gaps += 1u64 } }
+        if gaps > 0u64 { stretch = spare / gaps.to_f32() }
+    }
+    let shift: f32 = match p.align { .Center => spare / 2.0, .Right => spare, _ => 0.0 }
+    let first = out.frags.len()
+    let x = indent + shift
+    let asc: f32 = 0.0
+    let below: f32 = 0.0
+    let sp = span
+    let at = from
+    let start = from
+    let start_x = x
+    while at < to {
+        while para.spans[sp].end.to_u64() <= at { sp += 1u64 }
+        let ink = inks[sp]
+        asc = std.num.max(asc, ink.ascent)
+        below = std.num.max(below, ink.height - ink.ascent)
+        let run_end = std.num.min(para.spans[sp].end.to_u64(), to)
+        while at < run_end {
+            let b = text[at]
+            let step: u64 = 1u64
+            let c = b.to_u32()
+            if b >= 128u8 {
+                let dec = std.text.decode_char(para.text, at)
+                c = scalar(dec)
+                step = dec.len
+            }
+            let gap = c == 32u32 || c == 9u32 || c == 11u32 || c == 12u32
+            if gap {
+                // One fragment per word keeps drawn text on our own positions.
+                if at > start { out.frags.push(Frag { from: start.to_u32(), to: at.to_u32(), x: start_x, width: x - start_x, format: ink.format, face: ink.face, size: ink.size }) }
+                if c == 9u32 { x = (std.f32.floor((x - shift) / TAB + 0.001) + 1.0) * TAB + shift } else if c == 32u32 {
+                    x += ink.width(book, c) + stretch
+                }
+                at += step
+                start = at
+                start_x = x
+                continue
+            }
+            x += ink.width(book, c)
+            at += step
+        }
+        if at > start { out.frags.push(Frag { from: start.to_u32(), to: at.to_u32(), x: start_x, width: x - start_x, format: ink.format, face: ink.face, size: ink.size }) }
+        start = at
+        start_x = x
+    }
+    if from == to {
+        let ink = inks[std.num.min(sp, inks.len() - 1u64)]
+        asc = ink.ascent
+        below = ink.height - ink.ascent
+    }
+    let natural = asc + below
+    let height = if p.line == doc.UNSET { natural } else {
+        match p.rule {
+            .Exact => twips(p.line)
+            .AtLeast => std.num.max(natural, twips(p.line))
+            _ => natural * p.line.to_f32() / 240.0
+        }
+    }
+    // Extra line spacing goes above the text, as in Word.
+    out.lines.push(Line {
+        from: from.to_u32(), to: to.to_u32(), first: first.to_u32(), count: (out.frags.len() - first).to_u32()
+        height, base: height - below, x: indent + shift, width: ink_width, cut
+    })
+}

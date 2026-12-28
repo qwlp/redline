@@ -1,0 +1,109 @@
+namespace layout
+
+/// Every character is half an em wide, so expected breaks can be counted by hand.
+priv fn even_book() -> font.Book {
+    let b = font.Book.new()
+    b.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    b
+}
+
+priv fn none() -> Faces { Faces { slots: Map.new() } }
+
+priv fn doc_of(text: str) -> doc.Document {
+    let d = doc.Document.blank()
+    let zero = doc.Pos { para: 0u64, at: 0u64 }
+    let _ = d.replace(zero, zero, text, 0u32)
+    d
+}
+
+priv fn words(n: u64) -> str {
+    let s = ""
+    for i in 0..n { s.push(if i % 7u64 == 0u64 { "paragraph " } else { "word " }) }
+    s
+}
+
+/// Every line of every paragraph is on exactly one page, in order.
+priv fn complete(l: Layout) -> bool {
+    let para: u32 = 0u32
+    let line: u32 = 0u32
+    for p in l.pages {
+        for s in p.slices {
+            if s.para != para || s.first != line || s.last <= s.first { return false }
+            line = s.last
+            if line.to_u64() == l.lines[para.to_u64()].lines.len() { para += 1u32; line = 0u32 }
+        }
+    }
+    para.to_u64() == l.lines.len()
+}
+
+priv fn same_pages(a: Layout, b: Layout) -> bool {
+    if a.pages.len() != b.pages.len() { return false }
+    for i in 0..a.pages.len() {
+        if a.pages[i].slices.len() != b.pages[i].slices.len() { return false }
+        for k in 0..a.pages[i].slices.len() { if a.pages[i].slices[k] != b.pages[i].slices[k] { return false } }
+    }
+    true
+}
+
+test "lines break at spaces, cover the text and stay inside the margins" {
+    let d = doc_of(words(200u64))
+    let q = break_para(d, even_book(), none(), 0u64, 200.0)
+    assert q.lines.len() > 5u64
+    let at: u32 = 0u32
+    for ln in q.lines {
+        assert ln.from == at
+        assert ln.width <= 200.1
+        at = ln.to
+    }
+    assert at.to_u64() == d.paras[0u64].text.len()
+}
+
+test "a word wider than the line is split, not lost" {
+    let d = doc_of("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz")
+    let q = break_para(d, even_book(), none(), 0u64, 60.0)
+    assert q.lines.len() > 2u64
+    assert q.lines[q.lines.len() - 1u64].to.to_u64() == 52u64
+}
+
+test "justified lines reach the right margin except the last" {
+    let d = doc_of(words(60u64))
+    let _ = d.format_paras(0u64, 0u64, doc.ParaProps { align: .Justify })
+    let q = break_para(d, even_book(), none(), 0u64, 200.0)
+    let ln = q.lines[0u64]
+    let f = q.frags[(ln.first + ln.count - 1u32).to_u64()]
+    assert std.f32.abs(f.x + f.width - 200.0) < 0.1
+}
+
+test "incremental layout matches a full one after random edits" (seed: u64, mut random: std.Tape) {
+    let text = ""
+    for i in 0..60 { if i > 0u64 { text.push("\n") }; text.push(words(10u64 + random.pick(90u64))) }
+    let d = doc_of(text)
+    let book = even_book()
+    let l = Layout.empty()
+    l.full(d, book, none())
+    assert complete(l)
+    for _ in 0..8 {
+        let p = random.pick(d.paras.len())
+        let q = std.num.min(p + random.pick(3u64), d.paras.len() - 1u64)
+        let at = random.pick(d.paras[p].text.len() + 1u64)
+        let to = if q == p { at } else { random.pick(d.paras[q].text.len() + 1u64) }
+        let (u, _) = d.replace(doc.Pos { para: p, at }, doc.Pos { para: q, at: to }, if random.pick(2u64) == 0u64 { "new\ntext here" } else { "z" }, 0u32)
+        l.update(d, book, none(), u.at, u.old.len(), u.now)
+        let f = Layout.empty()
+        f.full(d, book, none())
+        assert complete(l)
+        assert same_pages(l, f)
+    }
+}
+
+test "clicking where the caret is drawn returns the same position" {
+    let d = doc_of(words(120u64))
+    let book = even_book()
+    let l = Layout.empty()
+    l.full(d, book, none())
+    for at in 0..d.paras[0u64].text.len() {
+        let line = l.lines[0u64].line_at(at)
+        let x = l.x_at(d, book, 0u64, line, at)
+        assert l.near(d, book, 0u64, line, x) == at
+    }
+}

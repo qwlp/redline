@@ -1,0 +1,127 @@
+/// Character and paragraph formatting. Every field has an "inherit" value, so a style, a
+/// paragraph and a run all use the same record and `over` layers one on another.
+namespace doc
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Tri { Inherit, Off, On }
+
+pub fn Tri.of(on: bool) -> Tri { if on { .On } else { .Off } }
+
+pub fn Tri.over(top: Tri, base: Tri) -> Tri { if top is .Inherit { base } else { top } }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Underline { Inherit, None, Single, Double, Thick, Dotted, Dash, Wave, Words }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Vert { Inherit, Base, Super, Sub }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Align { Inherit, Left, Center, Right, Justify }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum LineRule { Inherit, Multiple, Exact, AtLeast }
+
+/// Colours are `0xRRGGBB` with `COLOR_SET`; zero inherits.
+pub const COLOR_SET: u32 = 0x01000000u32
+pub const COLOR_AUTO: u32 = 0x02000000u32
+/// Twip fields use this to mean "inherit", so 0 stays a real value.
+pub const UNSET: i32 = -2000000000i32
+
+@derive(Copy, Eq, Hash, Show)
+pub struct CharProps {
+    /// Index into `Document.fonts`; 0 inherits.
+    pub font: u32 = 0u32
+    /// Half points; 0 inherits.
+    pub size: u32 = 0u32
+    pub bold: Tri = .Inherit
+    pub italic: Tri = .Inherit
+    pub strike: Tri = .Inherit
+    pub caps: Tri = .Inherit
+    pub small_caps: Tri = .Inherit
+    pub hidden: Tri = .Inherit
+    pub underline: Underline = .Inherit
+    pub vert: Vert = .Inherit
+    pub color: u32 = 0u32
+    pub highlight: u32 = 0u32
+    /// Extra space after each character, in twips.
+    pub spacing: i32 = UNSET
+    /// Index into `Document.styles`; 0 is none.
+    pub style: u32 = 0u32
+    /// Index into `Document.kept`: markup we save back untouched; 0 is none.
+    pub kept: u32 = 0u32
+    /// Index into `Document.objects` when the span is an inline object; 0 is none.
+    pub object: u32 = 0u32
+}
+
+priv fn pick(top: u32, base: u32) -> u32 { if top == 0u32 { base } else { top } }
+
+priv fn pick_tw(top: i32, base: i32) -> i32 { if top == UNSET { base } else { top } }
+
+pub fn CharProps.over(top: CharProps, base: CharProps) -> CharProps {
+    CharProps {
+        font: pick(top.font, base.font)
+        size: pick(top.size, base.size)
+        bold: top.bold.over(base.bold)
+        italic: top.italic.over(base.italic)
+        strike: top.strike.over(base.strike)
+        caps: top.caps.over(base.caps)
+        small_caps: top.small_caps.over(base.small_caps)
+        hidden: top.hidden.over(base.hidden)
+        underline: if top.underline is .Inherit { base.underline } else { top.underline }
+        vert: if top.vert is .Inherit { base.vert } else { top.vert }
+        color: pick(top.color, base.color)
+        highlight: pick(top.highlight, base.highlight)
+        spacing: pick_tw(top.spacing, base.spacing)
+        style: pick(top.style, base.style)
+        kept: pick(top.kept, base.kept)
+        object: pick(top.object, base.object)
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub struct ParaProps {
+    pub style: u32 = 0u32
+    pub align: Align = .Inherit
+    pub left: i32 = UNSET
+    pub right: i32 = UNSET
+    /// Positive for a first-line indent, negative for a hanging one.
+    pub first: i32 = UNSET
+    pub before: i32 = UNSET
+    pub after: i32 = UNSET
+    /// 240ths of a line for `Multiple`, twips otherwise.
+    pub line: i32 = UNSET
+    pub rule: LineRule = .Inherit
+    pub keep_next: Tri = .Inherit
+    pub keep_lines: Tri = .Inherit
+    pub page_break: Tri = .Inherit
+    pub widow: Tri = .Inherit
+    pub contextual: Tri = .Inherit
+    /// List definition and level; `num` 0 inherits.
+    pub num: u32 = 0u32
+    pub level: u32 = 0u32
+    pub shade: u32 = 0u32
+    pub kept: u32 = 0u32
+}
+
+pub fn ParaProps.over(top: ParaProps, base: ParaProps) -> ParaProps {
+    ParaProps {
+        style: pick(top.style, base.style)
+        align: if top.align is .Inherit { base.align } else { top.align }
+        left: pick_tw(top.left, base.left)
+        right: pick_tw(top.right, base.right)
+        first: pick_tw(top.first, base.first)
+        before: pick_tw(top.before, base.before)
+        after: pick_tw(top.after, base.after)
+        line: pick_tw(top.line, base.line)
+        rule: if top.rule is .Inherit { base.rule } else { top.rule }
+        keep_next: top.keep_next.over(base.keep_next)
+        keep_lines: top.keep_lines.over(base.keep_lines)
+        page_break: top.page_break.over(base.page_break)
+        widow: top.widow.over(base.widow)
+        contextual: top.contextual.over(base.contextual)
+        num: pick(top.num, base.num)
+        level: if top.num == 0u32 { base.level } else { top.level }
+        shade: pick(top.shade, base.shade)
+        kept: pick(top.kept, base.kept)
+    }
+}

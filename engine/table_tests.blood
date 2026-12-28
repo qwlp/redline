@@ -1,0 +1,127 @@
+namespace engine
+
+priv fn editor_with_table(rows: u64, cols: u64) -> Editor {
+    let b = font.Book.new()
+    b.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let e = Editor.new(doc.Document.blank(), move b, layout.Faces { slots: Map.new() })
+    e.insert("before")
+    e.insert_table(rows, cols)
+    e
+}
+
+/// Every line shows exactly once, and a full layout gives the same pages.
+priv fn assert_laid_out(e: Editor) {
+    let f = layout.Layout.empty()
+    f.full(e.d, e.book, e.faces)
+    assert f.pages.len() == e.l.pages.len()
+    let seen: Map<(u32, u32), u32> = Map.new()
+    for i in 0..f.pages.len() {
+        assert f.pages[i].slices == e.l.pages[i].slices
+        assert f.pages[i].rows == e.l.pages[i].rows
+        assert f.pages[i].repeat == e.l.pages[i].repeat
+        for s in e.l.pages[i].slices {
+            for n in s.first..s.last {
+                assert seen.lookup((s.para, n)) is .None
+                seen.insert((s.para, n), 1u32)
+                assert e.l.page_of(e.d, s.para, n) == i
+            }
+        }
+    }
+    let lines: u64 = 0u64
+    for q in e.l.lines { lines += q.lines.len() }
+    assert seen.len() == lines
+}
+
+/// Paragraphs follow their table's rows and cells, with none missing.
+priv fn assert_sound(e: Editor) {
+    let i: u64 = 0u64
+    while i < e.d.paras.len() {
+        if e.d.paras[i].cell == 0u32 { i += 1u64; continue }
+        for row in e.d.tables[e.d.table_of(i).to_u64()].rows {
+            for c in row.cells {
+                if e.d.cells[c.to_u64()].merge is .Continue { continue }
+                assert e.d.paras[i].cell == c
+                while e.d.paras[i].cell == c { i += 1u64 }
+            }
+        }
+    }
+    assert e.d.paras[e.d.paras.len() - 1u64].cell == 0u32
+}
+
+priv fn everything(e: Editor) -> str {
+    e.d.text_of(doc.Pos { para: 0u64, at: 0u64 }, doc.Pos { para: e.d.paras.len() - 1u64, at: e.d.paras[e.d.paras.len() - 1u64].text.len() })
+}
+
+priv fn anywhere(e: Editor, mut random: std.Tape) -> doc.Pos {
+    let para = random.pick(e.d.paras.len())
+    doc.Pos { para, at: random.pick(e.d.paras[para].text.len() + 1u64) }
+}
+
+test "random edits in and around tables keep structure, layout and undo sound" (seed: u64, mut random: std.Tape) {
+    let e = editor_with_table(2u64 + random.pick(4u64), 1u64 + random.pick(3u64))
+    let long = ""
+    for _ in 0..90 { long.push("some words ") }
+    let start = everything(e)
+    for step in 0..10u64 {
+        let at = anywhere(e, mut random)
+        e.set_caret(at, false)
+        match random.pick(8u64) {
+            0 => e.insert(long)
+            1 => e.insert("a\nb")
+            2 => { let to = anywhere(e, mut random); e.set_caret(to, true); e.erase(true, false) }
+            3 => { let to = anywhere(e, mut random); e.set_caret(to, true); e.insert("typed") }
+            4 => e.edit_table(if step % 2u64 == 0u64 { .RowAbove } else { .RowBelow })
+            5 => e.edit_table(if step % 2u64 == 0u64 { .ColumnLeft } else { .ColumnRight })
+            6 => e.edit_table(if step % 2u64 == 0u64 { .DeleteRow } else { .DeleteColumn })
+            _ => e.insert("\u{c}")
+        }
+        assert_sound(e)
+        assert_laid_out(e)
+    }
+    // One undo per step at most, plus the two that built the document.
+    for _ in 0..10u64 { if everything(e) != start { e.undo_once(); assert_sound(e); assert_laid_out(e) } }
+    assert everything(e) == start
+}
+
+test "a row taller than a page continues on the next" {
+    let e = editor_with_table(2u64, 2u64)
+    for _ in 0..80 { e.insert("line\n") }
+    assert e.l.pages.len() > 1u64
+    assert_laid_out(e)
+}
+
+test "a page break starts a page and leaves nothing behind it on the old one" {
+    let e = editor_with_table(1u64, 1u64)
+    e.travel(.DocEnd, false)
+    e.insert("\u{c}\nnext")
+    assert e.l.pages.len() == 2u64
+    assert e.caret_place().0 == 1u64
+    assert e.l.pages[1u64].slices.len() == 1u64
+}
+
+test "down and up move between rows in the same column" {
+    let e = editor_with_table(3u64, 3u64)
+    e.next_cell(false)
+    let from = e.caret.para
+    e.travel(.Down, false)
+    assert e.caret.para == from + 3u64
+    e.travel(.Up, false)
+    assert e.caret.para == from
+    e.travel(.Up, false)
+    assert e.caret.para == 0u64
+}
+
+test "backspace at the start of a cell leaves the cell before it alone" {
+    let e = editor_with_table(1u64, 2u64)
+    e.next_cell(false)
+    let n = e.d.paras.len()
+    e.erase(false, false)
+    assert e.d.paras.len() == n
+}
+
+test "tab in the last cell adds a row" {
+    let e = editor_with_table(1u64, 1u64)
+    e.next_cell(false)
+    assert e.d.tables[e.d.table_of(e.caret.para).to_u64()].rows.len() == 2u64
+    assert e.d.cells[e.d.paras[e.caret.para].cell.to_u64()].row == 1u32
+}

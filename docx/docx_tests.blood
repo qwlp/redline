@@ -1,0 +1,92 @@
+namespace docx
+
+priv const NS: str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\""
+
+priv fn pack(inner: str) -> Vec<u8> {
+    let z = zip.Archive.new()
+    let _ = try z.put(MAIN, std.bytes.of_str("<w:document $NS><w:body>$inner</w:body></w:document>"), .Deflated)
+    let _ = try z.put("word/media/image1.png", std.bytes.of_str("not really a picture"), .Stored)
+    z.to_bytes()
+}
+
+priv fn unpack(b: Vec<u8>) -> str fails { zip.Error, std.Malformed } {
+    zip.Archive.from_bytes(b.view_of())?.bytes(MAIN, zip.Options.default())?.to_str()?
+}
+
+test "content we do not model is written back verbatim" {
+    // A tracked row is structure we don't model, so the table is kept whole.
+    let table = "<w:tbl><w:tr><w:trPr><w:ins w:id=\"1\" w:author=\"a\"/></w:trPr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+    let picture = "<w:drawing><a:x xmlns:a=\"urn:a\" id=\"7\"/></w:drawing>"
+    let tail = "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"rId9\"/><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr>"
+    let d = read(pack("$table<w:p><w:bookmarkStart w:id=\"0\" w:name=\"b\"/><w:r><w:t>a</w:t>$picture</w:r></w:p>$tail"))?
+    assert d.section.width == 11906i32
+    let out = write(mut d)?
+    let xml_text = unpack(out)?
+    assert xml_text.contains(table)
+    assert xml_text.contains(picture)
+    assert xml_text.contains(tail)
+    assert xml_text.contains("<w:bookmarkStart w:id=\"0\" w:name=\"b\"/>")
+    assert zip.Archive.from_bytes(out.view_of())?.find("word/media/image1.png").is_some()
+}
+
+test "changing one property keeps the unmodelled ones, in schema order" {
+    let d = read(pack("<w:p><w:r><w:rPr><w:color w:val=\"FF0000\" w:themeColor=\"accent1\"/><w:kern w:val=\"2\"/><w:lang w:val=\"km-KH\"/></w:rPr><w:t>x</w:t></w:r></w:p>"))?
+    let _ = d.format_range(doc.Pos { para: 0u64, at: 0u64 }, doc.Pos { para: 0u64, at: 1u64 }, doc.CharProps { bold: .On })
+    let s = unpack(write(mut d)?)?
+    assert s.contains("<w:rPr><w:b/><w:color w:val=\"FF0000\" w:themeColor=\"accent1\"/><w:kern w:val=\"2\"/><w:lang w:val=\"km-KH\"/></w:rPr>")
+}
+
+test "deleting one end of a link still writes balanced markup" {
+    let d = read(pack("<w:p><w:hyperlink r:id=\"r1\"><w:r><w:t>link</w:t></w:r></w:hyperlink><w:r><w:t> after</w:t></w:r></w:p>"))?
+    let n = d.paras[0u64].text.len()
+    let _ = d.replace(doc.Pos { para: 0u64, at: 5u64 }, doc.Pos { para: 0u64, at: n }, "", 0u32)
+    let again = read(write(mut d)?)?
+    assert again.paras[0u64].text.contains("li")
+}
+
+test "special characters and spaces survive saving" {
+    let d = doc.Document.blank()
+    let zero = doc.Pos { para: 0u64, at: 0u64 }
+    let text = "  a & b <c> \"d\"\tខ្មែរ 👩‍💻  \nnext"
+    let _ = d.replace(zero, zero, text, 0u32)
+    let e = read(write(mut d)?)?
+    assert e.paras.len() == 2u64
+    assert e.text_of(zero, doc.Pos { para: 1u64, at: 4u64 }) == text
+    assert e.resolve_para(e.paras[0u64].props).after == 160i32
+}
+
+test "damaged input is refused, never trapped" (seed: u64, mut random: std.Tape) {
+    let good = pack("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t>text</w:t></w:r></w:p>")
+    for _ in 0..4 { let i = random.pick(good.len()); good[i] = random.pick(256u64).to_u8() }
+    let _ = try read(move good)
+}
+
+test "a table's text is editable and the rest of its markup survives" {
+    let look = "<w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblLook w:val=\"04A0\"/></w:tblPr>"
+    let shade = "<w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/><w:shd w:val=\"clear\" w:fill=\"FFEE00\"/></w:tcPr>"
+    let nested = "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"
+    let covered = "<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:r><w:t>under</w:t></w:r></w:p></w:tc>"
+    let d = read(pack("<w:tbl>$look<w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr><w:tc>$shade<w:p><w:r><w:t>one</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:vMerge w:val=\"restart\"/></w:tcPr><w:p/></w:tc></w:tr><w:tr><w:tc>$nested<w:p/></w:tc>$covered</w:tr></w:tbl><w:p/>"))?
+    assert d.paras[0u64].text == "one"
+    assert d.cells[d.paras[0u64].cell.to_u64()].fill == doc.COLOR_SET | 0xffee00u32
+    let end = doc.Pos { para: 0u64, at: 3u64 }
+    let _ = d.replace(end, end, " more", 0u32)
+    let s = unpack(write(mut d)?)?
+    assert s.contains("one") && s.contains(" more")
+    for kept in [look, shade, nested, covered] { assert s.contains(kept) }
+}
+
+test "a new table reads back with the same shape" {
+    let d = doc.Document.blank()
+    let _ = d.new_table(0u64, 2u64, 3u64, 9360i32)
+    let at = doc.Pos { para: 4u64, at: 0u64 }
+    let _ = d.replace(at, at, "x", 0u32)
+    let e = read(write(mut d)?)?
+    assert e.paras.len() == d.paras.len()
+    assert e.paras[4u64].text == "x"
+    for i in 0..d.paras.len() {
+        let a: view doc.Cell = d.cells[d.paras[i].cell.to_u64()]
+        let b: view doc.Cell = e.cells[e.paras[i].cell.to_u64()]
+        assert a.row == b.row && a.col == b.col
+    }
+}

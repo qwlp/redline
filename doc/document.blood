@@ -1,0 +1,208 @@
+/// The document: a flat list of paragraphs plus the tables they index into.
+namespace doc
+
+/// Text up to byte `end` uses `Document.formats[format]`.
+@derive(Copy, Eq, Show)
+pub struct Span { pub end: u32, pub format: u32 }
+
+pub struct Para {
+    pub text: str
+    /// Never empty; the last span ends at `text.len()`.
+    pub spans: Vec<Span>
+    pub props: ParaProps
+    /// Index in `Document.cells`; 0 is the body.
+    pub cell: u32
+    /// Changes whenever anything that affects layout changes; keys the line cache.
+    pub rev: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum StyleKind { Paragraph, Character, Other }
+
+pub struct Style {
+    pub id: str
+    pub name: str
+    pub kind: StyleKind
+    /// Index of the parent style; 0 is none.
+    pub based_on: u32
+    pub next: u32
+    pub chars: CharProps
+    pub paras: ParaProps
+    pub table: TableProps
+}
+
+/// Markup the editor carries without understanding, standing in the text as U+FFFC.
+@derive(Copy, Eq, Show)
+pub enum ObjectKind {
+    /// Takes no room: a bookmark, a field mark, a deleted run.
+    Hidden
+    /// An opening tag, such as a hyperlink's, whose text is ordinary text up to its `Close`.
+    Open
+    Close
+    /// Shown as a labelled box: a picture or an equation.
+    Inline
+    /// The same for a whole table; alone in its paragraph.
+    Block
+}
+
+pub struct Object { pub kind: ObjectKind, pub raw: str, pub label: str }
+
+/// Page geometry in twips.
+@derive(Copy, Eq, Show)
+pub struct Section {
+    pub width: i32 = 12240i32
+    pub height: i32 = 15840i32
+    pub top: i32 = 1440i32
+    pub right: i32 = 1440i32
+    pub bottom: i32 = 1440i32
+    pub left: i32 = 1440i32
+}
+
+@derive(Copy, Eq, Show)
+pub struct Pos { pub para: u64, pub at: u64 }
+
+pub fn Pos.before(a: Pos, b: Pos) -> bool { a.para < b.para || (a.para == b.para && a.at < b.at) }
+
+pub struct Document {
+    pub paras: Vec<Para>
+    /// Interned run formatting; index 0 is the empty record.
+    pub formats: Vec<CharProps>
+    priv format_ix: Map<CharProps, u32>
+    /// Font names; index 0 is unused.
+    pub fonts: Vec<str>
+    /// Styles; index 0 is unused.
+    pub styles: Vec<Style>
+    pub kept: Vec<str>
+    pub default_chars: CharProps
+    pub default_paras: ParaProps
+    pub section: Section
+    /// Index 0 is unused.
+    pub objects: Vec<Object>
+    /// Index 0 of both stands for the body.
+    pub cells: Vec<Cell>
+    pub tables: Vec<Table>
+    /// Word 2013 and later line a table's edge up with the margin; earlier ones, its text.
+    pub modern: bool
+    /// The file this came from, so saving keeps every part we do not rewrite.
+    pub source: Vec<u8>
+    /// The main part's root tag and closing section markup, verbatim.
+    pub root: str
+    pub tail: str
+    priv next_rev: u64
+}
+
+pub fn Document.new() -> Document {
+    let d = Document {
+        paras: []
+        formats: []
+        format_ix: Map.new()
+        fonts: [""]
+        styles: []
+        kept: [""]
+        default_chars: CharProps {}
+        default_paras: ParaProps {}
+        section: Section {}
+        objects: [Object { kind: .Hidden, raw: "", label: "" }]
+        cells: [Cell { table: 0u32, row: 0u32, col: 0u32, span: 1u32, merge: .None, props: TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: false }]
+        tables: [Table { rows: [], grid: [], props: TABLE_BASE, style: 0u32, raw: "" }]
+        modern: true
+        source: [], root: "", tail: ""
+        next_rev: 1u64
+    }
+    let _ = d.intern(CharProps {})
+    d.styles.push(Style { id: "", name: "", kind: .Other, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: TableProps {} })
+    d
+}
+
+/// A one-paragraph document with Word's built-in Normal defaults.
+pub fn Document.blank() -> Document {
+    let d = Document.new()
+    let face = d.font_index("Aptos")
+    d.default_chars = CharProps { font: face, size: 24u32 }
+    d.default_paras = ParaProps { after: 160i32, line: 278i32, rule: .Multiple, widow: .On }
+    d.styles.push(Style { id: "Normal", name: "Normal", kind: .Paragraph, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: TableProps {} })
+    d.push_para("", ParaProps {}, 0u32)
+    d
+}
+
+pub fn Document.stamp(mut d: Document) -> u64 {
+    let r = d.next_rev
+    d.next_rev += 1u64
+    r
+}
+
+pub fn Document.intern(mut d: Document, p: CharProps) -> u32 {
+    if d.format_ix.lookup(p) is .Some(ix) { return ix }
+    let ix = d.formats.len().to_u32()
+    d.formats.push(p)
+    d.format_ix.insert(p, ix)
+    ix
+}
+
+pub fn Document.font_index(mut d: Document, name: str) -> u32 {
+    for i in 1..d.fonts.len() {
+        if d.fonts[i] == name { return i.to_u32() }
+    }
+    d.fonts.push(name.clone())
+    (d.fonts.len() - 1u64).to_u32()
+}
+
+pub fn Document.style_index(d: Document, id: str) -> u32 {
+    for i in 1..d.styles.len() {
+        if d.styles[i].id == id { return i.to_u32() }
+    }
+    0u32
+}
+
+pub fn Document.push_para(mut d: Document, text: str, props: ParaProps, format: u32) {
+    let rev = d.stamp()
+    d.paras.push(Para { text: text.clone(), spans: [Span { end: text.len().to_u32(), format }], props, cell: 0u32, rev })
+}
+
+/// Style chains deeper than this are cut, so a hostile file cannot loop.
+priv const MAX_STYLE_DEPTH: u64 = 32u64
+
+priv fn Document.style_chars(d: Document, style: u32) -> CharProps {
+    let out = CharProps {}
+    let at = style.to_u64()
+    for _ in 0..MAX_STYLE_DEPTH {
+        if at == 0u64 || at >= d.styles.len() { break }
+        out = out.over(d.styles[at].chars)
+        at = d.styles[at].based_on.to_u64()
+    }
+    out
+}
+
+/// The paragraph's formatting with styles and defaults applied.
+pub fn Document.resolve_para(d: Document, p: ParaProps) -> ParaProps {
+    p.over(d.style_paras(d.para_style(p))).over(d.default_paras)
+}
+
+/// The same for a paragraph in place: a table's style comes between its own and the defaults.
+pub fn Document.resolve_at(d: Document, para: u64) -> ParaProps {
+    let p: view Para = d.paras[para]
+    let table = d.tables[d.cells[p.cell.to_u64()].table.to_u64()].style
+    p.props.over(d.style_paras(d.para_style(p.props))).over(d.style_paras(table)).over(d.default_paras)
+}
+
+priv fn Document.style_paras(d: Document, style: u32) -> ParaProps {
+    let out = ParaProps {}
+    let at = style.to_u64()
+    for _ in 0..MAX_STYLE_DEPTH {
+        if at == 0u64 || at >= d.styles.len() { break }
+        out = out.over(d.styles[at].paras)
+        at = d.styles[at].based_on.to_u64()
+    }
+    out
+}
+
+/// A paragraph without a style uses Normal.
+pub fn Document.para_style(d: Document, p: ParaProps) -> u32 {
+    if p.style != 0u32 { p.style } else { d.style_index("Normal") }
+}
+
+/// Run formatting: direct, then character style, then paragraph style, then defaults.
+pub fn Document.resolve_chars(d: Document, format: u32, p: ParaProps) -> CharProps {
+    let direct = d.formats[format.to_u64()]
+    direct.over(d.style_chars(direct.style)).over(d.style_chars(d.para_style(p))).over(d.default_chars)
+}

@@ -1,0 +1,238 @@
+/// Tables in a DOCX. One with structure we don't model, such as tracked rows, is kept whole.
+namespace docx
+
+priv fn border(c: Cursor) -> doc.Border {
+    let v = c.attr("val") ?? "single"
+    let size = if v == "nil" || v == "none" { 0i32 } else { std.num.clamp(int(c.attr("sz")), 2i32, 96i32) }
+    let ink = color(c.attr("color"))
+    doc.Border { size, color: if ink == 0u32 { doc.COLOR_AUTO } else { ink } }
+}
+
+/// Reads `tblPr` or `tcPr`; both name borders and margins the same way.
+pub fn parse_table(raw: str) -> doc.TableProps fails { Error } {
+    let out = doc.TableProps {}
+    if raw.is_empty() { return out }
+    let c = Cursor.open(std.bytes.of_str(raw))
+    let group = ""
+    let depth: u64 = 0u64
+    while c.next()? {
+        let k = c.kind()
+        if k is .EndTag { depth -= 1u64; continue }
+        if !(k is .StartTag | .EmptyTag) { continue }
+        let n = c.name()
+        if depth == 1u64 {
+            match n {
+                "tblInd" => if (c.attr("type") ?? "dxa") == "dxa" { out.indent = int(c.attr("w")) }
+                "jc" => out.align = match c.attr("val") ?? "" { "center" => .Center, "right" | "end" => .Right, _ => .Left }
+                _ => {}
+            }
+            group = n.clone()
+        } else if depth == 2u64 && (group == "tblBorders" || group == "tcBorders") {
+            match n {
+                "top" => out.top = border(c)
+                "left" | "start" => out.left = border(c)
+                "bottom" => out.bottom = border(c)
+                "right" | "end" => out.right = border(c)
+                "insideH" => out.across = border(c)
+                "insideV" => out.down = border(c)
+                _ => {}
+            }
+        } else if depth == 2u64 && (group == "tblCellMar" || group == "tcMar") {
+            let w = std.num.max(int(c.attr("w")), 0i32)
+            match n {
+                "top" => out.pad_top = w
+                "left" | "start" => out.pad_left = w
+                "bottom" => out.pad_bottom = w
+                "right" | "end" => out.pad_right = w
+                _ => {}
+            }
+        }
+        if k is .StartTag { depth += 1u64 }
+    }
+    out
+}
+
+/// One attribute of an element's own tag.
+priv fn own_attr(raw: str, name: str) -> Option<str> fails { Error } {
+    let c = Cursor.open(std.bytes.of_str(raw))
+    let _ = c.next()?
+    c.attr(name)
+}
+
+priv fn flag(raw: str) -> bool fails { Error } {
+    let v = own_attr(raw, "val")? ?? "1"
+    !(v == "0" || v == "false" || v == "off")
+}
+
+/// Word's own limit on columns.
+priv const MAX_COLS: i32 = 63i32
+
+/// Adds the table to the document, or returns false having added nothing.
+pub fn Reader.table(mut r: Reader, raw: str) -> bool fails { Error } {
+    let kids = children(raw)?
+    let rows: Vec<Vec<(str, str)>> = []
+    for k in kids {
+        match k.0 {
+            "tr" => {
+                let cells = children(k.1)?
+                let any = false
+                for c in cells {
+                    match c.0 {
+                        "tc" => any = true
+                        // A tracked row is more than its text.
+                        "trPr" => if c.1.contains("<w:ins ") || c.1.contains("<w:del ") || c.1.contains("w:gridBefore") { return false }
+                        "tblPrEx" | "bookmarkStart" | "bookmarkEnd" => {}
+                        _ => return false
+                    }
+                }
+                if !any { return false }
+                rows.push(move cells)
+            }
+            "tblPr" | "tblGrid" | "bookmarkStart" | "bookmarkEnd" => {}
+            _ => return false
+        }
+    }
+    if rows.is_empty() { return false }
+
+    let id = r.d.tables.len().to_u32()
+    let t = doc.Table { rows: [], grid: [], props: doc.TABLE_BASE, style: 0u32, raw: "" }
+    let ri: u64 = 0u64
+    for k in kids {
+        match k.0 {
+            "tblPr" => {
+                t.raw = k.1.clone()
+                let own = parse_table(k.1)?
+                for e in children(k.1)? { if e.0 == "tblStyle" { t.style = r.d.style_index(own_attr(e.1, "val")? ?? "") } }
+                t.props = own.over(r.d.style_table(t.style)).over(doc.TABLE_BASE)
+            }
+            "tblGrid" => for e in children(k.1)? { if e.0 == "gridCol" && t.grid.len() < 63u64 { t.grid.push(std.num.clamp(int(own_attr(e.1, "w")?), 0i32, 31680i32)) } }
+            "tr" => { r.row(mut t, id, ri.to_u32(), rows[ri])?; ri += 1u64 }
+            // A bookmark between rows stays after the row it followed.
+            _ => { let n = t.rows.len(); if n > 0u64 { t.rows[n - 1u64].trail.push(k.1) } }
+        }
+    }
+    // Without usable widths the columns share the page.
+    let total: i32 = 0i32
+    for g in t.grid { total += g }
+    if total == 0i32 {
+        let n = std.num.max(t.grid.len(), 1u64)
+        let each = std.num.max(r.d.section.width - r.d.section.left - r.d.section.right, 1440i32) / n.to_i32()
+        t.grid.clear()
+        for _ in 0..n { t.grid.push(each) }
+    }
+    r.d.tables.push(move t)
+    true
+}
+
+priv fn Reader.row(mut r: Reader, mut t: doc.Table, id: u32, at: u32, parts: Vec<(str, str)>) fails { Error } {
+    let row = doc.Row { cells: [], height: 0i32, exact: false, header: false, whole: false, raw: "", trail: "" }
+    let col: u32 = 0u32
+    for p in parts {
+        if p.0 == "tc" {
+            let ix = r.d.cells.len().to_u32()
+            let c = doc.Cell { table: id, row: at, col, span: 1u32, merge: .None, props: doc.TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: false }
+            let inner = children(p.1)?
+            let width: i32 = 0i32
+            for e in inner {
+                if e.0 != "tcPr" { continue }
+                c.raw = e.1.clone()
+                c.props = parse_table(e.1)?
+                for q in children(e.1)? {
+                    match q.0 {
+                        "tcW" => if (own_attr(q.1, "type")? ?? "dxa") == "dxa" { width = std.num.clamp(int(own_attr(q.1, "w")?), 0i32, 31680i32) }
+                        "gridSpan" => c.span = std.num.clamp(int(own_attr(q.1, "val")?), 1i32, MAX_COLS).to_u32()
+                        "vMerge" => c.merge = if (own_attr(q.1, "val")? ?? "") == "restart" { .Start } else { .Continue }
+                        "shd" => c.fill = color(own_attr(q.1, "fill")?)
+                        "vAlign" => c.anchor = match own_attr(q.1, "val")? ?? "" { "center" => 0.5, "bottom" => 1.0, _ => 0.0 }
+                        _ => {}
+                    }
+                }
+            }
+            // A continuation with nothing above it to continue shows its own text.
+            if c.merge is .Continue {
+                let found = false
+                if at > 0u32 { for u in t.rows[at.to_u64() - 1u64].cells { let q: view doc.Cell = r.d.cells[u.to_u64()]; if q.col == col && q.span == c.span && !(q.merge is .None) { found = true } } }
+                if !found { c.merge = .None }
+            }
+            col += c.span
+            while t.grid.len() < col.to_u64() && t.grid.len() < 63u64 { t.grid.push(width / c.span.to_i32()) }
+            let covered = c.merge is .Continue
+            if covered { for e in inner { if e.0 != "tcPr" { c.hidden.push(e.1) } } }
+            r.d.cells.push(move c)
+            row.cells.push(ix)
+            if covered { continue }
+            r.cell = ix
+            let before = r.d.paras.len()
+            for e in inner { if e.0 != "tcPr" { r.block(e.0, e.1.clone())? } }
+            if r.d.paras.len() == before || r.last_is_block() { r.d.push_para("", doc.ParaProps {}, 0u32); let n = r.d.paras.len(); r.d.paras[n - 1u64].cell = ix }
+            r.cell = 0u32
+        } else if p.0 == "bookmarkStart" || p.0 == "bookmarkEnd" { row.trail.push(p.1) } else {
+            row.raw.push(p.1)
+            if p.0 == "trPr" {
+                for e in children(p.1)? {
+                    match e.0 {
+                        "trHeight" => { row.height = std.num.clamp(int(own_attr(e.1, "val")?), 0i32, 31680i32); row.exact = (own_attr(e.1, "hRule")? ?? "") == "exact" }
+                        "tblHeader" => row.header = flag(e.1)?
+                        "cantSplit" => row.whole = flag(e.1)?
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    t.rows.push(move row)
+}
+
+priv fn Reader.last_is_block(r: Reader) -> bool {
+    let p: view doc.Para = r.d.paras[r.d.paras.len() - 1u64]
+    r.d.objects[r.d.formats[p.spans[0u64].format.to_u64()].object.to_u64()].kind is .Block
+}
+
+/// Writes the table covering paragraphs `[a, b)`.
+pub fn write_table(d: doc.Document, mut out: std.bytes.Bytes, rprs: Vec<str>, a: u64, b: u64) fails { Error } {
+    let t: view doc.Table = d.tables[d.table_of(a).to_u64()]
+    out.push_str("<w:tbl>")
+    if t.raw.is_empty() {
+        let p = t.props
+        out.push_str("<w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>")
+        for e in [("top", p.top), ("left", p.left), ("bottom", p.bottom), ("right", p.right), ("insideH", p.across), ("insideV", p.down)] {
+            let (name, line) = e
+            out.push_str("<w:$name w:val=\"${if line.size > 0i32 { "single" } else { "nil" }}\" w:sz=\"${line.size}\" w:space=\"0\" w:color=\"${hex(line.color)}\"/>")
+        }
+        out.push_str("</w:tblBorders></w:tblPr>")
+    } else { out.push_str(t.raw) }
+    out.push_str("<w:tblGrid>")
+    for g in t.grid { out.push_str("<w:gridCol w:w=\"$g\"/>") }
+    out.push_str("</w:tblGrid>")
+    let at = a
+    for row in t.rows {
+        out.push_str("<w:tr>")
+        out.push_str(row.raw)
+        for ix in row.cells {
+            let c: view doc.Cell = d.cells[ix.to_u64()]
+            out.push_str("<w:tc>")
+            out.push_str(cell_props(d, ix)?)
+            if c.merge is .Continue { out.push_str(if c.hidden.is_empty() { "<w:p/>" } else { c.hidden }) }
+            while at < b && d.paras[at].cell == ix { write_para(d, mut out, rprs, at)?; at += 1u64 }
+            out.push_str("</w:tc>")
+        }
+        out.push_str("</w:tr>")
+        out.push_str(row.trail)
+    }
+    out.push_str("</w:tbl>")
+}
+
+priv fn cell_props(d: doc.Document, ix: u32) -> str fails { Error } {
+    let c: view doc.Cell = d.cells[ix.to_u64()]
+    if !c.resized { return c.raw.clone() }
+    let out = "<w:tcPr>"
+    let kids = if c.raw.is_empty() { [] } else { children(c.raw)? }
+    for k in kids { if k.0 == "cnfStyle" { out.push(k.1) } }
+    out.push("<w:tcW w:w=\"${d.cell_extent(ix).1}\" w:type=\"dxa\"/>")
+    if c.span > 1u32 { out.push("<w:gridSpan w:val=\"${c.span}\"/>") }
+    if c.merge is .Start { out.push("<w:vMerge w:val=\"restart\"/>") }
+    if c.merge is .Continue { out.push("<w:vMerge/>") }
+    for k in kids { if !(k.0 == "cnfStyle" || k.0 == "tcW" || k.0 == "gridSpan" || k.0 == "vMerge") { out.push(k.1) } }
+    out.push("</w:tcPr>")
+    out
+}

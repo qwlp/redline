@@ -1,0 +1,73 @@
+/// Finds font files through fontconfig and loads them for layout.
+namespace app
+
+/// Window face slots below this belong to the toolkit.
+pub const SLOT_BASE: u32 = 16u32
+priv const MAX_FACES: u64 = 240u64
+
+pub struct Loaded {
+    pub book: font.Book
+    pub faces: layout.Faces
+    /// What fontconfig named, and what the window should open instead.
+    found: Vec<str>
+    pub files: Vec<str>
+}
+
+/// Loads regular, bold, italic and bold italic of every font the document names.
+pub fn load_fonts(d: doc.Document) -> Loaded needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let out = Loaded { book: font.Book.new(), faces: layout.Faces { slots: Map.new() }, found: [], files: [] }
+    let cmds: Vec<std.sys.Command> = []
+    let keys: Vec<u32> = []
+    for i in 1..d.fonts.len() {
+        for style in 0..4u64 {
+            if keys.len() >= MAX_FACES { break }
+            let bold = if style & 2u64 != 0u64 { "bold" } else { "regular" }
+            let slant = if style & 1u64 != 0u64 { "italic" } else { "roman" }
+            // Commas, colons and dashes are fontconfig syntax, so a name cannot smuggle options in.
+            let name = d.fonts[i].replace("\\", "").replace(":", "\\:").replace("-", "\\-").replace(",", "\\,")
+            let cmd = std.sys.command("fc-match")
+            cmd.args = ["-f", "%{index}|%{file}", "${name}:${bold}:${slant}"]
+            cmds.push(move cmd)
+            keys.push((i * 4u64 + style).to_u32())
+        }
+    }
+    let found = std.sys.run_batch(cmds, 8u64) catch { std.sys.IoError { .. } => [] }
+    for i in 0..found.len() {
+        let parts = found[i].stdout.split("|")
+        if parts.len() != 2u64 { continue }
+        let index = std.num.parse_u64(parts[0u64]) ?? 0u64
+        let slot = out.slot_for(parts[1u64], index & 0xffffu64)
+        if slot is .Some(s) { out.faces.slots.insert(keys[i], s) }
+    }
+    if out.book.faces.len() == 0u64 {
+        out.book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+        out.files.push("")
+    }
+    out
+}
+
+priv fn Loaded.slot_for(mut out: Loaded, file: str, index: u64) -> Option<u32> needs { std.sys.Fs, std.sys.Env } {
+    for i in 0..out.found.len() { if out.found[i] == file { return .Some(i.to_u32()) } }
+    let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => return .None }
+    let face = font.Face.parse(bytes, index) catch { font.Error.NotAFont | font.Error.Truncated => return .None }
+    out.book.faces.push(move face)
+    let shown = if font.hide_bitmaps(mut bytes, index) ?? false { cached(file, bytes) ?? file.clone() } else { file.clone() }
+    out.found.push(file.clone())
+    out.files.push(move shown)
+    .Some((out.files.len() - 1u64).to_u32())
+}
+
+/// Stores an adjusted font in the user's cache, once per font file and size.
+priv fn cached(file: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let root = match std.sys.Env.var("XDG_CACHE_HOME") {
+        .Some(d) if !d.is_empty() => d.clone()
+        _ => { let home = std.sys.Env.var("HOME")?; std.path.join(home, ".cache") }
+    }
+    let dir = std.path.join(root, "wordcraft/fonts")
+    let to = std.path.join(dir, "${bytes.len()}-${file.replace("/", "_")}")
+    let there = std.sys.Fs.exists(to) catch { std.sys.IoError { .. } => false }
+    if there { return .Some(move to) }
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return .None }
+    std.sys.Fs.write_atomic(to, bytes.view_of()) catch { std.sys.IoError { .. } => return .None }
+    .Some(move to)
+}

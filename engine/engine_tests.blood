@@ -1,0 +1,65 @@
+namespace engine
+
+priv fn open(text: str) -> Editor {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let e = Editor.new(doc.Document.blank(), move book, layout.Faces { slots: Map.new() })
+    if !text.is_empty() { e.insert(text) }
+    e
+}
+
+priv fn all(e: Editor) -> str {
+    let last = e.d.paras.len() - 1u64
+    e.d.text_of(doc.Pos { para: 0u64, at: 0u64 }, doc.Pos { para: last, at: e.d.paras[last].text.len() })
+}
+
+test "a burst of typing is one undo step" {
+    let e = open("")
+    e.insert("a")
+    e.insert("b")
+    e.insert("c")
+    e.undo_once()
+    assert all(e) == ""
+    e.redo_once()
+    assert all(e) == "abc"
+}
+
+test "moving the caret starts a new undo step" {
+    let e = open("")
+    e.insert("one")
+    e.travel(.Left, false)
+    e.insert("X")
+    e.undo_once()
+    assert all(e) == "one"
+}
+
+test "bold with no selection applies to the next characters only" {
+    let e = open("ab")
+    e.format(doc.CharProps { bold: .On })
+    e.insert("c")
+    assert e.d.formats[e.d.paras[0u64].format_at(3u64).to_u64()].bold == .On
+    assert e.d.formats[e.d.paras[0u64].format_at(1u64).to_u64()].bold == .Inherit
+}
+
+test "backspace at the start of a paragraph joins it to the one before" {
+    let e = open("one\ntwo")
+    e.travel(.LineStart, false)
+    e.erase(false, false)
+    assert all(e) == "onetwo"
+    assert e.caret == doc.Pos { para: 0u64, at: 3u64 }
+}
+
+test "backspace removes a whole emoji, not part of one" {
+    let e = open("a👨‍👩‍👧")
+    e.erase(false, false)
+    assert all(e) == "a"
+}
+
+test "up and down keep the column through a short line" {
+    let e = open("a long first line\nhi\na long third line")
+    e.set_caret(doc.Pos { para: 0u64, at: 10u64 }, false)
+    e.travel(.Down, false)
+    assert e.caret == doc.Pos { para: 1u64, at: 2u64 }
+    e.travel(.Down, false)
+    assert e.caret == doc.Pos { para: 2u64, at: 10u64 }
+}
