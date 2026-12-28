@@ -1,0 +1,324 @@
+/// Writing Rich Text Format.
+namespace formats
+
+fn escaped(t: str) -> str {
+    let out = ""
+    for ch in t.chars() {
+        let c: u32 = ch
+        if c == 92u32 || c == 123u32 || c == 125u32 { out.push("\\"); out.push(letter(c)) } else if c == 9u32 { out.push("\\tab ") } else if c == 11u32 { out.push("\\line ") } else if c == 12u32 { out.push("\\page ") } else if c == 14u32 { out.push("\\column ") } else if c < 128u32 { out.push(letter(c)) } else if c < 0x10000u32 { out.push("\\u${signed(c)}?") } else { out.push("\\u${signed(0xd800u32 + ((c - 0x10000u32) >> 10u32))}?\\u${signed(0xdc00u32 + ((c - 0x10000u32) & 0x3ffu32))}?") }
+    }
+    out
+}
+
+priv fn signed(c: u32) -> i32 { if c > 32767u32 { c.to_i32() - 65536i32 } else { c.to_i32() } }
+
+priv fn ink_index(mut all: Vec<u32>, c: u32) -> u64 {
+    if c & doc.COLOR_SET == 0u32 { return 0u64 }
+    for i in 0..all.len() { if all[i] == c { return i + 1u64 } }
+    all.push(c)
+    all.len()
+}
+
+priv struct RtfOut { inks: Vec<u32>, styles: Vec<u32>, lists: Vec<u32>, deep: u32 }
+
+/// Settings of a paragraph, all of them, since a reader starts from none.
+priv fn RtfOut.para(mut w: RtfOut, d: doc.Document, q: doc.ParaProps, own: doc.ParaProps) -> str {
+    let t = match q.align { .Center => "\\qc", .Right => "\\qr", .Justify | .Distribute => "\\qj", _ => "\\ql" }
+    for x in [("li", q.left), ("ri", q.right), ("fi", q.first), ("sb", q.before), ("sa", q.after)] { if x.1 != doc.UNSET && x.1 != 0i32 { t.push("\\${x.0}${x.1}") } }
+    if q.line != doc.UNSET { t.push(match q.rule { .Exact => "\\sl-${q.line}\\slmult0", .AtLeast => "\\sl${q.line}\\slmult0", _ => "\\sl${q.line}\\slmult1" }) }
+    if q.keep_next is .On { t.push("\\keepn") }
+    if q.keep_lines is .On { t.push("\\keep") }
+    if q.page_break is .On { t.push("\\pagebb") }
+    if q.widow is .Off { t.push("\\nowidctlpar") } else { t.push("\\widctlpar") }
+    if q.contextual is .On { t.push("\\contextualspace") }
+    if q.rtl is .On { t.push("\\rtlpar") }
+    if q.outline > 0u32 && q.outline < 10u32 { t.push("\\outlinelevel${q.outline - 1u32}") }
+    if q.shade & doc.COLOR_SET != 0u32 { t.push("\\cbpat${ink_index(mut w.inks, q.shade)}") }
+    if q.borders != 0u32 {
+        let b = d.borders[q.borders.to_u64()]
+        for i in 0..4u64 { if b[i].size > 0i32 { t.push("${["\\brdrt", "\\brdrl", "\\brdrb", "\\brdrr"][i]}${w.edge(b[i])}\\brsp40") } }
+    }
+    if q.tabs != 0u32 { for x in d.tabs[q.tabs.to_u64()] { t.push(match x.kind { .Clear | .Bar => continue, .Center => "\\tqc", .Right => "\\tqr", .Decimal => "\\tqdec", _ => "" }); t.push(match x.leader { 1u32 => "\\tldot", 2u32 => "\\tlhyph", 3u32 => "\\tlul", _ => "" }); t.push("\\tx${x.at}") } }
+    let _ = own
+    t
+}
+
+priv fn RtfOut.edge(mut w: RtfOut, b: doc.Border) -> str { "\\brdrs\\brdrw${std.num.max(b.size * 5i32 / 2i32, 1i32)}${if b.color & doc.COLOR_SET != 0u32 && b.color != doc.COLOR_AUTO { "\\brdrcf${ink_index(mut w.inks, b.color)}" } else { "" }}" }
+
+priv fn RtfOut.look(mut w: RtfOut, c: doc.CharProps) -> str {
+    let s = "\\f${c.font}\\fs${c.size}"
+    if c.bold is .On { s.push("\\b") }
+    if c.italic is .On { s.push("\\i") }
+    if c.strike is .On { s.push("\\strike") }
+    if c.double_strike is .On { s.push("\\striked1") }
+    if c.caps is .On { s.push("\\caps") }
+    if c.small_caps is .On { s.push("\\scaps") }
+    if c.hidden is .On { s.push("\\v") }
+    if c.outline is .On { s.push("\\outl") }
+    if c.shadow is .On { s.push("\\shad") }
+    if c.emboss is .On { s.push("\\embo") }
+    if c.engrave is .On { s.push("\\impr") }
+    s.push(match c.underline { .Inherit | .None => "", .Double => "\\uldb", .Thick => "\\ulth", .Dotted => "\\uld", .Dash => "\\uldash", .Wave => "\\ulwave", .Words => "\\ulw", _ => "\\ul" })
+    s.push(match c.vert { .Super => "\\super", .Sub => "\\sub", _ => "" })
+    if c.raise != doc.UNSET && c.raise != 0i32 { s.push(if c.raise > 0i32 { "\\up${c.raise}" } else { "\\dn${0i32 - c.raise}" }) }
+    if c.spacing != doc.UNSET && c.spacing != 0i32 { s.push("\\expndtw${c.spacing}") }
+    if c.stretch != 0u32 && c.stretch != 100u32 { s.push("\\charscalex${c.stretch}") }
+    if c.color & doc.COLOR_SET != 0u32 { s.push("\\cf${ink_index(mut w.inks, c.color)}") }
+    if c.highlight & doc.COLOR_SET != 0u32 { s.push("\\highlight${ink_index(mut w.inks, c.highlight)}") }
+    if c.shade & doc.COLOR_SET != 0u32 { s.push("\\chcbpat${ink_index(mut w.inks, c.shade)}") }
+    s
+}
+
+priv fn hex(b: Vec<u8>) -> str {
+    let out = std.bytes.Bytes.new()
+    let n: u64 = 0u64
+    for x in b {
+        for v in [x >> 4u8, x & 15u8] { out.push_byte(if v < 10u8 { v + '0' } else { v - 10u8 + 'a' }) }
+        n += 1u64
+        if n % 64u64 == 0u64 { out.push_byte(10u8) }
+    }
+    out.view_of().to_vec().to_str() catch { std.Malformed { .. } => "" }
+}
+
+/// One of the other texts, which stands in for the body's while it is written.
+priv fn RtfOut.story(mut w: RtfOut, mut d: doc.Document, k: u64) -> str {
+    let own = std.mem.take(mut d.stories[k].paras)
+    let body = std.mem.replace(mut d.paras, move own)
+    let deep = std.mem.replace(mut w.deep, 0u32)
+    let out = w.blocks(mut d, [], false)
+    w.deep = deep
+    d.stories[k].paras = std.mem.replace(mut d.paras, move body)
+    out
+}
+
+/// A table inside a cell.
+priv fn RtfOut.inner(mut w: RtfOut, mut d: doc.Document, k: u64) -> str {
+    let own = std.mem.take(mut d.stories[k].paras)
+    let body = std.mem.replace(mut d.paras, move own)
+    let out = if d.paras.is_empty() || d.paras[0u64].cell == 0u32 || w.deep > 7u32 { "" } else { w.table(mut d, 0u64, []) }
+    d.stories[k].paras = std.mem.replace(mut d.paras, move body)
+    out
+}
+
+priv fn RtfOut.runs(mut w: RtfOut, mut d: doc.Document, i: u64) -> str {
+    let out = ""
+    let open: u64 = 0u64
+    let skip = false
+    for x in pieces(d, d.paras[i]) {
+        if x.look.del != 0u32 { continue }
+        let look = w.look(x.look)
+        if x.object == 0u64 {
+            let t = if skip && x.text.starts_with(" ") { x.text[1u64..x.text.len()].clone() } else { x.text.clone() }
+            skip = false
+            if !t.is_empty() { out.push("{$look ${escaped(t)}}") }
+            continue
+        }
+        let (kind, raw, label, code, story, media) = { let o: view doc.Object = d.objects[x.object]; (o.kind, o.raw.clone(), o.label.clone(), o.code.clone(), o.story, o.media) }
+        match kind {
+            .Open => if raw.starts_with("<w:hyperlink") {
+                let to = named_in(raw, "w:anchor")
+                let rule = if to.is_empty() { label.replace("\"", "") } else { "" }
+                out.push("{\\field{\\*\\fldinst{HYPERLINK ${if to.is_empty() { "\"${escaped(rule)}\"" } else { "\\\\l \"${escaped(to)}\"" }}}}{\\fldrslt ")
+                open += 1u64
+            }
+            .Close => if open > 0u64 { out.push("}}"); open -= 1u64 }
+            .Note => {
+                let foot = d.stories[story.to_u64()].kind is .Footnote
+                let body = w.story(mut d, story.to_u64())
+                out.push("{\\super\\chftn}{\\footnote${if foot { "" } else { "\\ftnalt" }}{\\super\\chftn} $body}")
+            }
+            .Field => {
+                let word = code.trim().split(" ")[0u64].upper()
+                match word {
+                    "FOOTNOTEREF" | "ENDNOTEREF" => skip = true
+                    "PAGE" | "NUMPAGES" => out.push("{\\field{\\*\\fldinst{$look $word}}{\\fldrslt{$look ${escaped(label)}}}}")
+                    _ => if !label.is_empty() { out.push("{$look ${escaped(label)}}") }
+                }
+            }
+            .Inline => {
+                let (wide, tall) = (d.objects[x.object].w, d.objects[x.object].h)
+                let box = d.drawings[d.objects[x.object].drawing.to_u64()].story
+                if media != 0u32 {
+                    let ext = ending(d.media[media.to_u64()].part)
+                    let kind = if ext == "png" { "pngblip" } else if ext == "jpg" || ext == "jpeg" { "jpegblip" } else { "" }
+                    if kind.is_empty() { out.push("{$look [picture]}"); continue }
+                    out.push("{\\*\\shppict{\\pict\\$kind\\picw${(wide / 0.75).to_i32()}\\pich${(tall / 0.75).to_i32()}\\picwgoal${(wide * 20.0).to_i32()}\\pichgoal${(tall * 20.0).to_i32()}\n${hex(picture_bytes(d, media.to_u64()))}}}")
+                } else if box != 0u32 && !d.stories[box.to_u64()].paras.is_empty() {
+                    // The words in a box go on in the line.
+                    for p in d.stories[box.to_u64()].paras { let t = p.text.replace("\u{fffc}", "").trim().clone(); if !t.is_empty() { out.push("{$look ${escaped(t)} }") } }
+                } else if d.objects[x.object].sum != 0u32 { out.push("{$look ${escaped(label)}}") }
+            }
+            _ => if raw.starts_with("<w:commentRangeStart") {
+                let n = id_in(raw)
+                for k in 1..d.stories.len() {
+                    if !(d.stories[k].kind is .Comment) || d.stories[k].id != n || d.stories[k].paras.is_empty() { continue }
+                    let who = d.stories[k].author.clone()
+                    let body = w.story(mut d, k)
+                    out.push("{\\*\\atnid ${escaped(if who.is_empty() { "A" } else { who[0u64..std.text.decode_char(who, 0u64).len].clone() })}}{\\*\\atnauthor ${escaped(who)}}\\chatn{\\*\\annotation $body}")
+                }
+            }
+        }
+    }
+    while open > 0u64 { out.push("}}"); open -= 1u64 }
+    out
+}
+
+/// A paragraph without its mark.
+priv fn RtfOut.line(mut w: RtfOut, mut d: doc.Document, i: u64, label: str) -> str {
+    let q = d.resolve_at(i)
+    let out = "\\pard\\plain"
+    if w.deep > 0u32 { out.push(if w.deep == 1u32 { "\\intbl" } else { "\\intbl\\itap${w.deep}" }) }
+    let s = d.para_style(d.paras[i].props)
+    if s != 0u32 { if !w.styles.contains(s) { w.styles.push(s) }; out.push("\\s$s") }
+    out.push(w.para(d, q, d.paras[i].props))
+    if d.level_of(q) is .Some(l) {
+        let k = l.0.to_u32()
+        if !w.lists.contains(k) { w.lists.push(k) }
+        out.push("\\ls$k\\ilvl${l.1}")
+        out.push(" {\\listtext ${escaped(label)}\\tab}")
+    } else { out.push(" ") }
+    out.push(w.runs(mut d, i))
+    out
+}
+
+/// What a row and its cells are like.
+priv fn RtfOut.row(mut w: RtfOut, d: doc.Document, id: u64, r: u64) -> str {
+    let t: view doc.Table = d.tables[id]
+    let row: view doc.Row = t.rows[r]
+    let gap = if t.props.pad_left == doc.UNSET { 108i32 } else { t.props.pad_left }
+    let left = (if t.props.indent == doc.UNSET { 0i32 } else { t.props.indent }) - (if w.deep > 1u32 || d.modern { 0i32 } else { gap })
+    let out = "\\trowd\\trgaph$gap\\trleft$left"
+    match t.props.align { .Center => out.push("\\trqc"), .Right => out.push("\\trqr"), _ => {} }
+    if row.height > 0i32 { out.push("\\trrh${if row.exact { 0i32 - row.height } else { row.height }}") }
+    if row.header { out.push("\\trhdr") }
+    if row.whole { out.push("\\trkeep") }
+    if t.rtl { out.push("\\rtlrow") }
+    let x: i32 = 0i32
+    for ix in row.cells {
+        let wide = d.cell_extent(ix).1
+        let c: view doc.Cell = d.cells[ix.to_u64()]
+        let (e, fill) = d.cell_look(ix)
+        // A cell others go on under has to say so.
+        match c.merge { .Start => out.push("\\clvmgf"), .Continue => out.push("\\clvmrg"), _ => {} }
+        if c.anchor > 0.75 { out.push("\\clvertalb") } else if c.anchor > 0.25 { out.push("\\clvertalc") }
+        if c.turn == 1u32 { out.push("\\cltxtbrl") } else if c.turn == 3u32 { out.push("\\cltxbtlr") }
+        for b in [("t", e.top), ("l", e.left), ("b", e.bottom), ("r", e.right)] { if b.1.size > 0i32 { out.push("\\clbrdr${b.0}${w.edge(b.1)}") } }
+        for q in [("l", e.pad_top), ("t", e.pad_left), ("b", e.pad_bottom), ("r", e.pad_right)] { if q.1 != doc.UNSET && q.1 != (if q.0 == "l" || q.0 == "b" { 0i32 } else { gap }) { out.push("\\clpadf${q.0}3\\clpad${q.0}${q.1}") } }
+        if fill & doc.COLOR_SET != 0u32 && fill != doc.COLOR_AUTO { out.push("\\clcbpat${ink_index(mut w.inks, fill)}") }
+        x += wide
+        out.push("\\cellx${left + x}")
+    }
+    out
+}
+
+priv fn RtfOut.table(mut w: RtfOut, mut d: doc.Document, a: u64, labels: Vec<str>) -> str {
+    let id = d.table_of(a).to_u64()
+    let out = ""
+    w.deep += 1u32
+    let inner = w.deep > 1u32
+    for r in 0..d.tables[id].rows.len() {
+        let def = w.row(d, id, r)
+        if !inner { out.push("$def\n") }
+        for ix in d.tables[id].rows[r].cells.clone() {
+            let end = if inner { "\\nestcell{\\nonesttables\\par}\n" } else { "\\cell\n" }
+            if d.cells[ix.to_u64()].merge is .Continue { out.push("\\pard\\plain\\intbl${if inner { "\\itap${w.deep}" } else { "" }}$end"); continue }
+            let (x, y) = d.cell_range(a, ix)
+            for i in x..y {
+                let k = d.table_at(d.paras[i])
+                if k != 0u32 { out.push(w.inner(mut d, k.to_u64())); continue }
+                out.push(w.line(mut d, i, if i < labels.len() { labels[i] } else { "" }))
+                if i + 1u64 < y { out.push("\\par\n") }
+            }
+            out.push(end)
+        }
+        out.push(if inner { "{\\*\\nesttableprops$def\\nestrow}{\\nonesttables\\par}\n" } else { "$def\\row\n" })
+    }
+    w.deep -= 1u32
+    out
+}
+
+/// A section's page and headers, said where the section starts.
+priv fn RtfOut.section(mut w: RtfOut, mut d: doc.Document, s: doc.Section) -> str {
+    let out = "\\sectd\\pgwsxn${s.width}\\pghsxn${s.height}\\marglsxn${s.left}\\margrsxn${s.right}\\margtsxn${s.top}\\margbsxn${s.bottom}\\headery${s.header}\\footery${s.footer}"
+    out.push(match s.begins { .Continuous => "\\sbknone", .EvenPage => "\\sbkeven", .OddPage => "\\sbkodd", .NextColumn => "\\sbkcol", _ => "\\sbkpage" })
+    if s.columns > 1u32 { out.push("\\cols${s.columns}\\colsx${s.gap}${if s.rule { "\\linebetcol" } else { "" }}") }
+    if s.title { out.push("\\titlepg") }
+    if s.start != doc.UNSET { out.push("\\pgnstarts${s.start}\\pgnrestart") }
+    out.push(match s.numbers { .UpperRoman => "\\pgnucrm", .LowerRoman => "\\pgnlcrm", .UpperLetter => "\\pgnucltr", .LowerLetter => "\\pgnlcltr", _ => "" })
+    let names = if d.even_heads { ["headerr", "headerf", "headerl", "footerr", "footerf", "footerl"] } else { ["header", "headerf", "", "footer", "footerf", ""] }
+    for i in 0..6u64 {
+        let k = s.heads[i].to_u64()
+        if k != 0u64 && !names[i].is_empty() && !d.stories[k].paras.is_empty() { let body = w.story(mut d, k); out.push("{\\${names[i]} $body\\par}") }
+    }
+    out.push("\n")
+    out
+}
+
+/// All paragraphs and tables. `main`: with its sections; the last paragraph gets no mark, as readers add one.
+priv fn RtfOut.blocks(mut w: RtfOut, mut d: doc.Document, labels: Vec<str>, main: bool) -> str {
+    let out = if main { let s = d.section_at(0u64); w.section(mut d, s) } else { "" }
+    let i: u64 = 0u64
+    while i < d.paras.len() {
+        if d.paras[i].cell != 0u32 { let end = d.table_range(i).1; out.push(w.table(mut d, i, labels)); i = end; continue }
+        let k = d.table_at(d.paras[i])
+        if k != 0u32 { out.push(w.inner(mut d, k.to_u64())) } else { out.push(w.line(mut d, i, if i < labels.len() { labels[i] } else { "" })) }
+        i += 1u64
+        if i >= d.paras.len() { break }
+        if main && d.paras[i - 1u64].props.section != 0u32 { let s = d.section_at(i); out.push("\\sect\n${w.section(mut d, s)}") } else { out.push("\\par\n") }
+    }
+    out
+}
+
+pub fn write_rtf(mut d: doc.Document, labels: Vec<str>) -> str {
+    let w = RtfOut { inks: [], styles: [], lists: [], deep: 0u32 }
+    let body = w.blocks(mut d, labels, true)
+    let sheet = "{\\stylesheet"
+    for s in w.styles.clone() {
+        let (c, p) = (d.resolve_chars(0u32, doc.ParaProps { style: s }), d.style_look(s))
+        sheet.push("{\\s$s${w.para(d, p, doc.ParaProps {})}${w.look(c)} ${escaped(d.styles[s.to_u64()].name.replace(";", " "))};}\n")
+    }
+    sheet.push("}")
+    let lists = ""
+    if !w.lists.is_empty() {
+        lists = "{\\*\\listtable"
+        for k in w.lists {
+            lists.push("{\\list\\listtemplateid$k")
+            for l in d.lists[k.to_u64()].levels {
+                lists.push("{\\listlevel\\levelnfc${nfc(l.format)}\\levelnfcn${nfc(l.format)}\\leveljc0\\leveljcn0\\levelfollow${match l.suffix { .Tab => 0u32, .Space => 1u32, _ => 2u32 }}\\levelstartat${l.start}")
+                let text = ""
+                let marks = ""
+                let n: u32 = 0u32
+                let at: u64 = 0u64
+                while at < l.text.len() {
+                    let next = at + std.text.decode_char(l.text, at).len
+                    n += 1u32
+                    if l.text.byte(at) == '%' && at + 1u64 < l.text.len() && l.text.byte(at + 1u64) >= '1' && l.text.byte(at + 1u64) <= '9' {
+                        text.push("\\'0${l.text.byte(at + 1u64) - '1'}")
+                        marks.push("\\'0${n}")
+                        next = at + 2u64
+                    } else { text.push(escaped(l.text[at..next])) }
+                    at = next
+                }
+                lists.push("{\\leveltext\\'0${std.num.min(n, 9u32)}$text;}{\\levelnumbers$marks;}\\fi${set0(l.paras.first)}\\li${set0(l.paras.left)}}\n")
+            }
+            lists.push("{\\listname ;}\\listid${1000u32 + k}}\n")
+        }
+        lists.push("}{\\*\\listoverridetable")
+        for k in w.lists { lists.push("{\\listoverride\\listid${1000u32 + k}\\listoverridecount0\\ls$k}") }
+        lists.push("}\n")
+    }
+    let head = "{\\rtf1\\ansi\\ansicpg1252\\deff1\\uc1{\\fonttbl"
+    for i in 1..d.fonts.len() { head.push("{\\f$i\\fnil\\fcharset0 ${escaped(d.fonts[i])};}") }
+    head.push("}{\\colortbl;")
+    for c in w.inks { head.push("\\red${(c >> 16u32) & 255u32}\\green${(c >> 8u32) & 255u32}\\blue${c & 255u32};") }
+    let about = ""
+    let names = ["title", "subject", "author", "keywords", "doccomm"]
+    for i in 0..5u64 { if !d.about[i].is_empty() { about.push("{\\${names[i]} ${escaped(d.about[i])}}") } }
+    let s = d.section_at(0u64)
+    head.push("}\n$sheet\n$lists${if about.is_empty() { "" } else { "{\\info$about}" }}\\paperw${s.width}\\paperh${s.height}\\margl${s.left}\\margr${s.right}\\margt${s.top}\\margb${s.bottom}${if d.even_heads { "\\facingp" } else { "" }}\\fet2\\aenddoc\n")
+    "$head$body\\par}"
+}
+
+priv fn set0(x: i32) -> i32 { if x == doc.UNSET { 0i32 } else { x } }
+
+priv fn nfc(f: doc.NumFormat) -> u32 { match f { .UpperRoman => 1u32, .LowerRoman => 2u32, .UpperLetter => 3u32, .LowerLetter => 4u32, .Ordinal => 5u32, .Zero => 22u32, .Bullet => 23u32, .None => 255u32, _ => 0u32 } }

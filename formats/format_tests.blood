@@ -14,13 +14,12 @@ test "Markdown keeps its structure through every text format" {
     assert want == "1Title|0Some bold and italic with code and a link.|0*one|0*two|0*deeper|0*first|0*second|0quoted|0#A|0#B|0#1|0#2|"
     assert texts(read_markdown(std.bytes.of_str(write_markdown(d)))) == want
     assert texts(read_html(std.bytes.of_str(write_html(mut d, "t")))) == want
-    // RTF has no list records here, so its lists are plain text.
-    assert texts(read_rtf(std.bytes.of_str(write_rtf(d, [])))) == want.replace("*", "")
+    assert texts(read_rtf(std.bytes.of_str(write_rtf(mut d, [])))) == want
 }
 
 test "bold survives Markdown, HTML and RTF" {
     let d = read_markdown(std.bytes.of_str("a **b** c"))
-    for x in [read_markdown(std.bytes.of_str(write_markdown(d))), read_html(std.bytes.of_str(write_html(mut d, ""))), read_rtf(std.bytes.of_str(write_rtf(d, [])))] {
+    for x in [read_markdown(std.bytes.of_str(write_markdown(d))), read_html(std.bytes.of_str(write_html(mut d, ""))), read_rtf(std.bytes.of_str(write_rtf(mut d, [])))] {
         let all = pieces(x, x.paras[0u64])
         assert all.len() == 3u64
         assert all[0u64].look.bold != .On && all[1u64].look.bold == .On && all[2u64].look.bold != .On
@@ -30,13 +29,13 @@ test "bold survives Markdown, HTML and RTF" {
 
 test "non-Latin text and astral characters survive RTF" {
     let d = read_text(std.bytes.of_str("ខ្មែរ é 日本 😀 {brace} \\ back"))
-    assert read_rtf(std.bytes.of_str(write_rtf(d, []))).paras[0u64].text == d.paras[0u64].text
+    assert read_rtf(std.bytes.of_str(write_rtf(mut d, []))).paras[0u64].text == d.paras[0u64].text
 }
 
 test "damaged files are read as far as they go, never trapped" (seed: u64, mut random: std.Tape) {
     let d = read_markdown(std.bytes.of_str(SAMPLE))
     for k in 0..3u32 {
-        let t = if k == 0u32 { write_rtf(d, []) } else if k == 1u32 { write_html(mut d, "t") } else { SAMPLE.clone() }
+        let t = if k == 0u32 { write_rtf(mut d, []) } else if k == 1u32 { write_html(mut d, "t") } else { SAMPLE.clone() }
         let b: Vec<u8> = []
         for c in std.bytes.of_str(t) { b.push(c) }
         for _ in 0..12 { let i = random.pick(b.len()); b[i] = random.pick(256u64).to_u8() }
@@ -100,5 +99,29 @@ test "a table inside a cell comes back from web pages and OpenDocument, no wider
         for p in d.paras { if p.cell == outer { if p.text == "over" { over = true }; if p.text == "under" { under = over } } }
         assert under
         if turn == 0u32 { d = read_html(std.bytes.of_str(write_html(mut d, ""))) } else if turn == 1u32 { match read_odt(write_odt(move d)) { .Ok(x) => d = move x, .Err(_) => { assert false; return } } }
+    }
+}
+
+test "RTF keeps lists, notes, headers, links, sections and tables inside tables" {
+    let t = "{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}{\\*\\listtable{\\list{\\listlevel\\levelnfc4\\levelstartat3{\\leveltext\\'02\\'00);}{\\levelnumbers\\'01;}\\fi-360\\li720}\\listid7}}{\\*\\listoverridetable{\\listoverride\\listid7\\ls1}}\\sectd{\\header top\\par}\\pard\\ls1\\ilvl0{\\listtext c)\\tab}listed\\par\\pard see{\\super\\chftn}{\\footnote{\\super\\chftn} a note}{\\field{\\*\\fldinst{HYPERLINK \"https://example.com\"}}{\\fldrslt here}}\\sect\\sectd\\cols2\\trowd\\cellx3000\\cellx7000\\pard\\intbl out\\par\\pard\\intbl\\itap2 in one\\nestcell in two\\nestcell{\\*\\nesttableprops\\trowd\\cellx1000\\cellx2000\\nestrow}\\pard\\intbl after\\cell beside\\cell\\row\\pard end\\par}"
+    let d = read_rtf(std.bytes.of_str(t))
+    for turn in 0..2u32 {
+        let l = d.lists[(d.level_of(d.resolve_at(0u64)) ?? (0u64, 0u64)).0].levels[0u64].clone()
+        assert l.format is .LowerLetter && l.text == "%1)" && l.start == 3i32
+        assert texts(d) == "0*listed|0seehere|0#out|0#after|0#beside|0end|"
+        let first = d.section_at(0u64)
+        assert d.stories[first.heads[0u64].to_u64()].paras[0u64].text == "top"
+        let last = d.last_section()
+        assert last.columns == 2u32 && first.columns == 1u32
+        let (note, link, inner) = (false, false, false)
+        for s in d.stories {
+            if s.kind is .Footnote && !s.paras.is_empty() { note = s.paras[0u64].text == "\u{fffc} a note" }
+            if s.kind is .Box && !s.paras.is_empty() { inner = s.paras[0u64].text == "in one" && s.paras[1u64].text == "in two" }
+        }
+        for o in d.objects { if o.raw.contains("example.com") { link = true } }
+        assert note && link && inner && d.has_nested()
+        let w = d.cell_extent(1u32)
+        assert w.1 > 0i32
+        if turn == 0u32 { d = read_rtf(std.bytes.of_str(write_rtf(mut d, []))) }
     }
 }

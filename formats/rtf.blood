@@ -1,245 +1,665 @@
-/// Rich Text Format.
+/// Reading Rich Text Format.
 namespace formats
 
+/// What the words of a group are for.
+@derive(Copy, Eq)
+priv enum Dest { Text, Skip, Fonts, Colors, Style, Picture, Rule, Result, LevelText, Level, List, Override, Author, Info, OldMark }
+
 @derive(Copy)
-priv struct Mode { look: doc.CharProps, para: doc.ParaProps, skip: bool, uc: u32 }
+priv struct Mode {
+    look: doc.CharProps, para: doc.ParaProps, dest: Dest, uc: u32
+    /// How many tables deep the paragraph is; 0 is outside any.
+    deep: u32
+    /// The settings being read are those of an inner table's row.
+    nest: bool
+}
+
+/// What to do when the group being read ends.
+@derive(Copy, Eq)
+priv enum Own { Nothing, Story, Picture, Field, Rule, Style, Font, Level, List, Override, Info, Stop }
+
+@derive(Copy)
+priv struct RtfCell { fill: u32, down: u32, joined: bool, lines: [doc.Border; 4], pads: [i32; 4], anchor: f32, turn: u32, edge: i32 }
+
+priv struct RtfRow { cells: Vec<RtfCell>, height: i32, header: bool, whole: bool, rtl: bool, left: i32, gap: i32, align: doc.Align }
+
+priv struct Level3 { rows: Vec<(Vec<Vec<doc.Para>>, RtfRow)>, row: Vec<Vec<doc.Para>>, cell: Vec<doc.Para> }
+
+/// Text put aside while a note or header is read.
+priv struct Aside { paras: Vec<doc.Para>, text: str, spans: Vec<doc.Span>, tables: Vec<Level3>, kind: doc.StoryKind, slot: u64 }
+
+priv struct FieldIn { rule: str, code: str, label: str, link: bool }
+
+priv struct Rtf {
+    b: Build, m: Mode, own: Own, stack: Vec<(Mode, Own)>
+    fonts: Map<i32, u32>, colors: Vec<u32>, styles: Map<i32, u32>, plain: doc.CharProps
+    number: i32, name: str, ink: u32, set: bool
+    tables: Vec<Level3>, defs: Vec<RtfRow>, now: RtfCell, side: u64
+    asides: Vec<Aside>, fields: Vec<FieldIn>
+    section: doc.Section, page: doc.Section, begun: bool
+    hex: Vec<u8>, half: u32, size: [i32; 6]
+    levels: Vec<doc.Level>, lists: Map<i32, u32>, groups: Map<i32, i32>, made: Vec<Vec<doc.Level>>, level: doc.Level, first: bool
+    leader: u32, old: [u32; 2], author: str, facing: bool
+}
 
 /// Destinations whose text isn't part of the document.
-priv const SKIPPED: str = " fonttbl colortbl stylesheet info pict object header footer headerl headerr headerf footerl footerr footerf footnote generator listtable listoverridetable revtbl rsidtbl themedata colorschememapping datastore latentstyles xmlnstbl fldinst filetbl bkmkstart bkmkend pntext pntxta pntxtb mmathPr nonshppict shpinst annotation atnid atnauthor "
+priv const SKIPPED: str = " object generator revtbl rsidtbl themedata colorschememapping datastore latentstyles xmlnstbl filetbl bkmkstart bkmkend pntxta mmathPr nonshppict shpinst atnid atndate atnref atrfstart atrfend nonesttables listpicture levelnumbers listname liststylename ftnsep ftnsepc aftnsep aftnsepc do tc xe wgrffmtfilter operator creatim revtim printim docvar userprops protusertbl listtext pntext "
+
+priv const NO_CELL: RtfCell = RtfCell { fill: 0u32, down: 0u32, joined: false, lines: [doc.Border {}, doc.Border {}, doc.Border {}, doc.Border {}], pads: [doc.UNSET, doc.UNSET, doc.UNSET, doc.UNSET], anchor: 0.0, turn: 0u32, edge: 0i32 }
+
+priv fn no_row() -> RtfRow { RtfRow { cells: [], height: 0i32, header: false, whole: false, rtl: false, left: 0i32, gap: 0i32, align: .Left } }
+
+priv fn no_level() -> doc.Level { doc.Level { format: .Decimal, text: "", start: 1i32, suffix: .Tab, paras: doc.ParaProps {}, chars: doc.CharProps {}, style: "" } }
 
 pub fn read_rtf(bytes: [u8]) -> doc.Document {
-    let b = Build.new()
-    let fonts: Map<i32, u32> = Map.new()
-    let colors: Vec<u32> = []
     let plain = doc.CharProps { size: 24u32 }
-    let m = Mode { look: plain, para: doc.ParaProps {}, skip: false, uc: 1u32 }
-    let stack: Vec<Mode> = []
-    let where = ""
-    let font: i32 = 0i32
-    let name = ""
-    let ink: u32 = 0u32
-    let set = false
-    let pass: u32 = 0u32
-    let high: u32 = 0u32
-    let starred = false
-    // Rows of the table being read, and the paragraphs of the cell being read.
-    let rows: Vec<Vec<Vec<doc.Para>>> = []
-    let row: Vec<Vec<doc.Para>> = []
-    let inside = false
-    let cell_from: Option<u64> = .None
-    let i: u64 = 0u64
-    while i < bytes.len() {
-        let c = bytes[i]
-        i += 1u64
-        let out = ""
-        if c == '{' { stack.push(m); starred = false; continue }
-        if c == '}' {
-            if where == "font" && stack.len() <= 2u64 { where = "" }
-            if where == "color" { where = "" }
-            m = stack.try_pop() ?? m
-            continue
-        }
-        if c == '\r' || c == '\n' { continue }
-        if c != '\\' { out = latin(c) } else {
-            if i >= bytes.len() { break }
-            let k = bytes[i]
-            if !((k >= 'a' && k <= 'z') || (k >= 'A' && k <= 'Z')) {
-                i += 1u64
-                match k {
-                    '*' => { starred = true; continue }
-                    39u8 => {
-                        if i + 1u64 >= bytes.len() { break }
-                        out = latin((digit(bytes[i]) * 16u32 + digit(bytes[i + 1u64])).to_u8())
-                        i += 2u64
-                    }
-                    '~' => out = "\u{a0}"
-                    '_' => out = "\u{2011}"
-                    '-' => out = "\u{ad}"
-                    '\\' | '{' | '}' => out = latin(k)
-                    '\n' | '\r' => out = "\n"
-                    _ => continue
-                }
-            } else {
-                let from = i
-                while i < bytes.len() && ((bytes[i] >= 'a' && bytes[i] <= 'z') || (bytes[i] >= 'A' && bytes[i] <= 'Z')) { i += 1u64 }
-                let word = bytes[from..i].to_str() catch { std.Malformed { .. } => "" }
-                let w = word.clone()
-                let neg = i < bytes.len() && bytes[i] == '-'
-                if neg { i += 1u64 }
-                let has = i < bytes.len() && bytes[i] >= '0' && bytes[i] <= '9'
-                let n: i32 = 0i32
-                while i < bytes.len() && bytes[i] >= '0' && bytes[i] <= '9' { n = std.num.min(n, 100000000i32) * 10i32 + (bytes[i] - '0').to_i32(); i += 1u64 }
-                if neg { n = 0i32 - n }
-                if i < bytes.len() && bytes[i] == ' ' { i += 1u64 }
-                let on: doc.Tri = doc.Tri.of(!has || n != 0i32)
-                if w == "bin" { i = std.num.min(i + std.num.max(n, 0i32).to_i64().to_u64(), bytes.len()); continue }
-                if w == "fonttbl" { where = "font"; name = "" }
-                if w == "colortbl" { where = "color"; m.skip = true; continue }
-                if where == "color" { match w { "red" => { ink = (ink & 0x00ffffu32) | ((n & 255i32).to_u32() << 16u32); set = true }, "green" => { ink = (ink & 0xff00ffu32) | ((n & 255i32).to_u32() << 8u32); set = true }, "blue" => { ink = (ink & 0xffff00u32) | (n & 255i32).to_u32(); set = true }, _ => {} }; continue }
-                if where == "font" { if w == "f" { font = n; name = "" }; if w == "fonttbl" { m.skip = true }; continue }
-                if w == "pict" { b.add("[picture]", doc.CharProps { italic: .On }) }
-                if starred || SKIPPED.contains(" $w ") { m.skip = true; starred = false; continue }
-                if m.skip { continue }
-                match w {
-                    "par" | "sect" => out = "\n"
-                    "line" => out = "\u{b}"
-                    "page" => out = "\u{c}"
-                    "column" => out = "\u{e}"
-                    "tab" => out = "\t"
-                    "emdash" => out = "—", "endash" => out = "–", "bullet" => out = "•", "lquote" => out = "‘", "rquote" => out = "’", "ldblquote" => out = "“", "rdblquote" => out = "”"
-                    "u" => {
-                        let u = (if n < 0i32 { n + 65536i32 } else { n }).to_u32()
-                        pass = m.uc
-                        if u >= 0xd800u32 && u < 0xdc00u32 { high = u } else {
-                            out = letter(if u >= 0xdc00u32 && u < 0xe000u32 && high != 0u32 { 0x10000u32 + ((high - 0xd800u32) << 10u32) + (u - 0xdc00u32) } else { u })
-                            high = 0u32
-                        }
-                        b.add(out, m.look)
-                        continue
-                    }
-                    "uc" => m.uc = std.num.max(n, 0i32).to_u32()
-                    "plain" => m.look = plain
-                    "pard" => { m.para = doc.ParaProps {}; inside = false }
-                    "intbl" => { inside = true; if cell_from is .None { cell_from = .Some(b.d.paras.len()) } }
-                    "b" => m.look.bold = on, "i" => m.look.italic = on, "strike" => m.look.strike = on, "striked" => m.look.double_strike = on
-                    "ul" => m.look.underline = if on is .On { .Single } else { .None }, "ulnone" => m.look.underline = .None, "uldb" => m.look.underline = .Double, "ulth" => m.look.underline = .Thick, "uld" => m.look.underline = .Dotted, "uldash" => m.look.underline = .Dash, "ulwave" => m.look.underline = .Wave, "ulw" => m.look.underline = .Words
-                    "caps" => m.look.caps = on, "scaps" => m.look.small_caps = on, "v" => m.look.hidden = on, "outl" => m.look.outline = on, "shad" => m.look.shadow = on, "embo" => m.look.emboss = on, "impr" => m.look.engrave = on
-                    "super" => m.look.vert = .Super, "sub" => m.look.vert = .Sub, "nosupersub" => m.look.vert = .Base
-                    "up" => m.look.raise = if has { n } else { 6i32 }, "dn" => m.look.raise = 0i32 - (if has { n } else { 6i32 })
-                    "expndtw" => m.look.spacing = n
-                    "fs" => if n > 1i32 { m.look.size = n.to_u32() }
-                    "f" => m.look.font = fonts.lookup(n) ?? 0u32
-                    "cf" => m.look.color = color_at(colors, n), "highlight" => m.look.highlight = color_at(colors, n), "cb" | "chcbpat" => m.look.shade = color_at(colors, n)
-                    "ql" => m.para.align = .Left, "qc" => m.para.align = .Center, "qr" => m.para.align = .Right, "qj" => m.para.align = .Justify
-                    "li" => m.para.left = n, "ri" => m.para.right = n, "fi" => m.para.first = n, "sb" => m.para.before = n, "sa" => m.para.after = n
-                    "sl" => if n != 0i32 { m.para.line = if n < 0i32 { 0i32 - n } else { n }; m.para.rule = if n < 0i32 { .Exact } else { .AtLeast } }
-                    "slmult" => if n == 1i32 { m.para.rule = .Multiple }
-                    "keep" => m.para.keep_lines = .On, "keepn" => m.para.keep_next = .On, "pagebb" => m.para.page_break = .On, "cbpat" => m.para.shade = color_at(colors, n)
-                    "outlinelevel" => if n >= 0i32 && n < 9i32 { m.para.outline = n.to_u32() + 1u32 }
-                    "cell" => {
-                        b.props = m.para
-                        b.finish()
-                        let from = cell_from ?? (b.d.paras.len() - 1u64)
-                        let made: Vec<doc.Para> = []
-                        for k in from..b.d.paras.len() { made.push(b.d.paras[k].clone()) }
-                        b.d.paras.truncate(from)
-                        row.push(move made)
-                        cell_from = .Some(from)
-                        continue
-                    }
-                    "row" => { if !row.is_empty() { rows.push(std.mem.take(mut row)) }; cell_from = .None; inside = false; continue }
-                    "paperw" => if n > 1000i32 { b.d.sections[0u64].width = n }, "paperh" => if n > 1000i32 { b.d.sections[0u64].height = n }
-                    "margl" => b.d.sections[0u64].left = n, "margr" => b.d.sections[0u64].right = n, "margt" => b.d.sections[0u64].top = n, "margb" => b.d.sections[0u64].bottom = n
-                    _ => {}
-                }
-                if out.is_empty() { continue }
-            }
-        }
-        if where == "font" { if out == ";" { if !name.trim().is_empty() { fonts.insert(font, b.d.font_index(name.trim())) }; name = "" } else { name.push(out) }; continue }
-        if where == "color" { if out == ";" { colors.push(if set { ink | doc.COLOR_SET } else { doc.COLOR_AUTO }); ink = 0u32; set = false }; continue }
-        // Readers that know Unicode skip the stand-in after `\u`.
-        if pass > 0u32 { pass -= 1u32; continue }
-        if m.skip { continue }
-        if !inside && !rows.is_empty() && cell_from is .None { b.table(std.mem.take(mut rows), false) }
-        if out == "\n" { b.props = m.para; b.finish() } else { b.add(out, m.look) }
+    let m = Mode { look: plain, para: doc.ParaProps {}, dest: .Text, uc: 1u32, deep: 0u32, nest: false }
+    let r = Rtf {
+        b: Build.new(), m, own: .Nothing, stack: [(m, .Nothing)], fonts: Map.new(), colors: [], styles: Map.new(), plain, number: 0i32, name: "", ink: 0u32, set: false
+        tables: [], defs: [no_row()], now: NO_CELL, side: 99u64, asides: [], fields: [], section: doc.Section { changed: true }, page: doc.Section { changed: true }, begun: false
+        hex: [], half: 256u32, size: [0i32, 0i32, 0i32, 0i32, 100i32, 100i32], levels: [], lists: Map.new(), groups: Map.new(), made: [], level: no_level(), first: false
+        leader: 0u32, old: [0u32, 0u32], author: "", facing: false
     }
-    if !rows.is_empty() { b.table(move rows, false) }
-    b.done()
+    // What RTF starts from, which isn't what our blank document does.
+    r.b.d.default_paras = doc.ParaProps { before: 0i32, after: 0i32, line: 240i32, rule: .Multiple }
+    r.b.d.default_chars = doc.CharProps { size: 24u32, ..r.b.d.default_chars }
+    r.b.d.defaults_changed = true
+    for s in mut r.b.d.styles { s.paras = doc.ParaProps { outline: s.paras.outline }; s.changed = true }
+    r.read(bytes)
+    while !r.stack.is_empty() { r.close(); if r.stack.try_pop() is .Some(x) { r.m = x.0; r.own = x.1 } }
+    r.m.dest = .Text
+    r.go_deep(0u64)
+    let sections = false
+    for p in r.b.d.paras { if p.props.section != 0u32 { sections = true } }
+    let n = r.b.d.paras.len()
+    if n == 0u64 || r.b.d.paras[n - 1u64].cell != 0u32 || !r.b.text.is_empty() || !r.b.spans.is_empty() || r.b.d.paras[n - 1u64].props.section != 0u32 { r.b.props = r.m.para; r.b.finish(); n = r.b.d.paras.len() }
+    if sections { r.b.d.paras[n - 1u64].props.section = r.b.d.add_section(r.section) } else { r.b.d.sections[0u64] = r.section }
+    if r.facing { r.b.d.even_heads = true; r.b.d.settings_changed = true }
+    let _ = r.b.d.number_notes()
+    r.b.done()
 }
 
 priv fn digit(b: u8) -> u32 { if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10u32 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10u32 } else { 0u32 } }
 
 priv fn color_at(all: Vec<u32>, n: i32) -> u32 { if n <= 0i32 || n.to_i64().to_u64() >= all.len() { doc.COLOR_AUTO } else { all[n.to_i64().to_u64()] } }
 
-priv fn escaped(t: str) -> str {
-    let out = ""
-    for ch in t.chars() {
-        let c: u32 = ch
-        if c == 92u32 || c == 123u32 || c == 125u32 { out.push("\\"); out.push(letter(c)) } else if c == 9u32 { out.push("\\tab ") } else if c == 11u32 { out.push("\\line ") } else if c == 12u32 { out.push("\\page ") } else if c == 14u32 { out.push("\\column ") } else if c < 128u32 { out.push(letter(c)) } else if c < 0x10000u32 { out.push("\\u${signed(c)}?") } else { out.push("\\u${signed(0xd800u32 + ((c - 0x10000u32) >> 10u32))}?\\u${signed(0xdc00u32 + ((c - 0x10000u32) & 0x3ffu32))}?") }
-    }
-    out
-}
-
-priv fn signed(c: u32) -> i32 { if c > 32767u32 { c.to_i32() - 65536i32 } else { c.to_i32() } }
-
-priv fn ink_index(mut all: Vec<u32>, c: u32) -> u64 {
-    if c & doc.COLOR_SET == 0u32 { return 0u64 }
-    for i in 0..all.len() { if all[i] == c { return i + 1u64 } }
-    all.push(c)
-    all.len()
-}
-
-pub fn write_rtf(d: doc.Document, labels: Vec<str>) -> str {
-    let body = ""
-    let inks: Vec<u32> = []
-    for i in 0..d.paras.len() {
-        let p: view doc.Para = d.paras[i]
-        let q = d.resolve_at(i)
-        let cell = p.cell.to_u64()
-        if cell != 0u64 && (i == 0u64 || d.paras[i - 1u64].cell.to_u64() != cell) {
-            let c: view doc.Cell = d.cells[cell]
-            let start = i == 0u64 || d.row_start(i) == i
-            if start {
-                body.push("\\trowd\\trgaph108")
-                for ix in d.tables[c.table.to_u64()].rows[c.row.to_u64()].cells {
-                    let (x, w) = d.cell_extent(ix)
-                    let fill = d.cells[ix.to_u64()].fill
-                    if fill & doc.COLOR_SET != 0u32 { body.push("\\clcbpat${ink_index(mut inks, fill)}") }
-                    match d.cells[ix.to_u64()].merge { .Start => body.push("\\clvmgf"), .Continue => body.push("\\clvmrg"), _ => {} }
-                    body.push("\\clbrdrt\\brdrs\\brdrw10\\clbrdrl\\brdrs\\brdrw10\\clbrdrb\\brdrs\\brdrw10\\clbrdrr\\brdrs\\brdrw10\\cellx${x + w}")
+priv fn Rtf.read(mut r: Rtf, bytes: [u8]) {
+    let i: u64 = 0u64
+    let pass: u32 = 0u32
+    let high: u32 = 0u32
+    let starred = false
+    while i < bytes.len() {
+        let c = bytes[i]
+        i += 1u64
+        if c == '{' {
+            if r.stack.len() > 4000u64 { return }
+            r.stack.push((r.m, r.own))
+            r.own = if r.m.dest is .Fonts { .Font } else if r.m.dest is .Style { .Style } else { .Nothing }
+            if r.m.dest is .Style { r.m.look = r.plain; r.m.para = doc.ParaProps {}; r.number = 0i32 }
+            r.name = if r.m.dest is .Fonts | .Style { "" } else { r.name.clone() }
+            starred = false
+            pass = 0u32
+            continue
+        }
+        if c == '}' {
+            // One brace too many ends nothing.
+            if r.stack.len() < 2u64 { continue }
+            r.close()
+            let (m, own) = r.stack.try_pop() ?? return
+            r.m = m
+            r.own = own
+            pass = 0u32
+            continue
+        }
+        if c == '\r' || c == '\n' { continue }
+        if c != '\\' { if pass > 0u32 { pass -= 1u32 } else { r.say(latin(c)) }; continue }
+        if i >= bytes.len() { return }
+        let k = bytes[i]
+        if !((k >= 'a' && k <= 'z') || (k >= 'A' && k <= 'Z')) {
+            i += 1u64
+            let out = match k {
+                '*' => { starred = true; continue }
+                39u8 => {
+                    if i + 1u64 >= bytes.len() { return }
+                    let v = digit(bytes[i]) * 16u32 + digit(bytes[i + 1u64])
+                    i += 2u64
+                    if r.m.dest is .LevelText {
+                        // How long the text is comes first; then small numbers stand for levels.
+                        if r.first { r.first = false } else if v < 9u32 { r.level.text.push("%${v + 1u32}") } else if pass > 0u32 { pass -= 1u32 } else { r.level.text.push(latin(v.to_u8())) }
+                        continue
+                    }
+                    latin(v.to_u8())
                 }
-                body.push("\n")
+                '~' => "\u{a0}", '_' => "\u{2011}", '-' => "\u{ad}", '\\' | '{' | '}' => latin(k), '\n' | '\r' => "\n", _ => continue
+            }
+            if pass > 0u32 { pass -= 1u32 } else if out == "\n" { r.mark() } else { r.say(out) }
+            continue
+        }
+        let from = i
+        while i < bytes.len() && ((bytes[i] >= 'a' && bytes[i] <= 'z') || (bytes[i] >= 'A' && bytes[i] <= 'Z')) { i += 1u64 }
+        let w = bytes[from..std.num.min(i, from + 32u64)].to_str() catch { std.Malformed { .. } => "" }
+        let neg = i < bytes.len() && bytes[i] == '-'
+        if neg { i += 1u64 }
+        let has = i < bytes.len() && bytes[i] >= '0' && bytes[i] <= '9'
+        let n: i32 = 0i32
+        while i < bytes.len() && bytes[i] >= '0' && bytes[i] <= '9' { n = std.num.min(n, 100000000i32) * 10i32 + (bytes[i] - '0').to_i32(); i += 1u64 }
+        if neg { n = 0i32 - n }
+        if i < bytes.len() && bytes[i] == ' ' { i += 1u64 }
+        match w {
+            "bin" => {
+                let end = std.num.min(i + std.num.max(n, 0i32).to_i64().to_u64(), bytes.len())
+                if r.m.dest is .Picture { for j in i..end { r.hex.push(bytes[j]) } }
+                i = end
+                continue
+            }
+            "uc" => { r.m.uc = std.num.clamp(n, 0i32, 16i32).to_u32(); continue }
+            "u" => {
+                let u = (if n < 0i32 { n + 65536i32 } else { n }).to_u32()
+                // Readers that know Unicode skip the stand-in after it.
+                pass = r.m.uc
+                if u >= 0xd800u32 && u < 0xdc00u32 { high = u } else {
+                    // Symbol fonts keep their letters in a range of their own.
+                    let t = letter(if u >= 0xdc00u32 && u < 0xe000u32 && high != 0u32 { 0x10000u32 + ((high - 0xd800u32) << 10u32) + (u - 0xdc00u32) } else if u == 0xf0b7u32 { 0x2022u32 } else { u })
+                    high = 0u32
+                    r.say(t)
+                }
+                continue
+            }
+            _ => {}
+        }
+        let star = starred
+        starred = false
+        r.word(w, n, has, star)
+    }
+}
+
+/// Text, wherever the group it is in puts it.
+priv fn Rtf.say(mut r: Rtf, t: str) {
+    if t.is_empty() { return }
+    match r.m.dest {
+        .Text => {
+            if r.m.look.del != 0u32 { return }
+            r.begun = true
+            r.b.add(t, doc.CharProps { del: 0u32, ..r.m.look })
+        }
+        .Result => { let n = r.fields.len(); if n > 0u64 { r.fields[n - 1u64].label.push(t) } }
+        .Rule => { let n = r.fields.len(); if n > 0u64 { r.fields[n - 1u64].rule.push(t) } }
+        .Fonts => if t == ";" { r.font_done() } else { r.name.push(t) }
+        .Style | .Author | .Info => r.name.push(t)
+        .Colors => if t == ";" { r.colors.push(if r.set { r.ink | doc.COLOR_SET } else { doc.COLOR_AUTO }); r.ink = 0u32; r.set = false }
+        .LevelText => if r.first { r.first = false } else { r.level.text.push(t) }
+        .Picture => {
+            let b = t.byte(0u64)
+            if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')) { return }
+            if r.half == 256u32 { r.half = digit(b) } else { r.hex.push((r.half * 16u32 + digit(b)).to_u8()); r.half = 256u32 }
+        }
+        _ => {}
+    }
+}
+
+priv fn Rtf.font_done(mut r: Rtf) {
+    let t = r.name.trim().clone()
+    if !t.is_empty() { r.fonts.insert(r.number, r.b.d.font_index(t)) }
+    r.name = ""
+}
+
+/// What ending a group brings about.
+priv fn Rtf.close(mut r: Rtf) {
+    match r.own {
+        .Font => r.font_done()
+        .Style => {
+            let t = r.name.split(";")[0u64].split(",")[0u64].trim().clone()
+            r.name = ""
+            if t.is_empty() { return }
+            let low = t.lower()
+            let k = r.b.d.style_named(t)
+            if k == 0u32 { k = r.b.d.usual_style(if low.starts_with("heading") || low == "title" || low == "subtitle" || low == "quote" || low == "caption" { low } else { "" }) }
+            if k == 0u32 { return }
+            r.styles.insert(r.number, k)
+            r.b.d.styles[k.to_u64()].chars = doc.CharProps { style: 0u32, ..r.m.look }
+            r.b.d.styles[k.to_u64()].paras = doc.ParaProps { style: 0u32, num: 0u32, level: 0u32, ..r.m.para }
+            r.b.d.styles[k.to_u64()].changed = true
+        }
+        .Story => r.end_story()
+        .Picture => r.picture()
+        .Rule => r.rule()
+        .Field => if r.fields.try_pop() is .Some(f) {
+            if f.link { r.b.unlink() }
+            if !f.code.is_empty() && r.fields.is_empty() {
+                let o = doc.Object.plain(.Field, "", if f.label.is_empty() { "1" } else { f.label })
+                o.code = f.code.clone()
+                r.b.object(move o, r.m.look)
             }
         }
-        body.push("\\pard")
-        if cell != 0u64 { body.push("\\intbl") }
-        body.push(match q.align { .Center => "\\qc", .Right => "\\qr", .Justify => "\\qj", _ => "\\ql" })
-        for x in [("li", q.left), ("ri", q.right), ("fi", q.first), ("sb", q.before), ("sa", q.after)] { if x.1 != doc.UNSET && x.1 != 0i32 { body.push("\\${x.0}${x.1}") } }
-        if q.line != doc.UNSET { body.push(match q.rule { .Exact => "\\sl-${q.line}\\slmult0", .AtLeast => "\\sl${q.line}\\slmult0", _ => "\\sl${q.line}\\slmult1" }) }
-        if q.keep_next is .On { body.push("\\keepn") }
-        if q.keep_lines is .On { body.push("\\keep") }
-        if q.page_break is .On { body.push("\\pagebb") }
-        if q.outline > 0u32 && q.outline < 10u32 { body.push("\\outlinelevel${q.outline - 1u32}") }
-        if q.shade & doc.COLOR_SET != 0u32 { body.push("\\cbpat${ink_index(mut inks, q.shade)}") }
-        body.push(" ")
-        if i < labels.len() { if !labels[i].is_empty() { body.push("${escaped(labels[i])}\\tab ") } }
-        for x in pieces(d, p) {
-            let t = if x.object != 0u64 { object_text(d, x.object) } else { x.text.clone() }
-            if t.is_empty() { continue }
-            let c = x.look
-            let s = "{\\f${c.font}\\fs${c.size}"
-            if c.bold is .On { s.push("\\b") }
-            if c.italic is .On { s.push("\\i") }
-            if c.strike is .On { s.push("\\strike") }
-            if c.double_strike is .On { s.push("\\striked1") }
-            if c.caps is .On { s.push("\\caps") }
-            if c.small_caps is .On { s.push("\\scaps") }
-            if c.hidden is .On { s.push("\\v") }
-            s.push(match c.underline { .Inherit | .None => "", .Double => "\\uldb", .Thick => "\\ulth", .Dotted => "\\uld", .Dash => "\\uldash", .Wave => "\\ulwave", .Words => "\\ulw", _ => "\\ul" })
-            s.push(match c.vert { .Super => "\\super", .Sub => "\\sub", _ => "" })
-            if c.raise != doc.UNSET && c.raise != 0i32 { s.push(if c.raise > 0i32 { "\\up${c.raise}" } else { "\\dn${0i32 - c.raise}" }) }
-            if c.spacing != doc.UNSET && c.spacing != 0i32 { s.push("\\expndtw${c.spacing}") }
-            if c.color & doc.COLOR_SET != 0u32 { s.push("\\cf${ink_index(mut inks, c.color)}") }
-            if c.highlight & doc.COLOR_SET != 0u32 { s.push("\\highlight${ink_index(mut inks, c.highlight)}") }
-            if c.shade & doc.COLOR_SET != 0u32 { s.push("\\chcbpat${ink_index(mut inks, c.shade)}") }
-            body.push("$s ${escaped(t)}}")
+        .Level => { let l = std.mem.replace(mut r.level, no_level()); if l.text.ends_with(";") { l.text = l.text[0u64..l.text.len() - 1u64].clone() }; if r.levels.len() < 9u64 { r.levels.push(move l) } }
+        .List => { r.groups.insert(r.number, r.made.len().to_i32()); r.made.push(std.mem.take(mut r.levels)) }
+        .Override => {
+            // The list's own number was kept in `size`, its use's in `number`.
+            let at = r.groups.lookup(r.size[5u64]) ?? return
+            let levels = r.made[at.to_i64().to_u64()].clone()
+            if levels.is_empty() { return }
+            while levels.len() < 9u64 { let l = levels[levels.len() - 1u64].clone(); levels.push(move l) }
+            let k = r.b.d.new_list(.Decimal, "")
+            r.b.d.lists[k.to_u64()].levels = move levels
+            r.b.d.lists[k.to_u64()].group = 1000u32 + at.to_u32()
+            r.lists.insert(r.number, k)
+            r.size[5u64] = 100i32
         }
-        if cell == 0u64 { if i + 1u64 < d.paras.len() { body.push("\\par\n") }; continue }
-        let next = if i + 1u64 < d.paras.len() { d.paras[i + 1u64].cell.to_u64() } else { 0u64 }
-        if next == cell { body.push("\\par\n"); continue }
-        body.push("\\cell\n")
-        let c: view doc.Cell = d.cells[cell]
-        // Cells hidden under a merge still take their place.
-        let over = d.tables[c.table.to_u64()].rows[c.row.to_u64()].cells.clone()
-        let seen = false
-        for ix in over { if ix.to_u64() == cell { seen = true } else if seen && d.cells[ix.to_u64()].merge is .Continue { body.push("\\pard\\intbl\\cell\n") } }
-        if next == 0u64 || d.cells[next].row != c.row || d.cells[next].table != c.table { body.push("\\row\n") }
+        .Info => {
+            let t = r.name.trim().clone()
+            if !t.is_empty() && r.number >= 0i32 && r.number < 5i32 { r.b.d.about[r.number.to_i64().to_u64()] = move t; r.b.d.about_changed = true }
+            r.name = ""
+        }
+        _ => {}
     }
-    let head = "{\\rtf1\\ansi\\ansicpg1252\\deff1\\uc1{\\fonttbl"
-    for i in 1..d.fonts.len() { head.push("{\\f$i ${escaped(d.fonts[i])};}") }
-    head.push("}{\\colortbl;")
-    for c in inks { head.push("\\red${(c >> 16u32) & 255u32}\\green${(c >> 8u32) & 255u32}\\blue${c & 255u32};") }
-    let s = d.last_section()
-    head.push("}\\paperw${s.width}\\paperh${s.height}\\margl${s.left}\\margr${s.right}\\margt${s.top}\\margb${s.bottom}\n")
-    "$head$body}"
+    r.own = .Nothing
+}
+
+/// Starts a note, comment or header.
+priv fn Rtf.story(mut r: Rtf, kind: doc.StoryKind, slot: u64) {
+    if r.asides.len() >= 6u64 { r.m.dest = .Skip; return }
+    r.own = .Story
+    r.asides.push(Aside { paras: std.mem.take(mut r.b.d.paras), text: std.mem.take(mut r.b.text), spans: std.mem.take(mut r.b.spans), tables: std.mem.take(mut r.tables), kind, slot })
+    r.m.look = r.plain
+    r.m.para = doc.ParaProps {}
+    r.m.dest = .Text
+    r.m.deep = 0u32
+}
+
+priv fn Rtf.end_story(mut r: Rtf) {
+    r.m.dest = .Text
+    if !r.b.text.is_empty() || !r.b.spans.is_empty() { r.mark() }
+    r.go_deep(0u64)
+    let n = r.b.d.paras.len()
+    if n == 0u64 || r.b.d.paras[n - 1u64].cell != 0u32 { r.b.finish() }
+    let Aside { paras, text, spans, tables, kind, slot } = move (r.asides.try_pop() ?? return)
+    let made = std.mem.replace(mut r.b.d.paras, move paras)
+    r.b.text = move text
+    r.b.spans = move spans
+    r.tables = move tables
+    r.b.cell = 0u32
+    let id: i32 = 0i32
+    for s in r.b.d.stories { if s.kind == kind { id = std.num.max(id, s.id) } }
+    for p in mut made { p.props.section = 0u32 }
+    let author = if kind is .Comment { std.mem.take(mut r.author) } else { "" }
+    r.b.d.stories.push(doc.Story { kind, paras: move made, part: "", root: "", changed: true, id: id + 1i32, author: move author, date: "", width: 0.0, parent: 0u32, settled: false })
+    let k = (r.b.d.stories.len() - 1u64).to_u32()
+    let look = r.stack[r.stack.len() - 1u64].0.look
+    match kind {
+        .Header | .Footer => r.section.heads[slot] = k
+        .Comment => {
+            r.b.object(doc.Object.plain(.Hidden, "<w:commentRangeStart w:id=\"${id + 1i32}\"/>", ""), look)
+            r.b.object(doc.Object.plain(.Hidden, "<w:commentRangeEnd w:id=\"${id + 1i32}\"/><w:r><w:commentReference w:id=\"${id + 1i32}\"/></w:r>", ""), look)
+        }
+        _ => {
+            let p: view doc.Para = r.b.d.stories[k.to_u64()].paras[0u64]
+            if p.text.starts_with(" ") || p.text.starts_with("\t") { let q = p.cut(1u64, p.text.len()); r.b.d.stories[k.to_u64()].paras[0u64] = move q }
+            r.b.note(k, kind is .Footnote, doc.CharProps { vert: .Inherit, ..look })
+        }
+    }
+}
+
+/// A field's rule is known: starts its link, or keeps what it works out.
+priv fn Rtf.rule(mut r: Rtf) {
+    let n = r.fields.len()
+    if n == 0u64 { return }
+    let t = r.fields[n - 1u64].rule.trim().clone()
+    let word = t.split(" ")[0u64].upper()
+    match word {
+        "HYPERLINK" => {
+            let parts = t.split("\"")
+            if parts.len() < 2u64 { return }
+            let to = if t.contains("\\l") { "#${parts[1u64]}" } else { parts[1u64].clone() }
+            r.b.link(to)
+            r.fields[n - 1u64].link = true
+            r.begun = true
+        }
+        "PAGE" | "NUMPAGES" => { r.fields[n - 1u64].code = word.clone() }
+        _ => {}
+    }
+}
+
+priv fn Rtf.picture(mut r: Rtf) {
+    let bytes = std.mem.take(mut r.hex)
+    r.half = 256u32
+    let s = r.size
+    r.size = [0i32, 0i32, 0i32, 0i32, 100i32, 100i32]
+    if !(r.stack[r.stack.len() - 1u64].0.dest is .Text) { return }
+    let ext = kind_of_picture(bytes)
+    if ext.is_empty() { if !bytes.is_empty() { r.b.add("[picture]", doc.CharProps { italic: .On }) }; return }
+    let n = r.b.d.media.len()
+    r.b.d.media.push(doc.Media { part: "word/media/rtf$n.$ext", bytes: move bytes })
+    let o = doc.Object.plain(.Inline, "", "Picture")
+    o.media = n.to_u32()
+    let wide = if s[2u64] > 0i32 { s[2u64].to_f32() / 20.0 } else { std.num.max(s[0u64], 1i32).to_f32() * 0.75 }
+    let tall = if s[3u64] > 0i32 { s[3u64].to_f32() / 20.0 } else { std.num.max(s[1u64], 1i32).to_f32() * 0.75 }
+    o.w = std.num.clamp(wide * std.num.clamp(s[4u64], 1i32, 10000i32).to_f32() / 100.0, 1.0, 1584.0)
+    o.h = std.num.clamp(tall * std.num.clamp(s[5u64], 1i32, 10000i32).to_f32() / 100.0, 1.0, 1584.0)
+    o.raw = docx.object_xml(r.b.d, o, 10000u64 + r.b.d.objects.len())
+    r.b.object(move o, r.m.look)
+    r.begun = true
+}
+
+/// Ends a paragraph, in whatever table it is in.
+priv fn Rtf.mark(mut r: Rtf) {
+    if !(r.m.dest is .Text) { return }
+    r.b.props = r.m.para
+    // An empty paragraph shows its mark's look.
+    if r.b.spans.is_empty() { let k = r.b.d.intern(r.m.look); r.b.spans.push(doc.Span { end: 0u32, format: k }) }
+    r.b.finish()
+    let p = r.b.d.paras.try_pop() ?? return
+    r.go_deep(std.num.min(r.m.deep, 8u32).to_u64())
+    let n = r.tables.len()
+    if n > 0u64 { r.tables[n - 1u64].cell.push(move p) } else { r.b.d.paras.push(move p) }
+    r.begun = false
+}
+
+/// Starts or ends tables until `level` of them stand in one another.
+priv fn Rtf.go_deep(mut r: Rtf, level: u64) {
+    while r.tables.len() < level { r.tables.push(Level3 { rows: [], row: [], cell: [] }); if r.defs.len() < r.tables.len() { r.defs.push(no_row()) } }
+    while r.tables.len() > level {
+        r.end_row()
+        let Level3 { rows, row: _, cell: _ } = move (r.tables.try_pop() ?? return)
+        let from = r.b.d.paras.len()
+        r.place(move rows)
+        let n = r.tables.len()
+        if n == 0u64 { continue }
+        r.b.d.box_table(from)
+        let made: Vec<doc.Para> = []
+        for i in from..r.b.d.paras.len() { made.push(r.b.d.paras[i].clone()) }
+        r.b.d.paras.truncate(from)
+        for p in move made { r.tables[n - 1u64].cell.push(move p) }
+    }
+}
+
+/// Ends the innermost row, if it has anything.
+priv fn Rtf.end_row(mut r: Rtf) {
+    let n = r.tables.len()
+    if n == 0u64 { return }
+    if !r.tables[n - 1u64].cell.is_empty() { let c = std.mem.take(mut r.tables[n - 1u64].cell); r.tables[n - 1u64].row.push(move c) }
+    if r.tables[n - 1u64].row.is_empty() { return }
+    let row = std.mem.take(mut r.tables[n - 1u64].row)
+    let q: view RtfRow = r.defs[n - 1u64]
+    let def = RtfRow { cells: q.cells.clone(), height: q.height, header: q.header, whole: q.whole, rtl: q.rtl, left: q.left, gap: q.gap, align: q.align }
+    r.tables[n - 1u64].rows.push((move row, move def))
+}
+
+/// Rows with their settings become a table.
+priv fn Rtf.place(mut r: Rtf, move rows: Vec<(Vec<Vec<doc.Para>>, RtfRow)>) {
+    if rows.is_empty() { return }
+    let edges: Vec<i32> = []
+    let known = true
+    let most: u64 = 0u64
+    for x in rows {
+        most = std.num.max(most, x.0.len())
+        if x.1.cells.is_empty() { known = false }
+        let was = x.1.left
+        edges.push(was)
+        for c in x.1.cells { if c.edge <= was { known = false }; was = c.edge; edges.push(was) }
+    }
+    edges.sort()
+    let grid: Vec<i32> = []
+    for v in edges { if grid.is_empty() || v > grid[grid.len() - 1u64] + 15i32 { grid.push(v) } }
+    // Without widths that make sense, cells of one size are the best there is.
+    if !known || grid.len() < 2u64 || grid.len() > 64u64 || most > 63u64 {
+        let plain: Vec<Vec<Vec<doc.Para>>> = []
+        for x in move rows { plain.push(move x.0) }
+        r.b.table(move plain, false)
+        return
+    }
+    let start = r.b.d.paras.len()
+    let cols = grid.len() - 1u64
+    let id = r.b.d.tables.len().to_u32()
+    r.b.d.tables.push(doc.Table { rows: [], grid: [], style: 0u32, raw: "", props: doc.TABLE_BASE })
+    let props = doc.TABLE_BASE
+    props.pad_left = rows[0u64].1.gap
+    props.pad_right = rows[0u64].1.gap
+    props.align = rows[0u64].1.align
+    props.indent = grid[0u64]
+    let rtl = rows[0u64].1.rtl
+    let list: Vec<doc.Row> = []
+    let ri: u32 = 0u32
+    for x in move rows {
+        let (cells, def) = move x
+        let row = doc.Row { cells: [], height: if def.height < 0i32 { 0i32 - def.height } else { def.height }, exact: def.height < 0i32, header: def.header, whole: def.whole, raw: "", trail: "" }
+        let col: u64 = 0u64
+        let texts: Vec<Vec<doc.Para>> = move cells
+        for k in 0..def.cells.len() {
+            let c = def.cells[k]
+            if c.joined && k > 0u64 { continue }
+            let last = k
+            while last + 1u64 < def.cells.len() && def.cells[last + 1u64].joined { last += 1u64 }
+            if col >= cols { break }
+            // A row that starts further in has an empty cell before it.
+            let end = col + 1u64
+            while end < cols && grid[end] + 15i32 < def.cells[last].edge { end += 1u64 }
+            if last + 1u64 == def.cells.len() { end = cols }
+            let ix = r.b.d.cells.len().to_u32()
+            let p = doc.TableProps { top: c.lines[0u64], left: c.lines[1u64], bottom: c.lines[2u64], right: c.lines[3u64], pad_top: c.pads[0u64], pad_left: c.pads[1u64], pad_bottom: c.pads[2u64], pad_right: c.pads[3u64] }
+            r.b.d.cells.push(doc.Cell { table: id, row: ri, col: col.to_u32(), span: (end - col).to_u32(), merge: match c.down { 1u32 => .Start, 2u32 => .Continue, _ => .None }, props: p, fill: c.fill, anchor: c.anchor, raw: "", hidden: "", resized: true, turn: c.turn })
+            row.cells.push(ix)
+            col = end
+            if c.down == 2u32 { continue }
+            let any = false
+            for q in k..last + 1u64 { if q < texts.len() { for p in move std.mem.take(mut texts[q]) { if q > k && p.text.is_empty() { continue }; p.cell = ix; p.props.section = 0u32; r.b.d.paras.push(move p); any = true } } }
+            if any && r.b.d.table_at(r.b.d.paras[r.b.d.paras.len() - 1u64]) != 0u32 { any = false }
+            if !any { r.empty_cell(ix) }
+        }
+        // More text than cells: it goes in the last one.
+        let ix = row.cells[row.cells.len() - 1u64]
+        for q in def.cells.len()..texts.len() { for p in move std.mem.take(mut texts[q]) { if !p.text.is_empty() { p.cell = ix; r.b.d.paras.push(move p) } } }
+        list.push(move row)
+        ri += 1u32
+    }
+    // A cell under nothing it could go on from shows on its own.
+    for a in 0..list.len() { for ix in list[a].cells {
+        let (col, on) = { let c: view doc.Cell = r.b.d.cells[ix.to_u64()]; (c.col, c.merge is .Continue) }
+        if !on { continue }
+        let found = false
+        if a > 0u64 { for u in list[a - 1u64].cells { let q: view doc.Cell = r.b.d.cells[u.to_u64()]; if q.col == col && !(q.merge is .None) { found = true } } }
+        if !found { r.b.d.cells[ix.to_u64()].merge = .Start; r.fill_cell(start, ix) }
+    } }
+    let widths: Vec<i32> = []
+    for k in 0..cols { widths.push(std.num.clamp(grid[k + 1u64] - grid[k], 20i32, 31680i32)) }
+    r.b.d.tables[id.to_u64()] = doc.Table { rows: move list, grid: move widths, style: 0u32, raw: "", props, own: props, rtl }
+}
+
+priv fn Rtf.empty_cell(mut r: Rtf, ix: u32) {
+    let rev = r.b.d.stamp()
+    r.b.d.paras.push(doc.Para { text: "", spans: [doc.Span { end: 0u32, format: 0u32 }], props: doc.ParaProps {}, cell: ix, rev })
+}
+
+/// Gives a cell without text an empty paragraph where it belongs, before the next cell's.
+priv fn Rtf.fill_cell(mut r: Rtf, start: u64, ix: u32) {
+    let at = start
+    while at < r.b.d.paras.len() && r.b.d.paras[at].cell < ix { at += 1u64 }
+    r.empty_cell(ix)
+    let p = r.b.d.paras.try_pop() ?? return
+    r.b.d.paras.insert(at, move p) catch { _ => {} }
+}
+
+/// The row whose settings are being read.
+priv fn Rtf.def(r: Rtf) -> u64 { if r.m.nest { std.num.max(r.tables.len(), 1u64) - 1u64 } else { 0u64 } }
+
+/// Changes one side of the lines being read: how thick (`size`, if not below 0) or what color.
+priv fn Rtf.line(mut r: Rtf, size: i32, color: u32) {
+    let old: doc.Border = doc.Border {}
+    if r.side < 4u64 { old = r.now.lines[r.side] } else if r.side < 8u64 && r.m.para.borders != 0u32 { old = r.b.d.borders[r.m.para.borders.to_u64()][r.side - 4u64] }
+    if size >= 0i32 { old.size = size }
+    if color != 0u32 { old.color = color }
+    if r.side < 4u64 { r.now.lines[r.side] = old } else if r.side < 8u64 {
+        let e = doc.Border {}
+        let all = if r.m.para.borders == 0u32 { [e, e, e, e, e] } else { r.b.d.borders[r.m.para.borders.to_u64()] }
+        all[r.side - 4u64] = old
+        r.m.para.borders = r.b.d.intern_borders(all)
+    }
+}
+
+/// The end of a section takes hold on the paragraph before it.
+priv fn Rtf.cut(mut r: Rtf) {
+    if !r.asides.is_empty() || !(r.m.dest is .Text) { return }
+    r.go_deep(0u64)
+    let n = r.b.d.paras.len()
+    if r.begun || !r.b.spans.is_empty() || n == 0u64 || r.b.d.paras[n - 1u64].cell != 0u32 || r.b.d.paras[n - 1u64].props.section != 0u32 { r.m.deep = 0u32; r.mark(); n = r.b.d.paras.len() }
+    r.b.d.paras[n - 1u64].props.section = r.b.d.add_section(r.section)
+    // Headers carry on until others are given.
+    r.section.heads = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32]
+}
+
+priv fn Rtf.word(mut r: Rtf, w: str, n: i32, has: bool, star: bool) {
+    let on: doc.Tri = doc.Tri.of(!has || n != 0i32)
+    if r.m.dest is .Skip { return }
+    match w {
+        "fonttbl" => { r.m.dest = .Fonts; r.own = .Nothing; return }
+        "colortbl" => { r.m.dest = .Colors; return }
+        "stylesheet" => { r.m.dest = .Style; r.own = .Nothing; return }
+        "listtable" | "listoverridetable" | "shppict" | "pgdsctbl" => { if w == "pgdsctbl" { r.m.dest = .Skip }; return }
+        "list" => { r.own = .List; r.m.dest = .List; r.levels = []; return }
+        "listlevel" => { r.own = .Level; r.m.dest = .Level; r.level = no_level(); r.m.para = doc.ParaProps {}; return }
+        "leveltext" => { r.m.dest = .LevelText; r.first = true; return }
+        "listoverride" => { r.own = .Override; r.m.dest = .Override; return }
+        "pict" => { r.own = .Picture; r.m.dest = .Picture; r.hex = []; r.half = 256u32; r.size = [0i32, 0i32, 0i32, 0i32, 100i32, 100i32]; return }
+        "field" => { if r.m.dest is .Text && r.fields.len() < 20u64 { r.own = .Field; r.fields.push(FieldIn { rule: "", code: "", label: "", link: false }) }; return }
+        "fldinst" => { r.m.dest = if r.fields.is_empty() || !(r.m.dest is .Text) { .Skip } else { .Rule }; if r.m.dest is .Rule { r.own = .Rule }; return }
+        "fldrslt" => { let k = r.fields.len(); if k > 0u64 && !r.fields[k - 1u64].code.is_empty() { r.m.dest = .Result }; return }
+        "nesttableprops" => { r.m.nest = true; return }
+        "info" => { r.m.dest = .Info; return }
+        "title" | "subject" | "author" | "keywords" | "doccomm" => if r.m.dest is .Info { r.own = .Info; r.name = ""; r.number = match w { "title" => 0i32, "subject" => 1i32, "author" => 2i32, "keywords" => 3i32, _ => 4i32 }; return }
+        "footnote" => { r.story(.Footnote, 0u64); return }
+        "ftnalt" => { let k = r.asides.len(); if k > 0u64 { r.asides[k - 1u64].kind = .Endnote }; return }
+        "atnauthor" => { r.m.dest = .Author; r.name = ""; r.own = .Stop; return }
+        "annotation" => { r.author = r.name.trim().clone(); r.name = ""; r.story(.Comment, 0u64); return }
+        "header" | "headerr" | "headerf" | "headerl" | "footer" | "footerr" | "footerf" | "footerl" => {
+            let slot: u64 = match w { "header" | "headerr" => 0u64, "headerf" => 1u64, "headerl" => 2u64, "footer" | "footerr" => 3u64, "footerf" => 4u64, _ => 5u64 }
+            r.story(if slot < 3u64 { .Header } else { .Footer }, slot)
+            return
+        }
+        "pn" => { r.m.dest = .OldMark; return }
+        _ => {}
+    }
+    if star && !(r.m.dest is .Style) || SKIPPED.contains(" $w ") { r.m.dest = .Skip; return }
+    match r.m.dest {
+        .Fonts => { if w == "f" { r.number = n } else if w == "falt" || w == "panose" || w == "fontemb" { r.m.dest = .Skip }; return }
+        .Colors => {
+            let v = std.num.clamp(n, 0i32, 255i32).to_u32()
+            match w { "red" => { r.ink = (r.ink & 0x00ffffu32) | (v << 16u32); r.set = true }, "green" => { r.ink = (r.ink & 0xff00ffu32) | (v << 8u32); r.set = true }, "blue" => { r.ink = (r.ink & 0xffff00u32) | v; r.set = true }, _ => {} }
+            return
+        }
+        .Picture => {
+            match w { "picw" => r.size[0u64] = n, "pich" => r.size[1u64] = n, "picwgoal" => r.size[2u64] = n, "pichgoal" => r.size[3u64] = n, "picscalex" => r.size[4u64] = n, "picscaley" => r.size[5u64] = n, _ => {} }
+            return
+        }
+        .Level => match w {
+            "levelnfc" | "levelnfcn" => { r.level.format = match n { 0i32 => .Decimal, 1i32 => .UpperRoman, 2i32 => .LowerRoman, 3i32 => .UpperLetter, 4i32 => .LowerLetter, 5i32 => .Ordinal, 22i32 => .Zero, 23i32 => .Bullet, 255i32 => .None, _ => .Decimal }; return }
+            "levelstartat" => { r.level.start = std.num.clamp(n, 0i32, 32767i32); return }
+            "levelfollow" => { r.level.suffix = match n { 1i32 => .Space, 2i32 => .Nothing, _ => .Tab }; return }
+            "li" => { r.level.paras.left = n; return }
+            "fi" => { r.level.paras.first = n; return }
+            _ => return
+        }
+        .LevelText => return
+        .List => { if w == "listid" { r.number = n }; return }
+        .Override => { if w == "listid" { r.size[5u64] = n } else if w == "ls" { r.number = n }; return }
+        .OldMark => {
+            let k: u64 = if w == "pnlvlblt" { 0u64 } else if w == "pnlvlbody" || w == "pndec" { 1u64 } else { return }
+            if r.old[k] == 0u32 { r.old[k] = r.b.d.new_list(if k == 0u64 { .Bullet } else { .Decimal }, "") }
+            let at = r.stack.len() - 1u64
+            r.stack[at].0.para.num = r.old[k]
+            return
+        }
+        .Rule => { if w == "tab" { r.say("\t") }; return }
+        .Author | .Info => return
+        .Style => if w == "s" { r.number = n; return } else if w == "cs" || w == "ds" || w == "ts" { r.m.dest = .Skip; r.own = .Nothing; return }
+        _ => {}
+    }
+    match w {
+        "par" => r.mark()
+        "sect" => r.cut()
+        "line" => r.say("\u{b}"), "page" => r.say("\u{c}"), "column" => r.say("\u{e}"), "tab" => r.say("\t")
+        "emdash" => r.say("—"), "endash" => r.say("–"), "bullet" => r.say("•"), "lquote" => r.say("‘"), "rquote" => r.say("’"), "ldblquote" => r.say("“"), "rdblquote" => r.say("”")
+        "emspace" => r.say("\u{2003}"), "enspace" => r.say("\u{2002}"), "zwj" => r.say("\u{200d}"), "zwnj" => r.say("\u{200c}"), "ltrmark" => r.say("\u{200e}"), "rtlmark" => r.say("\u{200f}")
+        "chpgn" => { let o = doc.Object.plain(.Field, "", "1"); o.code = "PAGE"; if r.m.dest is .Text { r.b.object(move o, r.m.look) } }
+        "plain" => r.m.look = r.plain
+        "pard" => { r.m.para = doc.ParaProps {}; r.m.deep = 0u32; if r.m.dest is .Text { r.begun = true } }
+        "intbl" => r.m.deep = std.num.max(r.m.deep, 1u32)
+        "itap" => r.m.deep = std.num.clamp(n, 0i32, 8i32).to_u32()
+        "s" => r.m.para.style = r.styles.lookup(n) ?? 0u32
+        "ls" => r.m.para.num = r.lists.lookup(n) ?? 0u32
+        "ilvl" => r.m.para.level = std.num.clamp(n, 0i32, 8i32).to_u32()
+        "b" => r.m.look.bold = on, "i" => r.m.look.italic = on, "strike" => r.m.look.strike = on, "striked" => r.m.look.double_strike = on
+        "ul" => r.m.look.underline = if on is .On { .Single } else { .None }, "ulnone" => r.m.look.underline = .None, "uldb" => r.m.look.underline = .Double, "ulth" => r.m.look.underline = .Thick, "uld" => r.m.look.underline = .Dotted, "uldash" => r.m.look.underline = .Dash, "ulwave" => r.m.look.underline = .Wave, "ulw" => r.m.look.underline = .Words
+        "caps" => r.m.look.caps = on, "scaps" => r.m.look.small_caps = on, "v" => r.m.look.hidden = on, "outl" => r.m.look.outline = on, "shad" => r.m.look.shadow = on, "embo" => r.m.look.emboss = on, "impr" => r.m.look.engrave = on
+        "super" => r.m.look.vert = .Super, "sub" => r.m.look.vert = .Sub, "nosupersub" => r.m.look.vert = .Base
+        "up" => r.m.look.raise = if has { n } else { 6i32 }, "dn" => r.m.look.raise = 0i32 - (if has { n } else { 6i32 })
+        "expndtw" => r.m.look.spacing = n
+        "charscalex" => r.m.look.stretch = std.num.clamp(n, 1i32, 600i32).to_u32()
+        "deleted" => r.m.look.del = if on is .On { 1u32 } else { 0u32 }
+        "fs" => if n > 1i32 { r.m.look.size = std.num.min(n, 3276i32).to_u32() }
+        "f" => r.m.look.font = r.fonts.lookup(n) ?? 0u32
+        "cf" => r.m.look.color = color_at(r.colors, n), "highlight" => r.m.look.highlight = if n == 0i32 { 0u32 } else { color_at(r.colors, n) }, "cb" | "chcbpat" => r.m.look.shade = if n == 0i32 { 0u32 } else { color_at(r.colors, n) }
+        "deff" => {}
+        "ql" => r.m.para.align = .Left, "qc" => r.m.para.align = .Center, "qr" => r.m.para.align = .Right, "qj" => r.m.para.align = .Justify
+        "li" => r.m.para.left = n, "ri" => r.m.para.right = n, "fi" => r.m.para.first = n, "sb" => r.m.para.before = n, "sa" => r.m.para.after = n
+        "sl" => if n != 0i32 { r.m.para.line = if n < 0i32 { 0i32 - n } else { n }; r.m.para.rule = if n < 0i32 { .Exact } else { .AtLeast } }
+        "slmult" => if n == 1i32 && r.m.para.line != doc.UNSET { r.m.para.rule = .Multiple }
+        "keep" => r.m.para.keep_lines = .On, "keepn" => r.m.para.keep_next = .On, "pagebb" => r.m.para.page_break = .On, "cbpat" => r.m.para.shade = color_at(r.colors, n)
+        "widctlpar" => r.m.para.widow = .On, "nowidctlpar" => r.m.para.widow = .Off, "contextualspace" => r.m.para.contextual = .On
+        "rtlpar" => r.m.para.rtl = .On
+        "outlinelevel" => if n >= 0i32 && n < 9i32 { r.m.para.outline = n.to_u32() + 1u32 }
+        "tx" => {
+            let all = if r.m.para.tabs == 0u32 { [] } else { r.b.d.tabs[r.m.para.tabs.to_u64()].clone() }
+            if all.len() < 64u64 { all.push(doc.Tab { at: n, kind: match r.size[4u64] { 1i32 => .Center, 2i32 => .Right, 3i32 => .Decimal, _ => .Left }, leader: r.leader }); r.m.para.tabs = r.b.d.intern_tabs(move all) }
+            r.size[4u64] = 100i32
+            r.leader = 0u32
+        }
+        "tldot" | "tlmdot" => r.leader = 1u32, "tlhyph" => r.leader = 2u32, "tlul" | "tlth" => r.leader = 3u32
+        // Readers and writers agree on having the top and left ones of these the wrong way round.
+        "clpadt" => r.now.pads[1u64] = std.num.clamp(n, 0i32, 1440i32), "clpadl" => r.now.pads[0u64] = std.num.clamp(n, 0i32, 1440i32), "clpadb" => r.now.pads[2u64] = std.num.clamp(n, 0i32, 1440i32), "clpadr" => r.now.pads[3u64] = std.num.clamp(n, 0i32, 1440i32)
+        "trpaddl" => { let k = r.def(); r.defs[k].gap = std.num.clamp(n, 0i32, 1440i32) }
+        "tqc" => r.size[4u64] = 1i32, "tqr" => r.size[4u64] = 2i32, "tqdec" => r.size[4u64] = 3i32
+        // Lines: which side, then what it is like.
+        "clbrdrt" => r.side = 0u64, "clbrdrl" => r.side = 1u64, "clbrdrb" => r.side = 2u64, "clbrdrr" => r.side = 3u64
+        "brdrt" => r.side = 4u64, "brdrl" => r.side = 5u64, "brdrb" => r.side = 6u64, "brdrr" => r.side = 7u64
+        "trbrdrt" | "trbrdrl" | "trbrdrb" | "trbrdrr" | "trbrdrh" | "trbrdrv" | "chbrdr" | "box" | "pgbrdrt" | "pgbrdrl" | "pgbrdrb" | "pgbrdrr" => r.side = 99u64
+        "brdrs" | "brdrth" | "brdrdb" | "brdrdot" | "brdrdash" | "brdrhair" => r.line(4i32, 0u32)
+        "brdrnone" | "brdrnil" => r.line(0i32, 0u32)
+        "brdrw" => r.line(std.num.clamp(n, 0i32, 240i32) * 2i32 / 5i32, 0u32)
+        "brdrcf" => r.line(-1i32, color_at(r.colors, n))
+        "trowd" => { let k = r.def(); r.defs[k] = no_row(); r.now = NO_CELL; r.side = 99u64 }
+        "trgaph" => { let k = r.def(); r.defs[k].gap = std.num.clamp(n, 0i32, 1440i32) }
+        "trleft" => { let k = r.def(); r.defs[k].left = std.num.clamp(n, -20000i32, 20000i32) }
+        "trrh" => { let k = r.def(); r.defs[k].height = std.num.clamp(n, -31680i32, 31680i32) }
+        "trhdr" => { let k = r.def(); r.defs[k].header = true }
+        "rtlrow" => { let k = r.def(); r.defs[k].rtl = true }
+        "trkeep" => { let k = r.def(); r.defs[k].whole = true }
+        "trqc" => { let k = r.def(); r.defs[k].align = .Center }, "trqr" => { let k = r.def(); r.defs[k].align = .Right }
+        "clcbpat" => r.now.fill = if n == 0i32 { 0u32 } else { color_at(r.colors, n) }
+        "clvmgf" => r.now.down = 1u32, "clvmrg" => r.now.down = 2u32, "clmrg" => r.now.joined = true
+        "clvertalc" => r.now.anchor = 0.5, "clvertalb" => r.now.anchor = 1.0
+        "cltxtbrl" => r.now.turn = 1u32, "cltxbtlr" => r.now.turn = 3u32
+        "cellx" => { let k = r.def(); r.now.edge = std.num.clamp(n, -30000i32, 60000i32); if r.defs[k].cells.len() < 64u64 { r.defs[k].cells.push(r.now) }; r.now = NO_CELL }
+        "cell" | "nestcell" => {
+            if !(r.m.dest is .Text) { return }
+            r.m.deep = if w == "cell" { 1u32 } else { std.num.max(r.m.deep, 2u32) }
+            r.mark()
+            let k = r.tables.len() - 1u64
+            let c = std.mem.take(mut r.tables[k].cell)
+            r.tables[k].row.push(move c)
+        }
+        "row" => { if r.tables.len() > 0u64 { r.go_deep(1u64); r.end_row() }; r.m.deep = 0u32 }
+        "nestrow" => if r.tables.len() > 1u64 { r.end_row() }
+        "paperw" => if n > 1000i32 { r.page.width = std.num.min(n, 31680i32); r.section.width = r.page.width }, "paperh" => if n > 1000i32 { r.page.height = std.num.min(n, 31680i32); r.section.height = r.page.height }
+        "margl" => { r.page.left = n; r.section.left = n }, "margr" => { r.page.right = n; r.section.right = n }, "margt" => { r.page.top = n; r.section.top = n }, "margb" => { r.page.bottom = n; r.section.bottom = n }
+        "facingp" => r.facing = true
+        "sectd" => { let h = r.section.heads; r.section = r.page; r.section.heads = h }
+        "pgwsxn" => if n > 1000i32 { r.section.width = std.num.min(n, 31680i32) }, "pghsxn" => if n > 1000i32 { r.section.height = std.num.min(n, 31680i32) }
+        "marglsxn" => r.section.left = n, "margrsxn" => r.section.right = n, "margtsxn" => r.section.top = n, "margbsxn" => r.section.bottom = n
+        "headery" => r.section.header = std.num.clamp(n, 0i32, 31680i32), "footery" => r.section.footer = std.num.clamp(n, 0i32, 31680i32)
+        "titlepg" => r.section.title = true
+        "cols" => r.section.columns = std.num.clamp(n, 1i32, 45i32).to_u32(), "colsx" => r.section.gap = std.num.clamp(n, 0i32, 31680i32), "linebetcol" => r.section.rule = true
+        "sbknone" => r.section.begins = .Continuous, "sbkcol" => r.section.begins = .NextColumn, "sbkpage" => r.section.begins = .NextPage, "sbkeven" => r.section.begins = .EvenPage, "sbkodd" => r.section.begins = .OddPage
+        "pgnstarts" => r.section.start = std.num.clamp(n, 0i32, 32767i32)
+        "pgnucrm" => r.section.numbers = .UpperRoman, "pgnlcrm" => r.section.numbers = .LowerRoman, "pgnucltr" => r.section.numbers = .UpperLetter, "pgnlcltr" => r.section.numbers = .LowerLetter
+        _ => {}
+    }
 }

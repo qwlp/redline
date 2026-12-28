@@ -182,14 +182,14 @@ priv fn Odf.inner(mut o: Odf, k: u64) -> str {
 }
 
 /// The number a comment has in some markup.
-priv fn id_in(raw: str) -> i32 {
+fn id_in(raw: str) -> i32 {
     let at = (try raw.find("w:id=\"")).ok() ?? return -1i32
     let rest = raw[at + 6u64..raw.len()].clone()
     let end = (try rest.find("\"")).ok() ?? return -1i32
     (std.num.parse_u64(rest[0u64..end]) ?? 0u64).to_i64().to_i32()
 }
 
-priv fn named_in(raw: str, name: str) -> str {
+fn named_in(raw: str, name: str) -> str {
     let key = "$name=\""
     let at = (try raw.find(key)).ok() ?? return ""
     let rest = raw[at + key.len()..raw.len()].clone()
@@ -198,14 +198,14 @@ priv fn named_in(raw: str, name: str) -> str {
 }
 
 /// Bytes of a picture, from the document or its file.
-priv fn picture_bytes(d: doc.Document, m: u64) -> Vec<u8> {
+fn picture_bytes(d: doc.Document, m: u64) -> Vec<u8> {
     let x: view doc.Media = d.media[m]
     if !x.bytes.is_empty() { return x.bytes.clone() }
     let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return [] }
     z.bytes(x.part, zip.Options.default()) catch { _ => [] }
 }
 
-priv fn ending(part: str) -> str { let p = part.split("."); p[p.len() - 1u64].lower() }
+fn ending(part: str) -> str { let p = part.split("."); p[p.len() - 1u64].lower() }
 
 priv fn Odf.frame(mut o: Odf, k: u64) -> str {
     let x = engine.copy(o.d.objects[k])

@@ -10,7 +10,7 @@ pub fn kind_of(path: str) -> str {
 }
 
 /// What a format can't hold, said whenever something is saved in it.
-pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "odt" => " Charts, diagrams, unusual shapes, picture effects and page numbers that start afresh are left out, and tracked changes are saved as accepted.", "html" => " This format doesn't keep pictures, headers, footers, notes or comments.", _ => " This format doesn't keep pictures, headers, footers, notes or comments, and tables inside tables become lines of text." } }
+pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "odt" => " Charts, diagrams, unusual shapes, picture effects and page numbers that start afresh are left out, and tracked changes are saved as accepted.", "rtf" => " Shapes, charts, equations' layout and tracked changes aren't kept in this format.", "html" => " This format doesn't keep pictures, headers, footers, notes or comments.", _ => " This format doesn't keep pictures, headers, footers, notes or comments, and tables inside tables become lines of text." } }
 
 /// Saves in the format the name asks for. Returns what went wrong.
 pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
@@ -40,7 +40,8 @@ priv fn save_other(mut e: engine.Editor, path: str, kind: str) -> Option<str> ne
             return .None
         }
         "html" => formats.write_html(mut e.d, docx.leaf(stem(path)))
-        "txt" | "md" | "rtf" => {
+        "rtf" => formats.write_rtf(mut e.d, labels)
+        "txt" | "md" => {
             let whole: Option<Vec<doc.Para>> = .None
             if e.d.has_nested() {
                 let copy: Vec<doc.Para> = []
@@ -48,7 +49,7 @@ priv fn save_other(mut e: engine.Editor, path: str, kind: str) -> Option<str> ne
                 whole = .Some(std.mem.replace(mut e.d.paras, move copy))
                 e.d.flatten(mut labels)
             }
-            let t = match kind { "txt" => formats.write_text(e.d, labels), "md" => formats.write_markdown(e.d), _ => formats.write_rtf(e.d, labels) }
+            let t = if kind == "txt" { formats.write_text(e.d, labels) } else { formats.write_markdown(e.d) }
             if move whole is .Some(old) { e.d.paras = move old }
             t
         }

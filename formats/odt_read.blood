@@ -541,7 +541,7 @@ priv fn Odt.inline_in(mut r: Odt, mut c: docx.Cursor, end: str, look: doc.CharPr
                 if c.kind() is .EndTag { continue }
                 let k = r.story(mut c, if foot { .Footnote } else { .Endnote }, "note-body")?
                 while c.next()? { if c.kind() is .EndTag && c.name() == "note" { break } }
-                r.note(k, foot, look)
+                r.b.note(k, foot, look)
                 space = false
             }
             "annotation" => {
@@ -579,25 +579,6 @@ priv fn Odt.inline_in(mut r: Odt, mut c: docx.Cursor, end: str, look: doc.CharPr
     }
 }
 
-priv fn Odt.note(mut r: Odt, k: u32, foot: bool, look: doc.CharProps) {
-    let name = if foot { "footnote" } else { "endnote" }
-    let mark = r.b.d.usual_style("$name reference")
-    let f = doc.Object.plain(.Field, "", "1")
-    f.code = "${name}Ref"
-    r.b.d.objects.push(move f)
-    let sign = r.b.d.intern(doc.CharProps { style: mark, object: (r.b.d.objects.len() - 1u64).to_u32() })
-    // The note starts with its own number.
-    let old = r.b.d.stories[k.to_u64()].paras[0u64].clone()
-    let p = old.clone()
-    p.text = "\u{fffc} ${old.text}"
-    p.spans = [doc.Span { end: 3u32, format: sign }, doc.Span { end: 4u32, format: 0u32 }]
-    for s in old.spans { p.spans.push(doc.Span { end: s.end + 4u32, format: s.format }) }
-    if p.spans[p.spans.len() - 1u64].end == 4u32 && p.spans.len() > 2u64 { let _ = p.spans.try_pop() }
-    r.b.d.stories[k.to_u64()].paras[0u64] = move p
-    let o = doc.Object.plain(.Note, "", "")
-    o.story = k
-    r.b.object(move o, doc.CharProps { style: mark, ..look })
-}
 
 /// A picture, a box of text or a simple shape.
 priv fn Odt.frame(mut r: Odt, mut c: docx.Cursor, look: doc.CharProps) fails { docx.Error } {
