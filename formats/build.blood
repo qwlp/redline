@@ -8,6 +8,8 @@ pub struct Build {
     pub spans: Vec<doc.Span>
     pub props: doc.ParaProps
     pub cell: u32
+    /// The tracked changes whatever is put in belongs to.
+    pub ins: u32 = 0u32, pub del: u32 = 0u32
 }
 
 pub fn Build.new() -> Build {
@@ -19,7 +21,7 @@ pub fn Build.new() -> Build {
 pub fn Build.add(mut b: Build, text: str, c: doc.CharProps) {
     if text.is_empty() { return }
     b.text.push(text)
-    let format = b.d.intern(c)
+    let format = b.d.intern(if b.ins == 0u32 && b.del == 0u32 { c } else { doc.CharProps { ins: b.ins, del: b.del, ..c } })
     let end = b.text.len().to_u32()
     let n = b.spans.len()
     if n > 0u64 && b.spans[n - 1u64].format == format { b.spans[n - 1u64].end = end } else { b.spans.push(doc.Span { end, format }) }

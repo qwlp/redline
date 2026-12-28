@@ -61,3 +61,16 @@ test "capitals are measured as they are drawn" {
     assert c == 0x41u32 && part < 1.0
     assert upper(0xe9u32) == 0xc9u32 && upper(0x436u32) == 0x416u32 && upper(0xf7u32) == 0xf7u32
 }
+
+test "a section that asks for an odd page skips a number, with an empty page on paper" {
+    let d = doc_of("one\ntwo\nthree")
+    let a = d.add_section(doc.Section {})
+    let b = d.add_section(doc.Section { begins: .OddPage })
+    let c = d.add_section(doc.Section { begins: .EvenPage })
+    d.paras[0u64].props.section = a
+    d.paras[1u64].props.section = b
+    d.paras[2u64].props.section = c
+    let l = laid(d)
+    assert l.pages.len() == 3u64 && l.pages[1u64].number == 3i32 && l.pages[2u64].number == 4i32
+    assert l.blank_before(1u64) && !l.blank_before(2u64) && !l.blank_before(0u64)
+}

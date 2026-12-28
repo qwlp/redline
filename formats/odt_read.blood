@@ -12,7 +12,10 @@ priv struct Page { layout: str, head: str, heads: [u32; 6] }
 @derive(Copy)
 priv struct Flow { columns: u32, gap: i32, rule: bool, within: bool }
 
-priv struct Odt { nest: u32, b: Build, faces: Map<str, str>, flow: Flow, z: zip.Archive, looks: Map<str, Look>, lists: Map<str, u32>, pages: Map<str, Page>, setups: Map<str, doc.Section>
+/// A tracked change the file lists: who made it, and for one that took text away, that text.
+priv struct Change { rev: u32, gone: Vec<str>, took: bool }
+
+priv struct Odt { nest: u32, start: i32, changes: Map<str, Change>, b: Build, faces: Map<str, str>, flow: Flow, z: zip.Archive, looks: Map<str, Look>, lists: Map<str, u32>, pages: Map<str, Page>, setups: Map<str, doc.Section>
     /// The list around the text being read, its level, and whether an item just began.
     list: u32, level: u32, item: bool
     /// Tables around it, notes and frames made while reading, and the page in force.
@@ -141,7 +144,7 @@ priv fn Odt.style(mut r: Odt, mut c: docx.Cursor, named: bool) fails { docx.Erro
             if !(c.kind() is .StartTag | .EmptyTag) { continue }
             match c.name() {
                 "text-properties" => r.chars_at(c, mut x.chars)
-                "paragraph-properties" => { r.paras_at(c, mut x.paras) }
+                "paragraph-properties" => { r.paras_at(c, mut x.paras); if c.exact("style:page-number") is .Some(v) { x.bits.insert("style:page-number", v) } }
                 "tab-stops" => if c.kind() is .StartTag {
                     let tabs: Vec<doc.Tab> = []
                     let left = if x.paras.left == doc.UNSET { 0i32 } else { x.paras.left }
@@ -180,7 +183,7 @@ priv fn Odt.style(mut r: Odt, mut c: docx.Cursor, named: bool) fails { docx.Erro
     r.looks.insert("$family|$name", move x)
 }
 
-priv const BITS: [str; 45] = ["style:width", "table:align", "fo:margin-left", "fo:margin-right", "fo:margin-top", "fo:margin-bottom", "style:column-width", "style:row-height", "style:min-row-height", "fo:border", "fo:border-top", "fo:border-left", "fo:border-bottom", "fo:border-right", "fo:padding", "fo:padding-top", "fo:padding-left", "fo:padding-bottom", "fo:padding-right", "fo:background-color", "style:vertical-align", "style:writing-mode", "style:wrap", "style:run-through", "style:horizontal-pos", "style:horizontal-rel", "style:vertical-pos", "style:vertical-rel", "draw:fill", "draw:fill-color", "draw:opacity", "draw:stroke", "svg:stroke-width", "svg:stroke-color", "draw:textarea-vertical-align", "fo:column-count", "fo:column-gap", "fo:keep-together", "table:border-model", "fo:break-before", "fo:min-height", "fo:page-width", "fo:page-height", "style:num-format", "style:margin"]
+priv const BITS: [str; 46] = ["style:page-number", "style:width", "table:align", "fo:margin-left", "fo:margin-right", "fo:margin-top", "fo:margin-bottom", "style:column-width", "style:row-height", "style:min-row-height", "fo:border", "fo:border-top", "fo:border-left", "fo:border-bottom", "fo:border-right", "fo:padding", "fo:padding-top", "fo:padding-left", "fo:padding-bottom", "fo:padding-right", "fo:background-color", "style:vertical-align", "style:writing-mode", "style:wrap", "style:run-through", "style:horizontal-pos", "style:horizontal-rel", "style:vertical-pos", "style:vertical-rel", "draw:fill", "draw:fill-color", "draw:opacity", "draw:stroke", "svg:stroke-width", "svg:stroke-color", "draw:textarea-vertical-align", "fo:column-count", "fo:column-gap", "fo:keep-together", "table:border-model", "fo:break-before", "fo:min-height", "fo:page-width", "fo:page-height", "style:num-format", "style:margin"]
 
 priv fn Odt.list_style(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
     let name = c.exact("style:name") ?? ""
@@ -367,9 +370,12 @@ priv fn Odt.cut(mut r: Odt) {
 }
 
 /// The page a paragraph asks for starts a new section.
-priv fn Odt.turn_page(mut r: Odt, to: str) {
-    if to == r.master || r.cell || r.deep > 0u32 { return }
+priv fn Odt.turn_page(mut r: Odt, to: str, number: str) {
+    let start = std.num.parse_u32(number) ?? 0u32
+    if to == r.master && (start == 0u32 || r.b.d.paras.is_empty()) { if start != 0u32 && start < 32768u32 { r.start = start.to_i32() }; return }
+    if r.cell || r.deep > 0u32 { return }
     r.cut()
+    r.start = if start == 0u32 || start > 32767u32 { doc.UNSET } else { start.to_i32() }
     r.flow.within = false
     r.master = to.clone()
 }
@@ -401,7 +407,7 @@ priv fn Odt.section(r: Odt, master: str) -> doc.Section {
         .None => doc.Section { changed: true }
     }
     if r.flow.columns > 0u32 { s.columns = r.flow.columns; s.gap = r.flow.gap; s.rule = r.flow.rule }
-    if r.flow.within { s.begins = .Continuous }
+    if r.flow.within { s.begins = .Continuous } else { s.start = r.start }
     s
 }
 
@@ -453,8 +459,31 @@ priv fn Odt.blocks_in(mut r: Odt, mut c: docx.Cursor, end: str) fails { docx.Err
             "index-body" | "index-title" | "table-of-content" | "illustration-index" | "table-index" | "object-index" | "user-index" | "alphabetical-index" | "bibliography" | "numbered-paragraph" => if c.kind() is .StartTag { r.blocks(mut c, tag)? }
             // Drawn on a page rather than in a paragraph: it goes to the next one.
             "frame" | "rect" | "ellipse" | "circle" | "line" | "path" | "custom-shape" | "polygon" | "polyline" => r.frame(mut c, doc.CharProps {})?
-            "tracked-changes" | "annotation" | "table-of-content-source" | "sequence-decls" | "variable-decls" | "user-field-decls" | "forms" | "bibliography-source" | "alphabetical-index-source" | "illustration-index-source" | "table-index-source" | "object-index-source" | "user-index-source" | "desc" | "title" => { let _ = c.element()? }
+            "tracked-changes" => { r.b.d.track = c.exact("text:track-changes") != .Some("false"); if c.kind() is .StartTag { let raw = c.element()?; r.changes_in(raw)? } }
+            "change-start" => if r.changes.lookup(c.exact("text:change-id") ?? "") is .Some(x) { if !x.took { r.b.ins = x.rev } }
+            "change-end" => r.b.ins = 0u32
+            "annotation" | "table-of-content-source" | "sequence-decls" | "variable-decls" | "user-field-decls" | "forms" | "bibliography-source" | "alphabetical-index-source" | "illustration-index-source" | "table-index-source" | "object-index-source" | "user-index-source" | "desc" | "title" => { let _ = c.element()? }
             _ => {}
+        }
+    }
+}
+
+/// The list of changes at the start of the text.
+priv fn Odt.changes_in(mut r: Odt, raw: str) fails { docx.Error } {
+    for e in docx.children(raw)? {
+        if e.0 != "changed-region" { continue }
+        let id = docx.head_attr(e.1, "text:id")
+        if id.is_empty() { id = docx.head_attr(e.1, "xml:id") }
+        for k in docx.children(e.1)? {
+            if k.0 != "insertion" && k.0 != "deletion" { continue }
+            let (who, when) = ("", "")
+            let gone: Vec<str> = []
+            for q in docx.children(k.1)? {
+                if q.0 == "change-info" { for z in docx.children(q.1)? { if z.0 == "creator" { who = docx.text_in(z.1) } else if z.0 == "date" { when = docx.text_in(z.1) } } } else if q.0 == "p" || q.0 == "h" { gone.push(q.1.clone()) }
+            }
+            // Parts of a second are kept in one kind of file and not in the other.
+            let day = when.split(".")[0u64].clone()
+            r.changes.insert(id.clone(), Change { rev: r.b.d.rev(who, if day.is_empty() || day.ends_with("Z") { day } else { "${day}Z" }), gone: move gone, took: k.0 == "deletion" })
         }
     }
 }
@@ -464,7 +493,7 @@ priv fn Odt.paragraph(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
     let name = c.exact("text:style-name") ?? ""
     let level = std.num.clamp(std.num.parse_u64(c.exact("text:outline-level") ?? "") ?? 1u64, 1u64, 9u64).to_u32()
     let master = match r.looks.lookup("paragraph|$name") { .Some(x) => x.master.clone(), .None => "" }
-    if !master.is_empty() && r.b.text.is_empty() { r.turn_page(master) }
+    if !master.is_empty() && r.b.text.is_empty() { r.turn_page(master, r.bit("paragraph", name, "style:page-number")) }
     let (chars, props, style) = r.own("paragraph", name)
     props.style = if style == 0u32 { 0u32 } else { style }
     if tag == "h" { let q = r.b.d.resolve_para(props).outline; if q == 0u32 || q > 9u32 { props.outline = level } }
@@ -560,6 +589,25 @@ priv fn Odt.inline_in(mut r: Odt, mut c: docx.Cursor, end: str, look: doc.CharPr
                 r.b.object(doc.Object.plain(.Hidden, "<w:commentRangeStart w:id=\"$n\"/>", ""), look)
                 if mark.is_empty() { r.b.object(doc.Object.plain(.Hidden, "<w:commentRangeEnd w:id=\"$n\"/><w:r><w:commentReference w:id=\"$n\"/></w:r>", ""), look) } else { r.lists.insert("comment $mark", n.to_u32()) }
             }
+            "tracked-changes" => if c.kind() is .StartTag { let _ = c.element()? }
+            "change-start" => if r.changes.lookup(c.exact("text:change-id") ?? "") is .Some(x) { if !x.took { r.b.ins = x.rev } }
+            "change-end" => r.b.ins = 0u32
+            "change" => if r.changes.lookup(c.exact("text:change-id") ?? "") is .Some(x) {
+                if !x.took || x.gone.is_empty() || r.nest > 40u32 { continue }
+                r.nest += 1u32
+                let was = r.b.del
+                r.b.del = x.rev
+                for i in 0..x.gone.len() {
+                    // Text from several paragraphs was in paragraphs of its own.
+                    if i > 0u64 && !r.cell { let p = r.b.props; r.b.props.del = x.rev; r.b.finish(); r.b.props = p }
+                    let q = docx.Cursor.open(std.bytes.of_str(x.gone[i]))
+                    let _ = q.next()?
+                    if q.kind() is .StartTag { let name = q.name(); let fresh = false; r.inline(mut q, name, look, mut fresh)? }
+                }
+                r.b.del = was
+                r.nest -= 1u32
+                space = false
+            }
             "annotation-end" => if r.lists.lookup("comment ${c.exact("office:name") ?? ""}") is .Some(n) { r.b.object(doc.Object.plain(.Hidden, "<w:commentRangeEnd w:id=\"$n\"/><w:r><w:commentReference w:id=\"$n\"/></w:r>", ""), look) }
             "page-number" | "page-count" => {
                 let label = if open { docx.text_in(c.element()?) } else { "1" }
@@ -573,7 +621,7 @@ priv fn Odt.inline_in(mut r: Odt, mut c: docx.Cursor, end: str, look: doc.CharPr
                 if !n.is_empty() { let k = 5000u64 + r.b.d.objects.len(); r.b.object(doc.Object.plain(.Hidden, "<w:bookmarkStart w:id=\"$k\" w:name=\"${docx.esc(n)}\"/><w:bookmarkEnd w:id=\"$k\"/>", ""), look) }
             }
             "frame" | "rect" | "ellipse" | "circle" | "line" | "path" | "custom-shape" | "polygon" | "polyline" => { r.frame(mut c, look)?; space = false }
-            "ruby-text" | "desc" | "title" | "tracked-changes" => { let raw = c.element()?; if tag == "title" && end != "frame" { r.b.add(docx.text_in(raw), look); space = false } }
+            "ruby-text" | "desc" | "title" => { let raw = c.element()?; if tag == "title" && end != "frame" { r.b.add(docx.text_in(raw), look); space = false } }
             _ => if open && tag == end { depth += 1u32 }
         }
     }
@@ -742,7 +790,7 @@ priv fn Odt.table(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
     if c.kind() is .EmptyTag { return }
     // Its page may be a new one.
     let master = match r.looks.lookup("table|$name") { .Some(x) => x.master.clone(), .None => "" }
-    if !master.is_empty() { r.turn_page(master) }
+    if !master.is_empty() { r.turn_page(master, r.bit("table", name, "style:page-number")) }
     if r.deep >= 8u32 { r.nested(mut c)?; return }
     let within = r.cell
     r.deep += 1u32
@@ -893,7 +941,7 @@ pub fn read_odt(bytes: [u8]) -> Result<doc.Document, str> {
         styles = z.bytes("styles.xml", zip.Options.default()) catch { _ => [] }
         content = z.bytes("content.xml", zip.Options.default()) catch { _ => return .Err("it isn't an ODT file, or it is damaged") }
     }
-    let r = Odt { nest: 0u32, b: Build.new(), faces: Map.new(), flow: Flow { columns: 0u32, gap: 720i32, rule: false, within: false }, z: move z, looks: Map.new(), lists: Map.new(), pages: Map.new(), setups: Map.new(), list: 0u32, level: 0u32, item: false, deep: 0u32, cell: false, master: "Standard", break_after: false, flat, lost: false, boxes: Map.new(), used: Map.new(), by_id: Map.new(), chains: [] }
+    let r = Odt { nest: 0u32, changes: Map.new(), start: doc.UNSET, b: Build.new(), faces: Map.new(), flow: Flow { columns: 0u32, gap: 720i32, rule: false, within: false }, z: move z, looks: Map.new(), lists: Map.new(), pages: Map.new(), setups: Map.new(), list: 0u32, level: 0u32, item: false, deep: 0u32, cell: false, master: "Standard", break_after: false, flat, lost: false, boxes: Map.new(), used: Map.new(), by_id: Map.new(), chains: [] }
     r.b.d.styles.truncate(1u64)
     r.b.d.default_chars = doc.CharProps { font: r.b.d.font_index("Liberation Serif"), size: 24u32 }
     r.b.d.default_paras = doc.ParaProps { before: 0i32, after: 0i32, line: 240i32, rule: .Multiple }

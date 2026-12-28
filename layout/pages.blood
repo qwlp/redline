@@ -255,6 +255,13 @@ priv fn Layout.lay_ends(mut l: Layout, d: doc.Document) {
     }
 }
 
+/// Whether an empty page stands before this one on paper.
+pub fn Layout.blank_before(l: Layout, i: u64) -> bool {
+    if i == 0u64 || !l.pages[i].first { return false }
+    let g: view Geo = l.geos[std.num.min(l.pages[i].geo.to_u64(), l.geos.len() - 1u64)]
+    (g.begins is .EvenPage || g.begins is .OddPage) && (l.pages[i].number - l.pages[i - 1u64].number) % 2i32 == 0i32
+}
+
 /// Page numbers, and where each page is in the whole.
 priv fn Layout.finish(mut l: Layout, d: doc.Document) {
     l.lay_ends(d)
@@ -263,6 +270,9 @@ priv fn Layout.finish(mut l: Layout, d: doc.Document) {
     for i in 0..l.pages.len() {
         let g = l.geos[std.num.min(l.pages[i].geo.to_u64(), l.geos.len() - 1u64)]
         n = if l.pages[i].first && g.start != doc.UNSET { g.start } else { n + 1i32 }
+        // A section that begins on an even or odd page passes over a number that isn't; the empty page
+        // that takes stands only on paper.
+        if i > 0u64 && l.pages[i].first && (g.begins is .EvenPage && n % 2i32 != 0i32 || g.begins is .OddPage && n % 2i32 == 0i32) { n += 1i32 }
         l.pages[i].number = n
         l.pages[i].offset = y
         if l.mode.seamless() {

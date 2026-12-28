@@ -7,6 +7,12 @@ priv const TOP: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 priv struct Odf { d: doc.Document
     /// Pictures go in the text itself, as the file is one piece of XML.
     flat: bool
+    /// Tracked changes, listed before the text.
+    changes: str, changed: u64
+    /// What is written now is a header or footer, which keep no such list.
+    margin: bool
+    /// The number the next page starts from.
+    restart: i32
     /// Equations, each a small document of its own.
     sums: Vec<str>
     /// Automatic styles by what they hold, and their markup.
@@ -280,18 +286,43 @@ priv fn Odf.frame(mut o: Odf, k: u64) -> str {
 }
 
 /// Everything in a paragraph.
+/// Lists a change and gives its name.
+priv fn Odf.change(mut o: Odf, rev: u32, kind: str, gone: str) -> str {
+    o.changed += 1u64
+    let id = "ct${o.changed}"
+    let r: view doc.Rev = o.d.revs[rev.to_u64()]
+    // This kind of file has no letter for the time zone, and needs some date.
+    let date = r.date.replace("Z", "")
+    o.changes.push("<text:changed-region xml:id=\"$id\" text:id=\"$id\"><text:$kind><office:change-info><dc:creator>${docx.esc(r.author)}</dc:creator><dc:date>${if date.is_empty() { "1970-01-01T00:00:00" } else { docx.esc(date) }}</dc:date></office:change-info>$gone</text:$kind></text:changed-region>")
+    id
+}
+
 priv fn Odf.runs(mut o: Odf, p: doc.Para) -> str {
     let out = ""
     let links: u64 = 0u64
     let from: u64 = 0u64
     let skip = false
+    let (put, mark) = (0u32, "")
     for s in p.spans {
         let end = s.end.to_u64()
         let c = o.d.formats[s.format.to_u64()]
         let text = p.text[from..end].clone()
         from = end
-        // The file shows the text as it stands with the changes taken.
-        if c.del != 0u32 { continue }
+        if c.ins != put && !o.margin {
+            if put != 0u32 { out.push("<text:change-end text:change-id=\"$mark\"/>") }
+            put = c.ins
+            if put != 0u32 { mark = o.change(put, "insertion", ""); out.push("<text:change-start text:change-id=\"$mark\"/>") }
+        }
+        // What was taken out stands in the list of changes, with only a mark here.
+        if c.del != 0u32 {
+            if c.object != 0u32 || text.is_empty() || o.margin { continue }
+            let inner = chars_xml(o.d, doc.CharProps { ins: 0u32, del: 0u32, ..c })
+            let name = if inner.is_empty() { "" } else { o.auto("text", "", inner) }
+            let body = if name.is_empty() { plain_xml(text) } else { "<text:span text:style-name=\"$name\">${plain_xml(text)}</text:span>" }
+            let id = o.change(c.del, "deletion", "<text:p>$body</text:p>")
+            out.push("<text:change text:change-id=\"$id\"/>")
+            continue
+        }
         if c.object == 0u32 {
             if skip { skip = false; if text.starts_with(" ") { text = text[1u64..text.len()].clone() } }
             if text.is_empty() { continue }
@@ -344,6 +375,7 @@ priv fn Odf.runs(mut o: Odf, p: doc.Para) -> str {
         }
     }
     while links > 0u64 { out.push("</text:a>"); links -= 1u64 }
+    if put != 0u32 { out.push("<text:change-end text:change-id=\"$mark\"/>") }
     out
 }
 
@@ -379,6 +411,12 @@ priv fn Odf.para(mut o: Odf, i: u64, mut broke: bool) -> str {
         let inner = "${paras_xml(o.d, r)}${if parts[k].text.is_empty() && !p.spans.is_empty() { chars_xml(o.d, o.d.formats[p.spans[p.spans.len() - 1u64].format.to_u64()]) } else { "" }}"
         let base = if q.style == 0u32 { "Standard" } else { style_id(o.d.styles[q.style.to_u64()].name) }
         let master = if k == 0u64 { page.clone() } else { "" }
+        // A page that starts numbers afresh says so in the paragraph that begins it.
+        if !master.is_empty() && o.restart != doc.UNSET {
+            let number = " style:page-number=\"${o.restart}\""
+            inner = if (try inner.find("<style:paragraph-properties")).ok() is .Some(_) { inner.replace("<style:paragraph-properties", "<style:paragraph-properties$number") } else { "<style:paragraph-properties$number/>$inner" }
+            o.restart = doc.UNSET
+        }
         let name = if inner.is_empty() && master.is_empty() { base } else { o.auto("paragraph", " style:parent-style-name=\"$base\"$master", inner) }
         let text = o.runs(parts[k])
         if level > 0u32 && level < 10u32 { out.push("<text:h text:style-name=\"$name\" text:outline-level=\"$level\">$text</text:h>") } else { out.push("<text:p text:style-name=\"$name\">$text</text:p>") }
@@ -392,7 +430,9 @@ priv fn Odf.table(mut o: Odf, a: u64) -> str {
     let total: i32 = 0i32
     for g in t.grid { total += g }
     let head = match t.props.align { .Center => " table:align=\"center\"", .Right => " table:align=\"right\"", _ => " table:align=\"left\" fo:margin-left=\"${pt(if t.props.indent == doc.UNSET { 0i32 } else { t.props.indent })}\"" }
-    let name = o.auto("table", o.page.clone(), "<style:table-properties style:width=\"${pt(total)}\"$head table:border-model=\"collapsing\"${if t.rtl { " style:writing-mode=\"rl-tb\"" } else { "" }}/>")
+    let number = if o.page.is_empty() || o.restart == doc.UNSET { "" } else { " style:page-number=\"${o.restart}\"" }
+    if !o.page.is_empty() { o.restart = doc.UNSET }
+    let name = o.auto("table", o.page.clone(), "<style:table-properties$number style:width=\"${pt(total)}\"$head table:border-model=\"collapsing\"${if t.rtl { " style:writing-mode=\"rl-tb\"" } else { "" }}/>")
     o.page = ""
     let out = "<table:table table:style-name=\"$name\">"
     for g in t.grid { let c = o.auto("table-column", "", "<style:table-column-properties style:column-width=\"${pt(g)}\"/>"); out.push("<table:table-column table:style-name=\"$c\"/>") }
@@ -496,7 +536,9 @@ priv fn Odf.page_of(mut o: Odf, n: u64, s: doc.Section, heads: [u32; 6]) -> (str
     for i in [0u64, 2u64, 1u64, 3u64, 5u64, 4u64] {
         let on = match i % 3u64 { 1u64 => s.title, 2u64 => o.d.even_heads, _ => true }
         if !on || !(if i < 3u64 { top } else { foot }) { continue }
+        o.margin = true
         let text = if heads[i] == 0u32 { "<text:p/>" } else { o.story(heads[i].to_u64()) }
+        o.margin = false
         master.push("<style:${names[i]}>$text</style:${names[i]}>")
     }
     (move layout, "$master</style:master-page>")
@@ -504,7 +546,7 @@ priv fn Odf.page_of(mut o: Odf, n: u64, s: doc.Section, heads: [u32; 6]) -> (str
 
 /// `how`: 0 for a packed file, 1 for a template, 2 for one piece of XML.
 pub fn write_odt_as(move d: doc.Document, how: u32) -> Vec<u8> {
-    let o = Odf { flat: how == 2u32, sums: [], d: move d, known: Map.new(), autos: "", count: 0u64, begun: Map.new(), listed: 0u64, pictures: [], lists: [], page: "" }
+    let o = Odf { flat: how == 2u32, changes: "", changed: 0u64, margin: false, restart: doc.UNSET, sums: [], d: move d, known: Map.new(), autos: "", count: 0u64, begun: Map.new(), listed: 0u64, pictures: [], lists: [], page: "" }
     // Sections: the paragraphs of each, its page and how it starts.
     let (body, layouts, masters) = ("", "", "")
     let all = std.mem.take(mut o.d.paras)
@@ -535,6 +577,7 @@ pub fn write_odt_as(move d: doc.Document, how: u32) -> Vec<u8> {
             let (a, b) = o.page_of(k, if mixed { doc.Section { columns: 1u32, ..s } } else { s }, heads)
             layouts.push(a)
             masters.push(b)
+            o.restart = s.start
             o.page = " style:master-page-name=\"${if k == 0u64 { "Standard" } else { "Page$k" }}\""
         }
         o.d.paras = move part
@@ -565,7 +608,9 @@ pub fn write_odt_as(move d: doc.Document, how: u32) -> Vec<u8> {
     if !normal { styles.push("<style:style style:name=\"Standard\" style:family=\"paragraph\"/>") }
     // Headers may use automatic styles too, so both files get all of them.
     let autos = "<office:automatic-styles>$lists${o.autos}</office:automatic-styles>"
-    let content = "$TOP<office:document-content $NAMES>$autos<office:body><office:text>$body</office:text></office:body></office:document-content>"
+    // Our own files say whether changes go on being tracked; here that is an attribute of the list.
+    let head = if o.changes.is_empty() && !o.d.track { "" } else { "<text:tracked-changes text:track-changes=\"${o.d.track}\">${o.changes}</text:tracked-changes>" }
+    let content = "$TOP<office:document-content $NAMES>$autos<office:body><office:text>$head$body</office:text></office:body></office:document-content>"
     let looks = "$TOP<office:document-styles $NAMES><office:styles>$styles</office:styles><office:automatic-styles>$lists${o.autos}$layouts</office:automatic-styles><office:master-styles>$masters</office:master-styles></office:document-styles>"
     let about = "$TOP<office:document-meta $NAMES><office:meta><meta:generator>WordCraft</meta:generator>"
     let tags = ["dc:title", "dc:subject", "meta:initial-creator", "meta:keyword", "dc:description"]
@@ -574,7 +619,7 @@ pub fn write_odt_as(move d: doc.Document, how: u32) -> Vec<u8> {
     let mime = if how == 1u32 { "application/vnd.oasis.opendocument.text-template" } else { "application/vnd.oasis.opendocument.text" }
     if how == 2u32 {
         let meta = about.replace("$TOP<office:document-meta $NAMES>", "").replace("</office:document-meta>", "")
-        let all = "$TOP<office:document $NAMES office:mimetype=\"$mime\">$meta<office:styles>$styles</office:styles><office:automatic-styles>$lists${o.autos}$layouts</office:automatic-styles><office:master-styles>$masters</office:master-styles><office:body><office:text>$body</office:text></office:body></office:document>\n"
+        let all = "$TOP<office:document $NAMES office:mimetype=\"$mime\">$meta<office:styles>$styles</office:styles><office:automatic-styles>$lists${o.autos}$layouts</office:automatic-styles><office:master-styles>$masters</office:master-styles><office:body><office:text>$head$body</office:text></office:body></office:document>\n"
         return std.bytes.of_str(all).clone()
     }
     let list = "$TOP<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" manifest:version=\"1.3\"><manifest:file-entry manifest:full-path=\"/\" manifest:version=\"1.3\" manifest:media-type=\"$mime\"/>"

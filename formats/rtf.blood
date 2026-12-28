@@ -3,7 +3,7 @@ namespace formats
 
 /// What the words of a group are for.
 @derive(Copy, Eq)
-priv enum Dest { Text, Skip, Fonts, Colors, Style, Picture, Rule, Result, LevelText, Level, List, Override, Author, Info, OldMark }
+priv enum Dest { Text, Skip, Fonts, Colors, Style, Picture, Rule, Result, LevelText, Level, List, Override, Author, Info, OldMark, Revs }
 
 @derive(Copy)
 priv struct Mode {
@@ -12,6 +12,8 @@ priv struct Mode {
     deep: u32
     /// The settings being read are those of an inner table's row.
     nest: bool
+    /// Who put this in and when, and who took it out: numbers from the list of people.
+    put: (i32, u32), took: (i32, u32)
 }
 
 /// What to do when the group being read ends.
@@ -39,11 +41,11 @@ priv struct Rtf {
     section: doc.Section, page: doc.Section, begun: bool
     hex: Vec<u8>, half: u32, size: [i32; 6]
     levels: Vec<doc.Level>, lists: Map<i32, u32>, groups: Map<i32, i32>, made: Vec<Vec<doc.Level>>, level: doc.Level, first: bool
-    leader: u32, old: [u32; 2], author: str, facing: bool
+    leader: u32, old: [u32; 2], author: str, facing: bool, people: Vec<str>
 }
 
 /// Destinations whose text isn't part of the document.
-priv const SKIPPED: str = " object generator revtbl rsidtbl themedata colorschememapping datastore latentstyles xmlnstbl filetbl bkmkstart bkmkend pntxta mmathPr nonshppict shpinst atnid atndate atnref atrfstart atrfend nonesttables listpicture levelnumbers listname liststylename ftnsep ftnsepc aftnsep aftnsepc do tc xe wgrffmtfilter operator creatim revtim printim docvar userprops protusertbl listtext pntext "
+priv const SKIPPED: str = " object generator rsidtbl themedata colorschememapping datastore latentstyles xmlnstbl filetbl bkmkstart bkmkend pntxta mmathPr nonshppict shpinst atnid atndate atnref atrfstart atrfend nonesttables listpicture levelnumbers listname liststylename ftnsep ftnsepc aftnsep aftnsepc do tc xe wgrffmtfilter operator creatim revtim printim docvar userprops protusertbl listtext pntext "
 
 priv const NO_CELL: RtfCell = RtfCell { fill: 0u32, down: 0u32, joined: false, lines: [doc.Border {}, doc.Border {}, doc.Border {}, doc.Border {}], pads: [doc.UNSET, doc.UNSET, doc.UNSET, doc.UNSET], anchor: 0.0, turn: 0u32, edge: 0i32 }
 
@@ -53,12 +55,12 @@ priv fn no_level() -> doc.Level { doc.Level { format: .Decimal, text: "", start:
 
 pub fn read_rtf(bytes: [u8]) -> doc.Document {
     let plain = doc.CharProps { size: 24u32 }
-    let m = Mode { look: plain, para: doc.ParaProps {}, dest: .Text, uc: 1u32, deep: 0u32, nest: false }
+    let m = Mode { look: plain, para: doc.ParaProps {}, dest: .Text, uc: 1u32, deep: 0u32, nest: false, put: (0i32, 0u32), took: (0i32, 0u32) }
     let r = Rtf {
         b: Build.new(), m, own: .Nothing, stack: [(m, .Nothing)], fonts: Map.new(), colors: [], styles: Map.new(), plain, number: 0i32, name: "", ink: 0u32, set: false
         tables: [], defs: [no_row()], now: NO_CELL, side: 99u64, asides: [], fields: [], section: doc.Section { changed: true }, page: doc.Section { changed: true }, begun: false
         hex: [], half: 256u32, size: [0i32, 0i32, 0i32, 0i32, 100i32, 100i32], levels: [], lists: Map.new(), groups: Map.new(), made: [], level: no_level(), first: false
-        leader: 0u32, old: [0u32, 0u32], author: "", facing: false
+        leader: 0u32, people: [], old: [0u32, 0u32], author: "", facing: false
     }
     // What RTF starts from, which isn't what our blank document does.
     r.b.d.default_paras = doc.ParaProps { before: 0i32, after: 0i32, line: 240i32, rule: .Multiple }
@@ -178,13 +180,14 @@ priv fn Rtf.say(mut r: Rtf, t: str) {
     if t.is_empty() { return }
     match r.m.dest {
         .Text => {
-            if r.m.look.del != 0u32 { return }
             r.begun = true
-            r.b.add(t, doc.CharProps { del: 0u32, ..r.m.look })
+            let (ins, del) = r.changed()
+            r.b.add(t, doc.CharProps { ins, del, ..r.m.look })
         }
         .Result => { let n = r.fields.len(); if n > 0u64 { r.fields[n - 1u64].label.push(t) } }
         .Rule => { let n = r.fields.len(); if n > 0u64 { r.fields[n - 1u64].rule.push(t) } }
         .Fonts => if t == ";" { r.font_done() } else { r.name.push(t) }
+        .Revs => if t == ";" { r.people.push(r.name.trim().clone()); r.name = "" } else { r.name.push(t) }
         .Style | .Author | .Info => r.name.push(t)
         .Colors => if t == ";" { r.colors.push(if r.set { r.ink | doc.COLOR_SET } else { doc.COLOR_AUTO }); r.ink = 0u32; r.set = false }
         .LevelText => if r.first { r.first = false } else { r.level.text.push(t) }
@@ -341,11 +344,44 @@ priv fn Rtf.picture(mut r: Rtf) {
 }
 
 /// Ends a paragraph, in whatever table it is in.
+/// The tracked changes the present text belongs to.
+priv fn Rtf.changed(mut r: Rtf) -> (u32, u32) {
+    let (ins, del) = (0u32, 0u32)
+    if r.m.look.ins != 0u32 { ins = r.b.d.rev(r.person(r.m.put.0), moment(r.m.put.1)) }
+    if r.m.look.del != 0u32 { del = r.b.d.rev(r.person(r.m.took.0), moment(r.m.took.1)) }
+    (ins, del)
+}
+
+priv fn Rtf.person(r: Rtf, n: i32) -> str { if n > 0i32 && n.to_i64().to_u64() < r.people.len() { r.people[n.to_i64().to_u64()].clone() } else { "" } }
+
+priv fn two(n: u32) -> str { if n < 10u32 { "0$n" } else { "$n" } }
+
+/// A date packed into one number.
+priv fn moment(d: u32) -> str {
+    let (minute, hour, day, month, year) = (d & 63u32, (d >> 6u32) & 31u32, (d >> 11u32) & 31u32, (d >> 16u32) & 15u32, 1900u32 + ((d >> 20u32) & 511u32))
+    if month == 0u32 || month > 12u32 || day == 0u32 || hour > 23u32 || minute > 59u32 { return "" }
+    "$year-${two(month)}-${two(day)}T${two(hour)}:${two(minute)}:00Z"
+}
+
+/// The same the other way, without the day of the week.
+fn packed(t: str) -> i64 {
+    if t.len() < 16u64 || !t.is_ascii() { return 0i64 }
+    let part = [0u64, 0u64, 0u64, 0u64, 0u64]
+    let at: [(u64, u64); 5] = [(0u64, 4u64), (5u64, 7u64), (8u64, 10u64), (11u64, 13u64), (14u64, 16u64)]
+    for i in 0..5u64 { part[i] = std.num.parse_u64(t[at[i].0..at[i].1]) ?? return 0i64 }
+    if part[0u64] < 1900u64 || part[0u64] > 2150u64 || part[1u64] > 12u64 || part[2u64] > 31u64 || part[3u64] > 23u64 || part[4u64] > 59u64 { return 0i64 }
+    let v = part[4u64] | (part[3u64] << 6u64) | (part[2u64] << 11u64) | (part[1u64] << 16u64) | ((part[0u64] - 1900u64) << 20u64)
+    v.to_i64()
+}
+
 priv fn Rtf.mark(mut r: Rtf) {
     if !(r.m.dest is .Text) { return }
     r.b.props = r.m.para
+    let (ins, del) = r.changed()
+    r.b.props.ins = ins
+    r.b.props.del = del
     // An empty paragraph shows its mark's look.
-    if r.b.spans.is_empty() { let k = r.b.d.intern(r.m.look); r.b.spans.push(doc.Span { end: 0u32, format: k }) }
+    if r.b.spans.is_empty() { let k = r.b.d.intern(doc.CharProps { ins: 0u32, del: 0u32, ..r.m.look }); r.b.spans.push(doc.Span { end: 0u32, format: k }) }
     r.b.finish()
     let p = r.b.d.paras.try_pop() ?? return
     r.go_deep(std.num.min(r.m.deep, 8u32).to_u64())
@@ -524,6 +560,7 @@ priv fn Rtf.word(mut r: Rtf, w: str, n: i32, has: bool, star: bool) {
         "fldrslt" => { let k = r.fields.len(); if k > 0u64 && !r.fields[k - 1u64].code.is_empty() { r.m.dest = .Result }; return }
         "nesttableprops" => { r.m.nest = true; return }
         "info" => { r.m.dest = .Info; return }
+        "revtbl" => { r.m.dest = .Revs; r.name = ""; return }
         "title" | "subject" | "author" | "keywords" | "doccomm" => if r.m.dest is .Info { r.own = .Info; r.name = ""; r.number = match w { "title" => 0i32, "subject" => 1i32, "author" => 2i32, "keywords" => 3i32, _ => 4i32 }; return }
         "footnote" => { r.story(.Footnote, 0u64); return }
         "ftnalt" => { let k = r.asides.len(); if k > 0u64 { r.asides[k - 1u64].kind = .Endnote }; return }
@@ -568,7 +605,7 @@ priv fn Rtf.word(mut r: Rtf, w: str, n: i32, has: bool, star: bool) {
             return
         }
         .Rule => { if w == "tab" { r.say("\t") }; return }
-        .Author | .Info => return
+        .Author | .Info | .Revs => return
         .Style => if w == "s" { r.number = n; return } else if w == "cs" || w == "ds" || w == "ts" { r.m.dest = .Skip; r.own = .Nothing; return }
         _ => {}
     }
@@ -593,6 +630,9 @@ priv fn Rtf.word(mut r: Rtf, w: str, n: i32, has: bool, star: bool) {
         "up" => r.m.look.raise = if has { n } else { 6i32 }, "dn" => r.m.look.raise = 0i32 - (if has { n } else { 6i32 })
         "expndtw" => r.m.look.spacing = n
         "charscalex" => r.m.look.stretch = std.num.clamp(n, 1i32, 600i32).to_u32()
+        "revisions" => r.b.d.track = on is .On
+        "revised" => r.m.look.ins = if on is .On { 1u32 } else { 0u32 }
+        "revauth" => r.m.put.0 = n, "revauthdel" => r.m.took.0 = n, "revdttm" => r.m.put.1 = (n.to_i64() & 0xffffffffi64).to_u32(), "revdttmdel" => r.m.took.1 = (n.to_i64() & 0xffffffffi64).to_u32()
         "deleted" => r.m.look.del = if on is .On { 1u32 } else { 0u32 }
         "fs" => if n > 1i32 { r.m.look.size = std.num.min(n, 3276i32).to_u32() }
         "f" => r.m.look.font = r.fonts.lookup(n) ?? 0u32

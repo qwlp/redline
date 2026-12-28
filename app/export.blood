@@ -10,7 +10,7 @@ pub fn kind_of(path: str) -> str {
 }
 
 /// What a format can't hold, said whenever something is saved in it.
-pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "tex" => " Pictures are saved as files beside it. Headers, comments, shapes, charts, columns and tracked changes are left out, and endnotes become footnotes.", "odt" => " Charts, diagrams, unusual shapes, picture effects and page numbers that start afresh are left out, and tracked changes are saved as accepted.", "rtf" => " Shapes, charts, equations' layout and tracked changes aren't kept in this format.", "html" => " This format doesn't keep headers, footers, comments, shapes or charts.", _ => " This format doesn't keep pictures, headers, footers, notes or comments, and tables inside tables become lines of text." } }
+pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "tex" => " Pictures are saved as files beside it. Headers, comments, shapes, charts, columns and tracked changes are left out, and endnotes become footnotes.", "odt" => " Charts, diagrams, unusual shapes and picture effects are left out, sections that ask for an even or odd page start on the next one, and tracked paragraph ends are saved as accepted.", "rtf" => " Shapes, charts and equations' layout aren't kept in this format.", "html" => " This format doesn't keep headers, footers, comments, shapes or charts.", _ => " This format doesn't keep pictures, headers, footers, notes or comments, and tables inside tables become lines of text." } }
 
 /// Saves in the format the name asks for. Returns what went wrong.
 pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
@@ -104,6 +104,7 @@ priv fn leaves(mut s: State, only: Option<u64>) -> Vec<paper.Leaf> {
         s.scroll = s.sheet(n).y
         let t = s.sheet(n)
         s.view_h = t.h
+        if only is .None && s.e.l.blank_before(n) { out.push(paper.Leaf { ink: paper.Ink.new(), w: t.geo.page_w, h: t.geo.page_h, left: t.x, top: t.y }) }
         let ink = paper.Ink.new()
         paint_sheet(s, mut ink, n)
         out.push(paper.Leaf { ink: move ink, w: t.geo.page_w, h: t.geo.page_h, left: t.x, top: t.y })

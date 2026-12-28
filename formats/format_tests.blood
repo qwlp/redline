@@ -176,3 +176,36 @@ test "equations in Markdown come back, and prices stay prices" {
         if turn == 0u32 { d = read_markdown(std.bytes.of_str(write_markdown(d))) }
     }
 }
+
+test "page numbers that start afresh come back from OpenDocument" {
+    let d = read_markdown(std.bytes.of_str("one\n\ntwo\n\nthree"))
+    let a = d.add_section(doc.Section { changed: true })
+    let b = d.add_section(doc.Section { start: 7i32, changed: true })
+    d.paras[0u64].props.section = a
+    d.paras[2u64].props.section = b
+    let back = match read_odt(write_odt(move d)) { .Ok(x) => x, .Err(_) => doc.Document.blank() }
+    let (first, second) = (back.section_at(0u64), back.section_at(1u64))
+    assert first.start == doc.UNSET && second.start == 7i32
+}
+
+test "tracked changes come back from RTF and OpenDocument" {
+    let d = read_markdown(std.bytes.of_str("kept"))
+    let (a, b) = (d.rev("Ann", "2026-05-01T10:20:00Z"), d.rev("Bo", "2026-06-02T11:30:00Z"))
+    let (x, y) = (d.intern(doc.CharProps { ins: a }), d.intern(doc.CharProps { del: b, bold: .On }))
+    d.paras[0u64].text = "kept new old end"
+    d.paras[0u64].spans = [doc.Span { end: 5u32, format: 0u32 }, doc.Span { end: 9u32, format: x }, doc.Span { end: 13u32, format: y }, doc.Span { end: 16u32, format: 0u32 }]
+    for turn in 0..3u32 {
+        assert d.paras[0u64].text == "kept new old end"
+        let (put, took) = ("", "")
+        let from: u64 = 0u64
+        for s in d.paras[0u64].spans {
+            let c = d.formats[s.format.to_u64()]
+            let t = d.paras[0u64].text[from..s.end.to_u64()].clone()
+            if c.ins != 0u32 { put = "$t${d.revs[c.ins.to_u64()].author}${d.revs[c.ins.to_u64()].date}" }
+            if c.del != 0u32 { took = "$t${d.revs[c.del.to_u64()].author}${d.revs[c.del.to_u64()].date}"; assert c.bold is .On }
+            from = s.end.to_u64()
+        }
+        assert put == "new Ann2026-05-01T10:20:00Z" && took == "old Bo2026-06-02T11:30:00Z"
+        if turn == 0u32 { d = read_rtf(std.bytes.of_str(write_rtf(mut d, []))) } else if turn == 1u32 { match read_odt(write_odt(move d)) { .Ok(q) => d = move q, .Err(_) => { assert false; return } } }
+    }
+}

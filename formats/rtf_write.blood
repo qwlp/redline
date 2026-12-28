@@ -105,8 +105,9 @@ priv fn RtfOut.runs(mut w: RtfOut, mut d: doc.Document, i: u64) -> str {
     let open: u64 = 0u64
     let skip = false
     for x in pieces(d, d.paras[i]) {
-        if x.look.del != 0u32 { continue }
-        let look = w.look(x.look)
+        // What was taken out is kept as text only.
+        if x.look.del != 0u32 && x.object != 0u64 { continue }
+        let look = "${w.look(x.look)}${revised(d, x.look.ins, x.look.del)}"
         if x.object == 0u64 {
             let t = if skip && x.text.starts_with(" ") { x.text[1u64..x.text.len()].clone() } else { x.text.clone() }
             skip = false
@@ -160,6 +161,14 @@ priv fn RtfOut.runs(mut w: RtfOut, mut d: doc.Document, i: u64) -> str {
         }
     }
     while open > 0u64 { out.push("}}"); open -= 1u64 }
+    out
+}
+
+/// Marks for tracked changes: whose they are, by place in the list of people, and when.
+priv fn revised(d: doc.Document, ins: u32, del: u32) -> str {
+    let out = ""
+    if ins != 0u32 { out.push("\\revised\\revauth$ins\\revdttm${packed(d.revs[ins.to_u64()].date)}") }
+    if del != 0u32 { out.push("\\deleted\\revauthdel$del\\revdttmdel${packed(d.revs[del.to_u64()].date)}") }
     out
 }
 
@@ -264,7 +273,10 @@ priv fn RtfOut.blocks(mut w: RtfOut, mut d: doc.Document, labels: Vec<str>, main
         if k != 0u32 { out.push(w.inner(mut d, k.to_u64())) } else { out.push(w.line(mut d, i, if i < labels.len() { labels[i] } else { "" })) }
         i += 1u64
         if i >= d.paras.len() { break }
-        if main && d.paras[i - 1u64].props.section != 0u32 { let s = d.section_at(i); out.push("\\sect\n${w.section(mut d, s)}") } else { out.push("\\par\n") }
+        if main && d.paras[i - 1u64].props.section != 0u32 { let s = d.section_at(i); out.push("\\sect\n${w.section(mut d, s)}") } else {
+            let m = revised(d, d.paras[i - 1u64].props.ins, d.paras[i - 1u64].props.del)
+            out.push(if m.is_empty() { "\\par\n" } else { "{$m\\par}\n" })
+        }
     }
     out
 }
@@ -315,7 +327,10 @@ pub fn write_rtf(mut d: doc.Document, labels: Vec<str>) -> str {
     let names = ["title", "subject", "author", "keywords", "doccomm"]
     for i in 0..5u64 { if !d.about[i].is_empty() { about.push("{\\${names[i]} ${escaped(d.about[i])}}") } }
     let s = d.section_at(0u64)
-    head.push("}\n$sheet\n$lists${if about.is_empty() { "" } else { "{\\info$about}" }}\\paperw${s.width}\\paperh${s.height}\\margl${s.left}\\margr${s.right}\\margt${s.top}\\margb${s.bottom}${if d.even_heads { "\\facingp" } else { "" }}\\fet2\\aenddoc\n")
+    let people = ""
+    if d.revs.len() > 1u64 { people = "{\\*\\revtbl {Unknown;}"; for i in 1..d.revs.len() { people.push("{${escaped(d.revs[i].author.replace(";", ","))};}") }; people.push("}\n") }
+    if d.track { people.push("\\revisions") }
+    head.push("}\n$sheet\n$people$lists${if about.is_empty() { "" } else { "{\\info$about}" }}\\paperw${s.width}\\paperh${s.height}\\margl${s.left}\\margr${s.right}\\margt${s.top}\\margb${s.bottom}${if d.even_heads { "\\facingp" } else { "" }}\\fet2\\aenddoc\n")
     "$head$body\\par}"
 }
 
