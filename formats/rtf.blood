@@ -219,7 +219,7 @@ priv fn Rtf.close(mut r: Rtf) {
             if k == 0u32 { k = r.b.d.usual_style(if low.starts_with("heading") || low == "title" || low == "subtitle" || low == "quote" || low == "caption" { low } else { "" }) }
             if k == 0u32 { return }
             r.styles.insert(r.number, k)
-            r.b.d.styles[k.to_u64()].chars = doc.CharProps { style: 0u32, ..r.m.look }
+            r.b.d.styles[k.to_u64()].chars = doc.CharProps { style: 0u32, ins: 0u32, del: 0u32, ..r.m.look }
             r.b.d.styles[k.to_u64()].paras = doc.ParaProps { style: 0u32, num: 0u32, level: 0u32, ..r.m.para }
             r.b.d.styles[k.to_u64()].changed = true
         }
@@ -231,7 +231,7 @@ priv fn Rtf.close(mut r: Rtf) {
             if !f.code.is_empty() && r.fields.is_empty() {
                 let o = doc.Object.plain(.Field, "", if f.label.is_empty() { "1" } else { f.label })
                 o.code = f.code.clone()
-                r.b.object(move o, r.m.look)
+                { let c = r.present(); r.b.object(move o, c) }
             }
         }
         .Level => { let l = std.mem.replace(mut r.level, no_level()); if l.text.ends_with(";") { l.text = l.text[0u64..l.text.len() - 1u64].clone() }; if r.levels.len() < 9u64 { r.levels.push(move l) } }
@@ -297,7 +297,7 @@ priv fn Rtf.end_story(mut r: Rtf) {
         _ => {
             let p: view doc.Para = r.b.d.stories[k.to_u64()].paras[0u64]
             if p.text.starts_with(" ") || p.text.starts_with("\t") { let q = p.cut(1u64, p.text.len()); r.b.d.stories[k.to_u64()].paras[0u64] = move q }
-            r.b.note(k, kind is .Footnote, doc.CharProps { vert: .Inherit, ..look })
+            r.b.note(k, kind is .Footnote, doc.CharProps { vert: .Inherit, ins: 0u32, del: 0u32, ..look })
         }
     }
 }
@@ -339,7 +339,7 @@ priv fn Rtf.picture(mut r: Rtf) {
     o.w = std.num.clamp(wide * std.num.clamp(s[4u64], 1i32, 10000i32).to_f32() / 100.0, 1.0, 1584.0)
     o.h = std.num.clamp(tall * std.num.clamp(s[5u64], 1i32, 10000i32).to_f32() / 100.0, 1.0, 1584.0)
     o.raw = docx.object_xml(r.b.d, o, 10000u64 + r.b.d.objects.len())
-    r.b.object(move o, r.m.look)
+    { let c = r.present(); r.b.object(move o, c) }
     r.begun = true
 }
 
@@ -351,6 +351,9 @@ priv fn Rtf.changed(mut r: Rtf) -> (u32, u32) {
     if r.m.look.del != 0u32 { del = r.b.d.rev(r.person(r.m.took.0), moment(r.m.took.1)) }
     (ins, del)
 }
+
+/// The present look, with whose change it is.
+priv fn Rtf.present(mut r: Rtf) -> doc.CharProps { let (ins, del) = r.changed(); doc.CharProps { ins, del, ..r.m.look } }
 
 priv fn Rtf.person(r: Rtf, n: i32) -> str { if n > 0i32 && n.to_i64().to_u64() < r.people.len() { r.people[n.to_i64().to_u64()].clone() } else { "" } }
 
@@ -615,7 +618,7 @@ priv fn Rtf.word(mut r: Rtf, w: str, n: i32, has: bool, star: bool) {
         "line" => r.say("\u{b}"), "page" => r.say("\u{c}"), "column" => r.say("\u{e}"), "tab" => r.say("\t")
         "emdash" => r.say("—"), "endash" => r.say("–"), "bullet" => r.say("•"), "lquote" => r.say("‘"), "rquote" => r.say("’"), "ldblquote" => r.say("“"), "rdblquote" => r.say("”")
         "emspace" => r.say("\u{2003}"), "enspace" => r.say("\u{2002}"), "zwj" => r.say("\u{200d}"), "zwnj" => r.say("\u{200c}"), "ltrmark" => r.say("\u{200e}"), "rtlmark" => r.say("\u{200f}")
-        "chpgn" => { let o = doc.Object.plain(.Field, "", "1"); o.code = "PAGE"; if r.m.dest is .Text { r.b.object(move o, r.m.look) } }
+        "chpgn" => { let o = doc.Object.plain(.Field, "", "1"); o.code = "PAGE"; if r.m.dest is .Text { { let c = r.present(); r.b.object(move o, c) } } }
         "plain" => r.m.look = r.plain
         "pard" => { r.m.para = doc.ParaProps {}; r.m.deep = 0u32; if r.m.dest is .Text { r.begun = true } }
         "intbl" => r.m.deep = std.num.max(r.m.deep, 1u32)
