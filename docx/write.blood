@@ -280,7 +280,7 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
         }
     }
     out.push_str("<w:p>")
-    let ppr = m.paras.lookup(doc.ParaProps { section: 0u32, ins: 0u32, del: 0u32, ..p.props }) ?? ""
+    let ppr = m.paras.lookup(doc.ParaProps { section: 0u32, block: 0u32, ins: 0u32, del: 0u32, ..p.props }) ?? ""
     // The last section's setup stands at the end of the body instead.
     if p.props.section != 0u32 && i + 1u64 < d.paras.len() {
         let s = m.sections[p.props.section.to_u64()].clone()
@@ -309,7 +309,7 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
         if o == 0u64 { write_text(mut out, p.text[from..end], m.chars[s.format.to_u64()], f.del != 0u32) } else {
             let rpr: view str = m.chars[s.format.to_u64()]
             match d.objects[o].kind {
-                .Open => { out.push_str(numbered(d.objects[o].raw, m)); open.push(tag_name(d.objects[o].raw)) }
+                .Open => { out.push_str(numbered(d.objects[o].raw, m)); open.push(if doc.is_control(d.objects[o].raw) { "w:sdtContent></w:sdt" } else { tag_name(d.objects[o].raw) }) }
                 .Close => if open.try_pop() is .Some(t) { out.push_str("</$t>") }
                 .Block => {}
                 .Note => {
@@ -396,7 +396,7 @@ priv fn markup(mut d: doc.Document, refs: Map<u32, str>) -> Markup fails { Error
     for p in d.paras { all.push(p.props) }
     for s in d.stories { for p in s.paras { all.push(p.props) } }
     for p in all {
-        let key = doc.ParaProps { section: 0u32, ins: 0u32, del: 0u32, ..p }
+        let key = doc.ParaProps { section: 0u32, block: 0u32, ins: 0u32, del: 0u32, ..p }
         if m.paras.lookup(key) is .None { let x = paras_xml(mut d, key)?; m.paras.insert(key, move x) }
     }
     for s in d.sections { m.sections.push(section_xml(d, s, refs)?) }
@@ -406,12 +406,31 @@ priv fn markup(mut d: doc.Document, refs: Map<u32, str>) -> Markup fails { Error
 /// All of `d.paras`, tables included.
 priv fn write_blocks(d: doc.Document, mut out: std.bytes.Bytes, m: Markup) fails { Error } {
     let i: u64 = 0u64
+    let round = Round { open: [], used: [] }
     while i < d.paras.len() {
+        round.go(d, mut out, d.blocks_of(i, 0u32))
         if d.paras[i].cell != 0u32 {
             let (a, b) = d.table_range(i)
             write_table(d, mut out, m, a, b)?
             i = b
         } else { write_para(d, mut out, m, i)?; i += 1u64 }
+    }
+    round.go(d, mut out, [])
+}
+
+/// The controls open round the paragraphs being written.
+pub struct Round { pub open: Vec<u32>, pub used: Vec<u32> }
+
+/// Closes those that end here and opens those that begin.
+pub fn Round.go(mut r: Round, d: doc.Document, mut out: std.bytes.Bytes, now: Vec<u32>) {
+    let same: u64 = 0u64
+    while same < r.open.len() && same < now.len() && r.open[same] == now[same] { same += 1u64 }
+    while r.open.len() > same { r.open.truncate(r.open.len() - 1u64); out.push_str("</w:sdtContent></w:sdt>") }
+    for i in same..now.len() {
+        let raw: view str = d.blocks[now[i].to_u64()].raw
+        // One that was cut in two is two, and no two share a number.
+        if r.used.contains(now[i]) { out.push_str(with_setting(raw, "id", "")) } else { out.push_str(raw); r.used.push(now[i]) }
+        r.open.push(now[i])
     }
 }
 

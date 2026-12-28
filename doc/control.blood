@@ -1,0 +1,30 @@
+/// Fields to fill in: markup round some text, or round whole paragraphs, that says what may stand there.
+namespace doc
+
+/// One round whole paragraphs. `raw` is everything before its content.
+pub struct Block { pub raw: str, pub up: u32, pub cell: u32 }
+
+@derive(Copy, Eq, Show)
+pub enum ControlKind { Rich, Plain, Picture, Gallery, Check, Combo, List, Date, Repeat, Item, Other }
+
+/// What a control's markup says.
+pub struct Control { pub kind: ControlKind, pub title: str, pub tag: str, pub no_delete: bool, pub no_edit: bool, pub waiting: bool, pub items: Vec<(str, str)>, pub form: str, pub date: str, pub checked: bool }
+
+/// The control an opening tag begins, without its content.
+pub fn is_control(raw: str) -> bool { raw.starts_with("<w:sdt>") || raw.starts_with("<w:sdt ") }
+
+/// The controls round a paragraph that stand in one cell or in the body, outermost first.
+pub fn Document.blocks_of(d: Document, para: u64, cell: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let b = d.paras[para].props.block
+    let steps: u32 = 0u32
+    while b != 0u32 && steps < 64u32 { if d.blocks[b.to_u64()].cell == cell { out.push(b) }; b = d.blocks[b.to_u64()].up; steps += 1u32 }
+    out.reverse()
+    out
+}
+
+/// The formatting of the character that ends at `at`, or of the first one.
+pub fn Document.format_at(d: Document, para: u64, at: u64) -> u32 {
+    for s in d.paras[para].spans { if s.end.to_u64() >= at { return s.format } }
+    0u32
+}

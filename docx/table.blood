@@ -215,7 +215,9 @@ pub fn write_table(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, a: u64,
             out.push_str("<w:tc>")
             out.push_str(cell_props(d, ix)?)
             if c.merge is .Continue { out.push_str(if c.hidden.is_empty() { "<w:p/>" } else { c.hidden }) }
-            while at < b && d.paras[at].cell == ix { write_para(d, mut out, m, at)?; at += 1u64 }
+            let round = Round { open: [], used: [] }
+            while at < b && d.paras[at].cell == ix { round.go(d, mut out, d.blocks_of(at, ix)); write_para(d, mut out, m, at)?; at += 1u64 }
+            round.go(d, mut out, [])
             out.push_str("</w:tc>")
         }
         out.push_str("</w:tr>")

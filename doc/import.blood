@@ -79,7 +79,7 @@ priv fn Document.paras_from(mut d: Document, from: Document, p: ParaProps, mut m
     }
     let borders = if p.borders == 0u32 { 0u32 } else { d.intern_borders(from.borders[p.borders.to_u64()]) }
     let tabs = if p.tabs == 0u32 { 0u32 } else { d.intern_tabs(from.tabs[p.tabs.to_u64()].clone()) }
-    ParaProps { style: m.styles.lookup(p.style) ?? 0u32, num, borders, tabs, section: 0u32, kept: 0u32, ins: 0u32, del: 0u32, ..p }
+    ParaProps { style: m.styles.lookup(p.style) ?? 0u32, num, borders, tabs, section: 0u32, block: 0u32, kept: 0u32, ins: 0u32, del: 0u32, ..p }
 }
 
 /// Pictures come with their bytes. What refers to other parts of its file comes as its label.

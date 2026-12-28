@@ -149,6 +149,8 @@ pub struct ParaProps {
     pub outline: u32 = 0u32
     /// Index into `Document.sections` when a section ends with this paragraph.
     pub section: u32 = 0u32
+    /// The innermost control round the paragraph, in `Document.blocks`.
+    pub block: u32 = 0u32
     pub kept: u32 = 0u32
     /// Reads from right to left; then `left` is the side it starts from.
     pub rtl: Tri = .Inherit
@@ -188,6 +190,7 @@ pub fn ParaProps.over(top: ParaProps, base: ParaProps) -> ParaProps {
         tabs: pick(top.tabs, base.tabs)
         outline: pick(top.outline, base.outline)
         section: pick(top.section, base.section)
+        block: pick(top.block, base.block)
         kept: pick(top.kept, base.kept)
         rtl: top.rtl.over(base.rtl)
         undivided: top.undivided.over(base.undivided)

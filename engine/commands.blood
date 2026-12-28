@@ -118,6 +118,23 @@ equation.display|Insert|Equations|Equation in or out of the line||
 equation.justify|Insert|Equations|Place equation||side:Side:c=centre/left/right:centre
 equation.number|Insert|Equations|Number equation||number:Number (blank for none):t:(1)
 equation.inputFormat|Insert|Equations|Equation writing||as:Write in:c=unicode/latex:unicode
+developer.richText|Insert|Controls|Rich text field||title:Title:t:;tag:Tag:t:
+developer.plainText|Insert|Controls|Plain text field||title:Title:t:;tag:Tag:t:
+developer.picture|Insert|Controls|Picture field||title:Title:t:;tag:Tag:t:
+developer.buildingBlock|Insert|Controls|Building block field||title:Title:t:;tag:Tag:t:
+developer.checkBox|Insert|Controls|Check box||title:Title:t:;tag:Tag:t:
+developer.comboBox|Insert|Controls|Combo box||items:Items, with a semicolon between:t:;title:Title:t:;tag:Tag:t:
+developer.dropDown|Insert|Controls|Drop-down list||items:Items, with a semicolon between:t:;title:Title:t:;tag:Tag:t:
+developer.datePicker|Insert|Controls|Date field||format:Dates written as:t:M/d/yyyy;title:Title:t:;tag:Tag:t:
+developer.repeatingSection|Insert|Controls|Repeating section||title:Title:t:;tag:Tag:t:
+developer.toggleCheckBox|Insert|Controls|Tick or clear||
+developer.chooseItem|Insert|Controls|Choose item||item:Item:t:
+developer.setDate|Insert|Controls|Set date||date:Date, such as 2026-12-28:t:
+developer.repeatItem|Insert|Controls|Repeat item||
+developer.properties|Insert|Controls|Field properties||title:Title:t:;tag:Tag:t:;items:Items, with a semicolon between:t:;format:Dates written as:t:;noDelete:Can't be deleted:c=no/yes:no;noEdit:Can't be edited:c=no/yes:no
+developer.control|Insert|Controls|About this field||
+developer.removeControl|Insert|Controls|Remove field, keep text||
+developer.designMode|Insert|Controls|Design mode||
 insert.symbol|Insert|Text|Symbol||text:Symbol:t:©
 layout.margins|Layout|Page setup|Margins||top:Top:n:72;bottom:Bottom:n:72;left:Left:n:72;right:Right:n:72
 layout.orientation|Layout|Page setup|Orientation||

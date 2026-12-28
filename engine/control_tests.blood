@@ -1,0 +1,58 @@
+namespace engine
+
+test "a field takes what is typed in place of its prompt, and keeps it in a file" {
+    let e = start("Name: ")
+    e.set_caret(doc.Pos { para: 0u64, at: 6u64 }, false)
+    assert e.run("developer.plainText", Args.none().with("title", "Who")) is .Ok(_)
+    e.set_caret(doc.Pos { para: 0u64, at: 12u64 }, false)
+    e.type_text("Ada")
+    assert said(e) == "Name: Ada"
+    let d = again(mut e)
+    assert d.paras[0u64].text == e.d.paras[0u64].text
+    e.undo_once()
+    assert said(e) == "Name: Click or tap here to enter text."
+    let _ = e.run("developer.removeControl", Args.none())
+    assert e.d.paras[0u64].text == "Name: Click or tap here to enter text."
+}
+
+test "lists, dates and boxes take only what they allow" {
+    let e = start("")
+    let _ = e.run("developer.dropDown", Args.none().with("items", "Red; Green"))
+    e.set_caret(doc.Pos { para: 0u64, at: 5u64 }, false)
+    e.insert("x")
+    assert !said(e).contains("x")
+    assert e.run("developer.chooseItem", Args.none().with("item", "Blue")) is .Err(_)
+    assert e.run("developer.chooseItem", Args.none().with("item", "green")) is .Ok(_)
+    assert said(e) == "Green"
+    let f = start("")
+    let _ = f.run("developer.datePicker", Args.none().with("format", "dddd d MMMM yyyy"))
+    f.set_caret(doc.Pos { para: 0u64, at: 5u64 }, false)
+    assert f.run("developer.setDate", Args.none().with("date", "2026-02-30")) is .Err(_)
+    assert f.run("developer.setDate", Args.none().with("date", "2024-02-29")) is .Ok(_)
+    assert said(f) == "Thursday 29 February 2024"
+    let g = start("")
+    let _ = g.run("developer.checkBox", Args.none())
+    g.set_caret(doc.Pos { para: 0u64, at: 3u64 }, false)
+    let _ = g.run("developer.toggleCheckBox", Args.none())
+    assert said(g) == "☒"
+    let d = again(mut g)
+    let ticked = false
+    for o in d.objects { if doc.is_control(o.raw) && docx.control_of(o.raw).checked { ticked = true } }
+    assert ticked
+}
+
+test "a control round paragraphs is written where it was, and its items repeat" {
+    let e = start("one\ntwo\nthree\nfour")
+    e.anchor = doc.Pos { para: 1u64, at: 0u64 }
+    e.caret = doc.Pos { para: 2u64, at: 2u64 }
+    assert e.run("developer.repeatingSection", Args.none().with("title", "Rows")) is .Ok(_)
+    e.set_caret(doc.Pos { para: 2u64, at: 1u64 }, false)
+    assert e.run("developer.repeatItem", Args.none()) is .Ok(_)
+    let d = again(mut e)
+    let shape = ""
+    for i in 0..d.paras.len() { shape.push("${d.paras[i].text}${d.blocks_of(i, 0u32).len()} ") }
+    assert shape == "one0 two2 three2 two2 three2 four0 "
+    assert d.paras[1u64].props.block != d.paras[3u64].props.block && d.paras[1u64].props.block == d.paras[2u64].props.block
+}
+
+priv fn said(e: Editor) -> str { let out = ""; for p in e.d.paras { out.push(p.text.replace("\u{fffc}", "")) }; out }

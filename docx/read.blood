@@ -244,7 +244,9 @@ pub fn children(raw: str) -> Vec<(str, str)> fails { Error } {
 /// Formats already read, by their markup: most runs repeat a handful.
 pub struct Reader { pub d: doc.Document, pub cell: u32, pub z: zip.Archive, pub rels: Map<str, str>, pub theme: doc.Theme, chars: Map<str, u32>, paras: Map<str, doc.ParaProps>
     /// The tracked changes around the run being read.
-    ins: u32, del: u32 }
+    ins: u32, del: u32
+    /// The control round the paragraphs being read, and how many there are.
+    pub inside: u32, deep: u32 }
 
 priv fn is_change(n: str) -> bool { n == "ins" || n == "del" || n == "moveTo" || n == "moveFrom" }
 
@@ -307,6 +309,7 @@ priv fn Reader.finish(mut r: Reader, move b: Build) {
     let Build { text, spans, props } = move b
     if spans.is_empty() { spans.push(doc.Span { end: 0u32, format: 0u32 }) }
     let rev = r.d.stamp()
+    props.block = r.inside
     r.d.paras.push(doc.Para { text: move text, spans: move spans, props, cell: r.cell, rev })
 }
 
@@ -320,6 +323,7 @@ priv fn Reader.paragraph(mut r: Reader, mut c: Cursor) fails { Error } {
         if k is .EndTag {
             if name == "p" { break }
             if is_change(name) { if name == "ins" || name == "moveTo" { r.ins = 0u32 } else { r.del = 0u32 }; continue }
+            if name == "sdt" { continue }
             let raw = c.raw(c.from)
             r.object(mut b, .Close, move raw, "", 0u32)
             continue
@@ -379,6 +383,15 @@ priv fn Reader.paragraph(mut r: Reader, mut c: Cursor) fails { Error } {
                 o.code = code.trim().clone()
                 let plain = r.d.intern(doc.CharProps { object: 0u32, ..r.d.formats[f.to_u64()] })
                 r.place(mut b, move o, plain)
+            }
+            "sdt" if k is .StartTag => {
+                let from = c.from
+                loop {
+                    if !c.next()? { fail .NotADocument { why: "a control in it has no end" } }
+                    if c.name() == "sdtContent" || c.kind() is .EndTag { break }
+                    if c.kind() is .StartTag { let _ = c.element()? }
+                }
+                if c.kind() is .StartTag { let raw = c.raw(from); r.object(mut b, .Open, move raw, "Control", 0u32) } else if c.name() == "sdtContent" { while c.next()? { if c.kind() is .EndTag { break } } }
             }
             "sdt" | "fldSimple" | "customXml" | "AlternateContent" => { let raw = c.element()?; r.object(mut b, .Inline, move raw, "Content", 0u32) }
             _ => { let raw = c.element()?; r.object(mut b, .Hidden, move raw, "", 0u32) }
@@ -563,6 +576,26 @@ pub fn Reader.block(mut r: Reader, name: str, move raw: str) fails { Error } {
         r.paragraph(mut c)?
         return
     }
+    if name == "sdt" {
+        if split_control(raw) is .Some(two) {
+            let kids = children("<w:sdtContent>${two.1}</w:sdtContent>")?
+            let any = false
+            for k in kids { if k.0 == "p" || k.0 == "tbl" || k.0 == "sdt" { any = true } }
+            if any && r.deep < 40u32 {
+                let was = r.inside
+                r.d.blocks.push(doc.Block { raw: two.0.clone(), up: was, cell: r.cell })
+                r.inside = (r.d.blocks.len() - 1u64).to_u32()
+                r.deep += 1u32
+                for k in kids {
+                    if k.0 == "tbl" && r.cell == 0u32 && r.table(k.1)? { continue }
+                    r.block(k.0, k.1.clone())?
+                }
+                r.deep -= 1u32
+                r.inside = was
+                return
+            }
+        }
+    }
     let shown = name == "tbl" || name == "sdt"
     let b = Build { text: "", spans: [], props: doc.ParaProps {} }
     r.object(mut b, if shown { .Block } else { .Hidden }, move raw, if name == "tbl" { "Table" } else { "Content" }, 0u32)
@@ -580,7 +613,7 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
         let data = zipped.bytes_at(i, opts) catch { _ => [] }
         theme = read_theme(move data)?
     }
-    let r = Reader { d: doc.Document.new(), cell: 0u32, z: move zipped, rels: Map.new(), theme: move theme, chars: Map.new(), paras: Map.new(), ins: 0u32, del: 0u32 }
+    let r = Reader { d: doc.Document.new(), cell: 0u32, z: move zipped, rels: Map.new(), theme: move theme, chars: Map.new(), paras: Map.new(), ins: 0u32, del: 0u32, inside: 0u32, deep: 0u32 }
     r.d.theme = r.theme.clone()
     r.d.theme_now = r.theme.clone()
     r.rels = r.rels_of(MAIN)?

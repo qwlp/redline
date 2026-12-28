@@ -482,6 +482,16 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
                 let h = if o.h > 0.0 { o.h * k } else { size * 1.3 }
                 paint_object(s, mut v, c.object, x, if o.h > 0.0 { base - h } else { base - size }, w, h, b)
             }
+            // Where a field to fill in begins and ends.
+            .Open if s.window && doc.is_control(o.raw) => {
+                v.shape(paper.Shape { x: x - 1.0, y: base - size * 0.95, w: 1.0, h: size * 1.25, fill: 0x9aa7bdu32 })
+                if s.e.design {
+                    let c = docx.control_of(o.raw)
+                    let t = if c.title.is_empty() { c.tag.clone() } else { c.title.clone() }
+                    if !t.is_empty() { v.run(t, paper.PLAIN, size * 0.6, x + 1.0, base - size * 1.0, 200.0 * k, 0x3b5b95u32) }
+                }
+            }
+            .Close if s.window && o.raw.is_empty() || s.window && o.raw.contains("sdtContent") => v.shape(paper.Shape { x, y: base - size * 0.95, w: 1.0, h: size * 1.25, fill: 0x9aa7bdu32 })
             _ => {}
         }
         return

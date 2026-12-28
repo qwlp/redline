@@ -146,7 +146,7 @@ pub fn Editor.compare(mut e: Editor, other: doc.Document, author: str) -> u64 {
             }
             doc.join(mut q, paras[k].cut(b, paras[k].text.len()))
             if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: p.format_at(0u64) }) }
-            q.props = doc.ParaProps { section: p.props.section, ..paras[k].props }
+            q.props = doc.ParaProps { section: p.props.section, block: p.props.block, ..paras[k].props }
             q.cell = p.cell
             made.push(move q)
             kinds.push(0u32)

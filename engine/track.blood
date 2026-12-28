@@ -111,7 +111,7 @@ priv fn Editor.settle(mut e: Editor, a: doc.Pos, b: doc.Pos, accept: bool) -> u6
         if glue {
             let n = made.len() - 1u64
             doc.join(mut made[n], q)
-            made[n].props = doc.ParaProps { section: q.props.section, ins: q.props.ins, del: q.props.del, ..made[n].props }
+            made[n].props = doc.ParaProps { section: q.props.section, block: q.props.block, ins: q.props.ins, del: q.props.del, ..made[n].props }
         } else { made.push(move q) }
         glue = gone && i + 1u64 < e.d.paras.len()
         if glue { if e.d.paras[i + 1u64].cell != p.cell { glue = false } }

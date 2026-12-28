@@ -1,0 +1,402 @@
+/// Commands about fields to fill in.
+namespace engine
+
+priv const CONTROLS: str = " developer.richText developer.plainText developer.picture developer.buildingBlock developer.checkBox developer.comboBox developer.dropDown developer.datePicker developer.repeatingSection developer.designMode developer.properties developer.control developer.toggleCheckBox developer.chooseItem developer.setDate developer.repeatItem developer.removeControl "
+pub fn is_control_command(id: str) -> bool { CONTROLS.contains(" $id ") }
+
+/// A control in a line of text: its paragraph, where its opening mark is, where what is in it begins and ends, and its object.
+@derive(Copy)
+pub struct Held { pub para: u64, pub mark: u64, pub from: u64, pub to: u64, pub object: u32 }
+
+/// The innermost control in the line round a place, its edges included.
+pub fn Editor.held_at(e: Editor, p: doc.Pos) -> Option<Held> {
+    if p.para >= e.d.paras.len() { return .None }
+    let open: Vec<(u64, u32, bool)> = []
+    let from: u64 = 0u64
+    for s in e.d.paras[p.para].spans {
+        let end = s.end.to_u64()
+        let o = e.d.formats[s.format.to_u64()].object
+        if o != 0u32 && end > from {
+            let x: view doc.Object = e.d.objects[o.to_u64()]
+            // Several marks of one kind can share a span only if they are the same object, which controls never are.
+            if x.kind is .Open { open.push((from, o, doc.is_control(x.raw))) }
+            if x.kind is .Close { if open.try_pop() is .Some(t) { if t.2 && t.0 <= p.at && p.at <= end { return .Some(Held { para: p.para, mark: t.0, from: t.0 + 3u64, to: from, object: t.1 }) } } }
+        }
+        from = end
+    }
+    .None
+}
+
+pub fn Editor.held(e: Editor) -> Option<Held> { e.held_at(e.caret) }
+
+pub fn Editor.control_in(e: Editor, h: Held) -> doc.Control { docx.control_of(e.d.objects[h.object.to_u64()].raw) }
+
+/// What the caret's control says, in the line or round the paragraph.
+pub fn Editor.control_here(e: Editor) -> Option<doc.Control> {
+    if e.held() is .Some(h) { return .Some(e.control_in(h)) }
+    let b = e.d.paras[e.caret.para].props.block
+    if b == 0u32 { .None } else { .Some(docx.control_of(e.d.blocks[b.to_u64()].raw)) }
+}
+
+/// Why typing at the caret isn't allowed by a control, if it isn't.
+pub fn Editor.held_shut(e: Editor) -> Option<str> {
+    // Most paragraphs have none, and this is asked at every key.
+    let any = e.d.paras[e.caret.para].props.block != 0u32
+    if !any { for s in e.d.paras[e.caret.para].spans { let o = e.d.formats[s.format.to_u64()].object; if o != 0u32 && e.d.objects[o.to_u64()].kind is .Open { any = true } } }
+    if !any || e.design { return .None }
+    if e.held() is .Some(h) {
+        // Right at its outer edges the caret is outside.
+        if e.caret.at > h.mark && e.caret.at < h.to + 3u64 {
+            let c = e.control_in(h)
+            if c.no_edit { return .Some("What is in this control can't be edited") }
+            if c.kind is .Check { return .Some("Click the box to tick it") }
+            if c.kind is .List { return .Some("Choose one of its items. Insert > Controls > Choose") }
+        }
+    }
+    let b = e.d.paras[e.caret.para].props.block
+    let steps: u32 = 0u32
+    while b != 0u32 && steps < 64u32 { if docx.control_of(e.d.blocks[b.to_u64()].raw).no_edit { return .Some("What is in this control can't be edited") }; b = e.d.blocks[b.to_u64()].up; steps += 1u32 }
+    .None
+}
+
+/// Before typing: a prompt in a control gives way to what is typed.
+pub fn Editor.leave_prompt(mut e: Editor) -> bool {
+    let .Some(h) = e.held() else { return false }
+    if e.caret.at <= h.mark || e.caret.at >= h.to + 3u64 || !e.control_in(h).waiting { return false }
+    e.fill_held(h, "")
+    true
+}
+
+/// Puts text in a control, or empties it. The caret goes to its end.
+priv fn Editor.fill_held(mut e: Editor, h: Held, text: str) {
+    let raw = docx.with_setting(e.d.objects[h.object.to_u64()].raw, "showingPlcHdr", "")
+    let old = e.d.formats[e.d.format_at(h.para, h.to).to_u64()]
+    let waiting = e.control_in(h).waiting
+    let plain = if waiting { doc.CharProps { style: 0u32, object: 0u32, ..old } } else { doc.CharProps { object: 0u32, ..old } }
+    let f = e.d.intern(plain)
+    let p = e.d.paras[h.para].clone()
+    let made = splice(e.d, p, h.from, h.to, text, f)
+    set_mark(mut e.d, mut made, h.mark, h.object, raw)
+    e.put(h.para, 1u64, [move made])
+    e.set_caret(doc.Pos { para: h.para, at: h.from + text.len() }, false)
+    e.pending = .Some(f)
+}
+
+/// The paragraph with `[a, b)` replaced.
+priv fn splice(d: doc.Document, p: doc.Para, a: u64, b: u64, text: str, format: u32) -> doc.Para {
+    let _ = d
+    let spans: Vec<doc.Span> = []
+    let from: u64 = 0u64
+    let n = text.len()
+    let put_in = false
+    for s in p.spans {
+        let end = s.end.to_u64()
+        if from < a { upto(mut spans, std.num.min(end, a), s.format) }
+        if end >= a && !put_in { if n > 0u64 { upto(mut spans, a + n, format) }; put_in = true }
+        if end > b { upto(mut spans, end - (b - a) + n, s.format) }
+        from = end
+    }
+    if spans.is_empty() { spans.push(doc.Span { end: 0u32, format }) }
+    doc.Para { text: "${p.text[0u64..a]}$text${p.text[b..p.text.len()]}", spans: move spans, props: p.props, cell: p.cell, rev: 0u64 }
+}
+
+priv fn upto(mut s: Vec<doc.Span>, end: u64, f: u32) { if s.is_empty() && end > 0u64 || !s.is_empty() && s[s.len() - 1u64].end.to_u64() < end { s.push(doc.Span { end: end.to_u32(), format: f }) } }
+
+/// Gives the opening mark at `at` other markup.
+priv fn set_mark(mut d: doc.Document, mut p: doc.Para, at: u64, object: u32, raw: str) {
+    if d.objects[object.to_u64()].raw == raw { return }
+    let o = doc.Object.plain(.Open, raw.clone(), "Control")
+    d.objects.push(move o)
+    let n = (d.objects.len() - 1u64).to_u32()
+    let from: u64 = 0u64
+    for s in mut p.spans { if from == at { let c = d.formats[s.format.to_u64()]; s.format = d.intern(doc.CharProps { object: n, ..c }) }; from = s.end.to_u64() }
+}
+
+/// Changes the markup of the control at the caret.
+priv fn Editor.set_control(mut e: Editor, change: (str) -> str) -> bool {
+    if e.held() is .Some(h) {
+        let raw = change(e.d.objects[h.object.to_u64()].raw)
+        let p = e.d.paras[h.para].clone()
+        set_mark(mut e.d, mut p, h.mark, h.object, raw)
+        let at = e.caret
+        e.put(h.para, 1u64, [move p])
+        e.set_caret(at, false)
+        return true
+    }
+    let b = e.d.paras[e.caret.para].props.block
+    if b == 0u32 { return false }
+    let raw = change(e.d.blocks[b.to_u64()].raw)
+    e.swap_block(b, .Some(raw))
+    true
+}
+
+/// Gives a control round paragraphs other markup, or takes it away and leaves what is in it.
+priv fn Editor.swap_block(mut e: Editor, b: u32, raw: Option<str>) {
+    // Those inside it need copies that name the new one.
+    let to: Map<u32, u32> = Map.new()
+    let up = e.d.blocks[b.to_u64()].up
+    match raw {
+        .Some(t) => { let cell = e.d.blocks[b.to_u64()].cell; e.d.blocks.push(doc.Block { raw: t.clone(), up, cell }); to.insert(b, (e.d.blocks.len() - 1u64).to_u32()) }
+        .None => { to.insert(b, up) }
+    }
+    let n = e.d.blocks.len()
+    for i in b.to_u64() + 1u64..n {
+        if to.lookup(e.d.blocks[i].up) is .Some(k) { if i + 1u64 < n || raw is .None {
+            let x = doc.Block { raw: e.d.blocks[i].raw.clone(), up: k, cell: e.d.blocks[i].cell }
+            e.d.blocks.push(move x)
+            to.insert(i.to_u32(), (e.d.blocks.len() - 1u64).to_u32())
+        } }
+    }
+    let (first, last) = (e.d.paras.len(), 0u64)
+    for i in 0..e.d.paras.len() { if to.lookup(e.d.paras[i].props.block) is .Some(_) { first = std.num.min(first, i); last = i } }
+    if first > last { return }
+    let made: Vec<doc.Para> = []
+    for i in first..last + 1u64 { let p = e.d.paras[i].clone(); if to.lookup(p.props.block) is .Some(k) { p.props.block = k }; made.push(move p) }
+    let at = e.caret
+    let count = made.len()
+    e.put(first, count, move made)
+    e.set_caret(at, false)
+}
+
+priv fn prompt(kind: doc.ControlKind) -> str { match kind { .List | .Combo | .Gallery => "Choose an item.", .Date => "Click or tap to enter a date.", _ => "Click or tap here to enter text." } }
+
+priv fn items_in(t: str) -> Vec<str> { let out: Vec<str> = []; for x in t.split(";") { if !x.trim().is_empty() && out.len() < 500u64 { out.push(x.trim().clone()) } }; out }
+
+/// A date in a pattern such as `d MMMM yyyy`.
+pub fn date_in(form: str, y: i64, m: i64, d: i64) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while i < form.len() {
+        let c = form.byte(i)
+        let n: u64 = 0u64
+        while i + n < form.len() && form.byte(i + n) == c { n += 1u64 }
+        match c {
+            'd' => if n >= 3u64 { let w = day_name(y, m, d); out.push(if n == 3u64 { w[0u64..3u64].clone() } else { w }) } else { if n == 2u64 && d < 10i64 { out.push("0") }; out.push("$d") }
+            'M' => if n >= 3u64 { let w = MONTHS_LONG[(m - 1i64).to_u64()]; out.push(if n == 3u64 { w[0u64..3u64].clone() } else { w.clone() }) } else { if n == 2u64 && m < 10i64 { out.push("0") }; out.push("$m") }
+            'y' => out.push(if n <= 2u64 { let t = "0${y % 100i64}"; t[t.len() - 2u64..t.len()].clone() } else { "$y" })
+            _ => out.push(form[i..i + n])
+        }
+        i += n
+    }
+    out
+}
+
+priv const MONTHS_LONG: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+priv const DAYS_LONG: [str; 7] = ["Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+priv fn day_name(y: i64, m: i64, d: i64) -> str {
+    // Zeller's rule: January and February belong to the year before.
+    let (y, m) = if m < 3i64 { (y - 1i64, m + 12i64) } else { (y, m) }
+    DAYS_LONG[((d + 13i64 * (m + 1i64) / 5i64 + y + y / 4i64 - y / 100i64 + y / 400i64) % 7i64).to_u64()].clone()
+}
+
+/// A date written 2026-12-28, if it is one.
+priv fn date_of(t: str) -> Option<(i64, i64, i64)> {
+    let p = t.trim().split("-")
+    if p.len() != 3u64 { return .None }
+    let n: Vec<i64> = []
+    for x in p { n.push((try std.num.parse_u64(x)).ok()?.to_i64()) }
+    let leap = n[0u64] % 4i64 == 0i64 && (n[0u64] % 100i64 != 0i64 || n[0u64] % 400i64 == 0i64)
+    if n[0u64] < 1601i64 || n[0u64] > 9999i64 || n[1u64] < 1i64 || n[1u64] > 12i64 { return .None }
+    let most: i64 = match n[1u64] { 2i64 => if leap { 29i64 } else { 28i64 }, 4i64 | 6i64 | 9i64 | 11i64 => 30i64, _ => 31i64 }
+    if n[2u64] < 1i64 || n[2u64] > most { return .None }
+    .Some((n[0u64], n[1u64], n[2u64]))
+}
+
+pub fn Editor.run_control(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let (title, tag) = (a.text("title").trim().clone(), a.text("tag").trim().clone())
+    match id {
+        "developer.designMode" => { e.design = !e.design; return .Ok(if e.design { "Controls show their names, and what is locked can be edited" } else { "Controls work as fields again" }) }
+        "developer.richText" => return e.add_control(.Rich, title, tag, [], "")
+        "developer.plainText" => return e.add_control(.Plain, title, tag, [], "")
+        "developer.buildingBlock" => return e.add_control(.Gallery, title, tag, [], "")
+        "developer.checkBox" => return e.add_control(.Check, title, tag, [], "")
+        "developer.comboBox" => return e.add_control(.Combo, title, tag, items_in(a.text("items")), "")
+        "developer.dropDown" => return e.add_control(.List, title, tag, items_in(a.text("items")), "")
+        "developer.datePicker" => return e.add_control(.Date, title, tag, [], if a.has("format") { a.text("format") } else { "M/d/yyyy" })
+        "developer.repeatingSection" => return e.add_control(.Repeat, title, tag, [], "")
+        "developer.picture" => {
+            let (x, y) = e.range()
+            if x.para != y.para || y.at != x.at + 3u64 { return .Err("Choose the picture to put in the control first") }
+            let o = e.d.formats[e.d.format_at(x.para, y.at).to_u64()].object
+            if o == 0u32 || e.d.objects[o.to_u64()].media == 0u32 || e.d.objects[o.to_u64()].place != 0u32 { return .Err("Choose a picture that stands in the line first") }
+            return e.add_control(.Picture, title, tag, [], "")
+        }
+        _ => {}
+    }
+    let c = match e.control_here() { .Some(c) => move c, .None => return .Err("Put the caret in a control first") }
+    match id {
+        "developer.control" => {
+            let t = "${kind_name(c.kind)} control"
+            if !c.title.is_empty() { t.push("\nTitle: ${c.title}") }
+            if !c.tag.is_empty() { t.push("\nTag: ${c.tag}") }
+            if c.no_delete { t.push("\nIt can't be deleted") }
+            if c.no_edit { t.push("\nWhat is in it can't be edited") }
+            for i in c.items { t.push("\nItem: ${i.0}") }
+            if c.kind is .Date { t.push("\nDates are written ${c.form}") }
+            return .Ok(t)
+        }
+        "developer.toggleCheckBox" => {
+            let h = e.held() ?? return .Err("Put the caret at a check box first")
+            if !(c.kind is .Check) { return .Err("Put the caret at a check box first") }
+            if c.no_edit && !e.design { return .Err("What is in this control can't be edited") }
+            let was = e.d.objects[h.object.to_u64()].raw.clone()
+            let on = !c.checked
+            let box = docx.part_of(was, "w14:checkbox")
+            let q = docx.part_of(box, "w14:checked")
+            let next = if q.is_empty() { move was } else { was.replace(q, "<w14:checked w14:val=\"${if on { 1u32 } else { 0u32 }}\"/>") }
+            let shown = docx.head_attr(docx.part_of(box, if on { "w14:checkedState" } else { "w14:uncheckedState" }), "w14:val")
+            let code: u32 = hex_code(shown) ?? (if on { 0x2612u32 } else { 0x2610u32 })
+            e.fill_held(h, math.sign(code))
+            if e.held() is .Some(now) { let p = e.d.paras[now.para].clone(); set_mark(mut e.d, mut p, now.mark, now.object, next); let at = e.caret; e.put(now.para, 1u64, [move p]); e.set_caret(at, false); e.join_steps(2u64) }
+            return done()
+        }
+        "developer.chooseItem" => {
+            let h = e.held() ?? return .Err("Put the caret at a list first")
+            if !(c.kind is .List | .Combo) { return .Err("Put the caret at a list first") }
+            if c.no_edit && !e.design { return .Err("What is in this control can't be edited") }
+            let want = a.text("item").trim().clone()
+            for i in c.items { if i.0.lower() == want.lower() || i.1.lower() == want.lower() { e.fill_held(h, i.0); return done() } }
+            if c.kind is .Combo && !want.is_empty() { e.fill_held(h, want); return done() }
+            let t = "That isn't one of its items:"
+            for i in c.items { t.push(" ${i.0};") }
+            return .Err(t)
+        }
+        "developer.setDate" => {
+            let h = e.held() ?? return .Err("Put the caret at a date first")
+            if !(c.kind is .Date) { return .Err("Put the caret at a date first") }
+            if c.no_edit && !e.design { return .Err("What is in this control can't be edited") }
+            let (y, m, d) = date_of(a.text("date")) ?? return .Err("Write the date as 2026-12-28")
+            let was = e.d.objects[h.object.to_u64()].raw.clone()
+            e.fill_held(h, date_in(if c.form.is_empty() { "M/d/yyyy" } else { c.form }, y, m, d))
+            let old = docx.part_of(was, "w:date")
+            let inner = ""
+            for k in (try docx.children(old)).ok() ?? [] { inner.push(k.1) }
+            let fresh = "<w:date w:fullDate=\"$y-${two(m)}-${two(d)}T00:00:00Z\">$inner</w:date>"
+            let _ = e.set_control({ raw => docx.with_setting(raw, "date", fresh) })
+            e.join_steps(2u64)
+            return done()
+        }
+        "developer.repeatItem" => {
+            // The innermost item round the caret, copied after itself.
+            let b = e.d.paras[e.caret.para].props.block
+            while b != 0u32 && !(docx.control_of(e.d.blocks[b.to_u64()].raw).kind is .Item) { b = e.d.blocks[b.to_u64()].up }
+            if b == 0u32 { return .Err("Put the caret in a repeating section first") }
+            let (first, last) = (e.d.paras.len(), 0u64)
+            for i in 0..e.d.paras.len() { if e.within(e.d.paras[i].props.block, b) { first = std.num.min(first, i); last = i } }
+            for i in first..last + 1u64 { if e.d.paras[i].cell != e.d.blocks[b.to_u64()].cell || e.d.paras[i].props.block != b { return .Err("An item with a table or another control in it can't be repeated yet") } }
+            let x = doc.Block { raw: docx.with_setting(e.d.blocks[b.to_u64()].raw, "id", "<w:id w:val=\"${e.control_id()}\"/>"), up: e.d.blocks[b.to_u64()].up, cell: e.d.blocks[b.to_u64()].cell }
+            e.d.blocks.push(move x)
+            let n = (e.d.blocks.len() - 1u64).to_u32()
+            let made: Vec<doc.Para> = []
+            for i in first..last + 1u64 { made.push(e.d.paras[i].clone()) }
+            for i in first..last + 1u64 { let p = e.d.paras[i].clone(); p.props.block = n; p.props.section = 0u32; made.push(move p) }
+            // A section that ends here still ends after the copy.
+            let half = made.len() / 2u64
+            let end = made[half - 1u64].props.section
+            made[half - 1u64].props.section = 0u32
+            let z = made.len() - 1u64
+            made[z].props.section = end
+            e.put(first, last - first + 1u64, move made)
+            e.set_caret(doc.Pos { para: last + 1u64, at: 0u64 }, false)
+            return done()
+        }
+        "developer.removeControl" => {
+            if c.no_delete && !e.design { return .Err("This control can't be deleted. Its properties can change that") }
+            if e.held() is .Some(h) {
+                let one = splice(e.d, e.d.paras[h.para], h.to, h.to + 3u64, "", 0u32)
+                let two = splice(e.d, one, h.mark, h.from, "", 0u32)
+                e.put(h.para, 1u64, [move two])
+                e.set_caret(doc.Pos { para: h.para, at: h.mark }, false)
+            } else { e.swap_block(e.d.paras[e.caret.para].props.block, .None) }
+            return done()
+        }
+        _ => {}
+    }
+    let given = Args { m: a.m.clone() }
+    let kind = c.kind
+    let no_delete = if a.has("noDelete") { a.yes("noDelete") } else { c.no_delete }
+    let no_edit = if a.has("noEdit") { a.yes("noEdit") } else { c.no_edit }
+    let _ = e.set_control({ raw =>
+        let out = raw.clone()
+        if given.m.lookup("title") is .Some(t) { out = docx.with_setting(out, "alias", if t.trim().is_empty() { "" } else { "<w:alias w:val=\"${docx.esc(t)}\"/>" }) }
+        if given.m.lookup("tag") is .Some(t) { out = docx.with_setting(out, "tag", if t.trim().is_empty() { "" } else { "<w:tag w:val=\"${docx.esc(t)}\"/>" }) }
+        out = docx.with_setting(out, "lock", if no_delete && no_edit { "<w:lock w:val=\"sdtContentLocked\"/>" } else if no_delete { "<w:lock w:val=\"sdtLocked\"/>" } else if no_edit { "<w:lock w:val=\"contentLocked\"/>" } else { "" })
+        if given.has("items") && kind is .Combo | .List {
+            let name = if kind is .Combo { "comboBox" } else { "dropDownList" }
+            let list = ""
+            for i in items_in(given.text("items")) { list.push("<w:listItem w:displayText=\"${docx.esc(i)}\" w:value=\"${docx.esc(i)}\"/>") }
+            out = docx.with_setting(out, name, "<w:$name>$list</w:$name>")
+        }
+        if given.has("format") && kind is .Date { let q = docx.part_of(out, "w:dateFormat"); if !q.is_empty() { out = out.replace(q, "<w:dateFormat w:val=\"${docx.esc(given.text("format"))}\"/>") } }
+        out
+    })
+    done()
+}
+
+priv fn Editor.within(e: Editor, from: u32, b: u32) -> bool { let k = from; let n: u32 = 0u32; while k != 0u32 && n < 64u32 { if k == b { return true }; k = e.d.blocks[k.to_u64()].up; n += 1u32 }; false }
+
+priv fn kind_name(k: doc.ControlKind) -> str { match k { .Rich => "Rich text", .Plain => "Plain text", .Picture => "Picture", .Gallery => "Building block", .Check => "Check box", .Combo => "Combo box", .List => "Drop-down list", .Date => "Date", .Repeat => "Repeating section", .Item => "Repeating item", .Other => "Other" } }
+
+priv fn Editor.control_id(e: Editor) -> u64 { 700000u64 + (e.d.objects.len() + e.d.blocks.len()) * 13u64 }
+
+/// Puts a control round the chosen text, or a new one with a prompt at the caret.
+priv fn Editor.add_control(mut e: Editor, kind: doc.ControlKind, title: str, tag: str, items: Vec<str>, form: str) -> Result<str, str> {
+    let (a, b) = e.range()
+    let raw = docx.new_control(kind, title, tag, e.control_id(), items, form)
+    if a.para != b.para || kind is .Repeat {
+        if !(kind is .Rich | .Repeat) { return .Err("Choose text in one paragraph for this kind of control") }
+        for i in a.para..b.para + 1u64 { if e.d.paras[i].cell != e.d.paras[a.para].cell || e.d.paras[i].props.block != e.d.paras[a.para].props.block { return .Err("Choose whole paragraphs that aren't partly in a table or another control") } }
+        let (up, cell) = (e.d.paras[a.para].props.block, e.d.paras[a.para].cell)
+        e.d.blocks.push(doc.Block { raw: move raw, up, cell })
+        let n = (e.d.blocks.len() - 1u64).to_u32()
+        if kind is .Repeat { let item = docx.new_control(.Item, "", "", e.control_id(), [], ""); e.d.blocks.push(doc.Block { raw: move item, up: n, cell }); n += 1u32 }
+        let made: Vec<doc.Para> = []
+        for i in a.para..b.para + 1u64 { let p = e.d.paras[i].clone(); p.props.block = n; made.push(move p) }
+        let count = made.len()
+        e.put(a.para, count, move made)
+        // Text must be able to follow it.
+        if b.para + 1u64 == e.d.paras.len() && cell == 0u32 { e.set_caret(doc.Pos { para: b.para, at: e.d.paras[b.para].text.len() }, false); e.insert("\n"); let k = e.d.paras.len() - 1u64; e.d.paras[k].props.block = up; e.join_steps(2u64) }
+        e.set_caret(a, false)
+        return done()
+    }
+    if e.held() is .Some(h) { let now = e.control_in(h).kind; if !(now is .Rich) { return .Err("A ${kind_name(now).lower()} control can't hold another") } }
+    let base = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }
+    let empty = a == b
+    if empty && !(kind is .Check) { raw = docx.with_setting(raw, "showingPlcHdr", "<w:showingPlcHdr/>") }
+    e.d.objects.push(doc.Object.plain(.Open, move raw, "Control"))
+    let o = (e.d.objects.len() - 1u64).to_u32()
+    e.d.objects.push(doc.Object.plain(.Close, "", ""))
+    let (f, g) = (e.d.intern(doc.CharProps { object: o, ..base }), e.d.intern(doc.CharProps { object: o + 1u32, ..base }))
+    let p = e.d.paras[a.para].clone()
+    let end = b.at
+    if empty || kind is .Check {
+        let text = if kind is .Check { "☐" } else { prompt(kind) }
+        let look = base
+        if !(kind is .Check) { look = doc.CharProps { style: e.prompt_style(), ..base } }
+        let t = e.d.intern(look)
+        p = splice(e.d, p, a.at, b.at, text, t)
+        end = a.at + text.len()
+    }
+    p = splice(e.d, p, end, end, "\u{fffc}", g)
+    p = splice(e.d, p, a.at, a.at, "\u{fffc}", f)
+    e.put(a.para, 1u64, [move p])
+    e.set_caret(doc.Pos { para: a.para, at: end + 3u64 }, false)
+    done()
+}
+
+/// The grey style prompts are shown in, made if the document has none.
+priv fn Editor.prompt_style(mut e: Editor) -> u32 {
+    for i in 1..e.d.styles.len() { if e.d.styles[i].name.lower() == "placeholder text" { return i.to_u32() } }
+    e.d.styles.push(doc.Style { id: "PlaceholderText", name: "Placeholder Text", kind: .Character, based_on: 0u32, next: 0u32, chars: doc.CharProps { color: doc.COLOR_SET | 0x666666u32, ..doc.CharProps {} }, paras: doc.ParaProps {}, table: doc.TableProps {}, bands: [], raw: "", changed: true })
+    (e.d.styles.len() - 1u64).to_u32()
+}
+
+priv fn hex_code(t: str) -> Option<u32> {
+    if t.is_empty() || t.len() > 5u64 { return .None }
+    let n: u32 = 0u32
+    for i in 0..t.len() {
+        let b = t.byte(i) | 32u8
+        n = n * 16u32 + (if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10u8 } else { return .None }).to_u32()
+    }
+    if n < 32u32 || (n >= 0xd800u32 && n < 0xe000u32) { .None } else { .Some(n) }
+}

@@ -76,7 +76,7 @@ tools.search|||Search|Alt+Q|
 "
 
 /// What each group shows without opening its full list.
-priv const SHOWN: str = " insert.equation equation.insertStructure equation.insertSymbol equation.structure file.new file.open file.save file.saveAs file.exportPdf file.print file.info file.versions file.recover file.newFromTemplate file.saveTemplate file.options tools.autocorrect file.inspect file.accessibility review.spelling review.language review.editor review.readAloud review.compare review.combine review.restrict review.changes tools.macros tools.recordMacro insert.picture edit.undo edit.redo edit.paste edit.cut edit.copy edit.copyFormat format.font format.size format.growFont format.shrinkFont format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.color format.highlight format.clear para.bullets para.numbering para.multilevel para.outdent para.indent para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.shading para.borders view.marks para.style para.normal para.heading1 para.heading2 edit.find edit.replace edit.goto insert.coverPage insert.blankPage insert.pageBreak insert.table insert.shape insert.textBox insert.wordArt select.objects arrange.position arrange.wrap arrange.align arrange.bringForward arrange.sendBackward arrange.rotate picture.size picture.crop picture.corrections picture.color picture.style picture.border object.altText shape.fill shape.outline shape.change insert.link insert.bookmark review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader insert.field insert.dateTime insert.symbol design.watermark design.pageColor design.pageBorders layout.margins layout.orientation layout.size layout.columns layout.break para.indents para.spacing references.toc references.updateToc references.footnote references.endnote references.nextFootnote references.caption references.tableOfFigures references.updateFields review.wordCount review.nextComment review.previousComment review.deleteComment review.trackChanges review.markup review.trackingOptions review.accept review.reject review.acceptAll review.rejectAll review.nextChange review.previousChange view.zoomIn view.zoomOut view.zoom100 view.onePage view.pageWidth view.darkMode view.printLayout view.webLayout view.draft view.outline view.readMode view.ruler view.gridlines view.navigationPane view.focus view.multiplePages view.split outline.promote outline.demote outline.moveUp outline.moveDown table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.selectTable table.merge table.split table.columnWidth table.distributeColumns table.cellAlign table.align table.shading table.borders table.sort table.formula "
+priv const SHOWN: str = " developer.richText developer.plainText developer.checkBox developer.dropDown developer.datePicker developer.chooseItem developer.setDate developer.properties insert.equation equation.insertStructure equation.insertSymbol equation.structure file.new file.open file.save file.saveAs file.exportPdf file.print file.info file.versions file.recover file.newFromTemplate file.saveTemplate file.options tools.autocorrect file.inspect file.accessibility review.spelling review.language review.editor review.readAloud review.compare review.combine review.restrict review.changes tools.macros tools.recordMacro insert.picture edit.undo edit.redo edit.paste edit.cut edit.copy edit.copyFormat format.font format.size format.growFont format.shrinkFont format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.color format.highlight format.clear para.bullets para.numbering para.multilevel para.outdent para.indent para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.shading para.borders view.marks para.style para.normal para.heading1 para.heading2 edit.find edit.replace edit.goto insert.coverPage insert.blankPage insert.pageBreak insert.table insert.shape insert.textBox insert.wordArt select.objects arrange.position arrange.wrap arrange.align arrange.bringForward arrange.sendBackward arrange.rotate picture.size picture.crop picture.corrections picture.color picture.style picture.border object.altText shape.fill shape.outline shape.change insert.link insert.bookmark review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader insert.field insert.dateTime insert.symbol design.watermark design.pageColor design.pageBorders layout.margins layout.orientation layout.size layout.columns layout.break para.indents para.spacing references.toc references.updateToc references.footnote references.endnote references.nextFootnote references.caption references.tableOfFigures references.updateFields review.wordCount review.nextComment review.previousComment review.deleteComment review.trackChanges review.markup review.trackingOptions review.accept review.reject review.acceptAll review.rejectAll review.nextChange review.previousChange view.zoomIn view.zoomOut view.zoom100 view.onePage view.pageWidth view.darkMode view.printLayout view.webLayout view.draft view.outline view.readMode view.ruler view.gridlines view.navigationPane view.focus view.multiplePages view.split outline.promote outline.demote outline.moveUp outline.moveDown table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.selectTable table.merge table.split table.columnWidth table.distributeColumns table.cellAlign table.align table.shading table.borders table.sort table.formula "
 
 pub fn all_commands() -> Vec<engine.Command> {
     let out = engine.commands()
@@ -242,7 +242,7 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
                         ui.kit.field(mut v, "value", x.label, f.values[i], s.theme(), { move e => .Change { ix: i, edit: move e } })
                         if i == 0u64 && !f.hints.is_empty() {
                             v.row("hints", ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
-                                for k in 0..std.num.min(f.hints.len(), 5u64) { let st = s.tool_style(mut v, f.values[0u64].value == f.hints[k]); v.button_styled("h$k", f.hints[k], st, .Pick { ix: 0u64, value: f.hints[k].clone() }) }
+                                for k in 0..std.num.min(f.hints.len(), 12u64) { let st = s.tool_style(mut v, f.values[0u64].value == f.hints[k]); v.button_styled("h$k", f.hints[k], st, .Pick { ix: 0u64, value: f.hints[k].clone() }) }
                             }
                         }
                         if x.kind == "k" {
@@ -320,13 +320,17 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         }
         .Text { text } if s.mode() is .Read => { let _ = text; s.status = "Reading. Esc goes back to editing" }
         .Go { para } => { s.e.open_story(0u32); s.e.set_caret(doc.Pos { para, at: 0u64 }, false); let (_, _, y, _) = s.caret_box(); s.scroll = std.num.clamp(s.scroll + y - 40.0, 0.0, s.max_scroll()); if s.panes.sideways { s.reveal() }; cmds.focus(pages_id()) }
-        .Text { text } => { if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }; s.e.type_text(text); s.typed.push(text); s.reveal() }
+        .Text { text } => { if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }; if s.e.held_shut() is .Some(why) { s.status = move why; return }; s.e.type_text(text); s.typed.push(text); s.reveal() }
         .Key { key, mods } => if on_key(mut s, key, mods, host, mut cmds) { s.reveal() }
         .Down { x, y, clicks, shift, low } => {
             s.use_pane(low)
             click(mut s, x, y, shift, clicks)
             // Double and triple clicks keep the word or paragraph they chose.
             s.pressed = clicks == 1u32 || s.grab is .Some(_)
+            // A click on a box to tick ticks it.
+            if clicks == 1u32 && !shift && !s.e.design && s.e.held() is .Some(h) {
+                if s.e.caret.at >= h.from && s.e.caret.at <= h.to && s.e.control_in(h).kind is .Check { s.pressed = false; s.status = match s.perform("developer.toggleCheckBox", engine.Args.none(), host) { .Ok(m) => m, .Err(m) => m } }
+            }
         }
         .Up => { s.pressed = false; drop_object(mut s) }
         .Drag { x, y } => drag(mut s, x, y)
@@ -396,6 +400,7 @@ priv fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) 
             f.command.label = "Not in the dictionary: ${s.e.selected_text()}"
             if !f.hints.is_empty() { let t = ui.TextField { value: f.hints[0u64].clone() }; t.select_all(); f.values[0u64] = move t }
         }
+        if id == "developer.chooseItem" { if s.e.control_here() is .Some(k) { for i in k.items { f.hints.push(i.0.clone()) } } }
         let first = f.command.fields[0u64].kind == "t" || f.command.fields[0u64].kind == "n" || f.command.fields[0u64].kind == "k"
         s.form = move f
         s.asking = true
@@ -426,6 +431,11 @@ priv fn State.now(s: State, id: str, x: engine.Field) -> str {
         ("file.options", "ruler") => if s.panes.ruler { "yes" } else { "no" }
         ("tools.autocorrect", "slips" | "capitals" | "quotes" | "signs" | "lists" | "ordinals") => if s.prefs.get(x.name) == "no" { "no" } else { "yes" }
         ("file.exportPng", "path") => if s.e.path.is_empty() { "" } else { "${stem(s.e.path)}.png" }
+        ("developer.properties", _) => match s.e.control_here() { .None => "", .Some(k) => match x.name {
+            "title" => k.title.clone(), "tag" => k.tag.clone(), "format" => k.form.clone(), "noDelete" => if k.no_delete { "yes" } else { "no" }, "noEdit" => if k.no_edit { "yes" } else { "no" }
+            _ => { let t = ""; for i in k.items { if !t.is_empty() { t.push("; ") }; t.push(i.0) }; t }
+        } }
+        ("developer.setDate", _) => match s.e.control_here() { .Some(k) if k.date.len() >= 10u64 => k.date[0u64..10u64].clone(), _ => "" }
         ("insert.equation", "text") => s.e.sum_line()
         ("insert.equation" | "equation.inputFormat", "as") => if s.e.tex { "latex" } else { "unicode" }
         ("review.language", "language") => doc.lang_name(if c.lang == 0u32 { s.e.tongue() } else { c.lang })

@@ -145,7 +145,7 @@ pub fn Editor.run_text(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             let bare = doc.CharProps { style: 0u32, kept: 0u32, object: 0u32, ins: 0u32, del: 0u32, ..own }
             let plain = doc.CharProps {}
             let direct = bare != plain
-            let shape = doc.ParaProps { style: 0u32, kept: 0u32, section: 0u32, ins: 0u32, del: 0u32, ..p }
+            let shape = doc.ParaProps { style: 0u32, kept: 0u32, section: 0u32, block: 0u32, ins: 0u32, del: 0u32, ..p }
             let flat = doc.ParaProps {}
             let shaped = shape != flat
             t.push(if direct && shaped { ". Formatted directly on top: text and paragraph" } else if direct { ". Formatted directly on top: text" } else if shaped { ". Formatted directly on top: paragraph" } else { ". Nothing formatted directly on top" })

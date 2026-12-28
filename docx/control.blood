@@ -1,0 +1,80 @@
+/// Content controls: reading what they say and changing it.
+namespace docx
+
+priv const ENDS: str = "</w:sdtContent></w:sdt>"
+
+/// The order the format wants its settings in.
+priv const RANKS: [str; 11] = ["rPr", "alias", "tag", "id", "lock", "placeholder", "temporary", "showingPlcHdr", "dataBinding", "label", "tabIndex"]
+priv fn place_of(name: str) -> u64 { for i in 0..11u64 { if RANKS[i] == name { return i } }; 20u64 }
+
+/// Splits a control's markup into what stands before its content, and the content.
+pub fn split_control(raw: str) -> Option<(str, str)> {
+    let at = (try raw.find("<w:sdtContent>")).ok()? + 14u64
+    if !raw.ends_with("</w:sdt>") { return .None }
+    let end = raw.len()
+    while end > at && !raw[at..end].ends_with("</w:sdtContent>") { end -= 1u64; while end > at && !raw.is_char_boundary(end) { end -= 1u64 } }
+    if end <= at { return .None }
+    .Some((raw[0u64..at].clone(), raw[at..end - 15u64].clone()))
+}
+
+priv fn settings(raw: str) -> Vec<(str, str)> { let p = (try child("$raw$ENDS", "sdtPr")).ok() ?? ""; if p.is_empty() { [] } else { (try children(p)).ok() ?? [] } }
+
+pub fn control_of(raw: str) -> doc.Control {
+    let c = doc.Control { kind: .Rich, title: "", tag: "", no_delete: false, no_edit: false, waiting: false, items: [], form: "", date: "", checked: false }
+    for k in settings(raw) {
+        match k.0 {
+            "alias" => c.title = head_attr(k.1, "w:val")
+            "tag" => c.tag = head_attr(k.1, "w:val")
+            "lock" => { let v = head_attr(k.1, "w:val"); c.no_delete = v == "sdtLocked" || v == "sdtContentLocked"; c.no_edit = v == "contentLocked" || v == "sdtContentLocked" }
+            "showingPlcHdr" => c.waiting = true
+            "text" => c.kind = .Plain
+            "picture" => c.kind = .Picture
+            "docPartList" | "docPartObj" => c.kind = .Gallery
+            "checkbox" => { c.kind = .Check; let v = head_attr(part_of(k.1, "w14:checked"), "w14:val"); c.checked = v == "1" || v == "true" }
+            "comboBox" | "dropDownList" => {
+                c.kind = if k.0 == "comboBox" { .Combo } else { .List }
+                for q in (try children(k.1)).ok() ?? [] { if q.0 == "listItem" { let v = head_attr(q.1, "w:value"); let t = head_attr(q.1, "w:displayText"); c.items.push((if t.is_empty() { v.clone() } else { t }, v)) } }
+            }
+            "date" => { c.kind = .Date; c.date = head_attr(k.1, "w:fullDate"); c.form = head_attr(part_of(k.1, "w:dateFormat"), "w:val") }
+            "repeatingSection" => c.kind = .Repeat
+            "repeatingSectionItem" => c.kind = .Item
+            "equation" | "citation" | "bibliography" | "group" => c.kind = .Other
+            _ => {}
+        }
+    }
+    c
+}
+
+/// The markup with one setting put in, changed, or taken out when `to` is empty.
+pub fn with_setting(raw: str, name: str, to: str) -> str {
+    let out = ""
+    let done = to.is_empty()
+    for k in settings(raw) {
+        if k.0 == name { if !done { out.push(to); done = true }; continue }
+        if !done && place_of(k.0) > place_of(name) { out.push(to); done = true }
+        out.push(k.1)
+    }
+    if !done { out.push(to) }
+    let rest = (try child("$raw$ENDS", "sdtEndPr")).ok() ?? ""
+    "<w:sdt><w:sdtPr>$out</w:sdtPr>$rest<w:sdtContent>"
+}
+
+/// The opening markup of a new control.
+pub fn new_control(kind: doc.ControlKind, title: str, tag: str, id: u64, items: Vec<str>, form: str) -> str {
+    let list = ""
+    for i in items { list.push("<w:listItem w:displayText=\"${esc(i)}\" w:value=\"${esc(i)}\"/>") }
+    let what = match kind {
+        .Plain => "<w:text/>"
+        .Picture => "<w:picture/>"
+        .Gallery => "<w:docPartList><w:docPartGallery w:val=\"Quick Parts\"/></w:docPartList>"
+        .Check => "<w14:checkbox xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\"><w14:checked w14:val=\"0\"/><w14:checkedState w14:val=\"2612\" w14:font=\"MS Gothic\"/><w14:uncheckedState w14:val=\"2610\" w14:font=\"MS Gothic\"/></w14:checkbox>"
+        .Combo => "<w:comboBox>$list</w:comboBox>"
+        .List => "<w:dropDownList>$list</w:dropDownList>"
+        .Date => "<w:date><w:dateFormat w:val=\"${esc(form)}\"/><w:lid w:val=\"en-US\"/><w:storeMappedDataAs w:val=\"dateTime\"/><w:calendar w:val=\"gregorian\"/></w:date>"
+        .Repeat => "<w15:repeatingSection xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\"/>"
+        .Item => "<w15:repeatingSectionItem xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\"/>"
+        _ => ""
+    }
+    let names = "${if title.is_empty() { "" } else { "<w:alias w:val=\"${esc(title)}\"/>" }}${if tag.is_empty() { "" } else { "<w:tag w:val=\"${esc(tag)}\"/>" }}"
+    "<w:sdt><w:sdtPr>$names<w:id w:val=\"$id\"/>$what</w:sdtPr><w:sdtContent>"
+}

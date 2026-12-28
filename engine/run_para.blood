@@ -18,7 +18,7 @@ pub fn Editor.set_style(mut e: Editor, name: str) -> Result<str, str> {
     for i in a.para..b.para + 1u64 {
         let p = e.d.paras[i].clone()
         // A style replaces the paragraph's own settings, except where a section ends.
-        p.props = doc.ParaProps { style: s, section: p.props.section }
+        p.props = doc.ParaProps { style: s, section: p.props.section, block: p.props.block }
         made.push(move p)
     }
     e.put(a.para, b.para - a.para + 1u64, move made)
@@ -229,7 +229,7 @@ pub fn Editor.run_para(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         }
         "para.setDefault" => {
             let old = e.d.look()
-            e.d.default_paras = doc.ParaProps { style: 0u32, num: 0u32, section: 0u32, kept: 0u32, outline: 0u32, ..r }
+            e.d.default_paras = doc.ParaProps { style: 0u32, num: 0u32, section: 0u32, block: 0u32, kept: 0u32, outline: 0u32, ..r }
             e.d.defaults_changed = true
             e.looked(move old)
         }
@@ -292,7 +292,7 @@ pub fn Editor.run_styles(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             let old = e.d.look()
             let base = e.d.para_style(e.d.paras[at].props)
             let chars = doc.CharProps { kept: 0u32, object: 0u32, style: 0u32, ..e.d.formats[e.format_here().to_u64()] }
-            let paras = doc.ParaProps { style: 0u32, section: 0u32, kept: 0u32, ..e.d.paras[at].props }
+            let paras = doc.ParaProps { style: 0u32, section: 0u32, block: 0u32, kept: 0u32, ..e.d.paras[at].props }
             let key = ""
             for w in name.split(" ") { key.push(w) }
             while e.d.style_index(key) != 0u32 { key.push("1") }
@@ -322,7 +322,7 @@ pub fn Editor.run_styles(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             let old = e.d.look()
             let own = doc.CharProps { kept: 0u32, object: 0u32, style: 0u32, ..e.d.formats[e.format_here().to_u64()] }
             e.d.styles[s].chars = own.over(e.d.styles[s].chars)
-            e.d.styles[s].paras = doc.ParaProps { style: 0u32, section: 0u32, kept: 0u32, num: 0u32, ..e.d.paras[at].props }.over(e.d.styles[s].paras)
+            e.d.styles[s].paras = doc.ParaProps { style: 0u32, section: 0u32, block: 0u32, kept: 0u32, num: 0u32, ..e.d.paras[at].props }.over(e.d.styles[s].paras)
             e.d.styles[s].changed = true
             e.looked(move old)
         }

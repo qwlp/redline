@@ -11,7 +11,7 @@ pub fn Editor.locked(e: Editor, id: str) -> Option<str> {
     match g {
         .Comments => if id.contains("omment") || id == "review.reply" || (e.active != 0u32 && e.d.stories[e.active.to_u64()].kind is .Comment) { return .None } else { .Some("Only comments are allowed in this document") }
         .Changes => if id.starts_with("review.accept") || id.starts_with("review.reject") || id == "review.trackChanges" || id == "review.compare" { .Some("Changes in this document are tracked, and can't be settled while it is restricted") } else { .None }
-        .Forms => if id.starts_with("developer.fill") { .None } else { .Some("Only the form's fields can be filled in") }
+        .Forms => if id == "developer.toggleCheckBox" || id == "developer.chooseItem" || id == "developer.setDate" || id == "developer.repeatItem" || id.starts_with("text.") && e.control_here() is .Some(_) { .None } else { .Some("Only the form's fields can be filled in") }
         _ => .Some("This document can only be read. Review > Restrict editing changes that")
     }
 }

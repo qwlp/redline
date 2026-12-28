@@ -147,6 +147,8 @@ pub struct Document {
     pub drawings: Vec<Drawing>
     /// Index 0 changes nothing.
     pub finishes: Vec<Finish>
+    /// Controls round paragraphs; index 0 is unused.
+    pub blocks: Vec<Block>
     /// Equations; index 0 is unused.
     pub sums: Vec<math.Sum>
     /// The theme the file came with, which its markup refers to, and the one it has now.
@@ -202,7 +204,7 @@ pub fn Document.new() -> Document {
         media: [Media { part: "", bytes: [] }]
         even_heads: false, tab_width: 720i32
         objects: [Object.plain(.Hidden, "", "")]
-        places: [Place {}], drawings: [Drawing.new(.Shape, "")], finishes: [Finish {}], sums: [math.Sum { node: math.empty(), display: false, side: 0u32, number: "" }], page_color: 0u32, theme: Theme.none(), theme_now: Theme.none(), theme_changed: false, about: ["", "", "", "", "", ""], about_changed: false, divides: false, guard: .Open, guard_lock: "", sources: [], cite_style: "APA", sources_part: "", sources_changed: false
+        places: [Place {}], drawings: [Drawing.new(.Shape, "")], finishes: [Finish {}], blocks: [Block { raw: "", up: 0u32, cell: 0u32 }], sums: [math.Sum { node: math.empty(), display: false, side: 0u32, number: "" }], page_color: 0u32, theme: Theme.none(), theme_now: Theme.none(), theme_changed: false, about: ["", "", "", "", "", ""], about_changed: false, divides: false, guard: .Open, guard_lock: "", sources: [], cite_style: "APA", sources_part: "", sources_changed: false
         cells: [Cell { table: 0u32, row: 0u32, col: 0u32, span: 1u32, merge: .None, props: TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: false }]
         tables: [Table { rows: [], grid: [], props: TABLE_BASE, style: 0u32, raw: "" }]
         modern: true, sum_gaps: false

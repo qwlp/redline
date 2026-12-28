@@ -6,7 +6,7 @@ priv fn shaped(id: str, a: Args) -> Editor {
     e
 }
 
-priv fn again(mut e: Editor) -> doc.Document {
+pub fn again(mut e: Editor) -> doc.Document {
     e.open_story(0u32)
     let bytes = docx.write(mut e.d) catch { _ => return doc.Document.blank() }
     docx.read(move bytes) catch { _ => doc.Document.blank() }
