@@ -1,0 +1,360 @@
+/// HTML: a forgiving reader, and a writer that keeps formatting, lists, links and tables.
+namespace formats
+
+priv fn attr(tag: str, name: str) -> str {
+    let low = tag.lower()
+    let at: u64 = 0u64
+    loop {
+        let i = at + ((try low[at..low.len()].find("$name=")).ok() ?? return "")
+        at = i + name.len() + 1u64
+        if i == 0u64 || !(low.byte(i - 1u64) == ' ' || low.byte(i - 1u64) == '\n' || low.byte(i - 1u64) == '\t') { continue }
+        if at >= tag.len() { return "" }
+        let q = tag.byte(at)
+        if q == '"' || q == 39u8 {
+            let e = at + 1u64
+            while e < tag.len() && tag.byte(e) != q { e += 1u64 }
+            return entities(tag[at + 1u64..e].clone())
+        }
+        let e = at
+        while e < tag.len() && tag.byte(e) != ' ' && tag.byte(e) != '>' { e += 1u64 }
+        return entities(tag[at..e].clone())
+    }
+}
+
+priv const NAMED: [(str, u32); 40] = [("amp", 38u32), ("lt", 60u32), ("gt", 62u32), ("quot", 34u32), ("apos", 39u32), ("nbsp", 160u32), ("copy", 169u32), ("reg", 174u32), ("deg", 176u32), ("plusmn", 177u32), ("frac12", 189u32), ("frac14", 188u32), ("times", 215u32), ("divide", 247u32), ("ndash", 8211u32), ("mdash", 8212u32), ("lsquo", 8216u32), ("rsquo", 8217u32), ("ldquo", 8220u32), ("rdquo", 8221u32), ("bull", 8226u32), ("hellip", 8230u32), ("euro", 8364u32), ("trade", 8482u32), ("larr", 8592u32), ("rarr", 8594u32), ("uarr", 8593u32), ("darr", 8595u32), ("pound", 163u32), ("yen", 165u32), ("cent", 162u32), ("sect", 167u32), ("para", 182u32), ("middot", 183u32), ("laquo", 171u32), ("raquo", 187u32), ("eacute", 233u32), ("egrave", 232u32), ("shy", 173u32), ("infin", 8734u32)]
+
+priv fn entities(t: str) -> str {
+    if !t.contains("&") { return t.clone() }
+    let out = ""
+    let i: u64 = 0u64
+    while i < t.len() {
+        let next = i + ((try t[i..t.len()].find("&")).ok() ?? (t.len() - i))
+        out.push(t[i..next])
+        if next >= t.len() { break }
+        let e = next + 1u64
+        while e < t.len() && e < next + 12u64 && t.byte(e) != ';' && (engine.is_word(t.byte(e)) || t.byte(e) == '#') && t.byte(e) < 128u8 { e += 1u64 }
+        let name = t[next + 1u64..e]
+        let code: u32 = 0u32
+        if name.starts_with("#x") || name.starts_with("#X") {
+            for k in 2..name.len() { let b = name.byte(k); code = (code * 16u32 + (if b <= '9' { b - '0' } else if b >= 'a' { b - 'a' + 10u8 } else { b - 'A' + 10u8 }).to_u32() % 16u32) % 0x1000000u32 }
+        } else if name.starts_with("#") { code = std.num.min(std.num.parse_u64(name[1u64..name.len()]) ?? 0u64, 0x10ffffu64).to_u32() } else { for n in NAMED { if n.0 == name { code = n.1 } } }
+        if code == 0u32 { out.push("&"); i = next + 1u64 } else { out.push(letter(code)); i = if e < t.len() && t.byte(e) == ';' { e + 1u64 } else { e } }
+    }
+    out
+}
+
+/// A `style` value, such as the one of `color`.
+priv fn style_of(tag: str, name: str) -> str {
+    for part in attr(tag, "style").split(";") {
+        let at = (try part.find(":")).ok() ?? continue
+        if part[0u64..at].trim().lower() == name { return part[at + 1u64..part.len()].trim().clone() }
+    }
+    ""
+}
+
+priv fn css_color(t: str) -> u32 {
+    let s = t.trim().lower()
+    if s.starts_with("#") {
+        let h = s[1u64..s.len()].clone()
+        if h.len() == 3u64 { let a = h[0u64..1u64].clone(); let b = h[1u64..2u64].clone(); let c = h[2u64..3u64].clone(); h = "$a$a$b$b$c$c" }
+        return engine.Args.none().with("c", h).color("c")
+    }
+    if s.starts_with("rgb") {
+        let open = (try s.find("(")).ok() ?? return 0u32
+        let n: u32 = 0u32
+        let count: u32 = 0u32
+        for p in s[open + 1u64..s.len()].clone().replace(")", "").split(",") { if count < 3u32 { n = n * 256u32 + std.num.min(std.num.parse_u64(p.trim()) ?? 0u64, 255u64).to_u32(); count += 1u32 } }
+        return if count == 3u32 { n | doc.COLOR_SET } else { 0u32 }
+    }
+    let names: [(str, u32); 12] = [("black", 0u32), ("white", 0xffffffu32), ("red", 0xff0000u32), ("green", 0x008000u32), ("blue", 0x0000ffu32), ("yellow", 0xffff00u32), ("orange", 0xffa500u32), ("purple", 0x800080u32), ("gray", 0x808080u32), ("grey", 0x808080u32), ("navy", 0x000080u32), ("teal", 0x008080u32)]
+    for x in names { if x.0 == s { return x.1 | doc.COLOR_SET } }
+    0u32
+}
+
+/// A CSS length in half points.
+priv fn css_size(t: str) -> u32 {
+    let s = t.trim().lower()
+    let i: u64 = 0u64
+    while i < s.len() && ((s.byte(i) >= '0' && s.byte(i) <= '9') || s.byte(i) == '.') { i += 1u64 }
+    let n = std.num.parse_f64(s[0u64..i]) ?? 0.0
+    let unit = s[i..s.len()]
+    let pt = if unit == "px" { n * 0.75 } else if unit == "em" || unit == "rem" { n * 12.0 } else if unit == "pt" { n } else { 0.0 }
+    if pt < 1.0 || pt > 1000.0 { 0u32 } else { (pt * 2.0 + 0.5).to_u32() }
+}
+
+priv struct Open { tag: str, look: doc.CharProps, link: bool }
+
+priv struct Reader { b: Build, look: doc.CharProps, stack: Vec<Open>, lists: Vec<u32>, block: doc.ParaProps, space: bool, any: bool, quotes: u32, pre: bool
+    /// Tables being read: rows so far, and where the present cell's paragraphs start.
+    rows: Vec<Vec<Vec<doc.Para>>>, tables: u32, cell: Option<u64>, title: str }
+
+priv fn Reader.end_block(mut r: Reader) {
+    // A line break at the very end of a block shows nothing.
+    if r.any && r.b.text.ends_with("\u{b}") && !r.pre {
+        let n = r.b.text.len() - 1u64
+        r.b.text = r.b.text[0u64..n].clone()
+        while !r.b.spans.is_empty() && r.b.spans[r.b.spans.len() - 1u64].end.to_u64() > n {
+            let k = r.b.spans.len() - 1u64
+            let from = if k == 0u64 { 0u64 } else { r.b.spans[k - 1u64].end.to_u64() }
+            if from >= n { let _ = r.b.spans.try_pop() } else { r.b.spans[k].end = n.to_u32() }
+        }
+    }
+    if r.any { r.b.props = r.block; if r.quotes > 0u32 && r.block.style == 0u32 { let s = r.b.d.usual_style("quote"); r.b.props.style = s }; r.b.finish() }
+    r.any = false
+    r.space = true
+    r.block = doc.ParaProps {}
+}
+
+priv fn Reader.words(mut r: Reader, raw: str) {
+    let t = entities(raw)
+    if r.pre {
+        let lines = t.split("\n")
+        for i in 0..lines.len() {
+            if i > 0u64 { r.b.add("\u{b}", r.look) }
+            r.b.add(lines[i].replace("\r", ""), r.look)
+            if !lines[i].is_empty() { r.any = true }
+        }
+        return
+    }
+    let out = ""
+    let from: u64 = 0u64
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if !(c == ' ' || c == '\n' || c == '\r' || c == '\t') { continue }
+        out.push(t[from..i])
+        if from < i { r.space = false }
+        if !r.space { out.push(" "); r.space = true }
+        from = i + 1u64
+    }
+    if from < t.len() { out.push(t[from..t.len()]); r.space = false }
+    if out.trim().is_empty() && !r.any { return }
+    r.b.add(out, r.look)
+    r.any = true
+}
+
+pub fn read_html(bytes: [u8]) -> doc.Document {
+    let t = decode(bytes)
+    let r = Reader { b: Build.new(), look: doc.CharProps {}, stack: [], lists: [], block: doc.ParaProps {}, space: true, any: false, quotes: 0u32, pre: false, rows: [], tables: 0u32, cell: .None, title: "" }
+    let i: u64 = 0u64
+    while i < t.len() {
+        if t.byte(i) != '<' {
+            let e = i + ((try t[i..t.len()].find("<")).ok() ?? (t.len() - i))
+            r.words(t[i..e])
+            i = e
+            continue
+        }
+        if t[i..t.len()].starts_with("<!--") { i += ((try t[i..t.len()].find("-->")).ok() ?? (t.len() - i - 3u64)) + 3u64; continue }
+        let e = i + 1u64
+        let q: u8 = 0u8
+        while e < t.len() && (q != 0u8 || t.byte(e) != '>') {
+            let c = t.byte(e)
+            if q != 0u8 { if c == q { q = 0u8 } } else if c == '"' || (c == 39u8 && t.byte(e - 1u64) == '=') { q = c }
+            e += 1u64
+        }
+        let tag = t[i + 1u64..e].clone()
+        i = std.num.min(e + 1u64, t.len())
+        let close = tag.starts_with("/")
+        let n = if close { 1u64 } else { 0u64 }
+        let from = n
+        while n < tag.len() && engine.is_word(tag.byte(n)) && tag.byte(n) < 128u8 { n += 1u64 }
+        let name = tag[from..n].lower()
+        if !close && (name == "script" || name == "style" || name == "title" || name == "svg") {
+            // Their contents aren't text of the page.
+            let low = t[i..t.len()].lower()
+            i += (try low.find("</$name")).ok() ?? (t.len() - i)
+            continue
+        }
+        if close { r.close(name) } else { r.open(name, tag) }
+    }
+    r.end_block()
+    r.b.done()
+}
+
+priv fn is_block(n: str) -> bool { " p div h1 h2 h3 h4 h5 h6 ul ol li table tr td th blockquote pre section article header footer main nav dl dt dd figure figcaption address center form body html head hr ".contains(" $n ") }
+
+priv fn Reader.open(mut r: Reader, name: str, tag: str) {
+    if name == "br" { r.b.add("\u{b}", r.look); r.any = true; r.space = true; return }
+    if name == "img" { let alt = attr(tag, "alt"); if !alt.is_empty() { r.words("[$alt]") }; return }
+    if is_block(name) { r.end_block() }
+    let was = r.look
+    let link = false
+    match name {
+        "b" | "strong" | "th" => r.look.bold = .On
+        "i" | "em" | "cite" | "var" => r.look.italic = .On
+        "u" | "ins" => r.look.underline = .Single
+        "s" | "strike" | "del" => r.look.strike = .On
+        "sub" => r.look.vert = .Sub
+        "sup" => r.look.vert = .Super
+        "mark" => r.look.highlight = doc.COLOR_SET | 0xffff00u32
+        "small" => r.look.size = 18u32
+        "code" | "kbd" | "samp" | "tt" | "pre" => { r.look.font = r.b.d.font_index("Courier New"); r.look.size = 20u32; if name == "pre" { r.pre = true } }
+        "a" => { let to = attr(tag, "href"); if !to.is_empty() { r.b.link(to); r.any = true; r.look.style = r.b.d.usual_style("hyperlink"); link = true } }
+        "font" => { let f = attr(tag, "face"); if !f.is_empty() { r.look.font = r.b.d.font_index(f.split(",")[0u64].trim()) }; let c = css_color(attr(tag, "color")); if c != 0u32 { r.look.color = c } }
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => r.block.style = r.b.d.usual_style("heading ${name[1u64..2u64]}")
+        "ul" => r.lists.push(r.b.d.new_list(.Bullet, ""))
+        "ol" => r.lists.push(r.b.d.new_list(match attr(tag, "type") { "a" => .LowerLetter, "A" => .UpperLetter, "i" => .LowerRoman, "I" => .UpperRoman, _ => .Decimal }, ""))
+        "li" => if !r.lists.is_empty() { let k = r.lists.len(); r.block = doc.ParaProps { num: r.lists[k - 1u64], level: std.num.min(k - 1u64, 8u64).to_u32(), after: 0i32 }; r.any = true }
+        "blockquote" => r.quotes += 1u32
+        "center" => r.block.align = .Center
+        "hr" => { let e = doc.Border {}; r.b.props = doc.ParaProps { borders: r.b.d.intern_borders([e, e, doc.Border { size: 6i32, color: doc.COLOR_AUTO }, e, e]) }; r.b.finish() }
+        // A table inside a cell is read as more paragraphs of that cell.
+        "table" => { r.tables += 1u32; if r.tables == 1u32 { r.rows = [] } }
+        "tr" => if r.tables == 1u32 { r.end_cell(); r.rows.push([]) }
+        "td" | "th" => if r.tables == 1u32 { r.end_cell(); r.cell = .Some(r.b.d.paras.len()) }
+        _ => {}
+    }
+    if name == "th" && r.tables == 1u32 { r.end_cell(); r.cell = .Some(r.b.d.paras.len()) }
+    let c = css_color(style_of(tag, "color"))
+    if c != 0u32 { r.look.color = c }
+    let bg = css_color(style_of(tag, "background-color"))
+    if bg != 0u32 { if is_block(name) { r.block.shade = bg } else { r.look.shade = bg } }
+    let size = css_size(style_of(tag, "font-size"))
+    if size != 0u32 { r.look.size = size }
+    let face = style_of(tag, "font-family")
+    if !face.is_empty() { r.look.font = r.b.d.font_index(face.split(",")[0u64].replace("'", "").replace("\"", "").trim()) }
+    let weight = style_of(tag, "font-weight")
+    if weight == "bold" || weight == "700" { r.look.bold = .On } else if weight == "normal" || weight == "400" { r.look.bold = .Off }
+    if style_of(tag, "font-style") == "italic" { r.look.italic = .On }
+    let line = style_of(tag, "text-decoration")
+    if line.contains("underline") { r.look.underline = .Single }
+    if line.contains("line-through") { r.look.strike = .On }
+    let align = style_of(tag, "text-align")
+    if align.is_empty() { align = attr(tag, "align") }
+    match align { "center" => r.block.align = .Center, "right" => r.block.align = .Right, "justify" => r.block.align = .Justify, _ => {} }
+    let void = " hr img br meta link input col area base wbr source ".contains(" $name ") || tag.ends_with("/")
+    if void { r.look = was } else { r.stack.push(Open { tag: name.clone(), look: was, link }) }
+}
+
+priv fn Reader.end_cell(mut r: Reader) {
+    r.end_block()
+    let .Some(from) = r.cell else { return }
+    r.cell = .None
+    let made: Vec<doc.Para> = []
+    for i in from..r.b.d.paras.len() { made.push(r.b.d.paras[i].clone()) }
+    r.b.d.paras.truncate(from)
+    if r.rows.is_empty() { r.rows.push([]) }
+    let n = r.rows.len()
+    r.rows[n - 1u64].push(move made)
+}
+
+priv fn Reader.close(mut r: Reader, name: str) {
+    // Skip a closing tag nothing opened.
+    let at: Option<u64> = .None
+    for i in 0..r.stack.len() { if r.stack[i].tag == name { at = .Some(i) } }
+    if is_block(name) {
+        // Text after the block goes on with the paragraph around it.
+        r.end_block()
+    }
+    let .Some(k) = at else { return }
+    while r.stack.len() > k {
+        let .Some(o) = r.stack.try_pop() else { break }
+        if o.link { r.b.unlink() }
+        r.look = o.look
+        match o.tag {
+            "pre" => r.pre = false
+            "ul" | "ol" => { let _ = r.lists.try_pop() }
+            "blockquote" => if r.quotes > 0u32 { r.quotes -= 1u32 }
+            "td" | "th" => if r.tables == 1u32 { r.end_cell() }
+            "table" => {
+                if r.tables == 1u32 { r.end_cell(); let rows = std.mem.take(mut r.rows); r.b.table(move rows, false) }
+                if r.tables > 0u32 { r.tables -= 1u32 }
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn hex6(c: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for i in 0..6u32 { let n = ((c >> (20u32 - i * 4u32)) & 15u32).to_u64(); out.push(digits[n..n + 1u64]) }
+    out
+}
+
+/// A paragraph's text as markup. Only what differs from the paragraph's style is spelt out.
+priv fn spans_html(d: doc.Document, p: doc.Para) -> str {
+    let out = ""
+    let base = d.resolve_chars(0u32, p.props)
+    for x in pieces(d, p) {
+        if x.object != 0u64 {
+            let o: view doc.Object = d.objects[x.object]
+            if o.kind is .Open && o.raw.starts_with("<w:hyperlink") { out.push("<a href=\"${docx.esc(o.label)}\">") } else if o.kind is .Close { out.push("</a>") } else { out.push(docx.esc(object_text(d, x.object))) }
+            continue
+        }
+        let c = x.look
+        if c.hidden is .On { continue }
+        let t = docx.esc(x.text).replace("\u{b}", "<br>").replace("\u{c}", "").replace("\u{e}", "")
+        let css = ""
+        if c.font != base.font && c.font != 0u32 { css.push("font-family:'${docx.esc(d.fonts[c.font.to_u64()])}';") }
+        if c.size != base.size { css.push("font-size:${c.size.to_f64() / 2.0}pt;") }
+        if c.color != base.color && c.color & doc.COLOR_SET != 0u32 { css.push("color:${hex6(c.color)};") }
+        let back = if c.highlight & doc.COLOR_SET != 0u32 { c.highlight } else { c.shade }
+        if back & doc.COLOR_SET != 0u32 { css.push("background-color:${hex6(back)};") }
+        if c.caps is .On { css.push("text-transform:uppercase;") }
+        if c.small_caps is .On { css.push("font-variant:small-caps;") }
+        if !css.is_empty() { t = "<span style=\"$css\">$t</span>" }
+        if c.bold is .On && !(base.bold is .On) { t = "<strong>$t</strong>" }
+        if c.italic is .On && !(base.italic is .On) { t = "<em>$t</em>" }
+        if !(c.underline is .Inherit | .None) && base.underline != c.underline { t = "<u>$t</u>" }
+        if c.strike is .On || c.double_strike is .On { t = "<s>$t</s>" }
+        if c.vert is .Super { t = "<sup>$t</sup>" } else if c.vert is .Sub { t = "<sub>$t</sub>" }
+        out.push(t)
+    }
+    out
+}
+
+priv fn block_html(d: doc.Document, i: u64) -> str {
+    let p: view doc.Para = d.paras[i]
+    let q = d.resolve_at(i)
+    let level = heading_of(d, i)
+    let css = ""
+    match q.align { .Center => css.push("text-align:center;"), .Right => css.push("text-align:right;"), .Justify => css.push("text-align:justify;"), _ => {} }
+    if q.shade & doc.COLOR_SET != 0u32 { css.push("background-color:${hex6(q.shade)};") }
+    let style = if css.is_empty() { "" } else { " style=\"$css\"" }
+    let tag = if level > 0u32 { "h${std.num.min(level, 6u32)}" } else { "p" }
+    let body = spans_html(d, p)
+    "<$tag$style>${if body.is_empty() { "<br>" } else { move body }}</$tag>\n"
+}
+
+pub fn write_html(d: doc.Document, title: str) -> str {
+    let c = d.resolve_chars(0u32, doc.ParaProps {})
+    let out = "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>${docx.esc(title)}</title>\n<style>body{font-family:'${if c.font == 0u32 { "serif" } else { docx.esc(d.fonts[c.font.to_u64()]) }}';font-size:${c.size.to_f64() / 2.0}pt;max-width:48em;margin:2em auto;line-height:1.35}table{border-collapse:collapse}td{border:1px solid #888;padding:.2em .5em;vertical-align:top}td p{margin:0}</style>\n</head>\n<body>\n"
+    let i: u64 = 0u64
+    let open: Vec<str> = []
+    while i < d.paras.len() {
+        let q = d.resolve_at(i)
+        let at: Option<(u64, u64)> = if d.paras[i].cell == 0u32 { d.level_of(q) } else { .None }
+        let want = match at { .Some(x) => x.1 + 1u64, .None => 0u64 }
+        while open.len() > want { let t = open.try_pop() ?? "ul"; out.push("</$t>\n") }
+        if at is .Some(x) {
+            while open.len() < want { let t = if d.lists[x.0].levels[open.len()].format is .Bullet { "ul" } else { "ol" }; out.push("<$t>\n"); open.push(t) }
+            out.push("<li>${spans_html(d, d.paras[i])}</li>\n")
+            i += 1u64
+            continue
+        }
+        if d.paras[i].cell == 0u32 { out.push(block_html(d, i)); i += 1u64; continue }
+        let (a, z) = d.table_range(i)
+        let t: view doc.Table = d.tables[d.table_of(a).to_u64()]
+        out.push("<table>\n")
+        for r in 0..t.rows.len() {
+            out.push("<tr>")
+            for ix in t.rows[r].cells {
+                let cell: view doc.Cell = d.cells[ix.to_u64()]
+                if cell.merge is .Continue { continue }
+                let down: u64 = 1u64
+                while r + down < t.rows.len() && d.covered(cell.table, r + down, cell.col) { down += 1u64 }
+                let fill = if cell.fill & doc.COLOR_SET != 0u32 { " style=\"background-color:${hex6(cell.fill)}\"" } else { "" }
+                out.push("<td${if cell.span > 1u32 { " colspan=\"${cell.span}\"" } else { "" }}${if down > 1u64 { " rowspan=\"$down\"" } else { "" }}$fill>")
+                let (x, y) = d.cell_range(a, ix)
+                for k in x..y { out.push(block_html(d, k)) }
+                out.push("</td>")
+            }
+            out.push("</tr>\n")
+        }
+        out.push("</table>\n")
+        i = z
+    }
+    while open.try_pop() is .Some(t) { out.push("</$t>\n") }
+    out.push("</body>\n</html>\n")
+    out
+}

@@ -1,0 +1,47 @@
+namespace formats
+
+priv const SAMPLE: str = "# Title\n\nSome **bold** and *italic* with `code` and [a link](https://example.com).\n\n- one\n- two\n    - deeper\n\n1. first\n2. second\n\n> quoted\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+
+priv fn texts(d: doc.Document) -> str {
+    let out = ""
+    for i in 0..d.paras.len() { let t = d.paras[i].text.replace("\u{fffc}", ""); if !t.is_empty() { out.push("${heading_of(d, i)}${if d.level_of(d.resolve_at(i)) is .Some(_) { "*" } else { "" }}${if d.paras[i].cell != 0u32 { "#" } else { "" }}$t|") } }
+    out
+}
+
+test "Markdown keeps its structure through every text format" {
+    let d = read_markdown(std.bytes.of_str(SAMPLE))
+    let want = texts(d)
+    assert want == "1Title|0Some bold and italic with code and a link.|0*one|0*two|0*deeper|0*first|0*second|0quoted|0#A|0#B|0#1|0#2|"
+    assert texts(read_markdown(std.bytes.of_str(write_markdown(d)))) == want
+    assert texts(read_html(std.bytes.of_str(write_html(d, "t")))) == want
+    // RTF has no list records here, so its lists are plain text.
+    assert texts(read_rtf(std.bytes.of_str(write_rtf(d, [])))) == want.replace("*", "")
+}
+
+test "bold survives Markdown, HTML and RTF" {
+    let d = read_markdown(std.bytes.of_str("a **b** c"))
+    for x in [read_markdown(std.bytes.of_str(write_markdown(d))), read_html(std.bytes.of_str(write_html(d, ""))), read_rtf(std.bytes.of_str(write_rtf(d, [])))] {
+        let all = pieces(x, x.paras[0u64])
+        assert all.len() == 3u64
+        assert all[0u64].look.bold != .On && all[1u64].look.bold == .On && all[2u64].look.bold != .On
+        assert all[1u64].text == "b"
+    }
+}
+
+test "non-Latin text and astral characters survive RTF" {
+    let d = read_text(std.bytes.of_str("ខ្មែរ é 日本 😀 {brace} \\ back"))
+    assert read_rtf(std.bytes.of_str(write_rtf(d, []))).paras[0u64].text == d.paras[0u64].text
+}
+
+test "damaged files are read as far as they go, never trapped" (seed: u64, mut random: std.Tape) {
+    let d = read_markdown(std.bytes.of_str(SAMPLE))
+    for k in 0..3u32 {
+        let t = if k == 0u32 { write_rtf(d, []) } else if k == 1u32 { write_html(d, "t") } else { SAMPLE.clone() }
+        let b: Vec<u8> = []
+        for c in std.bytes.of_str(t) { b.push(c) }
+        for _ in 0..12 { let i = random.pick(b.len()); b[i] = random.pick(256u64).to_u8() }
+        b.truncate(random.pick(b.len()) + 1u64)
+        let x = if k == 0u32 { read_rtf(b.view_of()) } else if k == 1u32 { read_html(b.view_of()) } else { read_markdown(b.view_of()) }
+        assert !x.paras.is_empty() && x.paras[x.paras.len() - 1u64].cell == 0u32
+    }
+}

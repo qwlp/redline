@@ -7,6 +7,9 @@ file.new|File|File|New||
 file.open|File|File|Open|Ctrl+O|path:File:t:
 file.save|File|File|Save|Ctrl+S|
 file.saveAs|File|File|Save as|F12|path:File:t:
+file.exportPdf|File|File|Export PDF||path:File:t:
+file.print|File|File|Print|Ctrl+P|printer:Printer (blank for the usual one):t:
+insert.picture|Insert|Illustrations|Picture||path:File:t:
 edit.paste|Home|Clipboard|Paste|Ctrl+V|
 edit.cut|Home|Clipboard|Cut|Ctrl+X|
 edit.copy|Home|Clipboard|Copy|Ctrl+C|
@@ -22,7 +25,7 @@ tools.search|||Search|Alt+Q|
 "
 
 /// What each group shows without opening its full list.
-priv const SHOWN: str = " file.new file.open file.save file.saveAs edit.undo edit.redo edit.paste edit.cut edit.copy edit.copyFormat format.font format.size format.growFont format.shrinkFont format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.color format.highlight format.clear para.bullets para.numbering para.multilevel para.outdent para.indent para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.shading para.borders view.marks para.style para.normal para.heading1 para.heading2 edit.find edit.replace edit.goto insert.coverPage insert.blankPage insert.pageBreak insert.table insert.link insert.bookmark review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader insert.field insert.dateTime insert.symbol layout.margins layout.orientation layout.size layout.columns layout.break para.indents para.spacing references.toc references.updateToc references.footnote references.endnote references.nextFootnote references.caption references.tableOfFigures references.updateFields review.wordCount review.nextComment review.previousComment review.deleteComment view.zoomIn view.zoomOut view.zoom100 view.onePage view.pageWidth view.darkMode outline.promote outline.demote outline.moveUp outline.moveDown table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.selectTable table.merge table.split table.columnWidth table.distributeColumns table.cellAlign table.align table.shading table.borders table.sort table.formula "
+priv const SHOWN: str = " file.new file.open file.save file.saveAs file.exportPdf file.print insert.picture edit.undo edit.redo edit.paste edit.cut edit.copy edit.copyFormat format.font format.size format.growFont format.shrinkFont format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.color format.highlight format.clear para.bullets para.numbering para.multilevel para.outdent para.indent para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.shading para.borders view.marks para.style para.normal para.heading1 para.heading2 edit.find edit.replace edit.goto insert.coverPage insert.blankPage insert.pageBreak insert.table insert.link insert.bookmark review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader insert.field insert.dateTime insert.symbol layout.margins layout.orientation layout.size layout.columns layout.break para.indents para.spacing references.toc references.updateToc references.footnote references.endnote references.nextFootnote references.caption references.tableOfFigures references.updateFields review.wordCount review.nextComment review.previousComment review.deleteComment view.zoomIn view.zoomOut view.zoom100 view.onePage view.pageWidth view.darkMode outline.promote outline.demote outline.moveUp outline.moveDown table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.selectTable table.merge table.split table.columnWidth table.distributeColumns table.cellAlign table.align table.shading table.borders table.sort table.formula "
 
 pub fn all_commands() -> Vec<engine.Command> {
     let out = engine.commands()
@@ -302,6 +305,7 @@ priv fn State.now(s: State, id: str, x: engine.Field) -> str {
         ("layout.margins", "top") => pts(g.top), ("layout.margins", "bottom") => pts(g.bottom), ("layout.margins", "left") => pts(g.left), ("layout.margins", "right") => pts(g.right)
         ("layout.pageSetup", "header") => pts(g.header), ("layout.pageSetup", "footer") => pts(g.footer), ("layout.pageSetup", "gutter") => pts(g.gutter)
         ("edit.find" | "edit.replace" | "edit.replaceAll", "text") => if s.e.has_selection() && s.e.range().0.para == s.e.range().1.para { s.e.selected_text() } else { s.e.query.text.clone() }
+        ("file.exportPdf", _) => if s.e.path.is_empty() { "" } else { "${stem(s.e.path)}.pdf" }
         ("file.saveAs", _) => s.e.path.clone()
         _ => x.value.clone()
     }
@@ -325,6 +329,9 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
             if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Press OK again to open the other one and lose the changes.") }
             s.want = .Some(("file.open", a.text("path").trim().clone()))
         }
+        "file.exportPdf" => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())) }
+        "file.print" => s.want = .Some((id.clone(), a.text("printer").trim().clone()))
+        "insert.picture" => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())) }
         "file.new" => {
             if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Choose New again to lose the changes.") }
             s.want = .Some(("file.new", ""))

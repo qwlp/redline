@@ -1,0 +1,167 @@
+/// Cuts a font down to the glyphs a file uses, so exported files stay small.
+namespace font
+
+pub struct Subset { pub bytes: Vec<u8>, pub cff: bool, pub bbox: [i32; 4] }
+
+priv fn span(b: [u8], base: u64, tag: u32) -> Option<(u64, u64)> fails { Error } {
+    let n = u16_at(b, base + 4u64)?.to_u64()
+    for i in 0..n {
+        let rec = base + 12u64 + i * 16u64
+        if u32_at(b, rec)? == tag {
+            let (at, len) = (u32_at(b, rec + 8u64)?.to_u64(), u32_at(b, rec + 12u64)?.to_u64())
+            if at + len > b.len() { fail .Truncated }
+            return .Some((at, len))
+        }
+    }
+    .None
+}
+
+priv fn put32(mut out: Vec<u8>, v: u32) { for k in 0..4u32 { out.push(((v >> (24u32 - k * 8u32)) & 255u32).to_u8()) } }
+
+priv fn put16(mut out: Vec<u8>, v: u32) { out.push(((v >> 8u32) & 255u32).to_u8()); out.push((v & 255u32).to_u8()) }
+
+/// Glyph numbers stay as they are; unused outlines become empty. `used` grows to take in the parts
+/// of compound glyphs.
+pub fn subset(b: [u8], index: u64, mut used: Vec<bool>) -> Subset fails { Error } {
+    let base: u64 = 0u64
+    if u32_at(b, 0u64)? == 0x74746366u32 { base = u32_at(b, 12u64 + index * 4u64)?.to_u64() }
+    let .Some(head) = span(b, base, 0x68656164u32)? else { fail .NotAFont }
+    let bbox = [i16_at(b, head.0 + 36u64)?, i16_at(b, head.0 + 38u64)?, i16_at(b, head.0 + 40u64)?, i16_at(b, head.0 + 42u64)?]
+    if span(b, base, 0x43464620u32)? is .Some(cff) {
+        let bytes = b[cff.0..cff.0 + cff.1].to_vec()
+        blank_cff(mut bytes, used)?
+        return Subset { bytes: move bytes, cff: true, bbox }
+    }
+    let .Some(loca) = span(b, base, 0x6c6f6361u32)? else { fail .NotAFont }
+    let .Some(glyf) = span(b, base, 0x676c7966u32)? else { fail .NotAFont }
+    let .Some(maxp) = span(b, base, 0x6d617870u32)? else { fail .NotAFont }
+    let count = u16_at(b, maxp.0 + 4u64)?.to_u64()
+    let long = u16_at(b, head.0 + 50u64)? != 0u32
+    while used.len() < count { used.push(false) }
+    used[0u64] = true
+    let work: Vec<u64> = []
+    for g in 0..count { if used[g] { work.push(g) } }
+    let i: u64 = 0u64
+    while i < work.len() {
+        let g = work[i]
+        i += 1u64
+        let (from, to) = glyph_span(b, loca.0, glyf, long, g)?
+        if to < from + 10u64 || i16_at(b, from)? >= 0i32 { continue }
+        let at = from + 10u64
+        loop {
+            let flags = u16_at(b, at)?
+            let part = u16_at(b, at + 2u64)?.to_u64()
+            if part < count { if !used[part] { used[part] = true; work.push(part) } }
+            at += 4u64 + (if flags & 1u32 != 0u32 { 4u64 } else { 2u64 }) + (if flags & 8u32 != 0u32 { 2u64 } else if flags & 0x40u32 != 0u32 { 4u64 } else if flags & 0x80u32 != 0u32 { 8u64 } else { 0u64 })
+            if flags & 0x20u32 == 0u32 { break }
+        }
+    }
+    let new_loca: Vec<u8> = []
+    let new_glyf: Vec<u8> = []
+    for g in 0..count {
+        put32(mut new_loca, new_glyf.len().to_u32())
+        if !used[g] { continue }
+        let (from, to) = glyph_span(b, loca.0, glyf, long, g)?
+        for k in from..to { new_glyf.push(b[k]) }
+        while new_glyf.len() % 4u64 != 0u64 { new_glyf.push(0u8) }
+    }
+    put32(mut new_loca, new_glyf.len().to_u32())
+    let tags = [0x63767420u32, 0x6670676du32, 0x676c7966u32, 0x68656164u32, 0x68686561u32, 0x686d7478u32, 0x6c6f6361u32, 0x6d617870u32, 0x70726570u32]
+    let list: Vec<(u32, Vec<u8>)> = []
+    for t in tags {
+        if t == 0x676c7966u32 { list.push((t, std.mem.take(mut new_glyf))); continue }
+        if t == 0x6c6f6361u32 { list.push((t, std.mem.take(mut new_loca))); continue }
+        let .Some(s) = span(b, base, t)? else { continue }
+        let data = b[s.0..s.0 + s.1].to_vec()
+        if t == 0x68656164u32 { data[50u64] = 0u8; data[51u64] = 1u8 }
+        list.push((t, move data))
+    }
+    let out: Vec<u8> = []
+    put32(mut out, 0x00010000u32)
+    let n = list.len().to_u32()
+    let pow: u32 = 1u32
+    let log: u32 = 0u32
+    while pow * 2u32 <= n { pow *= 2u32; log += 1u32 }
+    put16(mut out, n)
+    put16(mut out, pow * 16u32)
+    put16(mut out, log)
+    put16(mut out, (n - pow) * 16u32)
+    let at = 12u64 + list.len() * 16u64
+    for x in list {
+        put32(mut out, x.0)
+        put32(mut out, checksum(x.1))
+        put32(mut out, at.to_u32())
+        put32(mut out, x.1.len().to_u32())
+        at += (x.1.len() + 3u64) / 4u64 * 4u64
+    }
+    for x in list { for c in x.1 { out.push(c) }; while out.len() % 4u64 != 0u64 { out.push(0u8) } }
+    Subset { bytes: move out, cff: false, bbox }
+}
+
+priv fn glyph_span(b: [u8], loca: u64, glyf: (u64, u64), long: bool, g: u64) -> (u64, u64) fails { Error } {
+    let (from, to) = if long { (u32_at(b, loca + g * 4u64)?.to_u64(), u32_at(b, loca + g * 4u64 + 4u64)?.to_u64()) } else { (u16_at(b, loca + g * 2u64)?.to_u64() * 2u64, u16_at(b, loca + g * 2u64 + 2u64)?.to_u64() * 2u64) }
+    if to < from || to > glyf.1 { fail .Truncated }
+    (glyf.0 + from, glyf.0 + to)
+}
+
+priv fn checksum(b: [u8]) -> u32 {
+    let sum: u64 = 0u64
+    let i: u64 = 0u64
+    while i < b.len() {
+        for k in 0..4u64 { sum += (if i + k < b.len() { b[i + k].to_u64() } else { 0u64 }) << (24u64 - k * 8u64) }
+        sum = sum & 0xffffffffu64
+        i += 4u64
+    }
+    sum.to_u32()
+}
+
+/// Where an index's data starts, its count, offset size and offsets' place, and where it ends.
+priv struct Index { count: u64, size: u64, offsets: u64, data: u64, end: u64 }
+
+priv fn number(b: [u8], at: u64, size: u64) -> u64 fails { Error } {
+    if at + size > b.len() { fail .Truncated }
+    let n: u64 = 0u64
+    for k in 0..size { n = n * 256u64 + b[at + k].to_u64() }
+    n
+}
+
+priv fn index_at(b: [u8], at: u64) -> Index fails { Error } {
+    let count = u16_at(b, at)?.to_u64()
+    if count == 0u64 { return Index { count, size: 1u64, offsets: at + 2u64, data: at + 2u64, end: at + 2u64 } }
+    let size = number(b, at + 2u64, 1u64)?
+    if size == 0u64 || size > 4u64 { fail .NotAFont }
+    let offsets = at + 3u64
+    // Offsets count from the byte before the data.
+    let data = offsets + (count + 1u64) * size - 1u64
+    Index { count, size, offsets, data, end: data + number(b, offsets + count * size, size)? }
+}
+
+/// Turns unused glyphs into nothing without moving anything: runs of "end" compress to almost none.
+priv fn blank_cff(mut b: Vec<u8>, used: Vec<bool>) fails { Error } {
+    let names = index_at(b.view_of(), number(b.view_of(), 2u64, 1u64)?)?
+    let tops = index_at(b.view_of(), names.end)?
+    let at = tops.data + 1u64
+    let end = tops.end
+    let value: u64 = 0u64
+    let place: u64 = 0u64
+    while at < end && at < b.len() {
+        let c = b[at].to_u64()
+        if c == 17u64 { place = value; break }
+        if c == 29u64 { value = number(b.view_of(), at + 1u64, 4u64)?; at += 5u64 } else if c == 28u64 { value = number(b.view_of(), at + 1u64, 2u64)?; at += 3u64 } else if c == 30u64 {
+            at += 1u64
+            while at < b.len() && b[at] & 15u8 != 15u8 { at += 1u64 }
+            at += 1u64
+        } else if c >= 247u64 && c <= 254u64 { value = if c < 251u64 { (c - 247u64) * 256u64 + number(b.view_of(), at + 1u64, 1u64)? + 108u64 } else { 0u64 }; at += 2u64 } else if c >= 32u64 { value = if c >= 139u64 { c - 139u64 } else { 0u64 }; at += 1u64 } else { at += if c == 12u64 { 2u64 } else { 1u64 } }
+    }
+    if place == 0u64 { fail .NotAFont }
+    let x = index_at(b.view_of(), place)?
+    if x.end > b.len() { fail .Truncated }
+    // Glyph 0 stays: every font needs it.
+    for g in 1..x.count {
+        if g < used.len() { if used[g] { continue } }
+        let from = x.data + number(b.view_of(), x.offsets + g * x.size, x.size)?
+        let to = x.data + number(b.view_of(), x.offsets + (g + 1u64) * x.size, x.size)?
+        if to > b.len() { fail .Truncated }
+        for k in from..to { b[k] = 14u8 }
+    }
+}

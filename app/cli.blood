@@ -25,13 +25,18 @@ priv fn run_commands(args: Vec<str>) -> u8 needs { std.sys.Host } {
     for i in 3..args.len() {
         let (id, a) = parse_call(args[i])
         let fonts = e.d.fonts.len()
+        if id == "insert.picture" {
+            if put_picture(mut e, a.text("path")) is .Err(m) { std.sys.Stdio.eprintln("$id: $m"); return 1u8 }
+            continue
+        }
         match e.run(id, a) {
             .Ok(m) => { if e.d.fonts.len() > fonts { let _ = add_fonts(mut e.book, mut e.faces, mut known, e.d, fonts); e.relayout() }; if !m.is_empty() { say("$id: $m") } }
             .Err(m) => { std.sys.Stdio.eprintln("$id: $m"); return 1u8 }
         }
     }
     e.open_story(0u32)
-    if save_file(mut e.d, args[2u64]) is .Some(m) { std.sys.Stdio.eprintln(m); return 1u8 }
+    if save_as(mut e, args[2u64]) is .Some(m) { std.sys.Stdio.eprintln(m); return 1u8 }
+    std.sys.Stdio.eprintln("Saved ${args[2u64]}.${left_out(args[2u64])}")
     0u8
 }
 

@@ -22,6 +22,9 @@ pub struct Face {
     /// Character ranges sorted by `last`.
     ranges: Vec<Range>
     advances: Vec<u32>
+    /// Where it came from, for embedding.
+    pub file: str
+    pub index: u64
 }
 
 /// Characters `first..=last` map to glyphs from `glyph` up, or through `Face.advances`' own map.
@@ -102,7 +105,7 @@ pub fn Face.parse(b: [u8], index: u64) -> Face fails { Error } {
             descent = wd
         }
     }
-    let f = Face { units, ascent, descent, gap: std.num.max(gap, 0i32), glyphs, draw_ascent, draw_descent, fast: [], ranges: [], advances: move advances }
+    let f = Face { units, ascent, descent, gap: std.num.max(gap, 0i32), glyphs, draw_ascent, draw_descent, fast: [], ranges: [], advances: move advances, file: "", index }
     read_cmap(b, cmap, mut f.ranges)?
     for c in 0..FAST {
         let g = f.glyph(c.to_u32())
@@ -207,7 +210,7 @@ pub fn Book.new() -> Book { Book { faces: [] } }
 
 /// A face whose characters all have the same width, for tests and for a missing font.
 pub fn Face.fixed(units: u32, advance: u32, ascent: i32, descent: i32) -> Face {
-    Face { units, ascent, descent, gap: 0i32, glyphs: 1u32, draw_ascent: ascent, draw_descent: descent, fast: [], ranges: [], advances: [advance] }
+    Face { units, ascent, descent, gap: 0i32, glyphs: 1u32, draw_ascent: ascent, draw_descent: descent, fast: [], ranges: [], advances: [advance], file: "", index: 0u64 }
 }
 
 /// Hides embedded bitmaps by renaming their tables; true if there were any. The window toolkit

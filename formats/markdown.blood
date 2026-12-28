@@ -1,0 +1,264 @@
+/// Markdown: headings, emphasis, code, links, quotes, lists, tables and rules.
+namespace formats
+
+priv fn lead(t: str) -> u64 { let n: u64 = 0u64; while n < t.len() && t.byte(n) == ' ' { n += 1u64 }; n }
+
+priv fn is_rule(t: str) -> bool {
+    let s = t.replace(" ", "")
+    s.len() >= 3u64 && (s.replace("-", "").is_empty() || s.replace("*", "").is_empty() || s.replace("_", "").is_empty())
+}
+
+/// Length of a list mark such as `- ` or `12. `, and whether it's numbered.
+priv fn bullet(t: str) -> Option<(u64, bool)> {
+    if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") { return .Some((2u64, false)) }
+    let n: u64 = 0u64
+    while n < t.len() && t.byte(n) >= '0' && t.byte(n) <= '9' { n += 1u64 }
+    if n > 0u64 && n < 10u64 && n + 1u64 < t.len() && (t.byte(n) == '.' || t.byte(n) == ')') && t.byte(n + 1u64) == ' ' { return .Some((n + 2u64, true)) }
+    .None
+}
+
+priv fn row_of(t: str) -> Vec<str> {
+    let s = t.trim().clone()
+    if s.starts_with("|") { s = s[1u64..s.len()].clone() }
+    if s.ends_with("|") && !s.ends_with("\\|") { s = s[0u64..s.len() - 1u64].clone() }
+    let out: Vec<str> = []
+    for c in s.replace("\\|", "\u{1}").split("|") { out.push(c.trim().replace("\u{1}", "|")) }
+    out
+}
+
+priv fn is_divider(t: str) -> bool { t.contains("-") && t.contains("|") && t.replace("-", "").replace("|", "").replace(":", "").trim().is_empty() }
+
+pub fn read_markdown(bytes: [u8]) -> doc.Document {
+    let b = Build.new()
+    let whole = decode(bytes).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+    let lines = whole.split("\n")
+    let mono = b.d.font_index("Courier New")
+    let code = doc.CharProps { font: mono, size: 20u32 }
+    // One list record per run of items, so numbering starts over after other text.
+    let lists: [u32; 2] = [0u32, 0u32]
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let raw: view str = lines[i]
+        let pad = lead(raw)
+        let t = raw.trim().clone()
+        i += 1u64
+        if t.is_empty() { continue }
+        if t.starts_with("```") || t.starts_with("~~~") {
+            let fence = t[0u64..3u64].clone()
+            while i < lines.len() && !lines[i].trim().starts_with(fence) {
+                b.add(lines[i], code)
+                b.props = doc.ParaProps { after: 0i32, line: 240i32, rule: .Multiple, shade: doc.COLOR_SET | 0xf2f2f2u32 }
+                b.finish()
+                i += 1u64
+            }
+            i += 1u64
+            continue
+        }
+        let level: u64 = 0u64
+        while level < t.len() && t.byte(level) == '#' { level += 1u64 }
+        if level > 0u64 && level < 7u64 && (level == t.len() || t.byte(level) == ' ') {
+            let s = b.d.usual_style("heading $level")
+            inline(mut b, t[level..t.len()].trim(), doc.CharProps {}, code)
+            b.props = doc.ParaProps { style: s }
+            b.finish()
+            lists = [0u32, 0u32]
+            continue
+        }
+        if is_rule(t) {
+            let e = doc.Border {}
+            let x = b.d.intern_borders([e, e, doc.Border { size: 6i32, color: doc.COLOR_AUTO }, e, e])
+            b.props = doc.ParaProps { borders: x }
+            b.finish()
+            continue
+        }
+        if i < lines.len() && t.contains("|") && is_divider(lines[i]) {
+            let rows: Vec<Vec<Vec<doc.Para>>> = []
+            let line = t.clone()
+            i += 1u64
+            loop {
+                let cells: Vec<Vec<doc.Para>> = []
+                for c in row_of(line) {
+                    inline(mut b, c, if rows.is_empty() { doc.CharProps { bold: .On } } else { doc.CharProps {} }, code)
+                    b.finish()
+                    cells.push([b.d.paras.try_pop() ?? engine.new_para("", 0u32, 0u32)])
+                }
+                rows.push(move cells)
+                if i >= lines.len() || !lines[i].contains("|") { break }
+                line = lines[i].clone()
+                i += 1u64
+            }
+            b.table(move rows, true)
+            continue
+        }
+        if bullet(t) is .Some(m) {
+            let which: u64 = if m.1 { 1u64 } else { 0u64 }
+            if lists[which] == 0u32 { lists[which] = b.d.new_list(if m.1 { .Decimal } else { .Bullet }, "") }
+            let body = t[m.0..t.len()].clone()
+            // Text on the next lines without a mark belongs to the item.
+            while i < lines.len() && !lines[i].trim().is_empty() && bullet(lines[i].trim()) is .None && lead(lines[i]) > pad { body.push(" "); body.push(lines[i].trim()); i += 1u64 }
+            if body.starts_with("[ ] ") { body = "☐ ${body[4u64..body.len()]}" } else if body.starts_with("[x] ") || body.starts_with("[X] ") { body = "☒ ${body[4u64..body.len()]}" }
+            inline(mut b, body, doc.CharProps {}, code)
+            b.props = doc.ParaProps { num: lists[which], level: std.num.min(pad / 2u64, 8u64).to_u32(), after: 0i32 }
+            b.finish()
+            continue
+        }
+        lists = [0u32, 0u32]
+        let quote = t.starts_with(">")
+        let body = ""
+        let line = move t
+        loop {
+            let hard = i > 0u64 && lines[i - 1u64].ends_with("  ")
+            let s = if quote && line.starts_with(">") { line[1u64..line.len()].trim().clone() } else { line.clone() }
+            body.push(s)
+            if i >= lines.len() { break }
+            let next = lines[i].trim().clone()
+            if next.is_empty() || next.starts_with("#") || next.starts_with("```") || bullet(next) is .Some(_) || is_rule(next) || (next.starts_with(">") != quote) { break }
+            body.push(if hard { "\u{b}" } else { " " })
+            line = move next
+            i += 1u64
+        }
+        inline(mut b, body, doc.CharProps {}, code)
+        if quote { let s = b.d.usual_style("quote"); b.props = doc.ParaProps { style: s } }
+        b.finish()
+    }
+    b.done()
+}
+
+/// Where `mark` next stands at or after `at`, not escaped.
+priv fn seek(t: str, mark: str, at: u64) -> Option<u64> {
+    let i = at
+    while i + mark.len() <= t.len() {
+        if t.byte(i) == '\\' { i += 2u64; continue }
+        if t.is_char_boundary(i) && t.is_char_boundary(i + mark.len()) { if t[i..i + mark.len()] == mark { return .Some(i) } }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn inline(mut b: Build, t: str, c: doc.CharProps, code: doc.CharProps) {
+    let i: u64 = 0u64
+    let from: u64 = 0u64
+    while i < t.len() {
+        let x = t.byte(i)
+        let took: u64 = 0u64
+        if x == '\\' && i + 1u64 < t.len() && !engine.is_word(t.byte(i + 1u64)) && t.byte(i + 1u64) < 128u8 {
+            b.add(t[from..i], c)
+            from = i + 1u64
+            i += 2u64
+            continue
+        }
+        if x == '`' {
+            if seek(t, "`", i + 1u64) is .Some(e) { b.add(t[from..i], c); b.add(t[i + 1u64..e], code.over(c)); took = e + 1u64 }
+        } else if x == '*' || x == '_' || x == '~' {
+            let one = t[i..i + 1u64].clone()
+            let two = "$one$one"
+            // An underscore inside a word is just an underscore.
+            let inside = x == '_' && i > 0u64 && engine.is_word(t.byte(i - 1u64))
+            let double = i + 2u64 < t.len() && t.byte(i + 1u64) == x
+            let mark = if double { move two } else { move one }
+            let open = i + mark.len()
+            if !inside && (x != '~' || double) && open < t.len() && t.byte(open) != ' ' {
+                if seek(t, mark, open) is .Some(hit) {
+                    let e = hit
+                    if e > open {
+                        // Three in a row close the inner one first.
+                        if double && e + 2u64 < t.len() && t.byte(e + 2u64) == x { e += 1u64 }
+                        b.add(t[from..i], c)
+                        inline(mut b, t[open..e], if x == '~' { doc.CharProps { strike: .On, ..c } } else if double { doc.CharProps { bold: .On, ..c } } else { doc.CharProps { italic: .On, ..c } }, code)
+                        took = e + mark.len()
+                    }
+                }
+            }
+        } else if x == '[' || (x == '!' && i + 1u64 < t.len() && t.byte(i + 1u64) == '[') {
+            let open = if x == '[' { i + 1u64 } else { i + 2u64 }
+            if seek(t, "](", open) is .Some(m) {
+                if seek(t, ")", m + 2u64) is .Some(e) {
+                    b.add(t[from..i], c)
+                    let to = t[m + 2u64..e].trim().split(" ")[0u64].clone()
+                    if x == '[' {
+                        let s = b.d.usual_style("hyperlink")
+                        b.link(to)
+                        inline(mut b, t[open..m], doc.CharProps { style: s, ..c }, code)
+                        b.unlink()
+                    } else { b.add(t[open..m], doc.CharProps { italic: .On, ..c }) }
+                    took = e + 1u64
+                }
+            }
+        }
+        if took > 0u64 { i = took; from = i } else { i += 1u64 }
+    }
+    b.add(t[from..t.len()], c)
+}
+
+priv fn guard(t: str) -> str { t.replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("`", "\\`").replace("[", "\\[") }
+
+/// One paragraph's text with its marks. Marks sit against the letters, not the spaces around.
+priv fn marked(d: doc.Document, p: doc.Para, heading: bool) -> str {
+    let out = ""
+    let link = ""
+    for x in pieces(d, p) {
+        if x.object != 0u64 {
+            let o: view doc.Object = d.objects[x.object]
+            if o.kind is .Open && o.raw.starts_with("<w:hyperlink") { link = o.label.clone(); out.push("[") } else if o.kind is .Close && !link.is_empty() { out.push("]($link)"); link = "" } else { out.push(guard(object_text(d, x.object))) }
+            continue
+        }
+        if x.look.hidden is .On { continue }
+        let t = x.text.replace("\u{b}", "\u{1}").replace("\u{c}", "").replace("\u{e}", "")
+        let body = t.trim().clone()
+        if body.is_empty() { out.push(t); continue }
+        let a = (try t.find(body)).ok() ?? 0u64
+        let mark = ""
+        if x.look.bold is .On && !heading { mark.push("**") }
+        if x.look.italic is .On { mark.push("*") }
+        if x.look.strike is .On { mark.push("~~") }
+        let back = "${if x.look.strike is .On { "~~" } else { "" }}${if x.look.italic is .On { "*" } else { "" }}${if x.look.bold is .On && !heading { "**" } else { "" }}"
+        out.push(t[0u64..a])
+        out.push(mark)
+        out.push(guard(body))
+        out.push(back)
+        out.push(t[a + body.len()..t.len()])
+    }
+    // Neighbours that share a mark don't need it closed and opened again.
+    out.replace("****", "").replace("\u{1}", "  \n")
+}
+
+pub fn write_markdown(d: doc.Document) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    let listed = false
+    while i < d.paras.len() {
+        let p: view doc.Para = d.paras[i]
+        if p.cell != 0u32 {
+            let (a, z) = d.table_range(i)
+            if listed { out.push("\n"); listed = false }
+            let rows = table_cells(d, a)
+            for r in 0..rows.len() {
+                out.push("|")
+                for c in rows[r] { out.push(" "); for k in c.0..c.1 { if k > c.0 { out.push("<br>") }; out.push(marked(d, d.paras[k], false).replace("|", "\\|").replace("  \n", "<br>")) }; out.push(" |") }
+                out.push("\n")
+                if r == 0u64 { out.push("|"); for _ in rows[0u64] { out.push(" --- |") }; out.push("\n") }
+            }
+            out.push("\n")
+            i = z
+            continue
+        }
+        let q = d.resolve_at(i)
+        let level = heading_of(d, i)
+        let t = marked(d, p, level != 0u32)
+        i += 1u64
+        if d.level_of(q) is .Some(at) {
+            for _ in 0..at.1 { out.push("    ") }
+            out.push(if d.lists[at.0].levels[at.1].format is .Bullet { "- " } else { "1. " })
+            out.push(t)
+            out.push("\n")
+            listed = true
+            continue
+        }
+        if listed { out.push("\n"); listed = false }
+        if t.trim().is_empty() { continue }
+        if level != 0u32 { for _ in 0..std.num.min(level, 6u32) { out.push("#") }; out.push(" ") } else if d.styles[d.para_style(p.props).to_u64()].name.lower() == "quote" { out.push("> ") } else if t.starts_with("#") || t.starts_with(">") || bullet(t) is .Some(_) { out.push("\\") }
+        out.push(t)
+        out.push("\n\n")
+    }
+    out
+}

@@ -70,6 +70,7 @@ pub fn Loaded.slot_for(mut out: Loaded, file: str, index: u64) -> Option<u32> ne
     for i in 0..out.found.len() { if out.found[i] == file { return .Some(i.to_u32()) } }
     let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => return .None }
     let face = font.Face.parse(bytes, index) catch { font.Error.NotAFont | font.Error.Truncated => return .None }
+    face.file = file.clone()
     out.book.faces.push(move face)
     let shown = if font.hide_bitmaps(mut bytes, index) ?? false { cached(file, bytes) ?? file.clone() } else { file.clone() }
     out.found.push(file.clone())

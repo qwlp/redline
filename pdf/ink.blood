@@ -1,0 +1,31 @@
+/// What a page looks like, as a list the window and the PDF writer both draw from.
+namespace paper
+
+/// Colours are 0xRRGGBB.
+@derive(Copy)
+pub struct Shape { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub fill: u32, pub radius: f32 = 0.0, pub border_w: f32 = 0.0, pub border: u32 = 0u32 }
+
+/// Text `[from, to)` of `Ink.text` with its first letter's origin at `x`, `base`. A `face` of
+/// `PLAIN` is the window's own font.
+@derive(Copy)
+pub struct Run { pub from: u64, pub to: u64, pub face: u32, pub size: f32, pub x: f32, pub base: f32, pub w: f32, pub color: u32 }
+
+@derive(Copy)
+pub struct Pic { pub media: u32, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+@derive(Copy)
+pub enum Op { Shape(Shape), Run(Run) }
+
+pub const PLAIN: u32 = 0xffffu32
+
+pub struct Ink { pub ops: Vec<Op>, pub text: str, pub pics: Vec<Pic> }
+
+pub fn Ink.new() -> Ink { Ink { ops: [], text: "", pics: [] } }
+
+pub fn Ink.shape(mut i: Ink, s: Shape) { i.ops.push(.Shape(s)) }
+
+pub fn Ink.run(mut i: Ink, text: str, face: u32, size: f32, x: f32, base: f32, w: f32, color: u32) {
+    let from = i.text.len()
+    i.text.push(text)
+    i.ops.push(.Run(Run { from, to: i.text.len(), face, size, x, base, w, color }))
+}

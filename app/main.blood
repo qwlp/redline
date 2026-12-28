@@ -8,17 +8,24 @@ pub fn main() -> u8 {
 priv fn why(e: docx.Error) -> str { match e { .NotADocument { why } => why.clone() } }
 
 /// Opens `path`; a missing file is a new document that will be saved there.
-priv fn open_file(path: str) -> Result<doc.Document, str> needs { std.sys.Fs } {
+pub fn open_file(path: str) -> Result<doc.Document, str> needs { std.sys.Fs } {
     if path.is_empty() { return .Ok(doc.Document.blank()) }
     let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => return .Err("Can't look at $path") }
     if !there { return .Ok(doc.Document.blank()) }
     let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
+    match kind_of(path) {
+        "txt" => return .Ok(formats.read_text(bytes.view_of()))
+        "md" => return .Ok(formats.read_markdown(bytes.view_of()))
+        "html" => return .Ok(formats.read_html(bytes.view_of()))
+        "rtf" => return .Ok(formats.read_rtf(bytes.view_of()))
+        _ => {}
+    }
     let d = docx.read(move bytes) catch { e => return .Err("Can't open $path: ${why(e)}") }
     .Ok(move d)
 }
 
 /// Returns what went wrong, or `None` once the file is safely in place.
-priv fn save_file(mut d: doc.Document, path: str) -> Option<str> needs { std.sys.Fs } {
+pub fn save_file(mut d: doc.Document, path: str) -> Option<str> needs { std.sys.Fs } {
     let bytes = docx.write(mut d) catch { e => return .Some(why(e)) }
     std.sys.Fs.write_atomic(path, bytes.view_of()) catch { std.sys.IoError { .. } => return .Some("$path can't be written") }
     .None
@@ -28,6 +35,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     let args = std.os.args()
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
     if args.len() >= 3u64 && args[0u64] == "run" { return run_commands(args) }
+    if args.len() == 3u64 && args[0u64] == "convert" { return convert(args[1u64], args[2u64]) }
     if args.len() == 1u64 && args[0u64] == "commands" { return list_commands() }
     if args.len() == 2u64 && args[0u64] == "--bench" { return bench(args[1u64]) }
     let path = ""
@@ -43,12 +51,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
         .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 }
     }
     let Loaded { book, faces, files, found } = load_fonts(d)
-    let s = State {
-        story_page: 0u64, pics: Map.new(), hopeless: [], typed: ""
-        e: engine.Editor.new(move d, move book, move faces)
-        scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, want: .None
-        commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
-    }
+    let s = new_state(engine.Editor.new(move d, move book, move faces))
     s.e.path = move path
     s.e.today = today()
     for c in s.commands { if !c.key.is_empty() { s.keys.insert(c.key.clone(), c.id.clone()) } }
@@ -91,6 +94,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             if picture(s.e.d, m) is .Some(p) {
                 let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
             }
+            if !id.is_none() { s.drawable.push(m) }
             s.pics.insert(m, id)
             r.invalidate(ui.app.MAIN)
         }
@@ -111,17 +115,23 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                         s.e.path = w.1.clone()
                         s.e.today = today()
                         s.pics = Map.new()
+                        s.drawable = []
                         s.scroll = 0.0
                         fonts = s.e.d.fonts.len()
                         s.status = w.1.clone()
                     }
                 }
+            } else if w.0 == "file.exportPdf" || w.0 == "file.print" {
+                s.status = match export(mut s, w.1, w.0 == "file.print") { .Ok(m) => m, .Err(m) => m }
+            } else if w.0 == "insert.picture" {
+                s.status = match put_picture(mut s.e, w.1) { .Ok(m) => m, .Err(m) => m }
+                s.reveal()
             } else {
                 let story = s.e.active
                 let (anchor, caret) = (s.e.anchor, s.e.caret)
                 s.e.open_story(0u32)
                 if !w.1.is_empty() { s.e.path = w.1.clone() }
-                s.status = if save_file(mut s.e.d, s.e.path) is .Some(m) { "Not saved: $m" } else { s.e.changed = false; "Saved ${s.e.path}" }
+                s.status = if save_as(mut s.e, s.e.path) is .Some(m) { "Not saved: $m" } else { s.e.changed = false; "Saved ${s.e.path}.${left_out(s.e.path)}" }
                 if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
             }
             r.invalidate(ui.app.MAIN)
@@ -213,11 +223,19 @@ priv fn all_text(d: doc.Document) -> str {
 }
 
 /// Decodes a picture from the document or its file.
-priv fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
+pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
     let x: view doc.Media = d.media[m.to_u64()]
     let caps = image.Caps.default()
     if !x.bytes.is_empty() { return (try image.decode(x.bytes.view_of(), caps)).ok() }
     let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return .None }
     let b = z.bytes(x.part, zip.Options.default()) catch { _ => return .None }
     (try image.decode(b.view_of(), caps)).ok()
+}
+
+priv fn new_state(move e: engine.Editor) -> State {
+    State {
+        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], window: true, typed: "", e: move e
+        scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, want: .None
+        commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
+    }
 }

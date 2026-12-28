@@ -1,0 +1,177 @@
+/// Plain text, Markdown, HTML and RTF, read into the document model and written from it.
+namespace formats
+
+/// Makes a document one paragraph at a time.
+pub struct Build {
+    pub d: doc.Document
+    pub text: str
+    pub spans: Vec<doc.Span>
+    pub props: doc.ParaProps
+    pub cell: u32
+}
+
+pub fn Build.new() -> Build {
+    let d = doc.Document.blank()
+    d.paras.clear()
+    Build { d: move d, text: "", spans: [], props: doc.ParaProps {}, cell: 0u32 }
+}
+
+pub fn Build.add(mut b: Build, text: str, c: doc.CharProps) {
+    if text.is_empty() { return }
+    b.text.push(text)
+    let format = b.d.intern(c)
+    let end = b.text.len().to_u32()
+    let n = b.spans.len()
+    if n > 0u64 && b.spans[n - 1u64].format == format { b.spans[n - 1u64].end = end } else { b.spans.push(doc.Span { end, format }) }
+}
+
+pub fn Build.object(mut b: Build, move o: doc.Object, c: doc.CharProps) {
+    b.d.objects.push(move o)
+    b.add("\u{fffc}", doc.CharProps { object: (b.d.objects.len() - 1u64).to_u32(), ..c })
+}
+
+/// A link around whatever `Build.add` puts in before the matching `Close`.
+pub fn Build.link(mut b: Build, to: str) { b.object(doc.Object.plain(.Open, "<w:hyperlink r:id=\"wc-link:${docx.esc(to)}\">", to), doc.CharProps {}) }
+
+pub fn Build.unlink(mut b: Build) { b.object(doc.Object.plain(.Close, "", ""), doc.CharProps {}) }
+
+/// Ends the paragraph; the next starts with no settings of its own.
+pub fn Build.finish(mut b: Build) {
+    if b.spans.is_empty() { b.spans.push(doc.Span { end: 0u32, format: 0u32 }) }
+    let rev = b.d.stamp()
+    b.d.paras.push(doc.Para { text: std.mem.take(mut b.text), spans: std.mem.take(mut b.spans), props: b.props, cell: b.cell, rev })
+    b.props = doc.ParaProps {}
+}
+
+/// Rows of cells, each a list of ready paragraphs.
+pub fn Build.table(mut b: Build, move rows: Vec<Vec<Vec<doc.Para>>>, header: bool) {
+    let cols: u64 = 1u64
+    for r in rows { cols = std.num.max(cols, r.len()) }
+    if rows.is_empty() || cols > 63u64 { return }
+    let line = doc.Border { size: 4i32, color: doc.COLOR_AUTO }
+    let id = b.d.tables.len().to_u32()
+    let s = b.d.sections[0u64]
+    let grid: Vec<i32> = []
+    for _ in 0..cols { grid.push((s.width - s.left - s.right) / cols.to_i32()) }
+    let list: Vec<doc.Row> = []
+    for r in 0..rows.len() {
+        let row = doc.Row { cells: [], height: 0i32, exact: false, header: header && r == 0u64, whole: false, raw: "", trail: "" }
+        for c in 0..cols {
+            let ix = b.d.cells.len().to_u32()
+            row.cells.push(ix)
+            b.d.cells.push(doc.Cell { table: id, row: r.to_u32(), col: c.to_u32(), span: 1u32, merge: .None, props: doc.TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: true })
+            let any = false
+            if c < rows[r].len() { for p in rows[r][c] {
+                let q = p.clone()
+                q.cell = ix
+                if q.props.after == doc.UNSET { q.props.after = 0i32 }
+                b.d.paras.push(move q)
+                any = true
+            } }
+            if !any { b.cell = ix; b.props.after = 0i32; b.finish() }
+        }
+        list.push(move row)
+    }
+    b.cell = 0u32
+    b.d.tables.push(doc.Table { rows: move list, grid: move grid, style: 0u32, raw: "", props: doc.TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line, ..doc.TABLE_BASE } })
+}
+
+/// The document, which always ends in an ordinary paragraph.
+pub fn Build.done(mut b: Build) -> doc.Document {
+    if !b.text.is_empty() || !b.spans.is_empty() || b.d.paras.is_empty() { b.finish() }
+    if b.d.paras[b.d.paras.len() - 1u64].cell != 0u32 { b.finish() }
+    std.mem.replace(mut b.d, doc.Document.new())
+}
+
+/// A paragraph cut into pieces with one look each, objects included.
+pub struct Piece { pub text: str, pub look: doc.CharProps, pub object: u64 }
+
+pub fn pieces(d: doc.Document, p: doc.Para) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let from: u64 = 0u64
+    for s in p.spans {
+        let end = s.end.to_u64()
+        if end > from {
+            let c = d.resolve_chars(s.format, p.props)
+            out.push(Piece { text: p.text[from..end].clone(), look: c, object: c.object.to_u64() })
+        }
+        from = end
+    }
+    out
+}
+
+/// 1 to 9 for a heading, or 0.
+pub fn heading_of(d: doc.Document, i: u64) -> u32 { let l = d.resolve_at(i).outline; if l > 9u32 { 0u32 } else { l } }
+
+/// Paragraph indexes where each cell of each row begins and ends.
+pub fn table_cells(d: doc.Document, first: u64) -> Vec<Vec<(u64, u64)>> {
+    let out: Vec<Vec<(u64, u64)>> = []
+    for r in d.tables[d.table_of(first).to_u64()].rows {
+        let row: Vec<(u64, u64)> = []
+        for c in r.cells { if d.cells[c.to_u64()].merge is .Continue { row.push((0u64, 0u64)) } else { row.push(d.cell_range(first, c)) } }
+        out.push(move row)
+    }
+    out
+}
+
+/// Reads text, guessing between UTF-8, UTF-16 and Windows Latin.
+pub fn decode(b: [u8]) -> str {
+    if b.len() >= 2u64 && ((b[0u64] == 0xffu8 && b[1u64] == 0xfeu8) || (b[0u64] == 0xfeu8 && b[1u64] == 0xffu8)) {
+        let low = b[0u64] == 0xffu8
+        let out = ""
+        let i: u64 = 2u64
+        let high: u32 = 0u32
+        while i + 1u64 < b.len() {
+            let u = if low { b[i].to_u32() | (b[i + 1u64].to_u32() << 8u32) } else { (b[i].to_u32() << 8u32) | b[i + 1u64].to_u32() }
+            i += 2u64
+            if u >= 0xd800u32 && u < 0xdc00u32 { high = u; continue }
+            let c = if u >= 0xdc00u32 && u < 0xe000u32 && high != 0u32 { 0x10000u32 + ((high - 0xd800u32) << 10u32) + (u - 0xdc00u32) } else { u }
+            high = 0u32
+            out.push(letter(c))
+        }
+        return out
+    }
+    let from: u64 = if b.len() >= 3u64 && b[0u64] == 0xefu8 && b[1u64] == 0xbbu8 && b[2u64] == 0xbfu8 { 3u64 } else { 0u64 }
+    if (try b[from..b.len()].to_str()).ok() is .Some(s) { return s.clone() }
+    let out = ""
+    for c in b { out.push(latin(c)) }
+    out
+}
+
+/// Characters 128 to 159 of the Windows Latin code page.
+priv const HIGH: [u32; 32] = [0x20acu32, 0x81u32, 0x201au32, 0x192u32, 0x201eu32, 0x2026u32, 0x2020u32, 0x2021u32, 0x2c6u32, 0x2030u32, 0x160u32, 0x2039u32, 0x152u32, 0x8du32, 0x17du32, 0x8fu32, 0x90u32, 0x2018u32, 0x2019u32, 0x201cu32, 0x201du32, 0x2022u32, 0x2013u32, 0x2014u32, 0x2dcu32, 0x2122u32, 0x161u32, 0x203au32, 0x153u32, 0x9du32, 0x17eu32, 0x178u32]
+
+pub fn latin(b: u8) -> str {
+    let c = b.to_u32()
+    let high = HIGH
+    letter(if c >= 128u32 && c < 160u32 { high[(c - 128u32).to_u64()] } else { c })
+}
+
+/// A character by code; tabs and line ends pass, other controls vanish.
+pub fn letter(c: u32) -> str { if c == 9u32 { "\t" } else if c == 10u32 { "\n" } else if c == 13u32 { "\r" } else { engine.from_code(c) ?? "" } }
+
+pub fn read_text(bytes: [u8]) -> doc.Document {
+    let b = Build.new()
+    let t = decode(bytes).replace("\r\n", "\n").replace("\r", "\n")
+    let lines = t.split("\n")
+    let n = lines.len()
+    // A final line end doesn't start another paragraph.
+    if n > 1u64 && lines[n - 1u64].is_empty() { n -= 1u64 }
+    for i in 0..n { b.add(lines[i].replace("\u{c}", ""), doc.CharProps {}); b.finish() }
+    b.done()
+}
+
+/// What an object says in plain text.
+pub fn object_text(d: doc.Document, o: u64) -> str { if d.objects[o].kind is .Field { d.objects[o].label.clone() } else { "" } }
+
+pub fn write_text(d: doc.Document, labels: Vec<str>) -> str {
+    let out = ""
+    for i in 0..d.paras.len() {
+        let p: view doc.Para = d.paras[i]
+        if i < labels.len() { if !labels[i].is_empty() { out.push(labels[i]); out.push("\t") } }
+        for x in pieces(d, p) { if x.look.hidden is .On { continue }; if x.object != 0u64 { out.push(object_text(d, x.object)) } else { out.push(x.text.replace("\u{b}", "\n").replace("\u{c}", "").replace("\u{e}", "")) } }
+        let same_row = p.cell != 0u32 && i + 1u64 < d.paras.len() && d.paras[i + 1u64].cell != p.cell && d.paras[i + 1u64].cell != 0u32 && d.cells[d.paras[i + 1u64].cell.to_u64()].table == d.cells[p.cell.to_u64()].table && d.cells[d.paras[i + 1u64].cell.to_u64()].row == d.cells[p.cell.to_u64()].row
+        out.push(if same_row { "\t" } else { "\n" })
+    }
+    out
+}

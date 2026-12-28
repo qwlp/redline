@@ -1,0 +1,154 @@
+/// PDF export, printing and putting pictures in.
+namespace app
+
+/// The format a file name asks for: `docx`, `txt`, `md`, `html`, `rtf`, or whatever it ends in.
+pub fn kind_of(path: str) -> str {
+    let s = stem(path)
+    if s.len() >= path.len() { return "" }
+    let e = path[s.len() + 1u64..path.len()].lower()
+    match e { "text" | "log" | "csv" => "txt", "markdown" => "md", "htm" | "xhtml" => "html", "docm" | "dotx" | "dotm" => "docx", _ => e }
+}
+
+/// What a format can't hold, said whenever something is saved in it.
+pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", _ => " This format doesn't keep pictures, headers, footers, notes or comments." } }
+
+/// Saves in the format the name asks for. Returns what went wrong.
+pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.Fs } {
+    let labels: Vec<str> = []
+    for l in e.l.lines { labels.push(l.label.clone()) }
+    let text = match kind_of(path) {
+        "docx" | "" => return save_file(mut e.d, path)
+        "txt" => formats.write_text(e.d, labels)
+        "md" => formats.write_markdown(e.d)
+        "html" => formats.write_html(e.d, docx.leaf(stem(path)))
+        "rtf" => formats.write_rtf(e.d, labels)
+        "pdf" => return .Some("Use Export PDF for that")
+        k => return .Some("Files ending in .$k can't be written yet")
+    }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => return .Some("$path can't be written") }
+    .None
+}
+
+/// A path without its extension.
+pub fn stem(path: str) -> str {
+    let i = path.len()
+    while i > 0u64 {
+        i -= 1u64
+        if path.byte(i) == '/' { break }
+        if path.byte(i) == '.' && i > 0u64 { return path[0u64..i].clone() }
+    }
+    path.clone()
+}
+
+/// Draws every page for paper. The view is put back afterwards.
+priv fn leaves(mut s: State) -> Vec<paper.Leaf> {
+    let story = s.e.active
+    let (anchor, caret) = (s.e.anchor, s.e.caret)
+    s.e.open_story(0u32)
+    let at = s.e.caret
+    s.e.set_caret(at, false)
+    let old = (s.zoom, s.scroll, s.view_w, s.view_h, s.marks)
+    s.zoom = paper.SCALE * 72.0 / 96.0
+    s.window = false
+    s.marks = false
+    s.view_w = 0.0
+    let out: Vec<paper.Leaf> = []
+    for n in 0..s.page_count() {
+        s.scroll = 0.0
+        s.scroll = s.sheet(n).y
+        let t = s.sheet(n)
+        s.view_h = t.h
+        let ink = paper.Ink.new()
+        paint_sheet(s, mut ink, n)
+        out.push(paper.Leaf { ink: move ink, w: t.geo.page_w, h: t.geo.page_h, left: t.x, top: t.y })
+    }
+    s.zoom = old.0
+    s.scroll = old.1
+    s.view_w = old.2
+    s.view_h = old.3
+    s.marks = old.4
+    s.window = true
+    if story != 0u32 { s.e.open_story(story) }
+    s.e.anchor = anchor
+    s.e.caret = caret
+    out
+}
+
+priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs } {
+    let photos: Map<u32, paper.Photo> = Map.new()
+    let kept = s.drawable.clone()
+    for m in 1..s.e.d.media.len() {
+        if picture(s.e.d, m.to_u32()) is .Some(p) {
+            photos.insert(m.to_u32(), paper.Photo { w: p.w, h: p.h, pixels: p.pixels.clone() })
+            if !s.drawable.contains(m.to_u32()) { s.drawable.push(m.to_u32()) }
+        }
+    }
+    let pages = leaves(mut s)
+    s.drawable = move kept
+    let need: Vec<bool> = []
+    for _ in s.e.book.faces { need.push(false) }
+    for p in pages { for op in p.ink.ops { if op is .Run(r) { need[if r.face == paper.PLAIN { 0u64 } else { r.face.to_u64() }] = true } } }
+    let sources: Vec<paper.Source> = []
+    for i in 0..need.len() {
+        let f: view font.Face = s.e.book.faces[i]
+        let bytes: Vec<u8> = if !need[i] || f.file.is_empty() { [] } else { std.sys.Fs.read(f.file) catch { std.sys.IoError { .. } => [] } }
+        sources.push(paper.Source { bytes: move bytes, index: f.index })
+    }
+    paper.write(pages, s.e.book, sources, photos, docx.leaf(s.e.path))
+}
+
+/// Writes the document as a PDF, or prints it, in which case `to` names the printer.
+pub fn export(mut s: State, to: str, printing: bool) -> Result<str, str> needs { std.sys.Host } {
+    let p = make_pdf(mut s)
+    let note = if p.lost { " Some text is missing because its font couldn't be embedded." } else if p.rough { " Arabic, Khmer, Indic and similar text isn't joined correctly in PDF yet." } else { "" }
+    let path = to.clone()
+    if printing {
+        let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"
+        path = "$dir/wordcraft-print-${std.perf.now_ns()}.pdf"
+    }
+    std.sys.Fs.write_atomic(path, p.bytes.view_of()) catch { std.sys.IoError { .. } => return .Err("$path can't be written") }
+    if !printing { return .Ok("Exported $path.$note") }
+    let cmd = std.sys.command("lp")
+    cmd.args = if to.is_empty() { ["--", path.clone()] } else { ["-d", to.clone(), "--", path.clone()] }
+    let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} }
+    if got.is_empty() { return .Err("Can't print: the lp command isn't installed") }
+    if got[0u64].stdout.is_empty() { return .Err("The printer didn't take the document") }
+    .Ok("Sent to the printer.$note")
+}
+
+/// Puts a picture file at the caret.
+pub fn put_picture(mut e: engine.Editor, path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
+    let p = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => return .Err("$path isn't a picture that can be shown") }
+    let kind = if bytes[0u64] == 0x89u8 { "png" } else if bytes[0u64] == 0xffu8 { "jpeg" } else if bytes[0u64] == 'G' { "gif" } else if bytes[0u64] == 'B' { "bmp" } else { return .Err("Use a PNG, JPEG, GIF or BMP picture") }
+    e.insert_picture(move bytes, kind, p.w, p.h, docx.leaf(path))
+    .Ok("")
+}
+
+/// `convert IN OUT.pdf`, without a window.
+priv fn convert(from: str, to: str) -> u8 needs { std.sys.Host } {
+    let d = match open_file(from) { .Ok(d) => d, .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 } }
+    if to.lower().ends_with(".docx") {
+        let e = move d
+        if save_file(mut e, to) is .Some(m) { std.sys.Stdio.eprintln(m); return 1u8 }
+        return 0u8
+    }
+    let Loaded { book, faces, found, .. } = load_fonts(d)
+    let s = new_state(engine.Editor.new(move d, move book, move faces))
+    let known = move found
+    let text = all_text(s.e.d)
+    let _ = cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, text)
+    s.e.relayout()
+    s.e.path = from.clone()
+    if !to.lower().ends_with(".pdf") {
+        if save_as(mut s.e, to) is .Some(m) { std.sys.Stdio.eprintln(m); return 1u8 }
+        std.sys.Stdio.eprintln("Saved $to.${left_out(to)}")
+        return 0u8
+    }
+    s.e.today = today()
+    match export(mut s, to, false) {
+        .Ok(m) => { std.sys.Stdio.eprintln(m); 0u8 }
+        .Err(m) => { std.sys.Stdio.eprintln(m); 1u8 }
+    }
+}
