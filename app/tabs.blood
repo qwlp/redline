@@ -1,0 +1,234 @@
+/// The row at the top: a tab for each open document, which can be dragged along the row, to one side
+/// of the pages or out into a window of its own.
+namespace app
+
+priv const TAB_H: f32 = 31.0
+
+priv fn find_room(room: f32) -> f32 { if room > 900.0 { 210.0 } else { 34.0 } }
+
+/// Where the row starts and how wide each tab is.
+pub fn State.tab_room(s: State, room: f32) -> (f32, f32) {
+    let from: f32 = 8.0
+    let n = std.num.max(s.row.order.len().to_f32(), 1.0)
+    (from, std.num.clamp((room - from - 34.0 - find_room(room) - 24.0) / n, 24.0, 232.0))
+}
+
+pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
+    let (from, each) = s.tab_room(room)
+    let w = v.spring("each", each, motion.SETTLE)
+    let last: Option<(u64, u32)> = .None
+    for i in 0..s.row.order.len() {
+        let no = s.row.order[i]
+        // The one being dragged is over the others.
+        if s.row.haul is .Some(h) && h.no == no && h.live { last = .Some((i, no)); continue }
+        one_tab(s, mut v, i, no, from, each, w)
+    }
+    if last is .Some(q) { one_tab(s, mut v, q.0, q.1, from, each, w) }
+    let end = v.spring("end", from + s.row.order.len().to_f32() * each, motion.SETTLE)
+    let st = s.press_style(mut v, false, 7.0)
+    let g = at(mut v, "new", end + 2.0, 6.0)
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(28.0, 28.0) })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0, 13.25, 12.0, 1.5), fill: s.ink(), radius: 0.7 })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(13.25, 8.0, 1.5, 12.0), fill: s.ink(), radius: 0.7 })
+    v.end(move b)
+    v.on_click(.Do { id: "file.new" })
+    v.describe(0u8, "New document")
+    v.end(move g)
+    let pill = find_room(room)
+    let look = v.style(ui.Style { radius: 8.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()), animate: true })
+    let g = at(mut v, "find", room - pill - 8.0, 6.0)
+    let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(pill, 28.0) })
+    glyph(mut v, s.icon("tools.search"), 8.0, 5.0, 18.0, s.quiet())
+    if pill > 100.0 {
+        words(mut v, "Search", 33.0, 0.0, 70.0, 28.0, 12.5, s.quiet(), THIN, .Left)
+        words(mut v, "Ctrl+Shift+P", pill - 100.0, 0.0, 90.0, 28.0, 11.0, s.quiet(), THIN, .Right)
+    }
+    v.end(move b)
+    v.on_click(.Do { id: "tools.search" })
+    v.describe(0u8, "Search commands (Ctrl+Shift+P)")
+    v.end(move g)
+}
+
+priv fn one_tab(s: State, mut v: ui.View<Msg>, i: u64, no: u32, from: f32, each: f32, w: f32) {
+    let e: view engine.Editor = s.editor_of(no)
+    let on = no == s.no
+    let beside = s.shows_beside() && no == s.beside.no
+    let slot = v.spring("tab $no", from + i.to_f32() * each, motion.SETTLE)
+    // Let go, it slides from where it was to its place.
+    let mine = if s.row.haul is .Some(h) { h.no == no && h.live } else { false }
+    let lift = v.spring("lift $no", if mine { 1.0 } else { 0.0 }, motion.SNAP)
+    let x = slot
+    if s.row.haul is .Some(h) && mine { if h.to == 0u32 { x = std.num.clamp(h.x - h.grab, 0.0, std.num.max(s.row.w - w, 0.0)) } } else if s.row.loose.0 == no { x = slot + s.row.loose.1 * lift }
+    let away = if s.row.haul is .Some(h) { mine && h.to != 0u32 } else { false }
+    let wide_tab = w - 3.0
+    let name = title_of(e).replace(" *", "")
+    let g = at(mut v, "tab $no", x, 4.5)
+    let st = v.style(ui.Style { radius: 9.0, fade_enter: true, enter_dy: 5.0, animate: true, bg: if on || mine { .Some(s.surface()) } else { .None }, hover_bg: .Some(if on || mine { s.surface() } else { s.over() }), border_w: 1.0, border: .Some(if on || mine { s.hair() } else if beside { s.tint() } else { ui.Color.clear() }), shadow_blur: if mine { 14.0 } else { 0.0 }, shadow_dy: if mine { 4.0 } else { 0.0 }, shadow_alpha: if mine { 0.25 } else { 0.0 } })
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(wide_tab, TAB_H) })
+    let ink = if away { s.quiet() } else if on { s.ink() } else { s.quiet() }
+    let small = wide_tab < 70.0
+    glyph(mut v, s.icon("=document"), if small { (wide_tab - 18.0) / 2.0 } else { 9.0 }, 6.5, 18.0, if on || beside { s.accent() } else { s.quiet() })
+    let near = s.bar.near_x >= x && s.bar.near_x < x + wide_tab && s.bar.near_y >= 4.0 && s.bar.near_y < 36.0
+    if !small {
+        let shut = on || near
+        let t = shortened(mut v, name, 12.5, wide_tab - 33.0 - 30.0)
+        words(mut v, t, 33.0, 0.0, wide_tab - 33.0 - 28.0, TAB_H, 12.5, ink, if on { FIRM } else { THIN }, .Left)
+        // A dot tells of changes that aren't saved; the pointer turns it into the cross.
+        if e.changed && !near { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(wide_tab - 18.5, TAB_H / 2.0 - 3.5, 7.0, 7.0), fill: s.accent(), radius: 3.5 }) } else if shut {
+            let cross = s.press_style(mut v, false, 5.0)
+            let c = at(mut v, "shut", wide_tab - 26.0, 5.0)
+            let k = v.open_stack("k", ui.Box { style: cross, ..ui.Box.fixed(21.0, 21.0) })
+            glyph(mut v, s.icon("=close"), 3.5, 3.5, 14.0, s.quiet())
+            v.end(move k)
+            v.on_click(.TabShut { no })
+            v.describe(0u8, "Close $name")
+            v.end(move c)
+        }
+    }
+    v.end(move b)
+    v.on_click(.TabTo { no })
+    v.on_drag() { d =>
+        let far = std.f32.abs(d.dx) + std.f32.abs(d.dy)
+        .Some(.TabHaul { no, x: d.x, y: d.y, far, grab: d.start_x - d.rect.x, end: match d.kind { .End => 1u32, .Cancel => 2u32, _ => 0u32 } })
+    }
+    v.describe(if on { 1u8 } else { 0u8 }, name)
+    v.end(move g)
+}
+
+/// A name cut to the room there is.
+pub fn shortened(mut v: ui.View<Msg>, t: str, size: f32, room: f32) -> str {
+    if wide(mut v, t, size) <= room { return t.clone() }
+    let all: Vec<str> = []
+    for c in t.chars() { all.push(std.text.from_scalar(c)) }
+    let (low, high) = (0u64, all.len())
+    while low + 1u64 < high {
+        let mid = (low + high) / 2u64
+        let out = ""
+        for i in 0..mid { out.push(all[i]) }
+        out.push("…")
+        if wide(mut v, out, size) <= room { low = mid } else { high = mid }
+    }
+    let out = ""
+    for i in 0..low { out.push(all[i]) }
+    out.push("…")
+    out
+}
+
+/// A button at the right of the second row.
+pub struct Corner { pub id: str, pub say: str, pub key: str, pub x: f32, pub on: bool }
+
+/// The buttons at the right of the second row that fit beside tabs ending at `used`.
+pub fn State.corners(s: State, room: f32, used: f32) -> Vec<Corner> {
+    let all: Vec<(str, str, str)> = [("=fold", if s.bar.thin { "Show the commands" } else { "Hide the commands" }, "Ctrl+F1"), ("edit.redo", "Redo", "Ctrl+Y"), ("edit.undo", "Undo", "Ctrl+Z"), ("file.save", "Save", "Ctrl+S"), ("view.sideBySide", "Two documents side by side", ""), ("review.commentsPane", "Comments pane", ""), ("view.darkMode", "Light or dark", ""), ("file.share", "Send by email", "")]
+    let out: Vec<Corner> = []
+    let x = room - 36.0
+    for i in 0..all.len() {
+        if x < used + 12.0 { break }
+        let c = all[i].clone()
+        out.push(Corner { on: match c.0 { "review.commentsPane" => s.side == "review.commentsPane", "view.sideBySide" => s.shows_beside(), _ => false }, id: c.0, say: c.1, key: c.2, x })
+        x -= if i == 0u64 || i == 3u64 { 36.0 } else { 29.0 }
+    }
+    out
+}
+
+pub fn State.row_end(s: State, mut v: ui.View<Msg>) -> f32 {
+    let x = 10.0 + wide(mut v, "File", 13.0) + 28.0
+    for t in s.tabs() { x += wide(mut v, t, 13.0) + 22.0 }
+    x
+}
+
+pub fn corner_row(s: State, mut v: ui.View<Msg>, room: f32) {
+    let used = s.row_end(mut v)
+    for c in s.corners(room, used) {
+        let icon = if c.id == "=fold" { s.icon(if s.bar.thin { "=down" } else { "=up" }) } else if c.id == "file.share" { s.icon("=share") } else { s.icon(c.id) }
+        s.icon_button(mut v, c.id, icon, c.x, 1.0, 26.0, c.on, if c.key.is_empty() { c.say.clone() } else { "${c.say} (${c.key})" }, if c.id == "=fold" { Msg.Thin } else { Msg.Do { id: c.id.clone() } })
+    }
+}
+
+/// Where a dragged tab would go, and the tab itself under the pointer.
+pub fn haul_box(s: State, mut v: ui.View<Msg>) {
+    let h = s.row.haul ?? return
+    if !h.live || h.to == 0u32 { return }
+    let (w, top) = (s.row.w, s.bar())
+    let tall = s.row.h - top - s.foot()
+    let zone = match h.to { 1u32 => ui.Rect.new(8.0, top + 8.0, w / 2.0 - 12.0, tall - 16.0), 2u32 => ui.Rect.new(w / 2.0 + 4.0, top + 8.0, w / 2.0 - 12.0, tall - 16.0), _ => ui.Rect.new(w * 0.32, top + tall * 0.18, w * 0.36, tall * 0.64) }
+    let lone = h.to != 3u32 && s.others.is_empty()
+    let say = if lone { "Open a second document first" } else { match h.to { 1u32 => "Show at the left", 2u32 => "Show at the right", _ => if s.others.is_empty() { "The only document here" } else { "Open in a new window" } } }
+    let (x, y) = (v.spring("zone x", zone.x, motion.SETTLE), v.spring("zone y", zone.y, motion.SETTLE))
+    let (zw, zh) = (v.spring("zone w", zone.w, motion.SETTLE), v.spring("zone h", zone.h, motion.SETTLE))
+    let g = at(mut v, "zone", x, y)
+    let look = v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true, radius: 12.0, bg: .Some(s.accent().with_alpha(0.16)), border_w: 2.0, border: .Some(s.accent()) })
+    let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(std.num.max(zw, 1.0), std.num.max(zh, 1.0)) })
+    v.end(move b)
+    v.end(move g)
+    let name = title_of(s.editor_of(h.no)).replace(" *", "")
+    let (cx, cy) = (std.num.clamp(h.x - 40.0, 4.0, std.num.max(w - 244.0, 4.0)), std.num.clamp(h.y + 10.0, 4.0, std.num.max(s.row.h - 62.0, 4.0)))
+    let g = at(mut v, "card", cx, cy)
+    let card = v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true, radius: 10.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.35 })
+    let b = v.open_stack("b", ui.Box { style: card, ..ui.Box.fixed(240.0, 52.0) })
+    glyph(mut v, s.icon("=document"), 12.0, 14.0, 24.0, s.accent())
+    let t = shortened(mut v, name, 13.0, 184.0)
+    words(mut v, t, 46.0, 7.0, 186.0, 20.0, 13.0, s.ink(), FIRM, .Left)
+    words(mut v, say, 46.0, 26.0, 186.0, 18.0, 12.0, s.quiet(), THIN, .Left)
+    v.end(move b)
+    v.end(move g)
+}
+
+/// The second pane with the line beside it. It opens and closes in a moment.
+pub fn beside_pane(s: State, mut v: ui.View<Msg>, left: bool) {
+    let shows = s.shows_beside() && !s.panes.focus
+    let open = v.spring(if left { "pane left" } else { "pane right" }, if shows && s.beside.left == left { 1.0 } else { 0.0 }, motion.SETTLE)
+    // The other side opens at once when only the caret has moved over.
+    let u = if shows { if s.beside.left != left { return }; if s.row.since == 0u64 { 1.0 } else { open } } else { open }
+    if u < 0.005 || s.beside.left != left { return }
+    let clip = v.style(ui.Style { clip_children: true, bg: .Some(rgb(s.skin.desk)) })
+    let g = v.open_row("second", ui.Box { w: .Fixed { pt: std.num.max((s.beside.w + SEAM) * u, 1.0) }, h: .Fill, style: clip })
+    if !left { seam(s, mut v) }
+    let area = v.style(ui.Style { clip_children: true })
+    let p = v.open_stack("beside", ui.Box { w: .Fixed { pt: s.beside.w }, h: .Fill, style: area })
+    if shows { paint_beside(s, mut v) }
+    v.end(move p)
+    v.on_input() { move e => match e.kind {
+        .Down { button: .Left, clicks } => .Send(.GoBeside { x: e.x, y: e.y, clicks, shift: e.mods.shift })
+        .Wheel { dy, .. } => .Send(.Roll { dy, zoom: e.mods.cmd || e.mods.ctrl })
+        _ => .Pass
+    } }
+    if left { seam(s, mut v) }
+    v.end(move g)
+}
+
+priv fn seam(s: State, mut v: ui.View<Msg>) {
+    let look = v.style(ui.Style { bg: .Some(if s.beside.held { s.accent() } else { s.chrome() }), hover_bg: .Some(s.accent()), animate: true })
+    let g = v.open_stack("seam", ui.Box { w: .Fixed { pt: SEAM }, h: .Fill, style: look })
+    v.end(move g)
+    let held = s.beside.held
+    let shape = s.touch.shape
+    v.on_input() { move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(.Seam { what: 0u32, x: e.x })
+        .Move => if held { .Send(.Seam { what: 1u32, x: e.x }) } else if shape != ACROSS { .Send(.Over { shape: ACROSS }) } else { .Pass }
+        .Up { .. } | .Cancel => .Send(.Seam { what: 2u32, x: e.x })
+        .Leave => if held { .Pass } else { .Send(.Over { shape: ARROW }) }
+        _ => .Pass
+    } }
+}
+
+/// Which pane has the caret, and a document that has just come to the front fading in.
+pub fn front_marks(s: State, mut v: ui.View<Msg>) {
+    if s.shows_beside() && !s.panes.focus {
+        let g = v.open_stack("in use", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(s.accent()), overlay: true, blocks_input: false }) })
+        v.end(move g)
+    }
+    let u = s.arriving()
+    if u > 0.0 {
+        let look = v.style(ui.Style { bg: .Some(rgb(s.skin.desk).with_alpha(u)), overlay: true, blocks_input: false })
+        let g = v.open_stack("veil", ui.Box { w: .Fill, h: .Fill, style: look })
+        v.end(move g)
+    }
+}
+
+/// How much of a document that just came to the front is still covered.
+pub fn State.arriving(s: State) -> f32 {
+    if s.still || s.row.since == 0u64 { return 0.0 }
+    let t = (s.quill.now - std.num.min(s.row.since, s.quill.now)).to_f32() / 160000000.0
+    if t >= 1.0 { 0.0 } else { (1.0 - t) * (1.0 - t) }
+}

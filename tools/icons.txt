@@ -397,6 +397,9 @@ view.fullScreenView full_screen_maximize
 view.newWindow window_new!
 view.split split_horizontal
 view.switchWindows window_multiple
+view.nextTab arrow_next
+view.previousTab arrow_previous
+view.moveToWindow tab_desktop_arrow_left
 view.sideBySide layout_column_two
 view.syncScroll arrow_sync
 view.readColumnWidth text_column_one

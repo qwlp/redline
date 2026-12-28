@@ -1,0 +1,94 @@
+/// Files opened while a window is already there go to it. Each window has a box of its own, a folder
+/// for the names of files, and a socket that is knocked on to have it look there.
+namespace app
+
+priv fn box_of(who: str) -> str needs { std.sys.Env } { state_dir("open/$who") }
+
+/// An address needs to be short, so it is made in the folder for this session where there is one.
+priv fn door_of(who: str) -> str needs { std.sys.Env } {
+    let run = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    if run.is_empty() { state_dir("open/$who.door") } else { std.path.join(run, "redline-$who") }
+}
+
+/// The whole name of a file.
+pub fn full_path(p: str) -> str needs { std.sys.Fs } {
+    if p.is_empty() || p.starts_with("/") { return p.clone() }
+    let here = std.sys.Fs.read_link("/proc/self/cwd") catch { _ => return p.clone() }
+    let rest = p.clone()
+    while rest.starts_with("./") { rest = rest[2u64..rest.len()].clone() }
+    std.path.join(here, rest)
+}
+
+/// Gives files to a window that is open, the one used last if it can. Says whether one took them.
+pub fn hand_over(files: Vec<str>) -> bool needs { std.sys.Host } {
+    let all = listed(state_dir("open"), ".at")
+    let last = read_or(state_dir("open/last"), "").trim().clone()
+    let line: Vec<str> = []
+    if all.contains(last) { line.push(last.clone()) }
+    for x in all { if x != last { line.push(x.clone()) } }
+    for who in line {
+        let door = door_of(who)
+        // Whoever left without tidying up doesn't answer.
+        let first = std.sys.Unix.connect(door) catch { _ => { tidy(who); continue } }
+        std.sys.close_quiet(move first)
+        let n = 0u64
+        for f in files {
+            if !put(std.path.join(box_of(who), "${std.sys.Process.pid()}-$n.name"), std.bytes.of_str(f)) { return false }
+            n += 1u64
+        }
+        let again = std.sys.Unix.connect(door) catch { _ => return false }
+        std.sys.close_quiet(move again)
+        raise_window(who)
+        return true
+    }
+    false
+}
+
+/// Only the desktop can bring a window forward; this one is asked where it is known to listen.
+priv fn raise_window(who: str) needs { std.sys.Host } {
+    if (std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? "").is_empty() { return }
+    let cmd = std.sys.command("hyprctl")
+    std.sys.arg(mut cmd, "dispatch")
+    std.sys.arg(mut cmd, "focuswindow")
+    std.sys.arg(mut cmd, "pid:$who")
+    let _ = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+}
+
+priv fn gone(f: str) needs { std.sys.Fs } { if std.sys.Fs.exists(f) catch { std.sys.IoError { .. } => false } { std.sys.Fs.remove(f) catch { std.sys.IoError { .. } => {} } } }
+
+priv fn tidy(who: str) needs { std.sys.Fs, std.sys.Env } {
+    gone(door_of(who))
+    gone(state_dir("open/$who.at"))
+}
+
+/// Opens this window's door.
+pub fn open_door() -> Option<std.os.Fd> needs { std.sys.Host, std.os.Libc } {
+    let who = "${std.sys.Process.pid()}"
+    gone(door_of(who))
+    if !put(state_dir("open/$who.at"), std.bytes.of_str("")) { return .None }
+    // Only this user may knock.
+    let fd = std.sys.Unix.listen_with_mode(door_of(who), 16i32, 0x180u32) catch { _ => { tidy(who); return .None } }
+    // Looking whether someone is there must never wait.
+    std.os.set_nonblocking(fd) catch { _ => { std.sys.close_quiet(move fd); tidy(who); return .None } }
+    .Some(move fd)
+}
+
+pub fn shut_door() needs { std.sys.Host } { tidy("${std.sys.Process.pid()}") }
+
+/// This window is the one in use.
+pub fn in_front() needs { std.sys.Host } { let _ = put(state_dir("open/last"), std.bytes.of_str("${std.sys.Process.pid()}")) }
+
+/// Takes what is in the box.
+pub fn take_post() -> Vec<str> needs { std.sys.Host } {
+    let out: Vec<str> = []
+    let at = box_of("${std.sys.Process.pid()}")
+    for n in listed(at, ".name") {
+        let f = std.path.join(at, "$n.name")
+        let t = read_or(f, "")
+        gone(f)
+        if !t.is_empty() { out.push(move t) }
+    }
+    out
+}
+
+pub fn close_door(move d: Option<std.os.Fd>) needs { std.sys.Fs } { if move d is .Some(fd) { std.sys.close_quiet(move fd) } }

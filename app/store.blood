@@ -20,16 +20,16 @@ priv fn base(name: str, usual: str) -> str needs { std.sys.Env } {
 }
 
 priv fn config(leaf: str) -> str needs { std.sys.Env } { std.path.join(base("XDG_CONFIG_HOME", ".config"), leaf) }
-priv fn state_dir(leaf: str) -> str needs { std.sys.Env } { std.path.join(base("XDG_STATE_HOME", ".local/state"), leaf) }
+pub fn state_dir(leaf: str) -> str needs { std.sys.Env } { std.path.join(base("XDG_STATE_HOME", ".local/state"), leaf) }
 
-priv fn read_or(path: str, other: str) -> str needs { std.sys.Fs } {
+pub fn read_or(path: str, other: str) -> str needs { std.sys.Fs } {
     let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
     if !there { return other.clone() }
     let b = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return other.clone() }
     b.to_str() catch { std.Malformed { .. } => other.clone() }
 }
 
-priv fn put(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+pub fn put(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
     let at = path.len()
     while at > 0u64 && path.byte(at - 1u64) != '/' { at -= 1u64 }
     std.sys.Fs.make_dir_all(path[0u64..at]) catch { std.sys.IoError { .. } => return false }
@@ -38,7 +38,7 @@ priv fn put(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
 }
 
 /// Names in a folder that end in `end`, without it, in order.
-priv fn listed(dir: str, end: str) -> Vec<str> needs { std.sys.Fs } {
+pub fn listed(dir: str, end: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let there = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
     if !there { return out }
@@ -166,14 +166,16 @@ pub fn put_by(mut e: engine.Editor, no: u32) needs { std.sys.Fs, std.sys.Env, st
 pub fn let_go(no: u32) needs { std.sys.Fs, std.sys.Env, std.sys.Process } { drop_copy(own_name(no)) }
 
 /// What copies of this run's documents are called: its number, then theirs.
-priv fn own_name(no: u32) -> str needs { std.sys.Process } { if no == 0u32 { "${std.sys.Process.pid()}" } else { "${std.sys.Process.pid()}-$no" } }
+pub fn own_name(no: u32) -> str needs { std.sys.Process } { if no == 0u32 { "${std.sys.Process.pid()}" } else { "${std.sys.Process.pid()}-$no" } }
 
-priv fn drop_copy(n: str) needs { std.sys.Fs, std.sys.Env } {
+pub fn drop_copy(n: str) needs { std.sys.Fs, std.sys.Env } {
     for end in ["docx", "from"] {
         let f = state_dir("unsaved/$n.$end")
         if std.sys.Fs.exists(f) catch { std.sys.IoError { .. } => false } { std.sys.Fs.remove(f) catch { std.sys.IoError { .. } => {} } }
     }
 }
+
+pub fn has_copy(n: str) -> bool needs { std.sys.Fs, std.sys.Env } { std.sys.Fs.exists(state_dir("unsaved/$n.docx")) catch { std.sys.IoError { .. } => false } }
 
 /// Copies left by runs that are over.
 pub fn left_behind() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {

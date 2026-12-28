@@ -24,6 +24,12 @@ pub enum Msg {
     Go { para: u64 }
     /// Runs a command, asking for its settings first if it has any.
     Do { id: str }
+    TabTo { no: u32 }
+    TabShut { no: u32 }
+    TabHaul { no: u32, x: f32, y: f32, far: f32, grab: f32, end: u32 }
+    /// A press in the second pane, and the line between the panes.
+    GoBeside { x: f32, y: f32, clicks: u32, shift: bool }
+    Seam { what: u32, x: f32 }
     Tab { name: str }
     /// Opens the list under a button, or closes it; and what is done in it.
     Drop { what: str }
@@ -53,7 +59,7 @@ pub enum Msg {
     Close
     CloseReport
     /// The wheel over the document beside.
-    Roll { dy: f32 }
+    Roll { dy: f32, zoom: bool }
     /// Shows the next line of a replay.
     Replay
     /// Opens a pane at the side, or closes it when empty.
@@ -197,6 +203,7 @@ pub struct State {
     /// Other open documents, the one beside, this one's number and how many there have been.
     pub others: Vec<Shelved>
     pub beside: Beside
+    pub row: Strip
     pub no: u32
     pub count: u32
     /// A file with a password that is being opened.
@@ -486,6 +493,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             if !s.panes.focus { ribbon(s, mut v) }
             v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if s.panes.nav && !s.panes.focus { nav_pane(s, mut v) }
+            beside_pane(s, mut v, true)
             v.col("sheets", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if s.panes.ruler && !s.panes.focus { let r = v.open_stack("ruler", ui.Box { h: .Fixed { pt: RULE } }); paint_ruler(s, mut v); v.end(move r) }
             let area = v.style(ui.Style { clip_children: true })
@@ -499,18 +507,21 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             grips(s, mut v, tables, mut zones)
             retouch_bar(s, mut v, chosen, mut zones)
             grid_bar(s, mut v, tables, mut zones)
+            front_marks(s, mut v)
             menu_box(s, mut v)
             v.end(move g)
             v.on_input() { move e => { if (e.kind is .Move || (e.kind is .Leave && s.bar.drop.is_empty() && zone_at(zones, e.x, e.y) is .Some(_))) && !s.pressed { if !s.touch.menu.is_empty() { return if s.touch.shape != ARROW { .Send(.Over { shape: ARROW }) } else { .Take } }; if zone_at(zones, e.x, e.y) is .Some(q) { return if q.0 != s.touch.shape || q.1 != s.grid.hot { .Send(.Lit { shape: q.0, name: q.1.clone() }) } else { .Take } } }; let want = if e.kind is .Move { s.shape_at(chosen, spots, e.x, e.y, tables) } else { 0u32 }; if e.kind is .Move && !s.pressed { let near = table_near(tables, e.x, e.y); if near != s.grid.near || s.grid.quiet || !s.grid.hot.is_empty() { return .Send(.Beside { shape: want, table: near }) } }; route(e, s.pressed, s.panes.low, s.touch.shape, want) } }
             if s.panes.split && !s.panes.low { other_pane(s, mut v, area) }
             }
-            if s.shows_beside() && !s.panes.focus { beside_pane(s, mut v) } else if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v) }
+            beside_pane(s, mut v, false)
+            if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v) }
             }
             if s.panes.focus { return }
             foot(s, mut v)
         }
         tip_box(s, mut v)
         drop_box(s, mut v)
+        haul_box(s, mut v)
         file_page(s, mut v)
         forms(s, mut v)
         record_box(s, mut v)

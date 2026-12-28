@@ -289,6 +289,7 @@ pub fn ribbon(s: State, mut v: ui.View<Msg>) {
         v.end(move g)
         let g = v.open_stack("tabs", ui.Box { h: .Fixed { pt: TABS } })
         tab_row(s, mut v)
+        corner_row(s, mut v, room)
         v.end(move g)
         if tall > TOP + TABS + 12.0 {
             let card = v.style(ui.Style { bg: .Some(s.surface()), radius: 8.0, border_w: 1.0, border: .Some(s.hair()), clip_children: true })
@@ -317,10 +318,21 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
     if ny >= BELOW {
         let from = views_from(room)
         for i in 0..VIEWS.len() { let a = from + i.to_f32() * 28.0; if nx >= a && nx < a + 26.0 { say = VIEWS[i].1.clone(); x = a; y = v.height() - FOOT - 31.0 } }
-    } else if ny >= 6.0 && ny < 34.0 {
-        for b in [("Save", "Ctrl+S", 10.0f32), ("Undo", "Ctrl+Z", 40.0), ("Redo", "Ctrl+Y", 70.0), ("Send by email", "", room - 128.0), ("Comments pane", "", room - 98.0), ("Light or dark", "", room - 68.0), (if s.bar.thin { "Show the commands" } else { "Hide the commands" }, "Ctrl+F1", room - 38.0)] {
-            if nx >= b.2 && nx < b.2 + 28.0 { say = b.0.clone(); key = b.1.clone(); x = b.2; y = 38.0 }
+    } else if ny >= 5.0 && ny < 36.0 {
+        let (from, each) = s.tab_room(room)
+        for i in 0..s.row.order.len() {
+            let a = from + i.to_f32() * each
+            if nx < a || nx >= a + each - 3.0 || s.row.haul is .Some(_) { continue }
+            let e: view engine.Editor = s.editor_of(s.row.order[i])
+            say = if e.path.is_empty() { "Never saved" } else if e.changed { "${e.path}, with changes that aren't saved" } else { e.path.clone() }
+            x = a
+            y = 40.0
         }
+        let a = from + s.row.order.len().to_f32() * each + 2.0
+        if nx >= a && nx < a + 28.0 { say = "New document"; x = a; y = 40.0 }
+    } else if ny >= TOP && ny < TOP + TABS {
+        let used = s.row_end(mut v)
+        for c in s.corners(room, used) { if nx >= c.x && nx < c.x + 26.0 { say = c.say.clone(); key = c.key.clone(); x = c.x; y = TOP + TABS + 2.0 } }
     } else if ny > TOP + TABS && !s.bar.thin {
         for p in s.parts(mut v, room - 16.0) { for t in p.tools {
             let (a, b) = (p.x + t.x + 8.0, TOP + TABS + 7.0 + t.y)
@@ -344,37 +356,6 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
     if !key.is_empty() { words(mut v, key, 22.0 + w, 0.0, k, 25.0, 11.5, rgb(0xc9c3d1u32), THIN, .Left) }
     v.end(move b)
     v.end(move g)
-}
-
-priv fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
-    // What is written on the row itself comes before the buttons on it.
-    let x: f32 = 100.0
-    let name = title_of(s.e).replace(" *", "")
-    let pill = std.num.clamp(room * 0.32, 200.0, 440.0)
-    let from = (room - pill) / 2.0
-    let n = std.num.min(wide(mut v, name, 13.0) + 8.0, std.num.max(from - x - 100.0, 40.0))
-    words(mut v, name, x + 10.0, 6.0, n, 28.0, 13.0, s.ink(), FIRM, .Left)
-    if from - x - n > 90.0 { words(mut v, if s.e.changed { "Not saved" } else if s.e.path.is_empty() { "" } else { "Saved" }, x + 14.0 + n, 6.0, 80.0, 28.0, 12.0, s.quiet(), THIN, .Left) }
-    let x: f32 = 10.0
-    for id in ["file.save", "edit.undo", "edit.redo"] {
-        s.icon_button(mut v, id, s.icon(id), x, 6.0, 28.0, false, match id { "file.save" => "Save (Ctrl+S)", "edit.undo" => "Undo (Ctrl+Z)", _ => "Redo (Ctrl+Y)" }, .Do { id: id.clone() })
-        x += 30.0
-    }
-    let st = v.style(ui.Style { radius: 7.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
-    let g = at(mut v, "find", from, 6.0)
-    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(pill, 28.0) })
-    glyph(mut v, s.icon("tools.search"), 9.0, 5.0, 18.0, s.quiet())
-    words(mut v, "Search commands", 34.0, 0.0, pill - 130.0, 28.0, 12.5, s.quiet(), THIN, .Left)
-    if pill > 260.0 { words(mut v, "Ctrl+Shift+P", pill - 100.0, 0.0, 90.0, 28.0, 11.0, s.quiet(), THIN, .Right) }
-    v.end(move b)
-    v.on_click(.Do { id: "tools.search" })
-    v.describe(0u8, "Search commands (Ctrl+Shift+P)")
-    v.end(move g)
-    let r = room - 38.0
-    s.icon_button(mut v, "thin", s.icon(if s.bar.thin { "=down" } else { "=up" }), r, 6.0, 28.0, false, if s.bar.thin { "Show the commands (Ctrl+F1)" } else { "Hide the commands (Ctrl+F1)" }, .Thin)
-    s.icon_button(mut v, "dark", s.icon("view.darkMode"), r - 30.0, 6.0, 28.0, false, "Light or dark", .Do { id: "view.darkMode" })
-    s.icon_button(mut v, "notes", s.icon("review.comments"), r - 60.0, 6.0, 28.0, s.side == "review.commentsPane", "Comments pane", .Do { id: "review.commentsPane" })
-    s.icon_button(mut v, "send", s.icon("=share"), r - 90.0, 6.0, 28.0, false, "Send by email", .Do { id: "file.share" })
 }
 
 priv fn tab_row(s: State, mut v: ui.View<Msg>) {

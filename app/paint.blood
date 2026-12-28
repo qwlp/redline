@@ -125,6 +125,15 @@ pub fn paint_other(s: State, mut v: ui.View<Msg>) {
     for i in 0..ink.front.len() { show_layer(s, mut v, ink, ink.front[i], 1000u64 + i) }
 }
 
+/// The pages of the second pane.
+pub fn paint_beside(s: State, mut v: ui.View<Msg>) {
+    let ink: view paper.Ink = s.beside.ink
+    show_ops(s, mut v, ink, ink.sheet)
+    for i in 0..ink.behind.len() { show_layer(s, mut v, ink, ink.behind[i], i + 1u64, true) }
+    show_layer(s, mut v, ink, ink.body, 0u64, true)
+    for i in 0..ink.front.len() { show_layer(s, mut v, ink, ink.front[i], 1000u64 + i, true) }
+}
+
 /// The selected object, if it is in view.
 pub fn State.chosen(s: State, ink: paper.Ink) -> Option<paper.Spot> {
     // The box being typed in keeps its frame, so that it can be moved and sized meanwhile.
@@ -144,8 +153,8 @@ pub fn handle_at(p: paper.Spot, i: u32) -> (f32, f32) {
     (p.x + p.w * u, p.y + p.h * t)
 }
 
-priv fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer, n: u64) {
-    show_images(s, mut v, l, n)
+priv fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer, n: u64, second: bool = false) {
+    show_images(s, mut v, l, n, second)
     if l.ops.is_empty() { show_late(s, mut v, l, n); return }
     let g = v.open_stack_at("over", n, ui.Box { w: .Fill, h: .Fill })
     show_ops(s, mut v, ink, l)
@@ -162,7 +171,7 @@ priv fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) 
     }
 }
 
-priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
+priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64, second: bool = false) {
     for i in 0..l.arts.len() {
         let a: view paper.Art = l.arts[i]
         if s.plate_of(a) is .Some(id) { show_image(mut v, n * 10000u64 + i, a.x, a.y, a.w, a.h, id) }
@@ -170,9 +179,19 @@ priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
     for i in 0..l.pics.len() {
         let p = l.pics[i]
         // One that is being made shows as it was.
-        let id = if p.finish == std.u32.MAX { Option.Some(s.retouch.shot) } else if s.pics.lookup(p.key()) is .Some(id) { Option.Some(id) } else { s.looks.lookup(p.media.to_u64()) }
+        let id = if p.finish == std.u32.MAX { Option.Some(s.retouch.shot) } else { s.image_of(p, second) }
         if id is .Some(id) { show_image(mut v, n * 10000u64 + 5000u64 + i, p.x, p.y, p.w, p.h, id) }
     }
+}
+
+priv fn State.image_of(s: State, p: paper.Pic, second: bool) -> Option<ui.ImageId> {
+    if second {
+        let i = s.at_no(s.beside.no) ?? return .None
+        if s.others[i].pics.lookup(p.key()) is .Some(id) { return .Some(id) }
+        return s.others[i].looks.lookup(p.media.to_u64())
+    }
+    if s.pics.lookup(p.key()) is .Some(id) { return .Some(id) }
+    s.looks.lookup(p.media.to_u64())
 }
 
 priv fn show_late(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {

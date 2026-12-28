@@ -103,6 +103,9 @@ view.vertical|View|Zoom|Pages one above another||
 view.sideToSide|View|Zoom|Pages in a row||
 view.multiplePages|View|Zoom|Several pages||pages:Side by side:n:2
 view.newWindow|View|Window|New window||
+view.nextTab|View|Window|Next document|Ctrl+Tab|
+view.previousTab|View|Window|Previous document|Ctrl+Shift+Tab|
+view.moveToWindow|View|Window|Move to new window||
 view.switchWindows|View|Window|Switch documents|Ctrl+F6|name:Document (the next one if empty):t:
 view.sideBySide|View|Window|Side by side||
 view.syncScroll|View|Window|Scroll together||
@@ -297,7 +300,25 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             if how == "drop" { s.e.changed = false; s.leave(mut cmds) }
             if how == "stay" { s.shut = false; cmds.focus(pages_id()) }
         }
-        .Roll { dy } => { s.roll_beside(dy); if s.beside.sync { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()) } }
+        .Roll { dy, zoom } => { s.roll_beside(dy, zoom); if s.beside.sync && !zoom { s.wheel(dy, false, false, 0.0, 0.0) } }
+        .TabTo { no } => { s.pick_tab(no); cmds.focus(pages_id()) }
+        .TabShut { no } => {
+            // One with changes comes to the front, so that it is seen what is asked about.
+            if no != s.no && !s.editor_of(no).changed { s.given = engine.Args.none().with("no", "$no"); s.want = .Some(("view.dropTab", "")) } else {
+                s.pick_tab(no)
+                start_command(mut s, "file.close", host, mut cmds)
+            }
+        }
+        .TabHaul { no, x, y, far, grab, end } => { s.bar.tip = false; s.haul(no, x, y, far, grab, end); if end != 0u32 { cmds.focus(pages_id()) } }
+        .Seam { what, x } => s.seam(what, x)
+        .GoBeside { x, y, clicks, shift } => {
+            s.go_beside()
+            handle(mut s, .Down { x, y, clicks, shift, block: false, low: s.panes.low, follow: false }, mut cmds, host)
+            // The rest of this press belongs to the pane it began in.
+            s.pressed = false
+            s.grab = .None
+            cmds.focus(pages_id())
+        }
         .Replay => if s.replay_step() { cmds.after(std.time.millis(160i64), .Replay) }
         .Down { x, y, clicks, shift, block, low, .. } if !(s.hand.tool is .Text) => { let _ = (clicks, shift, block); s.use_pane(low); s.pressed = true; s.hand_down(x, y) }
         .Drag { x, y, .. } if s.grid.pull is .Some(_) => s.pull_to(x, y)
@@ -410,11 +431,10 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Compose { text } => s.touch.composing = if s.mode() is .Read || s.e.locked("text.insert") is .Some(_) { "" } else { s.typed.push(text); move text }
         .Settle => { s.touch.told = (-1.0, -1.0, -1.0) }
         .Wheel { dy, zoom, aside, low, x, y } => {
-            if s.panes.split && low != s.panes.low && !zoom { let was = std.mem.replace(mut s.scroll, s.panes.other); s.panes.other = std.num.clamp(s.scroll + dy * 2.0, 0.0, s.max_scroll()); s.scroll = was } else if s.shows_beside() && !zoom {
-                s.hold()
-                s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll())
-                if s.beside.sync { s.roll_beside(dy) }
-            } else { s.wheel(dy, zoom, aside, x, y) }
+            if s.panes.split && low != s.panes.low && !zoom { let was = std.mem.replace(mut s.scroll, s.panes.other); s.panes.other = std.num.clamp(s.scroll + dy * 2.0, 0.0, s.max_scroll()); s.scroll = was } else {
+                s.wheel(dy, zoom, aside, x, y)
+                if s.beside.sync && !zoom && !aside { s.roll_beside(dy, false) }
+            }
         }
         .Zoom { to, held } => { s.sliding = held; if held { s.set_zoom(to) } }
         // A second press on the tab that is open hides its commands, or shows them again.

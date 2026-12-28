@@ -2,7 +2,7 @@
 namespace app
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, Mouse } { start() }
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse } { start() }
 }
 
 priv fn why(e: docx.Error) -> str { match e { .NotADocument { why } => why.clone() } }
@@ -86,7 +86,7 @@ pub fn sealed(d: doc.Document, move plain: Vec<u8>) -> Vec<u8> needs { std.sys.R
     box.lock(plain, d.secret, r)
 }
 
-priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
+priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse } {
     let args = std.os.args()
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
     if args.len() >= 3u64 && args[0u64] == "run" { return run_commands(args) }
@@ -100,6 +100,10 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
     if args.len() == 4u64 && args[0u64] == "--shape" { return shape_lines(args[1u64], args[2u64], args[3u64]) }
     if args.len() == 2u64 && args[0u64] == "--bench" { return bench(args[1u64]) }
     let path = ""
+    let files: Vec<str> = []
+    // A window of its own is wanted, and the copy of a document that comes from another window.
+    let alone = false
+    let adopt = ""
     // Commands to carry out once the window is open.
     let orders: Vec<str> = []
     let i: u64 = 0u64
@@ -107,9 +111,17 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
         // These two belong to the window host.
         if args[i] == "--headless-render" || args[i] == "--frames" { i += 2u64; continue }
         if args[i] == "--do" && i + 1u64 < args.len() { orders.push(args[i + 1u64].clone()); i += 2u64; continue }
-        path = args[i].clone()
+        if args[i] == "--new-window" { alone = true; i += 1u64; continue }
+        if args[i] == "--adopt" && i + 1u64 < args.len() { alone = true; adopt = args[i + 1u64].clone(); i += 2u64; continue }
+        files.push(full_path(args[i]))
         i += 1u64
     }
+    if !alone && orders.is_empty() && !files.is_empty() && hand_over(files) { return 0u8 }
+    let queue: Vec<str> = []
+    for i in 0..files.len() { if i == 0u64 { path = files[i].clone() } else { queue.push(files[i].clone()) } }
+    let adopted = ""
+    for c in adopt.chars() { let u: u32 = c; if !((u >= 48u32 && u <= 57u32) || u == 45u32) { adopt = ""; break } }
+    if !adopt.is_empty() && has_copy(adopt) { path = state_dir("unsaved/$adopt.docx"); adopted = read_or(state_dir("unsaved/$adopt.from"), "") }
     let asks = ""
     // For a file with a password the window opens empty and asks.
     let got = open_file(path)
@@ -126,6 +138,14 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
     let Loaded { book, faces, files, found } = load_fonts(d)
     let s = new_state(engine.Editor.new(move d, move book, move faces))
     s.e.path = move path
+    if !adopted.is_empty() {
+        s.e.path = if adopted == "a new document" { "" } else { adopted.clone() }
+        s.e.changed = true
+        // Only once it has a copy of its own does the other window's go.
+        put_by(mut s.e, s.no)
+        if has_copy(own_name(s.no)) { drop_copy(adopt) }
+    }
+    s.row.queue = move queue
     s.orders = move orders
     if !asks.is_empty() { s.status = NEEDS_WORD.clone() } else if !s.e.d.notice.is_empty() { s.status = s.e.d.notice.clone() }
     s.asks = move asks
@@ -154,9 +174,18 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
     for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, everything) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
     s.e.relayout()
     let sums = s.e.d.sums.len()
+    let door: Option<std.os.Fd> = .None
+    let bell: Option<ui.FdWake> = .None
+    let front = false
+    let seen = s.no
     loop {
+        s.settle_row()
         let host = r.window_handle(ui.app.MAIN)
         if r.window(ui.app.MAIN) is .Some(info) {
+            if info.focused && !front { in_front() }
+            front = info.focused
+            s.row.w = info.w
+            s.row.h = info.h
             let was = (s.view_w, s.view_h, s.fine)
             s.measure(info.w, info.h)
             s.fine = std.num.clamp(info.scale, 1.0, 4.0)
@@ -169,14 +198,46 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
             { _, st, mut v => draw(st, mut v) },
             { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) },
         )
+        if s.no != seen {
+            seen = s.no
+            s.adopt_prefs()
+            s.e.today = today()
+            // What a new font covers in one document, the next may lack.
+            fonts = s.e.d.fonts.len()
+            sums = s.e.d.sums.len()
+            r.invalidate(ui.app.MAIN)
+        }
+        if door is .Some(d) {
+            let knocked = false
+            loop { let c = std.sys.Unix.accept(d) catch { _ => break }; std.sys.close_quiet(move c); knocked = true }
+            if knocked {
+                for f in take_post() { s.row.queue.push(f.clone()) }
+                if bell is .Some(b) { let _ = b.rearm() }
+            }
+        }
+        if !s.row.queue.is_empty() && s.want is .None && !s.leaving && !s.asking {
+            let f = s.row.queue.remove(0u64) catch { _ => "" }
+            if !f.is_empty() { s.page.part = ""; s.given = engine.Args.none(); s.want = .Some(("file.open", move f)) }
+        }
         if !s.e.spell.tried && !first && s.e.spell.on { load_dictionaries(mut s.e); s.check_words(); r.invalidate(ui.app.MAIN) }
         s.prefs.keep_words(s.e)
         // Unsaved work is put by while nothing is being typed.
         let now = std.sys.Clock.now()
-        if !s.e.changed { if s.prefs.mark != 0u64 { let_go(s.no); s.prefs.mark = 0u64 } } else {
-            let every = if s.prefs.get("autosave").is_empty() { 2u64 } else { (try std.num.parse_u64(s.prefs.get("autosave"))).ok() ?? 2u64 }
+        if !s.e.changed && s.prefs.mark != 0u64 { let_go(s.no); s.prefs.mark = 0u64 }
+        let every = if s.prefs.get("autosave").is_empty() { 2u64 } else { (try std.num.parse_u64(s.prefs.get("autosave"))).ok() ?? 2u64 }
+        let waits_too = false
+        for o in s.others { if o.e.changed && o.e.edits() != o.mark { waits_too = true } }
+        if every > 0u64 && now > s.prefs.busy + 2000000000u64 {
             let done = s.e.edits()
-            if every > 0u64 && done != s.prefs.mark && now > s.prefs.put_by + every * 60000000000u64 && now > s.prefs.busy + 2000000000u64 && s.e.active == 0u32 { put_by(mut s.e, s.no); s.prefs.put_by = now; s.prefs.mark = done }
+            let due = now > s.prefs.put_by + every * 60000000000u64
+            if due && s.e.changed && done != s.prefs.mark && s.e.active == 0u32 { put_by(mut s.e, s.no); s.prefs.put_by = now; s.prefs.mark = done }
+            // Those behind other tabs are put by soon after they were left.
+            if waits_too { for i in 0..s.others.len() { if s.others[i].e.changed && s.others[i].e.edits() != s.others[i].mark {
+                let no = s.others[i].no
+                put_by(mut s.others[i].e, no)
+                s.others[i].mark = s.others[i].e.edits()
+                break
+            } } }
         }
         if !s.page.part.is_empty() && s.page.stale { s.look_round(); r.invalidate(ui.app.MAIN) }
         if !s.finder.id.is_empty() {
@@ -254,7 +315,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
         let quill = s.quill_step(now)
         if quill.0 { r.invalidate(ui.app.MAIN) }
         s.glided = now
-        let wait = if s.moving() || s.skin_u < 1.0 { 1u64 } else if now < s.prefs.busy + 160000000u64 { 170u64 } else if rest { 30u64 } else if s.prefs.get("theme") == "desktop" { 1600u64 } else if s.e.changed { 5000u64 } else { 60000u64 }
+        let wait = if s.moving() || s.skin_u < 1.0 { 1u64 } else if now < s.prefs.busy + 160000000u64 { 170u64 } else if rest { 30u64 } else if s.prefs.get("theme") == "desktop" { 1600u64 } else if waits_too { 700u64 } else if s.e.changed { 5000u64 } else { 60000u64 }
         r.set_idle_wait_ms(std.num.min(wait, quill.1))
         if s.e.d.fonts.len() > fonts {
             for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
@@ -270,57 +331,12 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
             for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, t) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             if s.e.faces.spare.len() > n { s.e.relayout(); r.invalidate(ui.app.MAIN) }
         }
-        if s.stretches() { let w = view_ink(s).wants; if s.fetch(w) { r.invalidate(ui.app.MAIN) } }
-        if s.e.d.drawings.len() > 1u64 || s.stretches() {
-            s.load_outlines()
-            let fresh = s.missing_plates()
-            // Zooming leaves many sizes behind; drop them all once in a while.
-            if !fresh.is_empty() && s.plates.len() > 300u64 && s.turn is .None {
-                s.lasts = Map.new()
-                let old = std.mem.replace(mut s.plates, Map.new())
-                let _ = r.with_window(ui.app.MAIN) { mut w => for k in old.keys_view() { if old.lookup(k) is .Some(id) { w.release_image(id) } } }
-                fresh = s.missing_plates()
-            }
-            if fresh.is_empty() { fresh = near.0.clone() }
-            for x in fresh {
-                // Very large ones are drawn coarser, as the screen's memory has its limits.
-                let fine = std.num.min(s.fine, 6000.0 / std.num.max(std.num.max(x.1.w, x.1.h), 1.0))
-                let (w, h) = ((x.1.w * fine).to_u64(), (x.1.h * fine).to_u64())
-                let id = ui.ImageId.none()
-                if w > 0u64 && h > 0u64 && w * h < 60000000u64 { let px = paper.raster(x.1, fine, w, h); let _ = r.with_window(ui.app.MAIN) { mut q => id = q.upload_image(px.view_of(), w, h) } }
-                s.plates.insert(x.0, id)
-                if x.1.tag != 0u64 { s.lasts.insert(x.1.tag, id) }
-                r.invalidate(ui.app.MAIN)
-            }
-        }
-        for x in s.missing_shots() {
-            if s.shoot(x.0, x.1) is .Some(p) {
-                let id = ui.ImageId.none()
-                let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
-                s.beside.shots.push((x.0, id))
-            } else { s.beside.failed.push(x.0) }
-            r.invalidate(ui.app.MAIN)
-        }
-        let shown = s.missing_pictures()
-        if shown.is_empty() { shown = near.1.clone() }
-        for m in shown {
-            let id = ui.ImageId.none()
-            if picture(s.e.d, m) is .Some(p) {
-                let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
-            }
-            if !id.is_none() { s.drawable.push(m) }
-            s.pics.insert(m.to_u64(), id)
-            s.looks.insert(m.to_u64(), id)
-            r.invalidate(ui.app.MAIN)
-        }
-        for p in s.missing_finished() {
-            let id = ui.ImageId.none()
-            if picture(s.e.d, p.media) is .Some(raw) {
-                let q = finished(raw, s.e.d.finishes[p.finish.to_u64()], p.own_w, p.own_h)
-                let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(q.pixels.view_of(), q.w.to_u64(), q.h.to_u64()) }
-            }
-            s.pics.insert(p.key(), id)
-            s.looks.insert(p.media.to_u64(), id)
+        load_looks(mut s, mut r, near)
+        if s.arriving() > 0.0 { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
+        if s.move_beside(s.beat) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
+        if s.beside_due() {
+            s.as_beside() { mut t => load_looks(mut t, mut r, ([], [])) }
+            s.ink_beside()
             r.invalidate(ui.app.MAIN)
         }
         // A picture of the screen waits until this window's own dialog is off it.
@@ -342,19 +358,9 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
                 if s.hand.until is .Some(_) { let _ = r.send(mut s, ui.app.MAIN, .Replay, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
             } else if is_desk(w.0) {
                 let given = std.mem.replace(mut s.given, engine.Args.none())
-                if s.e.changed && w.0 == "view.switchWindows" { put_by(mut s.e, s.no) }
                 let no = s.no
                 s.status = match s.desk_command(w.0, given) { .Ok(m) => m, .Err(m) => m }
                 if w.0 == "file.close" { let_go(no) }
-                if s.no != no {
-                    s.adopt_prefs()
-                    s.e.today = today()
-                    s.prefs.mark = 0u64
-                    // What a new font covers in one document, the next may lack.
-                    fonts = s.e.d.fonts.len()
-                    sums = s.e.d.sums.len()
-                    s.reveal()
-                }
             } else if needs_store(w.0) {
                 let given = std.mem.replace(mut s.given, engine.Args.none())
                 match store_command(mut s.prefs, mut s.e, w.0, given) {
@@ -376,6 +382,10 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
             } else if w.0 == "file.open" || w.0 == "file.new" || w.0 == "file.copy" {
                 let plain = if w.0 == "file.new" { default_file() } else { w.1.clone() }
                 let given = std.mem.replace(mut s.given, engine.Args.none())
+                // A file is open only once.
+                let there = false
+                if w.0 == "file.open" { for n in s.row.order.clone() { if s.editor_of(n).path == w.1 { s.pick_tab(n); there = true; break } } }
+                if there { r.invalidate(ui.app.MAIN); continue }
                 match open_with(plain, given.text("password")) {
                     .Err(m) => {
                         if m == NEEDS_WORD || m == box.WRONG { s.asks = plain.clone(); s.orders.push("open command=file.open") }
@@ -383,7 +393,8 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
                     }
                     .Ok(d) => {
                         // The one being edited stays open, unless there is nothing in it.
-                        if s.untouched() { let_go(s.no) } else { if s.e.changed { put_by(mut s.e, s.no) }; s.shelve() }
+                        if s.untouched() && (w.0 != "file.new" || w.1 == "instead") { let_go(s.no) } else { s.shelve() }
+                        s.row.since = now
                         // Fonts already loaded stay; the new document's join them.
                         let (book, _) = (std.mem.replace(mut s.e.book, font.Book.new()), std.mem.replace(mut s.e.faces, layout.Faces.new()))
                         let next = move book
@@ -404,7 +415,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
                         s.drawable = []
                         s.scroll = 0.0
                         fonts = s.e.d.fonts.len()
-                        s.status = if w.0 == "file.copy" { "This is a copy. Save as gives it a name" } else if !s.e.d.notice.is_empty() { s.e.d.notice.clone() } else { w.1.clone() }
+                        s.status = if w.0 == "file.copy" { "This is a copy. Save as gives it a name" } else if !s.e.d.notice.is_empty() { s.e.d.notice.clone() } else { "" }
                     }
                 }
             } else if w.0 == "mailings.printDocuments" {
@@ -445,6 +456,8 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
             r.invalidate(ui.app.MAIN)
         }
         if !more {
+            shut_door()
+            close_door(move door)
             // A window can still go without asking; what wasn't saved is kept to recover.
             if s.e.changed { put_by(mut s.e, s.no) } else { let_go(s.no) }
             while !s.others.is_empty() {
@@ -457,10 +470,62 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
         }
         if first {
             first = false
-            if !r.is_open(ui.app.MAIN) { std.sys.Stdio.eprintln("Can't open a window"); return 2u8 }
+            close_door(std.mem.replace(mut door, open_door()))
+            if door is .Some(d) { let fd = d.borrow().raw_fd(); let _ = r.with_window(ui.app.MAIN) { mut w => bell = w.watch_fd(fd) } }
+            if front { in_front() }
+            if !r.is_open(ui.app.MAIN) { std.sys.Stdio.eprintln("Can't open a window"); close_door(move door); return 2u8 }
             if s.e.spell.on { load_dictionaries(mut s.e); s.check_words() }
             let _ = r.send(mut s, ui.app.MAIN, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) })
         }
+    }
+}
+
+/// Gets the drawings and pictures of the pages in view ready, and `near` when those are.
+priv fn load_looks(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, near: (Vec<(u64, paper.Art)>, Vec<u32>)) needs { std.sys.Host, ui.WindowHost } {
+    if s.stretches() { let w = view_ink(s).wants; if s.fetch(w) { r.invalidate(ui.app.MAIN) } }
+    if s.e.d.drawings.len() > 1u64 || s.stretches() {
+        s.load_outlines()
+        let fresh = s.missing_plates()
+        // Zooming leaves many sizes behind; drop them all once in a while.
+        if !fresh.is_empty() && s.plates.len() > 300u64 && s.turn is .None {
+            s.lasts = Map.new()
+            let old = std.mem.replace(mut s.plates, Map.new())
+            let _ = r.with_window(ui.app.MAIN) { mut w => for k in old.keys_view() { if old.lookup(k) is .Some(id) { w.release_image(id) } } }
+            fresh = s.missing_plates()
+        }
+        if fresh.is_empty() { fresh = near.0.clone() }
+        for x in fresh {
+            // Very large ones are drawn coarser, as the screen's memory has its limits.
+            let fine = std.num.min(s.fine, 6000.0 / std.num.max(std.num.max(x.1.w, x.1.h), 1.0))
+            let (w, h) = ((x.1.w * fine).to_u64(), (x.1.h * fine).to_u64())
+            let id = ui.ImageId.none()
+            if w > 0u64 && h > 0u64 && w * h < 60000000u64 { let px = paper.raster(x.1, fine, w, h); let _ = r.with_window(ui.app.MAIN) { mut q => id = q.upload_image(px.view_of(), w, h) } }
+            s.plates.insert(x.0, id)
+            if x.1.tag != 0u64 { s.lasts.insert(x.1.tag, id) }
+            r.invalidate(ui.app.MAIN)
+        }
+    }
+    let shown = s.missing_pictures()
+    if shown.is_empty() { shown = near.1.clone() }
+    for m in shown {
+        let id = ui.ImageId.none()
+        if picture(s.e.d, m) is .Some(p) {
+            let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
+        }
+        if !id.is_none() { s.drawable.push(m) }
+        s.pics.insert(m.to_u64(), id)
+        s.looks.insert(m.to_u64(), id)
+        r.invalidate(ui.app.MAIN)
+    }
+    for p in s.missing_finished() {
+        let id = ui.ImageId.none()
+        if picture(s.e.d, p.media) is .Some(raw) {
+            let q = finished(raw, s.e.d.finishes[p.finish.to_u64()], p.own_w, p.own_h)
+            let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(q.pixels.view_of(), q.w.to_u64(), q.h.to_u64()) }
+        }
+        s.pics.insert(p.key(), id)
+        s.looks.insert(p.media.to_u64(), id)
+        r.invalidate(ui.app.MAIN)
     }
 }
 
@@ -680,7 +745,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
+        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), row: Strip.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
         ready: (0.0, 0.0, 0u64), scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), plan: plan_of(all_commands()) }, page: Page.new(), quill: Quill.new(), finder: Finder.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
         skin: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), skin_from: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), skin_to: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), wishes: [], setup: Setup.new(), tally: Tally.new()

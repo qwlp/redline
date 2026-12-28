@@ -1,15 +1,60 @@
-/// Several documents open in one window, and another one shown beside the one being edited.
+/// Several documents open in one window: a tab for each, and two of them side by side.
 namespace app
 
 /// A document that is open but not the one being edited. Its fonts are with the one that is.
-pub struct Shelved { pub e: engine.Editor, pub scroll: f32, pub pics: Map<u64, ui.ImageId>, pub drawable: Vec<u32>, pub no: u32 }
+/// `mark` is how far a copy of its unsaved changes has been put by.
+pub struct Shelved { pub e: engine.Editor, pub scroll: f32, pub zoom: f32, pub pan: f32, pub pics: Map<u64, ui.ImageId>, pub looks: Map<u64, ui.ImageId>, pub drawable: Vec<u32>, pub no: u32, pub mark: u64 }
 
-/// The document beside: how far down it is, whether both scroll together, and pages already drawn.
-pub struct Beside { pub on: bool, pub sync: bool, pub scroll: f32, pub zoom: f32, pub shots: Vec<(u64, ui.ImageId)>, pub failed: Vec<u64> }
+/// The second pane: whose document it shows, on which side, and how wide it is. It is drawn from
+/// `ink`, made again whenever what `drawn` holds has changed.
+pub struct Beside {
+    pub on: bool = false
+    pub no: u32 = 0u32
+    pub left: bool = false
+    pub sync: bool = false
+    /// The left pane's share of the room, the room, and this pane's size.
+    pub share: f32 = 0.5
+    pub room: f32 = 800.0
+    pub w: f32 = 400.0
+    pub h: f32 = 600.0
+    /// Both pages should be made to fit their panes.
+    pub fit: bool = false
+    pub held: bool = false
+    pub glide: f32 = 0.0
+    pub speed: f32 = 0.0
+    pub pull: f32 = 0.021
+    pub ink: paper.Ink
+    pub drawn: ((u32, u64), (f32, f32), (f32, f32, f32))
+}
 
-pub fn Beside.new() -> Beside { Beside { on: false, sync: true, scroll: 0.0, zoom: 1.0, shots: [], failed: [] } }
+pub const SEAM: f32 = 7.0
 
-priv const DESK: str = " view.newWindow view.switchWindows view.sideBySide view.syncScroll file.close "
+pub fn Beside.new() -> Beside { Beside { ink: paper.Ink.new(), drawn: ((0u32, 0u64), (0.0, 0.0), (0.0, 0.0, 0.0)) } }
+
+/// A tab being dragged. `to` is where it would go: 0 along the row, 1 the left pane, 2 the right
+/// one, 3 a window of its own.
+@derive(Copy)
+pub struct Haul { pub no: u32, pub x: f32, pub y: f32, pub grab: f32, pub live: bool, pub to: u32 }
+
+/// The row of tabs: documents by number in their order.
+pub struct Strip {
+    pub order: Vec<u32>
+    pub was: u32 = 0u32
+    pub haul: Option<Haul> = Option.None
+    /// The tab let go last and how far it was from its place.
+    pub loose: (u32, f32)
+    /// The window's size.
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    /// When another document came to the front.
+    pub since: u64 = 0u64
+    /// Files still to open.
+    pub queue: Vec<str>
+}
+
+pub fn Strip.new() -> Strip { Strip { order: [], loose: (0u32, 0.0), queue: [] } }
+
+priv const DESK: str = " view.newWindow view.switchWindows view.nextTab view.previousTab view.moveToWindow view.dropTab view.sideBySide view.syncScroll file.close "
 pub fn is_desk(id: str) -> bool { DESK.contains(" $id ") }
 
 pub fn title_of(e: engine.Editor) -> str {
@@ -24,32 +69,22 @@ pub fn State.shelve(mut s: State) {
     let spell = std.mem.replace(mut s.e.spell, engine.Spell.new())
     let e = std.mem.replace(mut s.e, engine.Editor.new(doc.Document.new(), move book, layout.Faces.new()))
     s.e.spell = move spell
-    s.others.push(Shelved { e: move e, scroll: s.scroll, pics: std.mem.replace(mut s.pics, Map.new()), drawable: std.mem.take(mut s.drawable), no: s.no })
+    s.others.push(Shelved { e: move e, scroll: s.scroll, zoom: s.aim(), pan: s.pan, pics: std.mem.replace(mut s.pics, Map.new()), looks: std.mem.replace(mut s.looks, Map.new()), drawable: std.mem.take(mut s.drawable), no: s.no, mark: s.prefs.mark })
+    s.prefs.mark = 0u64
     s.count += 1u32
     s.no = s.count
     s.scroll = 0.0
-    s.forget_shots()
+    s.let_loose()
 }
 
 /// Whether nothing would be missed if the document being edited went away.
 pub fn State.untouched(s: State) -> bool { !s.e.changed && s.e.path.is_empty() }
 
-/// Makes an open document the one being edited.
-pub fn State.take_up(mut s: State, i: u64) {
-    let o = s.others.remove(i) catch { _ => return }
-    s.e.open_story(0u32)
-    let Shelved { e, scroll, pics, drawable, no } = move o
-    let old = std.mem.replace(mut s.e, move e)
-    std.mem.swap(mut s.e.book, mut old.book)
-    std.mem.swap(mut s.e.spell, mut old.spell)
-    s.e.spell.forget()
-    let was = Shelved { e: move old, scroll: s.scroll, pics: std.mem.replace(mut s.pics, move pics), drawable: std.mem.replace(mut s.drawable, move drawable), no: s.no }
-    if !was.e.path.is_empty() || was.e.changed || s.beside.on { s.others.push(move was) }
-    s.scroll = scroll
-    s.no = no
-    s.plates = Map.new()
+/// Nothing half done goes along to another document.
+priv fn State.let_loose(mut s: State) {
+    s.hold()
+    s.turn = .None
     s.lasts = Map.new()
-    s.files = Map.new()
     s.grab = .None
     s.retouch.cut = .None
     s.grid.pull = .None
@@ -57,116 +92,334 @@ pub fn State.take_up(mut s: State, i: u64) {
     s.retouch.trial = .None
     s.retouch.made = .None
     s.retouch.small = .None
-    s.looks = Map.new()
-    s.forget_shots()
+    s.touch.menu = []
+    s.pressed = false
 }
 
-pub fn State.forget_shots(mut s: State) { s.beside.shots.clear(); s.beside.failed.clear() }
+/// Exchanges the document being edited with another open one, the fonts staying in front.
+priv fn State.trade(mut s: State, i: u64) {
+    let o = s.others.remove(i) catch { _ => return }
+    std.mem.swap(mut s.e, mut o.e)
+    std.mem.swap(mut s.e.book, mut o.e.book)
+    std.mem.swap(mut s.scroll, mut o.scroll)
+    std.mem.swap(mut s.zoom, mut o.zoom)
+    std.mem.swap(mut s.pan, mut o.pan)
+    std.mem.swap(mut s.pics, mut o.pics)
+    std.mem.swap(mut s.looks, mut o.looks)
+    std.mem.swap(mut s.drawable, mut o.drawable)
+    std.mem.swap(mut s.no, mut o.no)
+    std.mem.swap(mut s.prefs.mark, mut o.mark)
+    s.others.insert(i, move o) catch { _ => {} }
+}
 
-/// How wide the pane at the right is.
-pub fn State.side_width(s: State, w: f32) -> f32 { if s.panes.focus { 0.0 } else if s.shows_beside() { w / 2.0 } else if s.side.is_empty() { 0.0 } else { SIDE_W } }
+/// Makes an open document the one being edited.
+pub fn State.take_up(mut s: State, i: u64) {
+    if i >= s.others.len() { return }
+    s.e.open_story(0u32)
+    s.zoom = s.aim()
+    s.let_loose()
+    s.trade(i)
+    let spell = std.mem.replace(mut s.others[i].e.spell, engine.Spell.new())
+    s.e.spell = move spell
+    s.e.spell.forget()
+    s.row.since = s.quill.now
+}
 
-pub fn State.shows_beside(s: State) -> bool { s.beside.on && !s.others.is_empty() }
+/// Where an open document is among the others.
+pub fn State.at_no(s: State, no: u32) -> Option<u64> {
+    for i in 0..s.others.len() { if s.others[i].no == no { return .Some(i) } }
+    .None
+}
 
-/// Pages of the document beside: number, top and size in the pane, in window points.
-priv fn State.beside_pages(s: State, w: f32) -> (Vec<(u64, f32, f32, f32)>, f32) {
-    let out: Vec<(u64, f32, f32, f32)> = []
-    if !s.shows_beside() { return (move out, 0.0) }
-    let l: view layout.Layout = s.others[s.others.len() - 1u64].e.l
-    let y = GAP
-    for i in 0..l.pages.len() {
-        let g = l.geos[l.pages[i].geo.to_u64()]
-        let pw = std.num.max(w - 2.0 * GAP, 20.0)
-        let ph = pw * g.page_h / std.num.max(g.page_w, 1.0)
-        let top = y - s.beside.scroll
-        if top < s.view_h + 200.0 && top + ph > -200.0 { out.push((i, top, pw, ph)) }
-        y += ph + GAP
+pub fn State.editor_of(s: State, no: u32) -> view engine.Editor { if s.at_no(no) is .Some(i) { s.others[i].e } else { s.e } }
+
+/// Brings the row up to date with what is open; a new document comes after the one that was in front.
+pub fn State.settle_row(mut s: State) {
+    let have: Vec<u32> = [s.no]
+    for o in s.others { have.push(o.no) }
+    let row: Vec<u32> = []
+    for n in s.row.order { if have.contains(n) { row.push(n) } }
+    for n in have {
+        if row.contains(n) { continue }
+        let at = row.len()
+        for i in 0..row.len() { if row[i] == s.row.was { at = i + 1u64 } }
+        row.insert(at, n) catch { _ => {} }
     }
-    (move out, y)
+    s.row.order = move row
+    s.row.was = s.no
 }
 
-/// Scrolls the document beside by window points.
-pub fn State.roll_beside(mut s: State, dy: f32) {
-    let (_, tall) = s.beside_pages(s.view_w)
-    s.beside.scroll = std.num.clamp(s.beside.scroll + dy, 0.0, std.num.max(tall - s.view_h, 0.0))
+/// The tab after this one, or before it, going round.
+priv fn State.neighbor(s: State, back: bool) -> u32 {
+    let n = s.row.order.len()
+    for i in 0..n { if s.row.order[i] == s.no { return s.row.order[if back { (i + n - 1u64) % n } else { (i + 1u64) % n }] } }
+    s.no
 }
 
-/// Pages in view beside that aren't drawn yet, with the dots an inch to draw them at.
-pub fn State.missing_shots(s: State) -> Vec<(u64, f32)> {
-    let out: Vec<(u64, f32)> = []
-    if !s.shows_beside() || s.panes.focus { return out }
-    let (all, _) = s.beside_pages(s.view_w)
-    let l: view layout.Layout = s.others[s.others.len() - 1u64].e.l
-    for p in all {
-        let have = s.beside.failed.contains(p.0)
-        for x in s.beside.shots { if x.0 == p.0 { have = true } }
-        if !have { out.push((p.0, p.2 * s.fine * 72.0 / std.num.max(l.geos[l.pages[p.0].geo.to_u64()].page_w, 1.0))) }
+/// Comes to the front, or gets the caret if it is in the other pane.
+pub fn State.pick_tab(mut s: State, no: u32) {
+    if no == s.no { return }
+    if s.shows_beside() && no == s.beside.no { s.go_beside(); return }
+    if s.at_no(no) is .Some(i) { s.take_up(i); s.settle_row() }
+}
+
+// Two panes
+
+priv fn State.beside_ix(s: State) -> Option<u64> { if s.beside.on { s.at_no(s.beside.no) } else { .None } }
+
+pub fn State.shows_beside(s: State) -> bool { s.beside_ix() is .Some(_) }
+
+/// How much of `w` the list at the right and the second pane take from the pages.
+pub fn State.side_width(s: State, w: f32) -> f32 {
+    if s.panes.focus { return 0.0 }
+    let list = if s.side.is_empty() { 0.0 } else { SIDE_W }
+    if !s.shows_beside() { return list }
+    list + SEAM + pane_part(s.beside, w - list)
+}
+
+priv fn pane_part(b: Beside, room: f32) -> f32 { std.f32.floor(std.num.max(room - SEAM, 2.0) * (if b.left { b.share } else { 1.0 - b.share })) }
+
+/// Works out the second pane's size once the window's is known.
+pub fn State.measure_beside(mut s: State, w: f32, h: f32) {
+    if !s.shows_beside() || s.panes.focus { return }
+    let room = w - (if s.side.is_empty() { 0.0 } else { SIDE_W })
+    s.beside.room = room
+    s.beside.w = pane_part(s.beside, room)
+    s.beside.h = h
+    if s.beside.fit {
+        s.beside.fit = false
+        s.zoom = std.num.min(s.zoom, fitting(s.e.l, s.view_w))
+        s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
+        if s.beside_ix() is .Some(i) { s.others[i].zoom = std.num.min(s.others[i].zoom, fitting(s.others[i].e.l, s.beside.w)) }
     }
-    out
 }
 
-/// A picture of one page of the document beside.
-pub fn State.shoot(mut s: State, page: u64, dpi: f32) -> Option<image.Image> needs { std.sys.Host } {
-    let i = s.others.len() - 1u64
-    let keep = (std.mem.take(mut s.beside.shots), std.mem.take(mut s.beside.failed))
-    let plates = std.mem.replace(mut s.plates, Map.new())
-    let files = std.mem.replace(mut s.files, Map.new())
-    // It takes the place of the one being edited just long enough to be drawn.
+/// The size at which the widest page fits.
+priv fn fitting(l: layout.Layout, w: f32) -> f32 {
+    let most: f32 = 1.0
+    for g in l.geos { most = std.num.max(most, g.page_w) }
+    std.num.clamp((w - 2.0 * GAP) / (most * 96.0 / 72.0), SMALLEST, LARGEST)
+}
+
+/// Shows a document in the pane at one side.
+pub fn State.put_beside(mut s: State, no: u32, left: bool) {
+    if s.others.is_empty() { s.status = "Open a second document to show two side by side"; return }
+    let fresh = !s.shows_beside()
+    if no == s.no {
+        if fresh { s.beside.no = s.neighbor(false) }
+        s.beside.left = !left
+    } else if fresh || no == s.beside.no || left == s.beside.left {
+        s.beside.no = no
+        s.beside.left = left
+    } else if s.at_no(no) is .Some(i) { s.take_up(i) }
+    s.beside.on = true
+    s.beside.glide = 0.0
+    if fresh { s.beside.share = 0.5; s.beside.fit = true }
+}
+
+/// Moves the caret to the other pane. Both documents stay where they are.
+pub fn State.go_beside(mut s: State) {
+    let Some(i) = s.beside_ix() else { return }
+    let old = s.no
     s.take_up(i)
-    let got = pictures_of(mut s, dpi, .Some(page))
-    let j = s.others.len() - 1u64
-    s.take_up(j)
-    s.plates = move plates
-    s.files = move files
-    s.beside.shots = move keep.0
-    s.beside.failed = move keep.1
-    match move got { .Ok(all) => { let v = move all; v.try_pop() }, .Err(_) => .None }
+    s.row.since = 0u64
+    s.beside.no = old
+    s.beside.left = !s.beside.left
+    s.beside.glide = 0.0
+    let w = s.view_w
+    s.view_w = s.beside.w
+    s.beside.w = w
+    s.settle_row()
+    s.ink_beside()
 }
 
-pub fn beside_pane(s: State, mut v: ui.View<Msg>) {
-    let clip = v.style(ui.Style { bg: .Some(s.quiet()), clip_children: true })
-    let g = v.open_stack("beside", ui.Box { w: .Fixed { pt: s.view_w }, h: .Fill, style: clip })
-    let (all, _) = s.beside_pages(s.view_w)
-    for p in all { for x in s.beside.shots { if x.0 == p.0 {
-        let q = v.open_stack_at("page", p.0, ui.Box { pad: ui.Insets { left: GAP, top: p.1 }, w: .Hug, h: .Hug })
-        v.image("i", ui.Size { w: p.2, h: p.3 }, x.1)
-        v.end(move q)
-    } } }
-    v.end(move g)
-    v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.Roll { dy }), _ => .Pass } }
+priv fn State.beside_look(s: State, i: u64) -> ((u32, u64), (f32, f32), (f32, f32, f32)) {
+    let o: view Shelved = s.others[i]
+    ((o.no, o.e.edits()), (o.scroll, o.zoom), (s.beside.w, s.beside.h, s.fine))
+}
+
+pub fn State.beside_due(s: State) -> bool { if s.beside_ix() is .Some(i) { !s.panes.focus && s.beside_look(i) != s.beside.drawn } else { false } }
+
+/// Has `work` done with the document of the second pane as if it were being edited.
+pub fn State.as_beside(mut s: State, work: |mut State| -> ()) {
+    let Some(i) = s.beside_ix() else { return }
+    let size = (s.view_w, s.view_h, s.turn, s.panes.split, s.panes.sideways)
+    let story = s.e.active
+    if story != 0u32 { return }
+    s.trade(i)
+    s.view_w = s.beside.w
+    s.view_h = s.beside.h
+    s.turn = .None
+    s.panes.split = false
+    s.panes.sideways = false
+    let mode = s.mode()
+    if !(mode is .Print) { let (a, b) = s.room_for(mode); s.e.set_mode(mode, a, b) }
+    s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
+    work(mut s)
+    s.trade(i)
+    s.view_w = size.0
+    s.view_h = size.1
+    s.turn = size.2
+    s.panes.split = size.3
+    s.panes.sideways = size.4
+}
+
+/// Draws the second pane's pages again.
+pub fn State.ink_beside(mut s: State) {
+    let got: Option<paper.Ink> = .None
+    s.as_beside() { mut t => got = .Some(view_ink(t)) }
+    if move got is .Some(k) { s.beside.ink = move k }
+    if s.beside_ix() is .Some(i) { s.beside.drawn = s.beside_look(i) }
+}
+
+/// Scrolls or sizes the document in the second pane.
+pub fn State.roll_beside(mut s: State, dy: f32, zoom: bool) {
+    let Some(i) = s.beside_ix() else { return }
+    let notch = (dy / 36.0).round() == dy / 36.0
+    if zoom {
+        let was = s.others[i].zoom
+        let to = std.num.clamp(was * std.f32.exp(0.0 - dy * (if notch { 0.0048 } else { 0.008 })), SMALLEST, LARGEST)
+        s.others[i].zoom = to
+        s.others[i].scroll = s.others[i].scroll * to / was
+        return
+    }
+    s.beside.pull = if notch { 0.021 } else { 0.06 }
+    s.beside.glide += if notch { dy * 2.6 } else { dy }
+}
+
+/// Moves the second pane on, `ms` after the last frame. Returns whether it still goes.
+pub fn State.move_beside(mut s: State, ms: f32) -> bool {
+    if s.beside.glide == 0.0 { return false }
+    let Some(i) = s.beside_ix() else { s.beside.glide = 0.0; return false }
+    let (left, speed) = spring(s.beside.glide, s.beside.speed, s.beside.pull, ms)
+    if std.f32.abs(left) < 0.4 && std.f32.abs(speed) < 0.03 { left = 0.0; speed = 0.0 }
+    s.others[i].scroll = std.num.max(s.others[i].scroll + s.beside.glide - left, 0.0)
+    s.beside.glide = left
+    s.beside.speed = speed
+    true
+}
+
+/// The line between the panes: pressed, moved or let go.
+pub fn State.seam(mut s: State, what: u32, x: f32) {
+    if what == 0u32 { s.beside.held = true }
+    if what == 1u32 && s.beside.held {
+        let room = std.num.max(s.beside.room, 1.0)
+        s.beside.share = std.num.clamp(s.beside.share + (x - SEAM / 2.0) / room, 0.15, 0.85)
+    }
+    if what == 2u32 { s.beside.held = false }
+}
+
+// Dragging a tab
+
+/// Follows a tab that is dragged. `end` is 0 while it goes on, 1 when let go and 2 when given up.
+pub fn State.haul(mut s: State, no: u32, x: f32, y: f32, far: f32, grab: f32, end: u32) {
+    let h = Haul { no, x, y, grab, live: far > 6.0, to: 0u32 }
+    if s.row.haul is .Some(q) && q.no == no { h.live = h.live || q.live }
+    if h.live {
+        let (w, tall) = (s.row.w, s.row.h)
+        h.to = if x < -6.0 || y < -16.0 || x > w + 6.0 || y > tall + 6.0 { 3u32 } else if y <= s.bar() { 0u32 } else if x < w * 0.3 { 1u32 } else if x > w * 0.7 { 2u32 } else { 3u32 }
+        if h.to == 0u32 {
+            let (from, each) = s.tab_room(w)
+            let at = std.num.clamp((x - grab - from + each / 2.0) / each, 0.0, s.row.order.len().to_f32() - 1.0).to_u64()
+            let was = s.row.order.len()
+            for i in 0..s.row.order.len() { if s.row.order[i] == no { was = i } }
+            if was < s.row.order.len() && was != at { let n = s.row.order.remove(was) catch { _ => return }; s.row.order.insert(at, n) catch { _ => {} } }
+        }
+    }
+    if end == 0u32 { s.row.haul = .Some(h); return }
+    s.row.haul = .None
+    if !h.live { if end == 1u32 { s.pick_tab(no) }; return }
+    let (from, each) = s.tab_room(s.row.w)
+    for i in 0..s.row.order.len() { if s.row.order[i] == no { s.row.loose = (no, if h.to == 0u32 { x - grab - from - i.to_f32() * each } else { 0.0 }) } }
+    if end == 2u32 { return }
+    match h.to {
+        1u32 => s.put_beside(no, true)
+        2u32 => s.put_beside(no, false)
+        3u32 => { s.given = engine.Args.none().with("no", "$no"); s.want = .Some(("view.moveToWindow", "")) }
+        _ => {}
+    }
+}
+
+/// The open documents this one could give way to when it goes.
+priv fn State.after_this(s: State) -> Option<u64> {
+    if s.beside_ix() is .Some(i) { return .Some(i) }
+    if s.others.is_empty() { return .None }
+    let n = s.row.order.len()
+    for k in 0..n { if s.row.order[k] == s.no { return s.at_no(s.row.order[if k + 1u64 < n { k + 1u64 } else if k > 0u64 { k - 1u64 } else { k }]) } }
+    .Some(0u64)
+}
+
+/// Takes an open document off the desk, whatever is in it.
+priv fn State.drop_doc(mut s: State, no: u32) -> bool {
+    if no == s.no {
+        let Some(i) = s.after_this() else { return false }
+        s.beside.on = false
+        s.take_up(i)
+    }
+    if no == s.beside.no { s.beside.on = false }
+    if s.at_no(no) is .Some(i) { let _ = s.others.remove(i) catch { _ => return false } }
+    s.settle_row()
+    true
+}
+
+/// Starts Redline again beside this one, so that it outlives it.
+priv fn launch(args: Vec<str>) -> bool needs { std.sys.Host } {
+    let me = std.sys.Fs.read_link("/proc/self/exe") catch { _ => return false }
+    // An update takes the place of the file this was started from.
+    if me.ends_with(" (deleted)") { me = me[0u64..me.len() - 10u64].clone() }
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "setsid \"$0\" \"$@\" >/dev/null 2>&1 </dev/null &")
+    std.sys.arg(mut cmd, me)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+    !got.is_empty()
 }
 
 /// Runs a command about the open documents. The main loop calls it, as it has the files.
 pub fn State.desk_command(mut s: State, id: str, a: engine.Args) -> Result<str, str> needs { std.sys.Host } {
+    let no = if a.has("no") { a.int("no", 0i32).to_u32() } else { s.no }
     match id {
-        "view.newWindow" => {
-            let me = std.sys.Fs.read_link("/proc/self/exe") catch { _ => return .Err("Another window can't be started") }
-            // It must outlive this one, so a shell puts it in the background.
-            let cmd = std.sys.command("sh")
-            std.sys.arg(mut cmd, "-c")
-            std.sys.arg(mut cmd, "setsid \"$0\" \"$@\" >/dev/null 2>&1 </dev/null &")
-            std.sys.arg(mut cmd, me)
-            if !s.e.path.is_empty() { std.sys.arg(mut cmd, s.e.path) }
-            let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
-            if got.is_empty() { return .Err("Another window can't be started") }
-            return .Ok(if s.e.path.is_empty() { "The new window has an empty document" } else { "The new window has the document as last saved. The two are changed separately" })
+        "view.newWindow" => return if launch(["--new-window"]) { .Ok("") } else { .Err("Another window can't be started") }
+        "view.moveToWindow" => {
+            if s.others.is_empty() { return .Err("This is the only document in this window") }
+            let secret = !s.editor_of(no).d.secret.is_empty()
+            let changed = s.editor_of(no).changed
+            let path = s.editor_of(no).path.clone()
+            if changed && secret { return .Err("Save this document first. Its password isn't handed to another window") }
+            let go: Vec<str> = ["--new-window"]
+            if changed {
+                // The other window takes over the copy kept for recovery, so nothing is lost on the way.
+                if s.at_no(no) is .Some(i) { put_by(mut s.others[i].e, no) } else { put_by(mut s.e, no) }
+                if !has_copy(own_name(no)) { return .Err("The document couldn't be handed to another window") }
+                go = ["--adopt", own_name(no)]
+            } else if !path.is_empty() { go.push(path.clone()) }
+            if !launch(go) { return .Err("Another window can't be started") }
+            let _ = s.drop_doc(no)
+            return .Ok("")
+        }
+        "view.dropTab" => { let _ = s.drop_doc(no); let_go(no); return .Ok("") }
+        "view.nextTab" | "view.previousTab" => {
+            if s.others.is_empty() { return .Err("Only this document is open") }
+            let to = s.neighbor(id == "view.previousTab")
+            s.pick_tab(to)
+            return .Ok("")
         }
         "view.switchWindows" => {
-            if s.others.is_empty() { return .Err("Only this document is open. Open puts another beside it") }
+            if s.others.is_empty() { return .Err("Only this document is open") }
             let want = a.text("name").trim().clone()
-            if want.is_empty() { s.take_up(0u64) } else {
-                let at: Option<u64> = .None
-                for i in 0..s.others.len() { if at is .None && title_of(s.others[i].e).lower().contains(want.lower()) { at = .Some(i) } }
-                let .Some(i) = at else { let t = "Open:"; for o in s.others { t.push(" ${title_of(o.e)}.") }; return .Err(t) }
-                s.take_up(i)
-            }
-            return .Ok("Now in ${title_of(s.e)}")
+            if want.is_empty() { let to = s.neighbor(false); s.pick_tab(to); return .Ok("") }
+            for n in s.row.order.clone() { if n != s.no && title_of(s.editor_of(n)).lower().contains(want.lower()) { s.pick_tab(n); return .Ok("") } }
+            let t = "Open:"
+            for o in s.others { t.push(" ${title_of(o.e)}.") }
+            return .Err(t)
         }
         "view.sideBySide" => {
-            if s.beside.on { s.beside.on = false; return .Ok("") }
-            if s.others.is_empty() { return .Err("Open another document first. This one stays open") }
-            s.beside = Beside { on: true, ..Beside.new() }
-            return .Ok("${title_of(s.others[s.others.len() - 1u64].e)} is at the right. Switch documents to edit it")
+            if s.shows_beside() { s.beside.on = false; return .Ok("") }
+            if s.others.is_empty() { return .Err("Open a second document to show two side by side") }
+            let to = s.neighbor(false)
+            s.put_beside(to, false)
+            return .Ok("")
         }
         "view.syncScroll" => {
             if !s.shows_beside() { return .Err("Show two documents side by side first") }
@@ -175,14 +428,11 @@ pub fn State.desk_command(mut s: State, id: str, a: engine.Args) -> Result<str, 
         }
         _ => {
             // The last one gives way to an empty document.
-            if s.others.is_empty() { s.e.changed = false; s.e.path = ""; s.want = .Some(("file.new", "")); return .Ok("") }
-            let i = s.others.len() - 1u64
+            if s.drop_doc(s.no) { return .Ok("") }
             s.e.changed = false
             s.e.path = ""
-            let on = std.mem.replace(mut s.beside.on, false)
-            s.take_up(i)
-            s.beside.on = on && !s.others.is_empty()
-            return .Ok("Now in ${title_of(s.e)}")
+            s.want = .Some(("file.new", "instead"))
+            return .Ok("")
         }
     }
 }
