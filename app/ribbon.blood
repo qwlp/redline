@@ -138,14 +138,7 @@ pub fn State.tool_style(s: State, mut v: ui.View<Msg>, on: bool) -> ui.StyleId {
 /// Whatever sits over the page: the palette, a question, or a command's settings.
 pub fn forms(s: State, mut v: ui.View<Msg>) {
     if s.leaving {
-        s.dialog(mut v, "leave", "Save changes to ${title_of(s.e).replace(" *", "")}?", .Part { how: "stay" }) { mut v =>
-            v.row("answers", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
-                s.answer(mut v, "save", "Save", true, .Part { how: "save" })
-                s.answer(mut v, "drop", "Don't save", false, .Part { how: "drop" })
-                s.answer(mut v, "stay", "Cancel", false, .Part { how: "stay" })
-            }
-            v.key(.Enter, ui.Mods {}, .Part { how: "save" })
-        }
+        leave_box(s, mut v)
         return
     }
     if !s.report.is_empty() {
@@ -277,7 +270,7 @@ priv fn State.follow(mut s: State) {
     if !m_quiet(s) && s.bar.drop.is_empty() { s.reveal() }
 }
 
-priv fn m_quiet(s: State) -> bool { s.leaving || s.asking || s.hunting || !s.finder.id.is_empty() || !s.page.part.is_empty() }
+pub fn m_quiet(s: State) -> bool { s.leaving || s.asking || s.hunting || !s.finder.id.is_empty() || !s.page.part.is_empty() }
 
 priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
     match move m {
@@ -293,8 +286,8 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         }
         .Text { text } if !s.page.part.is_empty() => { let _ = text }
         .Text { text } if s.mode() is .Read => { let _ = text; s.status = "Reading. Esc goes back to editing" }
-        .Go { para } => { s.e.open_story(0u32); s.e.set_caret(doc.Pos { para, at: 0u64 }, false); let (_, _, y, _) = s.caret_box(); s.scroll = std.num.clamp(s.scroll + y - 40.0, 0.0, s.max_scroll()); if s.panes.sideways { s.reveal() }; cmds.focus(pages_id()) }
-        .Text { text } => { s.touch.composing = ""; if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }; if s.e.held_shut() is .Some(why) { s.status = move why; return }; s.grid.quiet = true; s.e.type_text(text); s.typed.push(text); s.reveal() }
+        .Go { para } => { s.e.open_story(0u32); s.e.set_caret(doc.Pos { para, at: 0u64 }, false); let (_, _, y, _) = s.caret_box(); s.roll_to(y - 40.0); if s.panes.sideways { s.reveal() }; cmds.focus(pages_id()) }
+        .Text { text } => { s.touch.composing = ""; if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }; if s.e.held_shut() is .Some(why) { s.status = move why; return }; s.grid.quiet = true; s.e.type_text(text); s.inked(text); s.typed.push(text); s.reveal() }
         .Key { key, .. } if !s.page.part.is_empty() => if key is .Escape { s.page.part = ""; s.going = false }
         .Key { key, mods } => { let was = m_quiet(s); if on_key(mut s, key, mods, host, mut cmds) && !was { s.follow() } }
         .Leave => s.leave(mut cmds)

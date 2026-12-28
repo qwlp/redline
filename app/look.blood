@@ -92,7 +92,7 @@ pub fn first_large(t: str) -> str {
 
 /// Something asked over the pages; clicking beside it or Escape sends `out`.
 pub fn State.dialog(s: State, mut v: ui.View<Msg>, key: str, title: str, move out: Msg, body: |mut ui.View<Msg>| -> ()) {
-    let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.56 } else { 0.32 })), fade_enter: true, fade_exit: true })
+    let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.42 } else { 0.2 })), fade_enter: true, fade_exit: true })
     v.stack(key, ui.Box { style: veil, w: .Fill, h: .Fill }) { mut v =>
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
         v.rect("backdrop", ui.Box { style: clear, w: .Fill, h: .Fill })

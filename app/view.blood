@@ -147,6 +147,7 @@ pub struct State {
     pub tab: str
     pub bar: Bar
     pub page: Page
+    pub quill: Quill
     pub finder: Finder
     /// Commands used last, newest first.
     pub recent_ids: str = ""
@@ -461,7 +462,7 @@ pub fn State.click_box(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) 
 /// Scrolls just enough to show the caret.
 pub fn State.reveal(mut s: State) {
     if s.turn is .Some(_) { return }
-    s.hold()
+    if !s.glides() || s.pressed || s.panes.sideways { s.hold() }
     let (page, x, y, h) = s.caret_box()
     if s.panes.sideways {
         if x < 24.0 || x + 24.0 > s.view_w { s.scroll += s.sheet(page).x - GAP }
@@ -470,9 +471,10 @@ pub fn State.reveal(mut s: State) {
     }
     if x < 24.0 { s.pan += x - 24.0 } else if x + 48.0 > s.view_w { s.pan += x + 48.0 - s.view_w }
     s.pan = std.num.clamp(s.pan, 0.0, s.max_pan())
-    if y - 24.0 < 0.0 { s.scroll += y - 24.0 }
-    if y + h + 24.0 > s.view_h { s.scroll += y + h + 24.0 - s.view_h }
-    s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
+    // Counted from where the pages will come to rest.
+    let end = std.num.clamp(s.scroll + s.glide, 0.0, s.max_scroll()) - s.scroll
+    let y = y - end
+    if y - 24.0 < 0.0 { s.roll_to(end + y - 24.0) } else if y + h + 24.0 > s.view_h { s.roll_to(end + y + h + 24.0 - s.view_h) }
 }
 
 pub fn rgb(c: u32) -> ui.Color { ui.Color.srgb(((c >> 16u32) & 255u32).to_u8(), ((c >> 8u32) & 255u32).to_u8(), (c & 255u32).to_u8(), 1.0) }

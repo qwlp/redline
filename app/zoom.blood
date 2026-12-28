@@ -14,7 +14,7 @@ pub struct Turn { pub to: f32, pub page: u64, pub fx: f32, pub fy: f32, pub off:
 pub fn State.snap(s: State, v: f32) -> f32 { if s.window { std.f32.round(v * s.fine) / s.fine } else { v } }
 
 /// How far a spring at rest at 0 has come back after `ms`: what is left and its speed.
-priv fn spring(left: f32, speed: f32, pull: f32, ms: f32) -> (f32, f32) {
+pub fn spring(left: f32, speed: f32, pull: f32, ms: f32) -> (f32, f32) {
     let b = speed + pull * left
     let e = std.f32.exp(0.0 - pull * ms)
     ((left + b * ms) * e, (speed - pull * b * ms) * e)

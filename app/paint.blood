@@ -71,9 +71,10 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>, mut chosen: Option<paper.Spot>
     spots = ink.spots.clone()
     s.retouch_ink(mut ink, chosen)
     ink.at = .Body
-    if !s.e.has_selection() {
-        let c = s.caret_rect().1
-        ink.shape(paper.Shape { x: std.f32.floor(c.x), y: c.y, w: std.num.max(c.w, 1.5), h: std.num.max(c.h, 1.5), fill: 0x111111u32 })
+    if !s.e.has_selection() && s.e.active == 0u32 {
+        let all: Vec<paper.Shape> = []
+        s.quill_ink(mut all)
+        for q in all { ink.shape(q) }
     }
     show_ops(s, mut v, ink, ink.sheet)
     // Pictures are nodes and paint comes before a node's children, so text over a picture needs a
@@ -102,8 +103,9 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>, mut chosen: Option<paper.Spot>
     }
     // The caret of a box would be under the box.
     if !s.e.has_selection() && s.e.active != 0u32 {
-        let c = s.caret_rect().1
-        l.ops.push(.Shape(paper.Shape { x: std.f32.floor(c.x), y: c.y, w: std.num.max(c.w, 1.5), h: std.num.max(c.h, 1.5), fill: 0x111111u32 }))
+        let all: Vec<paper.Shape> = []
+        s.quill_ink(mut all)
+        for q in all { l.ops.push(.Shape(q)) }
     }
     s.fresh_ink(mut l)
     if !l.ops.is_empty() { show_layer(s, mut v, ink, l, 5000u64) }

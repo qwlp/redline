@@ -1,0 +1,203 @@
+/// How the caret moves: it glides to where it goes, breathes while nothing happens, and what is
+/// typed fades in behind it. Only the drawing lags; the text itself is always already there.
+namespace app
+
+pub struct Quill {
+    /// Where it is drawn, measured on the pages rather than in the window, and its speed.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub h: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub vh: f32 = 0.0
+    /// The end of the streak behind a longer jump along a line.
+    pub tail: f32 = 0.0
+    pub vt: f32 = 0.0
+    pub to: (f32, f32, f32)
+    /// Size, width, story and document: when one changes there is nothing to glide between.
+    pub place: (f32, f32, u32, u32)
+    pub shown: f32 = 1.0
+    pub stirred: u64 = 0u64
+    pub now: u64 = 0u64
+    pub going: bool = false
+    /// What was just typed: paragraph, from, to, and when.
+    pub fresh: Vec<(u64, u64, u64, u64)>
+}
+
+pub fn Quill.new() -> Quill { Quill { to: (0.0, 0.0, 0.0), place: (0.0, 0.0, 0u32, 0u32), fresh: [] } }
+
+priv const MILLI: u64 = 1000000u64
+priv const INKING: u64 = 130u64
+priv const REST: u64 = 600u64
+priv const BREATH: u64 = 1100u64
+priv const FADE: u64 = 150u64
+/// It stays lit once nobody has done anything for this long, so an idle window costs nothing.
+priv const DOZE: u64 = 12000u64
+
+/// Whether things may glide, and not only fade.
+pub fn State.glides(s: State) -> bool { s.window && s.prefs.get("motion").is_empty() }
+
+/// The window's corner on the pages.
+priv fn State.corner_of(s: State) -> (f32, f32) {
+    let (a, b) = (s.snap(s.scroll), s.snap(s.pan))
+    if s.panes.sideways { (a, 0.0) } else { (b, a) }
+}
+
+/// Marks what was typed, to be faded in.
+pub fn State.inked(mut s: State, text: str) {
+    if !s.window || s.still || text.len() > 8u64 || text.contains("\n") { return }
+    let c = s.e.caret
+    if c.at < text.len() { return }
+    if s.quill.fresh.len() > 12u64 { s.quill.fresh.clear() }
+    s.quill.fresh.push((c.para, c.at - text.len(), c.at, s.prefs.busy))
+}
+
+/// Moves the caret on. Returns whether to draw again, and in how many milliseconds to ask next.
+pub fn State.quill_step(mut s: State, now: u64) -> (bool, u64) {
+    let far: u64 = 60000u64
+    let c = s.caret_rect().1
+    let o = s.corner_of()
+    let to = (c.x + o.0, c.y + o.1, c.h)
+    let place = (s.k(), s.view_w, s.e.active, s.no)
+    let ms = std.num.clamp((now - std.num.min(s.quill.now, now)).to_f32() / 1000000.0, 0.5, 34.0)
+    if !s.quill.going { ms = std.num.min(ms, 7.0) }
+    s.quill.now = now
+    if to != s.quill.to { s.quill.stirred = now }
+    let sudden = !s.glides() || place != s.quill.place || c.w > 2.0 || s.e.has_selection() || s.turn is .Some(_) || std.f32.abs(to.1 - s.quill.y) > s.view_h * 0.9
+    s.quill.place = place
+    let draw = false
+    if sudden {
+        s.quill.x = to.0; s.quill.y = to.1; s.quill.h = to.2; s.quill.tail = to.0
+        s.quill.vx = 0.0; s.quill.vy = 0.0; s.quill.vh = 0.0; s.quill.vt = 0.0
+        s.quill.going = false
+    } else {
+        // A jump along the line leaves a streak; a letter's step doesn't.
+        if to != s.quill.to && !s.quill.going { s.quill.tail = s.quill.x }
+        if std.f32.abs(to.0 - s.quill.tail) < 26.0 && std.f32.abs(to.0 - s.quill.x) < 26.0 { s.quill.tail = s.quill.x; s.quill.vt = 0.0 }
+        let (x, vx) = spring(to.0 - s.quill.x, s.quill.vx, 0.046, ms)
+        let (y, vy) = spring(to.1 - s.quill.y, s.quill.vy, 0.046, ms)
+        let (h, vh) = spring(to.2 - s.quill.h, s.quill.vh, 0.046, ms)
+        let (t, vt) = spring(to.0 - s.quill.tail, s.quill.vt, 0.024, ms)
+        let there = std.f32.abs(x) < 0.15 && std.f32.abs(y) < 0.15 && std.f32.abs(h) < 0.15 && std.f32.abs(t) < 0.4
+        let was = s.quill.going || !there
+        if there { s.quill.x = to.0; s.quill.y = to.1; s.quill.h = to.2; s.quill.tail = to.0; s.quill.vx = 0.0; s.quill.vy = 0.0; s.quill.vh = 0.0; s.quill.vt = 0.0 } else {
+            s.quill.x = to.0 - x; s.quill.y = to.1 - y; s.quill.h = to.2 - h; s.quill.tail = to.0 - t
+            s.quill.vx = vx; s.quill.vy = vy; s.quill.vh = vh; s.quill.vt = vt
+        }
+        s.quill.going = !there
+        draw = was
+    }
+    s.quill.to = to
+    let kept: Vec<(u64, u64, u64, u64)> = []
+    for f in s.quill.fresh { if now < f.3 + INKING * MILLI { kept.push(f) } }
+    if !s.quill.fresh.is_empty() { draw = true }
+    s.quill.fresh = move kept
+    // Breathing.
+    let (light, next) = if s.still || !s.window || s.e.has_selection() || m_quiet(s) { (1.0f32, far) } else {
+        let t = (now - std.num.min(std.num.max(s.quill.stirred, s.prefs.busy), now)) / MILLI
+        if t < REST { (1.0f32, REST - t) } else if t > DOZE { (1.0f32, far) } else {
+            let p = (t - REST) % BREATH
+            let half = BREATH / 2u64
+            if p < FADE { (1.0 - ease(p), 8u64) } else if p < half { (0.0f32, half - p) } else if p < half + FADE { (ease(p - half), 8u64) } else { (1.0f32, BREATH - p) }
+        }
+    }
+    if light != s.quill.shown { s.quill.shown = light; draw = true }
+    (draw, if s.quill.going || !s.quill.fresh.is_empty() { 1u64 } else { std.num.max(next, 1u64) })
+}
+
+priv fn ease(p: u64) -> f32 { let u = p.to_f32() / FADE.to_f32(); u * u * (3.0 - 2.0 * u) }
+
+/// Draws the caret, and the veil over letters that are still coming.
+pub fn State.quill_ink(s: State, mut out: Vec<paper.Shape>) {
+    let c = s.caret_rect().1
+    if !s.window { out.push(paper.Shape { x: std.f32.floor(c.x), y: c.y, w: std.num.max(c.w, 1.5), h: std.num.max(c.h, 1.5), fill: 0x111111u32 }); return }
+    let q: view Quill = s.quill
+    s.veil(c, mut out)
+    if q.shown <= 0.01 { return }
+    let color = s.toned(readable(s.skin.accent, 0xffffffu32, 4.5))
+    let o = s.corner_of()
+    let (x, y, h) = if c.w > 2.0 { (c.x, c.y, c.h) } else { (q.x - o.0, q.y - o.1, q.h) }
+    let back = q.tail - o.0
+    if std.f32.abs(back - x) > 3.0 && std.f32.abs(q.y - q.to.1) < 1.0 { out.push(paper.Shape { x: std.num.min(back, x), y: y + 1.0, w: std.f32.abs(back - x), h: std.num.max(h - 2.0, 1.0), radius: 3.0, fill: color, alpha: 0.16 }) }
+    out.push(paper.Shape { x: if q.going { x } else { std.f32.floor(x) }, y, w: std.num.max(c.w, 2.0), h: std.num.max(h, 2.0), radius: 1.0, fill: color, alpha: std.num.min(q.shown, 0.99) })
+}
+
+priv fn State.veil(s: State, c: layout.Rect, mut out: Vec<paper.Shape>) {
+    if s.quill.fresh.is_empty() || c.w > 2.0 { return }
+    if s.e.active != 0u32 && s.e.d.stories[s.e.active.to_u64()].kind is .Box { return }
+    let p = s.e.caret.para
+    let q: view layout.Lines = s.e.l.lines[p]
+    if q.turned { return }
+    let line = s.e.caret_line()
+    let ln = q.lines[line]
+    let here = s.e.l.x_at(s.e.d, s.e.book, p, line, s.e.caret.at)
+    // The color it is written on.
+    let look = s.e.chars_here()
+    let back: u32 = 0xffffffu32
+    let cell = s.e.d.paras[p].cell
+    if cell != 0u32 { let f = s.e.d.cell_look(cell).1; if f & doc.COLOR_SET != 0u32 { back = f & 0xffffffu32 } }
+    for f in [q.shade, look.shade, look.highlight] { if f & doc.COLOR_SET != 0u32 { back = f & 0xffffffu32 } }
+    for f in s.quill.fresh {
+        if f.0 != p || f.2 > s.e.caret.at || f.1 < ln.from.to_u64() { continue }
+        let (a, b) = (s.e.l.x_at(s.e.d, s.e.book, p, line, f.1), s.e.l.x_at(s.e.d, s.e.book, p, line, f.2))
+        let u = std.num.clamp((s.quill.now - std.num.min(f.3, s.quill.now)).to_f32() / (INKING * MILLI).to_f32(), 0.0, 1.0)
+        let k = s.k()
+        out.push(paper.Shape { x: c.x + (a - here) * k, y: c.y, w: (b - a) * k, h: c.h, fill: s.toned(back), alpha: (1.0 - u) * 0.85 })
+    }
+}
+
+/// Rolls the pages by some points, softly where that is wanted. A long way starts close to its end.
+pub fn State.roll_to(mut s: State, by: f32) {
+    let to = std.num.clamp(s.scroll + by, 0.0, s.max_scroll())
+    let left = to - s.scroll
+    if !s.glides() || s.pressed || s.panes.sideways { s.hold(); s.scroll = to; return }
+    let most = s.view_h * 0.7
+    if std.f32.abs(left) > s.view_h * 1.5 { s.scroll = if left > 0.0 { to - most } else { to + most }; s.speed = 0.0; left = to - s.scroll }
+    s.glide = left
+    s.pull = 0.022
+}
+
+/// What closing asks when there are changes.
+pub fn leave_box(s: State, mut v: ui.View<Msg>) {
+    let own = !s.e.path.is_empty()
+    let name = title_of(s.e).replace(" *", "")
+    s.dialog(mut v, "leave", "", .Part { how: "stay" }) { mut v =>
+        let g = v.open_stack("what", ui.Box.fixed(400.0, 56.0))
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 2.0, 50.0, 50.0), fill: s.tint(), radius: 12.0 })
+        glyph(mut v, s.icon("=document"), 12.0, 14.0, 26.0, s.accent())
+        words(mut v, "Save your changes?", 66.0, 2.0, 334.0, 26.0, 17.0, s.ink(), STRONG, .Left)
+        let t = squeezed(mut v, name, 13.0, 330.0)
+        words(mut v, t, 66.0, 29.0, 334.0, 20.0, 13.0, s.quiet(), THIN, .Left)
+        v.end(move g)
+        let q = v.open_stack("why", ui.Box.fixed(400.0, 20.0))
+        words(mut v, if own { "Without saving, everything since the last save is lost." } else { "This document has never been saved. Without saving, it is lost." }, 0.0, 0.0, 400.0, 20.0, 13.0, s.ink(), THIN, .Left)
+        v.end(move q)
+        v.row("answers", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let red = rgb(readable(0xd93025u32, s.skin.surface, 4.5))
+            let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0), radius: 7.0, font: ui.Font.sized(13.0, FIRM), color: .Some(red), bg: .Some(s.surface()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()), animate: true })
+            v.button_styled("drop", "Don't save", st, .Part { how: "drop" })
+            v.spacer("gap", .Fill, .Fixed { pt: 0.0 })
+            s.answer(mut v, "stay", "Cancel", false, .Part { how: "stay" })
+            s.answer(mut v, "save", if own { "Save" } else { "Save as..." }, true, .Part { how: "save" })
+        }
+        v.key(.Enter, ui.Mods {}, .Part { how: "save" })
+    }
+}
+
+/// A file's name in the room there is, with its middle left out where it must be.
+priv fn squeezed(mut v: ui.View<Msg>, t: str, size: f32, room: f32) -> str {
+    if wide(mut v, t, size) <= room { return t.clone() }
+    let all: Vec<str> = []
+    for c in t.chars() { all.push(std.text.from_scalar(c)) }
+    let end: u64 = std.num.min(14u64, all.len() / 2u64)
+    let n = all.len() - end
+    while n > 1u64 {
+        n -= 1u64
+        let out = ""
+        for i in 0..n { out.push(all[i]) }
+        out.push("…")
+        for i in all.len() - end..all.len() { out.push(all[i]) }
+        if wide(mut v, out, size) <= room { return out }
+    }
+    t.clone()
+}

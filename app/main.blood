@@ -251,8 +251,11 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
             near = s.ahead()
             if near.0.is_empty() && near.1.is_empty() { s.ready = here; rest = false }
         }
+        let quill = s.quill_step(now)
+        if quill.0 { r.invalidate(ui.app.MAIN) }
         s.glided = now
-        r.set_idle_wait_ms(if s.moving() || s.skin_u < 1.0 { 1u64 } else if now < s.prefs.busy + 160000000u64 { 170u64 } else if rest { 30u64 } else if s.prefs.get("theme") == "desktop" { 1600u64 } else if s.e.changed { 5000u64 } else { 60000u64 })
+        let wait = if s.moving() || s.skin_u < 1.0 { 1u64 } else if now < s.prefs.busy + 160000000u64 { 170u64 } else if rest { 30u64 } else if s.prefs.get("theme") == "desktop" { 1600u64 } else if s.e.changed { 5000u64 } else { 60000u64 }
+        r.set_idle_wait_ms(std.num.min(wait, quill.1))
         if s.e.d.fonts.len() > fonts {
             for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             fonts = s.e.d.fonts.len()
@@ -679,7 +682,7 @@ priv fn new_state(move e: engine.Editor) -> State {
     State {
         story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
         ready: (0.0, 0.0, 0u64), scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
-        commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), plan: plan_of(all_commands()) }, page: Page.new(), finder: Finder.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
+        commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), plan: plan_of(all_commands()) }, page: Page.new(), quill: Quill.new(), finder: Finder.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
         skin: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), skin_from: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), skin_to: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), wishes: [], setup: Setup.new(), tally: Tally.new()
     }
 }
