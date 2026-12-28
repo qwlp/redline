@@ -1,0 +1,457 @@
+/// The parts of a DOCX beside the main one: numbering, sections, headers, notes, pictures.
+namespace docx
+
+/// Relationship ids of one part, to the part or address each names.
+pub fn read_rels(move data: Vec<u8>, part: str) -> Map<str, str> fails { Error } {
+    let out: Map<str, str> = Map.new()
+    let dir = folder(part)
+    let c = Cursor.open(move data)
+    while c.next()? {
+        if !(c.kind() is .StartTag | .EmptyTag) || c.name() != "Relationship" { continue }
+        let id = c.attr("Id") ?? ""
+        let to = c.attr("Target") ?? ""
+        let full = if (c.attr("TargetMode") ?? "") == "External" { to.clone() } else if to.starts_with("/") { to[1u64..to.len()].clone() } else { within(dir, to) }
+        out.insert(move id, move full)
+    }
+    out
+}
+
+/// Joins a relative target to a folder, resolving `..`.
+priv fn within(dir: str, to: str) -> str {
+    let parts: Vec<str> = []
+    for p in dir.split("/") { if !p.is_empty() && p != "." { parts.push(p.clone()) } }
+    for p in to.split("/") {
+        if p == ".." { let _ = parts.try_pop() } else if !p.is_empty() && p != "." { parts.push(p.clone()) }
+    }
+    let out = ""
+    for i in 0..parts.len() { if i > 0u64 { out.push("/") }; out.push(parts[i]) }
+    out
+}
+
+pub fn rels_path(part: str) -> str { "${folder(part)}/_rels/${leaf(part)}.rels" }
+
+pub fn num_format(name: str) -> doc.NumFormat {
+    match name {
+        "upperRoman" => .UpperRoman, "lowerRoman" => .LowerRoman, "upperLetter" => .UpperLetter, "lowerLetter" => .LowerLetter
+        "decimalZero" => .Zero, "ordinal" => .Ordinal, "bullet" => .Bullet, "none" => .None, _ => .Decimal
+    }
+}
+
+pub fn num_name(f: doc.NumFormat) -> str {
+    match f {
+        .UpperRoman => "upperRoman", .LowerRoman => "lowerRoman", .UpperLetter => "upperLetter", .LowerLetter => "lowerLetter"
+        .Zero => "decimalZero", .Ordinal => "ordinal", .Bullet => "bullet", .None => "none", .Decimal => "decimal"
+    }
+}
+
+/// Bullets in symbol fonts, as the characters they look like.
+priv fn plain_bullet(t: str) -> str {
+    let out = ""
+    let at: u64 = 0u64
+    while at < t.len() {
+        let dec = std.text.decode_char(t, at)
+        let u: u32 = dec.c
+        out.push(match u {
+            0xf0b7u32 => "\u{2022}", 0xf0a7u32 => "\u{25aa}", 0xf0d8u32 => "\u{27a2}", 0xf0fcu32 => "\u{2713}", 0xf076u32 => "\u{2756}"
+            0xf0a8u32 => "\u{25a1}", 0xf071u32 => "\u{2751}", 0xf0e0u32 => "\u{2192}", 0xf0beu32 => "\u{2014}"
+            _ => if u >= 0xf000u32 && u < 0xf100u32 { "\u{2022}" } else { t[at..at + dec.len] }
+        })
+        at += dec.len
+    }
+    out
+}
+
+priv fn read_level(raw: str, mut d: doc.Document, theme: Theme) -> doc.Level fails { Error } {
+    let l = doc.Level { format: .Decimal, text: "", start: 1i32, suffix: .Tab, paras: doc.ParaProps {}, chars: doc.CharProps {}, style: "" }
+    for e in children(raw)? {
+        let v = own_attr(e.1, "val")? ?? ""
+        match e.0 {
+            "start" => l.start = std.num.clamp(int(.Some(v)), 0i32, 32767i32)
+            "numFmt" => l.format = num_format(v)
+            "lvlText" => l.text = move v
+            "suff" => l.suffix = if v == "space" { .Space } else if v == "nothing" { .Nothing } else { .Tab }
+            "pStyle" => l.style = move v
+            "pPr" => l.paras = parse_para(e.1, mut d)?
+            "rPr" => l.chars = parse_chars(e.1, mut d, theme)?
+            _ => {}
+        }
+    }
+    if l.format is .Bullet {
+        l.text = plain_bullet(l.text)
+        // The symbol font would show these as something else.
+        l.chars.font = 0u32
+    }
+    l
+}
+
+pub fn read_numbering(mut d: doc.Document, theme: Theme, move data: Vec<u8>) fails { Error } {
+    let c = Cursor.open(move data)
+    let bases: Vec<(str, Vec<doc.Level>)> = []
+    let groups: u32 = 0u32
+    while c.next()? {
+        if !(c.kind() is .StartTag | .EmptyTag) { continue }
+        let name = c.name()
+        if name == "abstractNum" {
+            let id = c.attr("abstractNumId") ?? ""
+            let levels: Vec<doc.Level> = []
+            for e in children(c.element()?)? { if e.0 == "lvl" && levels.len() < 9u64 { levels.push(read_level(e.1, mut d, theme)?) } }
+            bases.push((move id, move levels))
+        } else if name == "num" {
+            let id = int(c.attr("numId"))
+            let base = ""
+            let levels: Vec<doc.Level> = []
+            let group: u32 = 0u32
+            let own = false
+            for e in children(c.element()?)? {
+                if e.0 == "abstractNumId" {
+                    base = own_attr(e.1, "val")? ?? ""
+                    for i in 0..bases.len() { if bases[i].0 == base { levels = bases[i].1.clone(); group = i.to_u32() + 1u32 } }
+                } else if e.0 == "lvlOverride" {
+                    let at = int(own_attr(e.1, "ilvl")?)
+                    if at < 0i32 || at.to_i64().to_u64() >= levels.len() { continue }
+                    let k = at.to_u64()
+                    for o in children(e.1)? {
+                        if o.0 == "lvl" { levels[k] = read_level(o.1, mut d, theme)? }
+                        if o.0 == "startOverride" { levels[k].start = std.num.clamp(int(own_attr(o.1, "val")?), 0i32, 32767i32); own = true }
+                    }
+                }
+            }
+            // A list with its own start doesn't carry on another's numbers.
+            if own || group == 0u32 { groups += 1u32; group = bases.len().to_u32() + groups }
+            d.lists.push(doc.List { id, group, levels: move levels, fresh: false })
+        }
+    }
+}
+
+priv fn head_slot(kind: str, footer: bool) -> u64 {
+    (match kind { "first" => 1u64, "even" => 2u64, _ => 0u64 }) + (if footer { 3u64 } else { 0u64 })
+}
+
+pub fn Reader.section(mut r: Reader, raw: str) -> u32 fails { Error } {
+    r.d.kept.push(raw.clone())
+    let s = doc.Section { kept: (r.d.kept.len() - 1u64).to_u32() }
+    for e in children(raw)? {
+        let c = Cursor.open(std.bytes.of_str(e.1))
+        let _ = c.next()?
+        match e.0 {
+            "headerReference" | "footerReference" => {
+                let foot = e.0 == "footerReference"
+                let part = r.rels.lookup(c.attr("id") ?? "") ?? ""
+                if !part.is_empty() { s.heads[head_slot(c.attr("type") ?? "", foot)] = r.head(part, foot)? }
+            }
+            "pgSz" => { s.width = pick(int(c.attr("w")), s.width, 144i32); s.height = pick(int(c.attr("h")), s.height, 144i32) }
+            "pgMar" => {
+                s.top = pick(int(c.attr("top")), s.top, -31680i32)
+                s.bottom = pick(int(c.attr("bottom")), s.bottom, -31680i32)
+                s.left = pick(int(c.attr("left")), s.left, 0i32)
+                s.right = pick(int(c.attr("right")), s.right, 0i32)
+                s.header = pick(int(c.attr("header")), s.header, 0i32)
+                s.footer = pick(int(c.attr("footer")), s.footer, 0i32)
+                s.gutter = pick(int(c.attr("gutter")), s.gutter, 0i32)
+            }
+            "cols" => {
+                s.columns = std.num.clamp(int(c.attr("num")), 1i32, 45i32).to_u32()
+                s.gap = pick(int(c.attr("space")), s.gap, 0i32)
+                s.rule = (c.attr("sep") ?? "0") == "1"
+            }
+            "type" => s.begins = match c.attr("val") ?? "" { "continuous" => .Continuous, "evenPage" => .EvenPage, "oddPage" => .OddPage, "nextColumn" => .NextColumn, _ => .NextPage }
+            "titlePg" => s.title = tri(c) is .On
+            "pgNumType" => { s.start = int(c.attr("start")); s.numbers = num_format(c.attr("fmt") ?? "") }
+            _ => {}
+        }
+    }
+    r.d.add_section(s)
+}
+
+/// A measure from the file, or `now` when it is missing; never below `least` or absurdly big.
+priv fn pick(v: i32, now: i32, least: i32) -> i32 { if v == doc.UNSET { now } else { std.num.clamp(v, least, 31680i32) } }
+
+/// The story for a header or footer part, read once however many sections use it.
+priv fn Reader.head(mut r: Reader, part: str, foot: bool) -> u32 fails { Error } {
+    for i in 1..r.d.stories.len() { if r.d.stories[i].part == part { return i.to_u32() } }
+    let data = r.z.bytes(part, zip.Options.default()) catch { _ => return 0u32 }
+    let story = r.story(move data, part, if foot { .Footer } else { .Header })?
+    r.d.stories.push(move story)
+    (r.d.stories.len() - 1u64).to_u32()
+}
+
+/// Runs `Reader.block` over every child of the current element, into a list of their own.
+priv fn Reader.inside(mut r: Reader, mut c: Cursor) -> Vec<doc.Para> fails { Error } {
+    let body = std.mem.take(mut r.d.paras)
+    if c.kind() is .StartTag {
+        while c.next()? {
+            if c.kind() is .EndTag { break }
+            if !(c.kind() is .StartTag | .EmptyTag) { continue }
+            let name = c.name()
+            let raw = c.element()?
+            if name == "tbl" && r.table(raw)? { continue }
+            r.block(name, move raw)?
+        }
+    }
+    if r.d.paras.is_empty() || r.d.paras[r.d.paras.len() - 1u64].cell != 0u32 { r.d.push_para("", doc.ParaProps {}, 0u32) }
+    std.mem.replace(mut r.d.paras, move body)
+}
+
+/// Reads a header or footer part.
+priv fn Reader.story(mut r: Reader, move data: Vec<u8>, part: str, kind: doc.StoryKind) -> doc.Story fails { Error } {
+    let own = r.rels_of(part)?
+    let rels = std.mem.replace(mut r.rels, move own)
+    let c = Cursor.open(move data)
+    while c.next()? && !(c.kind() is .StartTag | .EmptyTag) {}
+    let root = c.raw(c.from)
+    let paras = r.inside(mut c)?
+    r.rels = move rels
+    doc.Story { kind, paras: move paras, part: part.clone(), root: move root, changed: false, id: 0i32, author: "", date: "" }
+}
+
+pub fn Reader.rels_of(r: Reader, part: str) -> Map<str, str> fails { Error } {
+    let data = r.z.bytes(rels_path(part), zip.Options.default()) catch { _ => return Map.new() }
+    read_rels(move data, part)?
+}
+
+/// Reads a part holding many small stories: notes or comments.
+pub fn Reader.notes(mut r: Reader, part: str, kind: doc.StoryKind) fails { Error } {
+    let data = r.z.bytes(part, zip.Options.default()) catch { _ => return }
+    let own = r.rels_of(part)?
+    let rels = std.mem.replace(mut r.rels, move own)
+    let c = Cursor.open(move data)
+    let root = ""
+    while c.next()? {
+        if !(c.kind() is .StartTag | .EmptyTag) { continue }
+        if root.is_empty() { root = c.raw(c.from); continue }
+        let id = int(c.attr("id"))
+        let (author, date) = (c.attr("author") ?? "", c.attr("date") ?? "")
+        if c.attr("type") is .Some(_) {
+            // The separator lines, which aren't notes.
+            let raw = c.element()?
+            r.d.stories.push(doc.Story { kind, paras: [], part: part.clone(), root: move raw, changed: false, id, author: "", date: "" })
+            continue
+        }
+        let paras = r.inside(mut c)?
+        r.d.stories.push(doc.Story { kind, paras: move paras, part: part.clone(), root: root.clone(), changed: false, id, author: move author, date: move date })
+    }
+    r.rels = move rels
+}
+
+/// Text of an attribute in raw markup, such as `r:embed`.
+priv fn attr_in(raw: str, name: str) -> str {
+    let key = " $name=\""
+    let .Some(at) = (try raw.find(key)).ok() else { return "" }
+    let from = at + key.len()
+    let to = from
+    while to < raw.len() && raw.byte(to) != 34u8 { to += 1u64 }
+    raw[from..to].clone()
+}
+
+/// Points in a drawing's extent, given in 12700ths.
+priv fn emu(raw: str, name: str) -> f32 {
+    let v = std.num.parse_f64(attr_in(raw, name)) catch { std.Malformed { .. } => 0.0 }
+    std.num.clamp(v / 12700.0, 0.0, 2000.0).to_f32()
+}
+
+/// Finds the picture and size in a drawing's markup.
+pub fn Reader.picture(mut r: Reader, raw: str) -> (u32, f32, f32) {
+    let w: f32 = 90.0
+    let h: f32 = 0.0
+    if (try raw.find("<wp:extent ")).ok() is .Some(at) {
+        let part = raw[at..raw.len()].clone()
+        w = emu(part, "cx")
+        h = emu(part, "cy")
+    }
+    let id = attr_in(raw, "r:embed")
+    let to = r.rels.lookup(id) ?? ""
+    if to.is_empty() { return (0u32, w, h) }
+    for i in 1..r.d.media.len() { if r.d.media[i].part == to { return (i.to_u32(), w, h) } }
+    r.d.media.push(doc.Media { part: move to, bytes: [] })
+    ((r.d.media.len() - 1u64).to_u32(), w, h)
+}
+
+/// Fields whose result we work out or show as one piece.
+priv const FIELDS: [str; 26] = ["PAGE", "NUMPAGES", "SECTIONPAGES", "SECTION", "DATE", "TIME", "CREATEDATE", "SAVEDATE", "PRINTDATE", "FILENAME", "AUTHOR", "TITLE", "SUBJECT", "KEYWORDS", "SEQ", "PAGEREF", "STYLEREF", "MERGEFIELD", "DOCPROPERTY", "NUMWORDS", "NUMCHARS", "USERNAME", "COMMENTS", "LASTSAVEDBY", "EDITTIME", "QUOTE"]
+
+pub fn known_field(code: str) -> bool {
+    let word = code.trim().split(" ")[0u64].upper()
+    for f in FIELDS { if word == f { return true } }
+    false
+}
+
+/// Turns the marks and text of a simple field inside one paragraph into a single object.
+pub fn Reader.fold_fields(mut r: Reader, mut b: Build) {
+    let any = false
+    for s in b.spans { let o = r.d.formats[s.format.to_u64()].object.to_u64(); if o != 0u64 && r.d.objects[o].raw.contains("w:fldCharType=\"begin\"") { any = true } }
+    if !any { return }
+    let old = std.mem.take(mut b.text)
+    let spans = std.mem.take(mut b.spans)
+    let from: u64 = 0u64
+    let i: u64 = 0u64
+    while i < spans.len() {
+        let s = spans[i]
+        let o = r.d.formats[s.format.to_u64()].object.to_u64()
+        if o != 0u64 && r.d.objects[o].raw.contains("w:fldCharType=\"begin\"") && !r.d.objects[o].raw.contains("<w:ffData") {
+            let code = ""
+            let label = ""
+            let shown = false
+            let format = r.d.formats[s.format.to_u64()]
+            let k = i + 1u64
+            let at = s.end.to_u64()
+            let end: u64 = 0u64
+            while k < spans.len() {
+                let f = r.d.formats[spans[k].format.to_u64()]
+                let q: view doc.Object = r.d.objects[f.object.to_u64()]
+                if f.object == 0u32 {
+                    if !shown { break }
+                    if label.is_empty() { format = f }
+                    label.push(old[at..spans[k].end.to_u64()])
+                } else if q.raw.contains("w:fldCharType=\"end\"") { end = k; break } else if q.raw.contains("w:fldCharType=\"separate\"") { shown = true } else if q.raw.contains("<w:instrText") {
+                    let .Some(p) = (try q.raw.find("<w:instrText")).ok() else { break }
+                    let t = q.raw[p..q.raw.len()].clone()
+                    let a = (t.find(">") ?? 0u64) + 1u64
+                    let z = t.find("</w:instrText>") ?? a
+                    if z > a { code.push(xml.decode(std.bytes.of_str(t[a..z]))) }
+                } else { break }
+                at = spans[k].end.to_u64()
+                k += 1u64
+            }
+            if end != 0u64 && known_field(code) {
+                let f = r.d.intern(doc.CharProps { object: 0u32, ..format })
+                let x = doc.Object.plain(.Field, "", label)
+                x.code = code.trim().clone()
+                r.place(mut b, move x, f)
+                from = spans[end].end.to_u64()
+                i = end + 1u64
+                continue
+            }
+        }
+        b.add(old[from..s.end.to_u64()], s.format)
+        from = s.end.to_u64()
+        i += 1u64
+    }
+}
+
+/// Changes to a package: parts to write, and entries for its two kinds of index.
+pub struct Package { pub z: zip.Archive }
+
+priv fn Package.text(p: Package, part: str) -> str {
+    let b = p.z.bytes(part, zip.Options.default()) catch { _ => return "" }
+    b.to_str() catch { std.Malformed { .. } => "" }
+}
+
+pub fn Package.put(mut p: Package, part: str, data: [u8]) fails { Error } {
+    p.z.put(part, data, .Deflated) catch { _ => fail .NotADocument { why: "the file is too large to save" } }
+}
+
+/// Lists a part's type, unless its extension already has one.
+pub fn Package.declare(mut p: Package, part: str, kind: str) fails { Error } {
+    let t = p.text("[Content_Types].xml")
+    if t.contains("PartName=\"/$part\"") { return }
+    let image = kind.starts_with("image/")
+    let ext = suffix(part)
+    if image && t.contains("Extension=\"$ext\"") { return }
+    let line = if image { "<Default Extension=\"$ext\" ContentType=\"$kind\"/>" } else { "<Override PartName=\"/$part\" ContentType=\"$kind\"/>" }
+    // Defaults may stand anywhere among the overrides.
+    p.put("[Content_Types].xml", std.bytes.of_str(t.replace("</Types>", "$line</Types>")))?
+}
+
+/// Relates `part` to a target and returns the id, reusing an existing one.
+pub fn Package.relate(mut p: Package, part: str, kind: str, target: str, outside: bool) -> str fails { Error } {
+    let path = rels_path(part)
+    let t = p.text(path)
+    if t.is_empty() { t = "$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>" }
+    let n: u64 = 1u64
+    while t.contains("\"wc$n\"") { n += 1u64 }
+    let mode = if outside { " TargetMode=\"External\"" } else { "" }
+    let to = if outside { esc(target) } else { "/${esc(target)}" }
+    let line = "<Relationship Id=\"wc$n\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/$kind\" Target=\"$to\"$mode/>"
+    t = if t.contains("</Relationships>") { t.replace("</Relationships>", "$line</Relationships>") } else { "$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">$line</Relationships>" }
+    p.put(path, std.bytes.of_str(t))?
+    "wc$n"
+}
+
+pub fn section_xml(d: doc.Document, s: doc.Section, refs: Map<u32, str>) -> str fails { Error } {
+    let raw: view str = d.kept[s.kept.to_u64()]
+    let fresh = false
+    for h in s.heads { if refs.lookup(h) is .Some(_) { fresh = true } }
+    if !s.changed && !fresh && !raw.is_empty() { return raw.to_owned() }
+    let kids = if raw.is_empty() { [] } else { children(raw)? }
+    let out = "<w:sectPr>"
+    let names = ["default", "first", "even"]
+    for i in 0..6u64 {
+        let tag = if i < 3u64 { "header" } else { "footer" }
+        let kind = names[i % 3u64]
+        if refs.lookup(s.heads[i]) is .Some(id) { out.push("<w:${tag}Reference w:type=\"$kind\" r:id=\"$id\"/>"); continue }
+        if s.heads[i] == 0u32 { continue }
+        for k in kids { if k.0 == "${tag}Reference" && attr_in(k.1, "w:type") == kind { out.push(k.1) } }
+    }
+    for k in kids { if k.0 == "footnotePr" || k.0 == "endnotePr" { out.push(k.1) } }
+    out.push(match s.begins { .Continuous => "<w:type w:val=\"continuous\"/>", .EvenPage => "<w:type w:val=\"evenPage\"/>", .OddPage => "<w:type w:val=\"oddPage\"/>", .NextColumn => "<w:type w:val=\"nextColumn\"/>", .NextPage => "" })
+    let turn = if s.width > s.height { " w:orient=\"landscape\"" } else { "" }
+    out.push("<w:pgSz w:w=\"${s.width}\" w:h=\"${s.height}\"$turn/>")
+    out.push("<w:pgMar w:top=\"${s.top}\" w:right=\"${s.right}\" w:bottom=\"${s.bottom}\" w:left=\"${s.left}\" w:header=\"${s.header}\" w:footer=\"${s.footer}\" w:gutter=\"${s.gutter}\"/>")
+    for k in kids { if k.0 == "paperSrc" || k.0 == "pgBorders" || k.0 == "lnNumType" { out.push(k.1) } }
+    if s.start != doc.UNSET || !(s.numbers is .Decimal) {
+        let start = if s.start == doc.UNSET { "" } else { " w:start=\"${s.start}\"" }
+        out.push("<w:pgNumType w:fmt=\"${num_name(s.numbers)}\"$start/>")
+    }
+    out.push("<w:cols w:num=\"${s.columns}\"${if s.rule { " w:sep=\"1\"" } else { "" }} w:space=\"${s.gap}\"/>")
+    for k in kids { if k.0 == "formProt" || k.0 == "vAlign" || k.0 == "noEndnote" { out.push(k.1) } }
+    if s.title { out.push("<w:titlePg/>") }
+    for k in kids { if k.0 == "textDirection" || k.0 == "bidi" || k.0 == "rtlGutter" || k.0 == "docGrid" { out.push(k.1) } }
+    out.push("</w:sectPr>")
+    out
+}
+
+/// Adds lists made here to the numbering part.
+pub fn Package.lists(mut p: Package, mut d: doc.Document) fails { Error } {
+    let any = false
+    for l in d.lists { if l.fresh { any = true } }
+    if !any { return }
+    let part = "word/numbering.xml"
+    let t = p.text(part)
+    if t.is_empty() {
+        t = "$HEAD<w:numbering xmlns:w=\"$W\"></w:numbering>"
+        p.declare(part, "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml")?
+        let _ = p.relate(MAIN, "numbering", part, false)?
+    }
+    let id: i32 = 0i32
+    while t.contains("w:abstractNumId=\"$id\"") { id += 1i32 }
+    let bases = ""
+    let nums = ""
+    for i in 1..d.lists.len() {
+        if !d.lists[i].fresh { continue }
+        while t.contains("w:abstractNumId=\"$id\"") { id += 1i32 }
+        bases.push("<w:abstractNum w:abstractNumId=\"$id\"><w:multiLevelType w:val=\"multilevel\"/>")
+        for k in 0..d.lists[i].levels.len() {
+            let (paras, chars) = (d.lists[i].levels[k].paras, d.lists[i].levels[k].chars)
+            let (ppr, rpr) = (paras_xml(mut d, paras)?, chars_xml(mut d, chars)?)
+            let l: view doc.Level = d.lists[i].levels[k]
+            let suff = match l.suffix { .Tab => "", .Space => "<w:suff w:val=\"space\"/>", .Nothing => "<w:suff w:val=\"nothing\"/>" }
+            bases.push("<w:lvl w:ilvl=\"$k\"><w:start w:val=\"${l.start}\"/><w:numFmt w:val=\"${num_name(l.format)}\"/>$suff<w:lvlText w:val=\"${esc(l.text)}\"/><w:lvlJc w:val=\"left\"/>$ppr$rpr</w:lvl>")
+        }
+        bases.push("</w:abstractNum>")
+        nums.push("<w:num w:numId=\"${d.lists[i].id}\"><w:abstractNumId w:val=\"$id\"/></w:num>")
+        id += 1i32
+    }
+    // All definitions come before all lists.
+    let at = t.find("<w:num ") ?? (t.find("</w:numbering>") ?? t.len())
+    let one = "${t[0u64..at]}$bases${t[at..t.len()]}"
+    p.put(part, std.bytes.of_str(one.replace("</w:numbering>", "$nums</w:numbering>")))?
+}
+
+/// Package paths always use `/`.
+pub fn folder(p: str) -> str {
+    let i = p.len()
+    while i > 0u64 && p.byte(i - 1u64) != '/' { i -= 1u64 }
+    if i == 0u64 { "" } else { p[0u64..i - 1u64].clone() }
+}
+
+pub fn leaf(p: str) -> str {
+    let i = p.len()
+    while i > 0u64 && p.byte(i - 1u64) != '/' { i -= 1u64 }
+    p[i..p.len()].clone()
+}
+
+pub fn suffix(p: str) -> str {
+    let i = p.len()
+    while i > 0u64 && p.byte(i - 1u64) != '.' { i -= 1u64 }
+    p[i..p.len()].lower()
+}

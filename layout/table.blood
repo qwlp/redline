@@ -8,14 +8,14 @@ pub enum Placed {
     Split { rest: Vec<(u32, u32)> }
 }
 
-/// Distance from the margin to a table's left edge, in points.
-pub fn Layout.table_x(l: Layout, d: doc.Document, table: u32) -> f32 {
+/// Distance from a column's edge to a table's left edge, in points.
+pub fn Layout.table_x(l: Layout, d: doc.Document, table: u32, width: f32) -> f32 {
     let t: view doc.Table = d.tables[table.to_u64()]
     let w: i32 = 0i32
     for g in t.grid { w += g }
     match t.props.align {
-        .Center => (l.width - twips(w)) / 2.0
-        .Right => l.width - twips(w)
+        .Center => (width - twips(w)) / 2.0
+        .Right => width - twips(w)
         _ => twips(t.props.indent - (if d.modern { 0i32 } else { t.props.pad_left }))
     }
 }
@@ -27,23 +27,20 @@ priv fn pads(d: doc.Document, cell: u32) -> doc.TableProps {
 }
 
 /// Width available to a paragraph's text.
-pub fn Layout.room(l: Layout, d: doc.Document, para: u64) -> f32 {
+pub fn Layout.room(l: Layout, d: doc.Document, para: u64, width: f32) -> f32 {
     let cell = d.paras[para].cell
-    if cell == 0u32 { return l.width }
+    if cell == 0u32 { return width }
     let p = pads(d, cell)
     std.num.max(twips(d.cell_extent(cell).1 - p.pad_left - p.pad_right), 1.0)
 }
 
-/// Distance from the margin to a paragraph's text.
-pub fn Layout.para_x(l: Layout, d: doc.Document, para: u64) -> f32 {
-    let cell = d.paras[para].cell
-    if cell == 0u32 { 0.0 } else { l.table_x(d, d.cells[cell.to_u64()].table) + twips(d.cell_extent(cell).0 + pads(d, cell).pad_left) }
-}
+/// Distance from a table's left edge to the text of one of its cells.
+pub fn cell_text_x(d: doc.Document, cell: u32) -> f32 { twips(d.cell_extent(cell).0 + pads(d, cell).pad_left) }
 
-/// The cell holding the text at `x` in a row.
-pub fn Layout.cell_under(l: Layout, d: doc.Document, table: u32, row: u32, x: f32) -> u32 {
+/// The cell holding the text at `x` from a table's left edge.
+pub fn cell_under(d: doc.Document, table: u32, row: u32, x: f32) -> u32 {
     let t: view doc.Table = d.tables[table.to_u64()]
-    let edge = l.table_x(d, table)
+    let edge: f32 = 0.0
     let col: u32 = 0u32
     for i in 0..t.grid.len() {
         edge += twips(t.grid[i])
@@ -125,7 +122,7 @@ priv fn row_height(r: doc.Row, text: f32) -> f32 {
 
 /// Rows joined by merged cells, laid out as one piece from `top`. Returns the bottom, the
 /// paragraph after them and the boxes.
-priv fn Layout.stack_rows(l: Layout, d: doc.Document, mut out: Vec<Slice>, mut boxes: Vec<RowBox>, para: u32, top: f32) -> (f32, u32) {
+priv fn Layout.stack_rows(l: Layout, d: doc.Document, mut out: Vec<Slice>, mut boxes: Vec<RowBox>, left: f32, para: u32, top: f32) -> (f32, u32) {
     let table = d.table_of(para.to_u64())
     let t: view doc.Table = d.tables[table.to_u64()]
     let row = d.cells[d.paras[para.to_u64()].cell.to_u64()].row.to_u64()
@@ -142,7 +139,7 @@ priv fn Layout.stack_rows(l: Layout, d: doc.Document, mut out: Vec<Slice>, mut b
         for r in runs {
             let p = pads(d, r.0)
             let from = out.len()
-            let (b, _) = l.pour(mut out, (r.1, 0u32), r.2, l.para_x(d, r.1.to_u64()), y + twips(p.pad_top), 1.0e9, false)
+            let (b, _) = l.pour(mut out, (r.1, 0u32), r.2, left + cell_text_x(d, r.0), y + twips(p.pad_top), 1.0e9, false)
             let bottom = b + twips(p.pad_bottom)
             let last = merged_to(d, r.0)
             end = std.num.max(end, last)
@@ -152,18 +149,19 @@ priv fn Layout.stack_rows(l: Layout, d: doc.Document, mut out: Vec<Slice>, mut b
         h = row_height(t.rows[row], h)
         for o in open { if o.last == row { h = std.num.max(h, o.bottom - y) } }
         for o in open { if o.last == row { settle(d, mut out, o, y + h) } }
-        boxes.push(RowBox { table, row: row.to_u32(), y, height: h })
+        boxes.push(RowBox { table, row: row.to_u32(), x: left, y, height: h })
         y += h
         row += 1u64
     }
     (y, at)
 }
 
-pub fn Layout.place_rows(l: Layout, d: doc.Document, mut page: Page, para: u32, top: f32, resume: Vec<(u32, u32)>) -> Placed {
+pub fn Layout.place_rows(l: Layout, d: doc.Document, mut page: Page, g: Geo, x: f32, para: u32, top: f32, limit: f32, resume: Vec<(u32, u32)>) -> Placed {
     let table = d.table_of(para.to_u64())
     let t: view doc.Table = d.tables[table.to_u64()]
     let row = d.cells[d.paras[para.to_u64()].cell.to_u64()].row.to_u64()
     let fresh = page.slices.is_empty()
+    let left = x + l.table_x(d, table, g.width)
     let y = top
     if fresh && row > 0u64 && t.rows[0u64].header {
         // The header rows again, unless they would leave little room for anything else.
@@ -174,14 +172,14 @@ pub fn Layout.place_rows(l: Layout, d: doc.Document, mut page: Page, para: u32, 
         while at < para {
             let r = d.cells[d.paras[at.to_u64()].cell.to_u64()].row.to_u64()
             if !t.rows[r].header { break }
-            let (b, n) = l.stack_rows(d, mut slices, mut boxes, at, hy)
+            let (b, n) = l.stack_rows(d, mut slices, mut boxes, left, at, hy)
             hy = b
             at = n
         }
-        if at <= para && hy - y < l.height / 2.0 {
+        if at <= para && hy - y < limit / 2.0 {
             y = hy
             page.repeat = move slices
-            page.rows = move boxes
+            page.rows.append_move(move boxes)
         }
     }
     let (runs, next) = row_runs(d, para)
@@ -190,13 +188,13 @@ pub fn Layout.place_rows(l: Layout, d: doc.Document, mut page: Page, para: u32, 
     if joined && resume.is_empty() {
         let slices: Vec<Slice> = []
         let boxes: Vec<RowBox> = []
-        let (bottom, after) = l.stack_rows(d, mut slices, mut boxes, para, y)
-        if bottom <= l.height + 0.01 {
+        let (bottom, after) = l.stack_rows(d, mut slices, mut boxes, left, para, y)
+        if bottom <= limit + 0.01 {
             page.slices.append_move(move slices)
             page.rows.append_move(move boxes)
             return .Fit { bottom, next: after }
         }
-        if !fresh && bottom - y <= l.height { return .Moved }
+        if !fresh && bottom - y <= limit { return .Moved }
         // Too tall for any page: its rows go one at a time, each holding all of its own text.
     }
     let slices: Vec<Slice> = []
@@ -211,7 +209,7 @@ pub fn Layout.place_rows(l: Layout, d: doc.Document, mut page: Page, para: u32, 
         let at = if resume.is_empty() { (from, 0u32) } else { resume[i] }
         let n = slices.len()
         if at.0 < end {
-            let (b, to) = l.pour(mut slices, at, end, l.para_x(d, from.to_u64()), y + twips(p.pad_top), l.height - twips(p.pad_bottom), fresh)
+            let (b, to) = l.pour(mut slices, at, end, left + cell_text_x(d, cell), y + twips(p.pad_top), limit - twips(p.pad_bottom), fresh)
             let bottom = b + twips(p.pad_bottom)
             h = std.num.max(h, bottom - y)
             if to.0 < end { done = false }
@@ -221,14 +219,14 @@ pub fn Layout.place_rows(l: Layout, d: doc.Document, mut page: Page, para: u32, 
         } else { rest.push(at) }
     }
     if resume.is_empty() { h = row_height(t.rows[row], h) }
-    if done && (fresh || y + h <= l.height + 0.01) {
+    if done && (fresh || y + h <= limit + 0.01) {
         for x in held { settle(d, mut slices, x, y + h) }
         page.slices.append_move(move slices)
-        page.rows.push(RowBox { table, row: row.to_u32(), y, height: h })
+        page.rows.push(RowBox { table, row: row.to_u32(), x: left, y, height: h })
         return .Fit { bottom: y + h, next }
     }
     if !fresh && (done || stuck || t.rows[row].whole) { return .Moved }
     page.slices.append_move(move slices)
-    page.rows.push(RowBox { table, row: row.to_u32(), y, height: l.height - y })
+    page.rows.push(RowBox { table, row: row.to_u32(), x: left, y, height: limit - y })
     .Split { rest: move rest }
 }

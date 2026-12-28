@@ -1,0 +1,63 @@
+namespace layout
+
+priv fn laid(d: doc.Document) -> Layout { let l = Layout.empty(); l.full(d, even_book(), none()); l }
+
+test "columns fill left to right and end level before a continuous break" {
+    let d = doc_of("${words(300u64)}\nafter")
+    let two = d.add_section(doc.Section { columns: 2u32 })
+    let one = d.add_section(doc.Section { begins: .Continuous })
+    d.paras[0u64].props.section = two
+    d.paras[1u64].props.section = one
+    let l = laid(d)
+    let p: view Page = l.pages[0u64]
+    assert p.slices.len() == 3u64
+    assert p.slices[1u64].x > p.slices[0u64].x
+    let a = p.slices[0u64].last - p.slices[0u64].first
+    let b = p.slices[1u64].last - p.slices[1u64].first
+    assert a >= b && a - b <= 2u32
+    assert p.slices[2u64].x == 0.0 && p.slices[2u64].y > p.slices[0u64].y
+}
+
+test "a section that starts a page starts a page, in its own shape" {
+    let d = doc_of("one\ntwo")
+    let a = d.add_section(doc.Section {})
+    let b = d.add_section(doc.Section { width: 15840i32, height: 12240i32, start: 5i32 })
+    d.paras[0u64].props.section = a
+    d.paras[1u64].props.section = b
+    let l = laid(d)
+    assert l.pages.len() == 2u64
+    assert l.pages[1u64].number == 5i32
+    assert l.geos[l.pages[1u64].geo.to_u64()].page_w > l.geos[l.pages[0u64].geo.to_u64()].page_w
+}
+
+test "list numbers restart under a new parent and follow edits" {
+    let d = doc_of("a\nb\nc\nd\ne")
+    let n = d.new_list(.Decimal, "")
+    for i in 0..5u64 { d.paras[i].props.num = n }
+    d.paras[1u64].props.level = 1u32
+    d.paras[2u64].props.level = 1u32
+    d.paras[4u64].props.level = 1u32
+    let l = laid(d)
+    assert l.lines[2u64].label == "b."
+    assert l.lines[3u64].label == "2."
+    assert l.lines[4u64].label == "a."
+    let u = d.format_paras(1u64, 1u64, doc.ParaProps { num: doc.NOT_LISTED })
+    l.update(d, even_book(), none(), u.at, u.old.len(), u.now)
+    assert l.lines[1u64].label == ""
+    assert l.lines[2u64].label == "a."
+}
+
+test "a right tab ends its text at the stop" {
+    let d = doc_of("name\t12")
+    let t = d.intern_tabs([doc.Tab { at: 4000i32, kind: .Right, leader: 1u32 }])
+    d.paras[0u64].props.tabs = t
+    let q = break_para(d, even_book(), none(), 0u64, 300.0, "")
+    let f = q.frags[q.frags.len() - 1u64]
+    assert std.f32.abs(f.x + f.width - 200.0) < 0.1
+}
+
+test "capitals are measured as they are drawn" {
+    let (c, part) = shown(0x61u32, false, true)
+    assert c == 0x41u32 && part < 1.0
+    assert upper(0xe9u32) == 0xc9u32 && upper(0x436u32) == 0x416u32 && upper(0xf7u32) == 0xf7u32
+}

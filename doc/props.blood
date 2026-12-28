@@ -100,6 +100,12 @@ pub struct ParaProps {
     pub num: u32 = 0u32
     pub level: u32 = 0u32
     pub shade: u32 = 0u32
+    /// Index into `Document.tabs`.
+    pub tabs: u32 = 0u32
+    /// Outline level plus one; 0 inherits, 10 is body text.
+    pub outline: u32 = 0u32
+    /// Index into `Document.sections` when a section ends with this paragraph.
+    pub section: u32 = 0u32
     pub kept: u32 = 0u32
 }
 
@@ -122,6 +128,9 @@ pub fn ParaProps.over(top: ParaProps, base: ParaProps) -> ParaProps {
         num: pick(top.num, base.num)
         level: if top.num == 0u32 { base.level } else { top.level }
         shade: pick(top.shade, base.shade)
+        tabs: pick(top.tabs, base.tabs)
+        outline: pick(top.outline, base.outline)
+        section: pick(top.section, base.section)
         kept: pick(top.kept, base.kept)
     }
 }

@@ -206,6 +206,7 @@ pub fn Document.new_table(mut d: Document, para: u64, rows: u64, cols: u64, widt
     let grid: Vec<i32> = []
     for _ in 0..cols { grid.push(width / cols.to_i32()) }
     let made: Vec<Para> = [d.paras[para].clone()]
+    let ends = d.paras[para].props.section
     let list: Vec<Row> = []
     for r in 0..rows {
         let row = Row { cells: [], height: 0i32, exact: false, header: false, whole: false, raw: "", trail: "" }
@@ -225,7 +226,8 @@ pub fn Document.new_table(mut d: Document, para: u64, rows: u64, cols: u64, widt
     // A table is always followed by an ordinary paragraph, so there is somewhere to type after it.
     if para + 1u64 >= d.paras.len() || d.paras[para + 1u64].cell != 0u32 {
         let rev = d.stamp()
-        made.push(Para { text: "", spans: [Span { end: 0u32, format: 0u32 }], props: ParaProps {}, cell: 0u32, rev })
+        made.push(Para { text: "", spans: [Span { end: 0u32, format: 0u32 }], props: ParaProps { section: ends }, cell: 0u32, rev })
+        made[0u64].props.section = 0u32
     }
     d.swap(para, 1u64, move made)
 }
@@ -254,7 +256,10 @@ pub fn Document.clear_across(mut d: Document, from: Pos, to: Pos) -> Patch {
         let right = d.paras[i].cut(b, len)
         let n = made.len()
         // What is left joins the paragraph before it when both are in the same place.
-        if n > 0u64 && made[n - 1u64].cell == cell { join(mut made[n - 1u64], right) } else {
+        if n > 0u64 && made[n - 1u64].cell == cell {
+            join(mut made[n - 1u64], right)
+            made[n - 1u64].props.section = right.props.section
+        } else {
             join(mut left, right)
             made.push(move left)
         }

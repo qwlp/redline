@@ -3,7 +3,7 @@ namespace engine
 priv fn open(text: str) -> Editor {
     let book = font.Book.new()
     book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
-    let e = Editor.new(doc.Document.blank(), move book, layout.Faces { slots: Map.new() })
+    let e = Editor.new(doc.Document.blank(), move book, layout.Faces.new())
     if !text.is_empty() { e.insert(text) }
     e
 }

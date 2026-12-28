@@ -1,7 +1,7 @@
 /// Writes a DOCX: a new main part inside the original package, or a small new package.
 namespace docx
 
-priv const W: str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+pub const W: str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 /// Element order the schema requires inside `rPr` and `pPr`.
 priv const CHAR_ORDER: [str; 39] = ["rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike", "dstrike", "outline", "shadow", "emboss", "imprint", "noProof", "snapToGrid", "vanish", "webHidden", "color", "spacing", "w", "kern", "position", "sz", "szCs", "highlight", "u", "effect", "bdr", "shd", "fitText", "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout", "specVanish", "oMath"]
@@ -12,7 +12,7 @@ priv fn rank(order: [str], name: str) -> u64 {
     order.len
 }
 
-priv fn esc(s: str) -> str {
+pub fn esc(s: str) -> str {
     let b = std.bytes.Bytes.new()
     xml.escape_attr(mut b, s)
     b.to_str() catch { std.Malformed { .. } => "" }
@@ -71,6 +71,20 @@ priv fn para_markup(d: doc.Document, name: str, p: doc.ParaProps) -> str {
             let a = "${at("left", p.left)}${at("right", p.right)}$first"
             if a.is_empty() { "" } else { "<w:ind$a/>" }
         }
+        "numPr" => if p.num == 0u32 { "" } else if p.num == doc.NOT_LISTED { "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"0\"/></w:numPr>" } else { "<w:numPr><w:ilvl w:val=\"${p.level}\"/><w:numId w:val=\"${d.lists[p.num.to_u64()].id}\"/></w:numPr>" }
+        "outlineLvl" => if p.outline == 0u32 { "" } else { "<w:outlineLvl w:val=\"${p.outline - 1u32}\"/>" }
+        "shd" => if p.shade == 0u32 { "" } else { "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"${hex(p.shade)}\"/>" }
+        "tabs" => {
+            if p.tabs == 0u32 { return "" }
+            let t = "<w:tabs>"
+            for x in d.tabs[p.tabs.to_u64()] {
+                let kind = match x.kind { .Left => "left", .Center => "center", .Right => "right", .Decimal => "decimal", .Bar => "bar", .Clear => "clear" }
+                let lead = match x.leader { 1u32 => " w:leader=\"dot\"", 2u32 => " w:leader=\"hyphen\"", 3u32 => " w:leader=\"underscore\"", _ => "" }
+                t.push("<w:tab w:val=\"$kind\"$lead w:pos=\"${x.at}\"/>")
+            }
+            t.push("</w:tabs>")
+            t
+        }
         "jc" => match p.align { .Inherit => "", .Left => "<w:jc w:val=\"left\"/>", .Center => "<w:jc w:val=\"center\"/>", .Right => "<w:jc w:val=\"right\"/>", .Justify => "<w:jc w:val=\"both\"/>" }
         _ => ""
     }
@@ -88,7 +102,7 @@ priv fn assemble(tag: str, move parts: Vec<(u64, str)>) -> str {
 
 /// Original markup is reused for every property that still has the value it was read with, so
 /// details we do not model, such as theme colours, survive edits to other properties.
-priv fn chars_xml(mut d: doc.Document, c: doc.CharProps) -> str fails { Error } {
+pub fn chars_xml(mut d: doc.Document, c: doc.CharProps) -> str fails { Error } {
     let order = CHAR_ORDER
     let raw = d.kept[c.kept.to_u64()].clone()
     // Names resolved from a theme must resolve the same way here, so compare against the read value.
@@ -106,10 +120,10 @@ priv fn chars_xml(mut d: doc.Document, c: doc.CharProps) -> str fails { Error } 
     assemble("rPr", move parts)
 }
 
-priv fn paras_xml(d: doc.Document, p: doc.ParaProps) -> str fails { Error } {
+pub fn paras_xml(mut d: doc.Document, p: doc.ParaProps) -> str fails { Error } {
     let order = PARA_ORDER
-    let raw: view str = d.kept[p.kept.to_u64()]
-    let old = if raw.is_empty() { doc.ParaProps {} } else { parse_para(raw, d)? }
+    let raw = d.kept[p.kept.to_u64()].clone()
+    let old = if raw.is_empty() { doc.ParaProps {} } else { parse_para(raw, mut d)? }
     let parts: Vec<(u64, str)> = []
     if !raw.is_empty() {
         for e in children(raw)? {
@@ -137,7 +151,7 @@ priv fn write_text(mut out: std.bytes.Bytes, text: str, rpr: str) {
     out.push_str(rpr)
     for i in 0..text.len() + 1u64 {
         let b: u8 = if i < text.len() { text.byte(i) } else { 11u8 }
-        if b != 9u8 && b != 11u8 && b != 12u8 { continue }
+        if b != 9u8 && b != 11u8 && b != 12u8 && b != 14u8 { continue }
         if i > start {
             part.clear()
             xml.escape_text(mut part, text[start..i])
@@ -145,7 +159,7 @@ priv fn write_text(mut out: std.bytes.Bytes, text: str, rpr: str) {
             out.push_bytes(part.view_of())
             out.push_str("</w:t>")
         }
-        if i < text.len() { out.push_str(if b == 9u8 { "<w:tab/>" } else if b == 11u8 { "<w:br/>" } else { "<w:br w:type=\"page\"/>" }) }
+        if i < text.len() { out.push_str(if b == 9u8 { "<w:tab/>" } else if b == 11u8 { "<w:br/>" } else if b == 14u8 { "<w:br w:type=\"column\"/>" } else { "<w:br w:type=\"page\"/>" }) }
         start = i + 1u64
     }
     out.push_str("</w:r>")
@@ -158,7 +172,7 @@ priv fn tag_name(raw: str) -> str {
     raw[1u64..i].clone()
 }
 
-pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, rprs: Vec<str>, i: u64) fails { Error } {
+pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) fails { Error } {
     let p: view doc.Para = d.paras[i]
     if p.spans.len() == 1u64 {
         let o = d.formats[p.spans[0u64].format.to_u64()].object.to_u64()
@@ -169,7 +183,13 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, rprs: Vec<str>, i: 
         }
     }
     out.push_str("<w:p>")
-    out.push_str(paras_xml(d, p.props)?)
+    let ppr = m.paras.lookup(doc.ParaProps { section: 0u32, ..p.props }) ?? ""
+    // The last section's setup stands at the end of the body instead.
+    if p.props.section != 0u32 && i + 1u64 < d.paras.len() {
+        let s = m.sections[p.props.section.to_u64()].clone()
+        ppr = if ppr.is_empty() { "<w:pPr>$s</w:pPr>" } else { ppr.replace("</w:pPr>", "$s</w:pPr>") }
+    }
+    out.push_str(ppr)
     let from: u64 = 0u64
     // Edits can remove one end of a link; close what is open and drop a stray end.
     let open: Vec<str> = []
@@ -177,11 +197,24 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, rprs: Vec<str>, i: 
         let end = s.end.to_u64()
         if end == from { continue }
         let o = d.formats[s.format.to_u64()].object.to_u64()
-        if o == 0u64 { write_text(mut out, p.text[from..end], rprs[s.format.to_u64()]) } else {
+        if o == 0u64 { write_text(mut out, p.text[from..end], m.chars[s.format.to_u64()]) } else {
+            let rpr: view str = m.chars[s.format.to_u64()]
             match d.objects[o].kind {
                 .Open => { out.push_str(d.objects[o].raw); open.push(tag_name(d.objects[o].raw)) }
                 .Close => if open.try_pop() is .Some(t) { out.push_str("</$t>") }
                 .Block => {}
+                .Note => {
+                    let q: view doc.Story = d.stories[d.objects[o].story.to_u64()]
+                    out.push_str("<w:r>$rpr<w:${if q.kind is .Footnote { "footnote" } else { "endnote" }}Reference w:id=\"${q.id}\"/></w:r>")
+                }
+                .Field => {
+                    let x: view doc.Object = d.objects[o]
+                    if x.code == "footnoteRef" || x.code == "endnoteRef" { out.push_str("<w:r>$rpr<w:${x.code}/></w:r>") } else {
+                        out.push_str("<w:r>$rpr<w:fldChar w:fldCharType=\"begin\"/></w:r><w:r>$rpr<w:instrText xml:space=\"preserve\"> ${esc(x.code)} </w:instrText></w:r><w:r>$rpr<w:fldChar w:fldCharType=\"separate\"/></w:r>")
+                        write_text(mut out, x.label, rpr)
+                        out.push_str("<w:r>$rpr<w:fldChar w:fldCharType=\"end\"/></w:r>")
+                    }
+                }
                 _ => out.push_str(d.objects[o].raw)
             }
         }
@@ -191,57 +224,157 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, rprs: Vec<str>, i: 
     out.push_str("</w:p>")
 }
 
-priv fn body(mut d: doc.Document) -> std.bytes.Bytes fails { Error } {
-    let rprs: Vec<str> = []
-    for i in 0..d.formats.len() { let f = d.formats[i]; rprs.push(chars_xml(mut d, f)?) }
-    let out = std.bytes.Bytes.new()
-    if d.root.is_empty() { out.push_str("<w:document xmlns:w=\"$W\">") } else { out.push_str(d.root) }
-    out.push_str("<w:body>")
+/// Markup worked out once for every kind of formatting in use.
+pub struct Markup { pub chars: Vec<str>, pub paras: Map<doc.ParaProps, str>, pub sections: Vec<str> }
+
+priv fn markup(mut d: doc.Document, refs: Map<u32, str>) -> Markup fails { Error } {
+    let m = Markup { chars: [], paras: Map.new(), sections: [] }
+    for i in 0..d.formats.len() { let f = d.formats[i]; m.chars.push(chars_xml(mut d, f)?) }
+    let all: Vec<doc.ParaProps> = []
+    for p in d.paras { all.push(p.props) }
+    for s in d.stories { for p in s.paras { all.push(p.props) } }
+    for p in all {
+        let key = doc.ParaProps { section: 0u32, ..p }
+        if m.paras.lookup(key) is .None { let x = paras_xml(mut d, key)?; m.paras.insert(key, move x) }
+    }
+    for s in d.sections { m.sections.push(section_xml(d, s, refs)?) }
+    m
+}
+
+/// All of `d.paras`, tables included.
+priv fn write_blocks(d: doc.Document, mut out: std.bytes.Bytes, m: Markup) fails { Error } {
     let i: u64 = 0u64
     while i < d.paras.len() {
         if d.paras[i].cell != 0u32 {
             let (a, b) = d.table_range(i)
-            write_table(d, mut out, rprs, a, b)?
+            write_table(d, mut out, m, a, b)?
             i = b
-        } else { write_para(d, mut out, rprs, i)?; i += 1u64 }
+        } else { write_para(d, mut out, m, i)?; i += 1u64 }
     }
-    if d.tail.is_empty() {
-        let s = d.section
-        out.push_str("<w:sectPr><w:pgSz w:w=\"${s.width}\" w:h=\"${s.height}\"/><w:pgMar w:top=\"${s.top}\" w:right=\"${s.right}\" w:bottom=\"${s.bottom}\" w:left=\"${s.left}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>")
-    } else { out.push_str(d.tail) }
-    out.push_str("</w:body></w:document>")
-    out
 }
 
-priv const HEAD: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+/// The root tag for a part made here.
+priv fn new_root(tag: str) -> str { "<w:$tag xmlns:w=\"$W\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">" }
+
+pub const HEAD: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
 
 priv fn styles_xml(mut d: doc.Document) -> str fails { Error } {
     let c = d.default_chars
+    let base = d.default_paras
     let rpr = chars_xml(mut d, c)?
-    let ppr = paras_xml(d, d.default_paras)?
+    let ppr = paras_xml(mut d, base)?
     "$HEAD<w:styles xmlns:w=\"$W\"><w:docDefaults><w:rPrDefault>$rpr</w:rPrDefault><w:pPrDefault>$ppr</w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style></w:styles>"
 }
 
+priv fn story_name(k: doc.StoryKind) -> (str, str, str) {
+    match k {
+        .Header => ("header", "hdr", "header"), .Footer => ("footer", "ftr", "footer"), .Footnote => ("footnotes", "footnotes", "footnote")
+        .Endnote => ("endnotes", "endnotes", "endnote"), .Comment => ("comments", "comments", "comment")
+    }
+}
+
+/// Writes one story's paragraphs by standing them in for the body's.
+priv fn story_blocks(mut d: doc.Document, i: u64, mut out: std.bytes.Bytes, m: Markup) fails { Error } {
+    let body = std.mem.take(mut d.paras)
+    d.paras = std.mem.take(mut d.stories[i].paras)
+    let r = try write_blocks(d, mut out, m)
+    d.stories[i].paras = std.mem.replace(mut d.paras, move body)
+    r?
+}
+
 pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
-    let main = std.bytes.Bytes.new()
-    main.push_str(HEAD)
-    main.push_bytes(body(mut d)?.view_of())
-    let z = if d.source.is_empty() { zip.Archive.new() } else { zip.Archive.from_bytes(d.source.view_of()) catch { _ => fail .NotADocument { why: "the original file could not be reread" } } }
+    let p = Package { z: if d.source.is_empty() { zip.Archive.new() } else { zip.Archive.from_bytes(d.source.view_of()) catch { _ => fail .NotADocument { why: "the original file could not be reread" } } } }
     if d.source.is_empty() {
         let styles = styles_xml(mut d)?
         let types = "$HEAD<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>"
         let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-        let top = "$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$rel/officeDocument\" Target=\"word/document.xml\"/></Relationships>"
-        let sub = "$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$rel/styles\" Target=\"styles.xml\"/></Relationships>"
-        put(mut z, "[Content_Types].xml", types)?
-        put(mut z, "_rels/.rels", top)?
-        put(mut z, "word/_rels/document.xml.rels", sub)?
-        put(mut z, "word/styles.xml", styles)?
+        p.put("[Content_Types].xml", std.bytes.of_str(types))?
+        p.put("_rels/.rels", std.bytes.of_str("$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$rel/officeDocument\" Target=\"word/document.xml\"/></Relationships>"))?
+        p.put("word/_rels/document.xml.rels", std.bytes.of_str("$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$rel/styles\" Target=\"styles.xml\"/></Relationships>"))?
+        p.put("word/styles.xml", std.bytes.of_str(styles))?
     }
-    z.put(MAIN, main.view_of(), .Deflated) catch { _ => fail .NotADocument { why: "the document is too large to save" } }
-    z.to_bytes()
-}
-
-priv fn put(mut z: zip.Archive, path: str, text: str) fails { Error } {
-    z.put(path, std.bytes.of_str(text), .Deflated) catch { _ => fail .NotADocument { why: "the file could not be built" } }
+    p.lists(mut d)?
+    // Parts for headers and footers made here, and the ids the sections name them by.
+    let refs: Map<u32, str> = Map.new()
+    for i in 1..d.stories.len() {
+        let kind = d.stories[i].kind
+        if !d.stories[i].part.is_empty() || !(kind is .Header | .Footer) { continue }
+        let (name, _, _) = story_name(kind)
+        let n: u64 = 1u64
+        while p.z.find("word/$name$n.xml") is .Some(_) { n += 1u64 }
+        let part = "word/$name$n.xml"
+        p.put(part, std.bytes.of_str(""))?
+        p.declare(part, "application/vnd.openxmlformats-officedocument.wordprocessingml.$name+xml")?
+        let id = p.relate(MAIN, name, part, false)?
+        d.stories[i].part = move part
+        refs.insert(i.to_u32(), move id)
+    }
+    // Pictures added here.
+    for i in 1..d.media.len() {
+        if d.media[i].bytes.is_empty() || p.z.find(d.media[i].part) is .Some(_) { continue }
+        let ext = suffix(d.media[i].part)
+        p.put(d.media[i].part, d.media[i].bytes.view_of())?
+        p.declare(d.media[i].part, "image/${if ext == "jpg" { "jpeg" } else { ext }}")?
+    }
+    for o in mut d.objects {
+        // A picture placed here names its file until it has an id.
+        if o.raw.contains("wc-media-") {
+            let id = p.relate(MAIN, "image", d.media[o.media.to_u64()].part, false)?
+            o.raw = o.raw.replace("wc-media-${o.media}\"", "$id\"")
+        }
+        if o.raw.contains("wc-link:") {
+            let from = (o.raw.find("wc-link:") ?? 0u64) + 8u64
+            let to = from
+            while to < o.raw.len() && o.raw.byte(to) != 34u8 { to += 1u64 }
+            let link = xml.decode(std.bytes.of_str(o.raw[from..to]))
+            let id = p.relate(MAIN, "hyperlink", link, true)?
+            o.raw = "${o.raw[0u64..from - 8u64]}$id${o.raw[to..o.raw.len()]}"
+        }
+    }
+    let m = markup(mut d, refs)?
+    for i in 1..d.stories.len() {
+        if !(d.stories[i].kind is .Header | .Footer) || (!d.stories[i].changed && refs.lookup(i.to_u32()) is .None) { continue }
+        let (_, tag, _) = story_name(d.stories[i].kind)
+        let out = std.bytes.Bytes.new()
+        out.push_str(HEAD)
+        out.push_str(if d.stories[i].root.is_empty() { new_root(tag) } else { d.stories[i].root.clone() })
+        story_blocks(mut d, i, mut out, m)?
+        out.push_str("</w:$tag>")
+        p.put(d.stories[i].part.clone(), out.view_of())?
+    }
+    for kind in [doc.StoryKind.Footnote, doc.StoryKind.Endnote, doc.StoryKind.Comment] {
+        let changed = false
+        let root = ""
+        for s in d.stories { if s.kind == kind { if s.changed { changed = true }; if !s.paras.is_empty() && !s.root.is_empty() { root = s.root.clone() } } }
+        if !changed { continue }
+        let (name, tag, one) = story_name(kind)
+        let part = "word/$name.xml"
+        let out = std.bytes.Bytes.new()
+        out.push_str(HEAD)
+        out.push_str(if root.is_empty() { new_root(tag) } else { root })
+        if p.z.find(part) is .None {
+            p.declare(part, "application/vnd.openxmlformats-officedocument.wordprocessingml.$name+xml")?
+            let _ = p.relate(MAIN, name, part, false)?
+            if !(kind is .Comment) { out.push_str("<w:$one w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:$one><w:$one w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:$one>") }
+        }
+        for i in 1..d.stories.len() {
+            if d.stories[i].kind != kind { continue }
+            if d.stories[i].paras.is_empty() { out.push_str(d.stories[i].root); continue }
+            let who = if kind is .Comment { " w:author=\"${esc(d.stories[i].author)}\" w:date=\"${esc(d.stories[i].date)}\"" } else { "" }
+            out.push_str("<w:$one w:id=\"${d.stories[i].id}\"$who>")
+            story_blocks(mut d, i, mut out, m)?
+            out.push_str("</w:$one>")
+        }
+        out.push_str("</w:$tag>")
+        p.put(part, out.view_of())?
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str(HEAD)
+    out.push_str(if d.root.is_empty() { new_root("document") } else { d.root.clone() })
+    out.push_str("<w:body>")
+    write_blocks(d, mut out, m)?
+    out.push_str(m.sections[d.paras[d.paras.len() - 1u64].props.section.to_u64()])
+    out.push_str("</w:body></w:document>")
+    p.put(MAIN, out.view_of())?
+    p.z.to_bytes()
 }

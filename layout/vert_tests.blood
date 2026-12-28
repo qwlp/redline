@@ -3,7 +3,7 @@ namespace layout
 test "a superscript run keeps its own smaller fragment on the line" {
     let d = doc_of("x2")
     let _ = d.format_range(doc.Pos { para: 0u64, at: 1u64 }, doc.Pos { para: 0u64, at: 2u64 }, doc.CharProps { vert: .Super })
-    let q = break_para(d, even_book(), none(), 0u64, 200.0)
+    let q = break_para(d, even_book(), none(), 0u64, 200.0, "")
     assert q.frags.len() == 2u64
     assert q.frags[1u64].size < q.frags[0u64].size
     assert q.lines[0u64].count == 2u32

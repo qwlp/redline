@@ -27,6 +27,13 @@ pub struct State {
     pub pressed: bool
     /// Save was asked for; the main loop, which has file access, does it.
     pub save: bool
+    /// Page showing the header or note being edited.
+    pub story_page: u64
+    /// Uploaded pictures, by index in `Document.media`; 0 marks one that can't be shown.
+    pub pics: Map<u32, ui.ImageId>
+    pub hopeless: Vec<u32>
+    /// Text put in since the fonts were last checked.
+    pub typed: str
 }
 
 pub const BAR: f32 = 44.0
@@ -36,27 +43,92 @@ priv const GAP: f32 = 16.0
 /// Window points per document point: 100% zoom is 96 dots an inch.
 pub fn State.k(s: State) -> f32 { s.zoom * 96.0 / 72.0 }
 
-pub fn State.pitch(s: State) -> f32 { s.e.l.page_height * s.k() + GAP }
+/// Layout of the body, which steps aside while a header or note is edited.
+pub fn State.page_count(s: State) -> u64 { if s.e.active == 0u32 { s.e.l.pages.len() } else { s.e.aside.l.pages.len() } }
 
-pub fn State.page_x(s: State) -> f32 { std.num.max((s.view_w - s.e.l.page_width * s.k()) / 2.0, GAP) }
+/// What drawing and clicking need to know about page `i`.
+@derive(Copy)
+pub struct Sheet { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub geo: layout.Geo, pub top: f32, pub height: f32, pub number: i32, pub first: bool }
 
-pub fn State.max_scroll(s: State) -> f32 { std.num.max(s.pitch() * s.e.l.pages.len().to_f32() + GAP - s.view_h, 0.0) }
+priv fn sheet_of(l: layout.Layout, s: State, i: u64) -> Sheet {
+    let p: view layout.Page = l.pages[i]
+    let g = l.geos[std.num.min(p.geo.to_u64(), l.geos.len() - 1u64)]
+    let k = s.k()
+    Sheet {
+        x: std.num.max((s.view_w - g.page_w * k) / 2.0, GAP), y: GAP + p.offset * k + i.to_f32() * GAP - s.scroll
+        w: g.page_w * k, h: g.page_h * k, geo: g, top: p.top, height: p.height, number: p.number, first: p.first
+    }
+}
 
-/// Page under a point in the pages area, and the point in that page's text area.
-pub fn State.locate(s: State, x: f32, y: f32) -> (u64, f32, f32) {
-    let v = std.num.max(y + s.scroll - GAP, 0.0)
-    let page = std.num.min((v / s.pitch()).to_u64(), s.e.l.pages.len() - 1u64)
-    let top = v - page.to_f32() * s.pitch()
-    (page, (x - s.page_x()) / s.k() - s.e.l.left, top / s.k() - s.e.l.top)
+pub fn State.sheet(s: State, i: u64) -> Sheet { if s.e.active == 0u32 { sheet_of(s.e.l, s, i) } else { sheet_of(s.e.aside.l, s, i) } }
+
+pub fn State.max_scroll(s: State) -> f32 {
+    let last = s.sheet(s.page_count() - 1u64)
+    std.num.max(last.y + s.scroll + last.h + GAP - s.view_h, 0.0)
+}
+
+/// Page under window height `y`.
+pub fn State.page_under(s: State, y: f32) -> u64 {
+    let lo: u64 = 0u64
+    let hi = s.page_count()
+    while lo + 1u64 < hi {
+        let mid = (lo + hi) / 2u64
+        if s.sheet(mid).y <= y { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// The header or footer story of a page.
+pub fn State.head_story(s: State, i: u64, footer: bool) -> u32 {
+    let t = s.sheet(i)
+    let base: u64 = if footer { 3u64 } else { 0u64 }
+    let slot: u64 = if t.first && t.geo.title { 1u64 } else if s.e.d.even_heads && t.number % 2i32 == 0i32 { 2u64 } else { 0u64 }
+    t.geo.heads[base + slot]
+}
+
+priv fn State.story_height(s: State, ix: u32) -> f32 {
+    let h: view Vec<f32> = if s.e.active == 0u32 { s.e.l.stories } else { s.e.aside.l.stories }
+    if ix.to_u64() < h.len() { h[ix.to_u64()] } else { 0.0 }
+}
+
+/// Where a page's header or footer starts, in window points.
+pub fn State.head_top(s: State, i: u64, footer: bool) -> f32 {
+    let t = s.sheet(i)
+    if footer { t.y + t.h - (t.geo.footer + s.story_height(s.head_story(i, true))) * s.k() } else { t.y + t.geo.header * s.k() }
+}
+
+/// Footnotes on a page, each with its top in window points.
+pub fn State.page_notes(s: State, i: u64) -> Vec<(u32, f32)> {
+    let out: Vec<(u32, f32)> = []
+    let t = s.sheet(i)
+    let ids = if s.e.active == 0u32 { s.e.l.pages[i].notes.clone() } else { s.e.aside.l.pages[i].notes.clone() }
+    let total: f32 = 0.0
+    for n in ids { total += s.story_height(n) }
+    let y = t.y + (t.top + t.height - total) * s.k()
+    for n in ids { out.push((n, y)); y += s.story_height(n) * s.k() }
+    out
+}
+
+/// Page the caret is on, its left edge, top and height, in window points.
+pub fn State.caret_box(s: State) -> (u64, f32, f32, f32) {
+    let (page, y, h) = s.e.caret_place()
+    let k = s.k()
+    if s.e.active == 0u32 {
+        let t = s.sheet(page)
+        return (page, t.x + (t.geo.left + s.e.caret_x()) * k, t.y + (t.top + y) * k, h * k)
+    }
+    let i = std.num.min(s.story_page, s.page_count() - 1u64)
+    let t = s.sheet(i)
+    let kind = s.e.d.stories[s.e.active.to_u64()].kind
+    let top = match kind { .Header => s.head_top(i, false), .Footer => s.head_top(i, true), _ => { let at = t.y; for n in s.page_notes(i) { if n.0 == s.e.active { at = n.1 } }; at } }
+    (i, t.x + (t.geo.left + s.e.caret_x()) * k, top + y * k, h * k)
 }
 
 /// Scrolls just enough to show the caret.
 pub fn State.reveal(mut s: State) {
-    let (page, y, h) = s.e.caret_place()
-    let top = GAP + page.to_f32() * s.pitch() + (s.e.l.top + y) * s.k()
-    let low = top + h * s.k()
-    if top - 24.0 < s.scroll { s.scroll = top - 24.0 }
-    if low + 24.0 > s.scroll + s.view_h { s.scroll = low + 24.0 - s.view_h }
+    let (_, _, y, h) = s.caret_box()
+    if y - 24.0 < 0.0 { s.scroll += y - 24.0 }
+    if y + h + 24.0 > s.view_h { s.scroll += y + h + 24.0 - s.view_h }
     s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
 }
 
@@ -111,8 +183,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         let foot = v.style(ui.Style { bg: .Some(rgb(0xf7f8fau32)), pad: ui.Insets.xy(12.0, 4.0) })
         v.row("foot", ui.Box { h: .Fixed { pt: FOOT }, gap: 18.0, align: .Center, style: foot }) { mut v =>
             let small = v.style(ui.Style { color: .Some(rgb(0x4a4d52u32)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-            let (page, _, _) = s.e.caret_place()
-            v.text("page", "Page ${page + 1u64} of ${s.e.l.pages.len()}", small)
+            let (page, _, _, _) = s.caret_box()
+            v.text("page", "Page ${page + 1u64} of ${s.page_count()}", small)
             v.text("zoom", "${(s.zoom * 100.0 + 0.5).to_u64()}%", small)
             v.text("status", s.status, small)
         }
@@ -132,33 +204,69 @@ priv fn route(e: ui.InputEvent, pressed: bool) -> ui.Reply<Msg> {
     }
 }
 
+/// A picture to place once all the painting is done.
+@derive(Copy)
+priv struct Pic { id: ui.ImageId, x: f32, y: f32, w: f32, h: f32 }
+
+/// What every drawing function needs: whose paragraphs, where, and the page's numbers.
+@derive(Copy)
+priv struct Brush { k: f32, number: i32, pages: u64, numbers: doc.NumFormat, faint: bool }
+
 priv fn paint_pages(s: State, mut v: ui.View<Msg>) {
     let k = s.k()
-    let pitch = s.pitch()
-    let px = s.page_x()
-    let l: view layout.Layout = s.e.l
-    let first = (std.num.max(s.scroll - GAP, 0.0) / pitch).to_u64()
-    let n = first
-    while n < l.pages.len() {
-        let top = GAP + n.to_f32() * pitch - s.scroll
-        if top > s.view_h { break }
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(px, top, l.page_width * k, l.page_height * k), fill: rgb(0xffffffu32), border_w: 1.0, border_color: rgb(0xd0d3d9u32) })
-        paint_page(s, mut v, n, px + l.left * k, top + l.top * k, k)
+    let n = s.page_under(0.0)
+    let count = s.page_count()
+    let pics: Vec<Pic> = []
+    let editing = s.e.active != 0u32
+    while n < count {
+        let t = s.sheet(n)
+        if t.y > s.view_h { break }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(t.x, t.y, t.w, t.h), fill: rgb(0xffffffu32), border_w: 1.0, border_color: rgb(0xd0d3d9u32) })
+        let b = Brush { k, number: t.number, pages: count, numbers: t.geo.numbers, faint: editing }
+        let ox = t.x + t.geo.left * k
+        let oy = t.y + t.top * k
+        if editing { paint_page(s, mut v, mut pics, s.e.aside.paras, s.e.aside.l, n, ox, oy, false, b) } else { paint_page(s, mut v, mut pics, s.e.d.paras, s.e.l, n, ox, oy, true, b) }
+        if t.geo.rule { for c in 1..t.geo.columns { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ox + (c.to_f32() * (t.geo.width + t.geo.gap) - t.geo.gap / 2.0) * k, oy, 1.0, t.height * k), fill: rgb(0u32) }) } }
+        for foot in [false, true] { paint_story(s, mut v, mut pics, s.head_story(n, foot), n, ox, s.head_top(n, foot), Brush { faint: true, ..b }) }
+        let notes = s.page_notes(n)
+        if !notes.is_empty() {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ox, notes[0u64].1 - layout.NOTE_GAP * k / 2.0, 144.0 * k, 1.0), fill: rgb(0x606060u32) })
+            for x in notes { paint_story(s, mut v, mut pics, x.0, n, ox, x.1, Brush { faint: editing, ..b }) }
+        }
         n += 1u64
+    }
+    if !s.e.has_selection() {
+        let (_, x, y, h) = s.caret_box()
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(std.f32.floor(x), y, 1.5, h), fill: rgb(0x111111u32) })
+    }
+    // Pictures are nodes, not paint, so they come last.
+    for i in 0..pics.len() {
+        let p = pics[i]
+        let g = v.open_stack_at("pic", i, ui.Box { pad: ui.Insets { left: p.x, top: p.y }, w: .Hug, h: .Hug })
+        v.image("i", ui.Size { w: p.w, h: p.h }, p.id)
+        v.end(move g)
     }
 }
 
-priv fn paint_page(s: State, mut v: ui.View<Msg>, page: u64, ox: f32, oy: f32, k: f32) {
-    let l: view layout.Layout = s.e.l
+priv fn paint_story(s: State, mut v: ui.View<Msg>, mut pics: Vec<Pic>, ix: u32, page: u64, ox: f32, top: f32, b: Brush) {
+    if ix == 0u32 { return }
+    let k = ix.to_u64()
+    if ix == s.e.active {
+        paint_page(s, mut v, mut pics, s.e.d.paras, s.e.l, 0u64, ox, top, page == s.story_page, Brush { faint: false, ..b })
+    } else if k < s.e.story_l.len() && !s.e.story_l[k].pages.is_empty() { paint_page(s, mut v, mut pics, s.e.d.stories[k].paras, s.e.story_l[k], 0u64, ox, top, false, b) }
+}
+
+priv fn paint_page(s: State, mut v: ui.View<Msg>, mut pics: Vec<Pic>, paras: Vec<doc.Para>, l: layout.Layout, page: u64, ox: f32, oy: f32, live: bool, b: Brush) {
+    let k = b.k
     let (from, to) = s.e.range()
-    let selecting = from != to
+    let selecting = live && from != to
     for r in l.pages[page].rows { paint_row(s, mut v, r, ox, oy, k) }
     for sl in l.pages[page].repeat {
         let q: view layout.Lines = l.lines[sl.para.to_u64()]
         let y = sl.y
         for li in sl.first..sl.last {
             let ln = q.lines[li.to_u64()]
-            for fi in ln.first..ln.first + ln.count { paint_frag(s, mut v, sl.para.to_u64(), q.frags[fi.to_u64()], ox + sl.x * k, oy + (y + ln.base) * k, k) }
+            for fi in ln.first..ln.first + ln.count { paint_frag(s, mut v, mut pics, paras[sl.para.to_u64()], q, fi, ox + sl.x * k, oy + (y + ln.base) * k, b) }
             y += ln.height
         }
     }
@@ -168,6 +276,11 @@ priv fn paint_page(s: State, mut v: ui.View<Msg>, page: u64, ox: f32, oy: f32, k
         let para = sl.para.to_u64()
         let q: view layout.Lines = l.lines[para]
         let y = sl.y
+        if q.shade & doc.COLOR_SET != 0u32 {
+            let h: f32 = 0.0
+            for li in sl.first..sl.last { h += q.lines[li.to_u64()].height }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ox + q.left * k, oy + y * k, (q.width - q.left - q.right) * k, h * k), fill: rgb(q.shade) })
+        }
         for li in sl.first..sl.last {
             let ln = q.lines[li.to_u64()]
             let top = oy + y * k
@@ -176,21 +289,15 @@ priv fn paint_page(s: State, mut v: ui.View<Msg>, page: u64, ox: f32, oy: f32, k
             if top + ln.height * k < 0.0 || top > s.view_h { continue }
             if selecting && para >= from.para && para <= to.para {
                 let a = if para == from.para { from.at } else { 0u64 }
-                let b = if para == to.para { to.at } else { std.u32.MAX.to_u64() }
-                if a <= ln.to.to_u64() && b >= ln.from.to_u64() && (b > ln.from.to_u64() || para < to.para) {
+                let z = if para == to.para { to.at } else { std.u32.MAX.to_u64() }
+                if a <= ln.to.to_u64() && z >= ln.from.to_u64() && (z > ln.from.to_u64() || para < to.para) {
                     let xa = if a <= ln.from.to_u64() { ln.x } else { l.x_at(s.e.d, s.e.book, para, li.to_u64(), a) }
-                    let xb = if b >= ln.to.to_u64() { ln.x + ln.width + (if b > ln.to.to_u64() { 4.0 } else { 0.0 }) } else { l.x_at(s.e.d, s.e.book, para, li.to_u64(), b) }
+                    let xb = if z >= ln.to.to_u64() { ln.x + ln.width + (if z > ln.to.to_u64() { 4.0 } else { 0.0 }) } else { l.x_at(s.e.d, s.e.book, para, li.to_u64(), z) }
                     if xb > xa { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ox + xa * k, top, (xb - xa) * k, ln.height * k), fill: rgb(0xb7d3fbu32) }) }
                 }
             }
-            for fi in ln.first..ln.first + ln.count { paint_frag(s, mut v, para, q.frags[fi.to_u64()], ox, top + ln.base * k, k) }
-        }
-    }
-    if !selecting {
-        let (at, y, h) = s.e.caret_place()
-        if at == page {
-            let x = std.f32.floor(ox + s.e.caret_x() * k)
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, oy + y * k, 1.5, h * k), fill: rgb(0x111111u32) })
+            if li == 0u32 && !q.label.is_empty() { paint_label(s, mut v, paras[para], q, ox, top + ln.base * k, b) }
+            for fi in ln.first..ln.first + ln.count { paint_frag(s, mut v, mut pics, paras[para], q, fi, ox, top + ln.base * k, b) }
         }
     }
 }
@@ -210,7 +317,7 @@ priv fn paint_row(s: State, mut v: ui.View<Msg>, r: layout.RowBox, ox: f32, oy: 
     if top + h < 0.0 || top > s.view_h { return }
     let d: view doc.Document = s.e.d
     let t: view doc.Table = d.tables[r.table.to_u64()]
-    let left = ox + s.e.l.table_x(d, r.table) * k
+    let left = ox + r.x * k
     let cells: view Vec<u32> = t.rows[r.row.to_u64()].cells
     // All shading goes under all lines.
     for ix in cells {
@@ -238,48 +345,150 @@ priv fn is_simple(t: str) -> bool {
     true
 }
 
-priv fn paint_frag(s: State, mut v: ui.View<Msg>, para: u64, f: layout.Frag, ox: f32, base: f32, k: f32) {
-    let p: view doc.Para = s.e.d.paras[para]
-    let c = s.e.d.resolve_chars(f.format, p.props)
-    let size = f.size * k
-    let face: view font.Face = s.e.book.faces[f.face.to_u64()]
+/// Draws text letter by letter where the toolkit's kerning would move it off layout's positions.
+priv fn paint_run(s: State, mut v: ui.View<Msg>, text: str, slot: u32, size: f32, c: doc.CharProps, ink: ui.Color, x: f32, base: f32, w: f32, k: f32) {
+    let face: view font.Face = s.e.book.faces[slot.to_u64()]
+    let to = (SLOT_BASE + slot).to_u8()
     // The toolkit centres (ascent - descent) in the box, each rounded up to whole pixels.
-    let asc = std.f32.ceil(face.draw_ascent.to_f32() * size / face.units.to_f32())
-    let desc = std.f32.ceil(face.draw_descent.to_f32() * size / face.units.to_f32())
     let h = size * 1.5
-    let lift = match c.vert { .Super => size * 0.5, .Sub => 0.0 - size * 0.2, _ => 0.0 }
-    let y = base - lift - (h + asc - desc) / 2.0
-    let ink = if c.color & doc.COLOR_SET != 0u32 { rgb(c.color) } else { rgb(0u32) }
+    let drop = (std.f32.ceil(face.draw_ascent.to_f32() * size / face.units.to_f32()) - std.f32.ceil(face.draw_descent.to_f32() * size / face.units.to_f32()) + h) / 2.0
+    if !is_simple(text) {
+        let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, base - drop, w + size, h), color: ink, font: ui.Font.sized(size, to) })
+        return
+    }
+    let extra = if c.spacing == doc.UNSET { 0.0 } else { layout.twips(c.spacing) * k }
+    let (caps, small) = (c.caps is .On, c.small_caps is .On)
+    let at: u64 = 0u64
+    let pen = x
+    while at < text.len() {
+        let dec = std.text.decode_char(text, at)
+        let raw: u32 = dec.c
+        let (ch, part) = layout.shown(raw, caps, small)
+        let z = size * part
+        let zh = z * 1.5
+        let zy = base - (std.f32.ceil(face.draw_ascent.to_f32() * z / face.units.to_f32()) - std.f32.ceil(face.draw_descent.to_f32() * z / face.units.to_f32()) + zh) / 2.0
+        let box_at = ui.PaintText { at: ui.Rect.new(pen, zy, z * 2.0, zh), color: ink, font: ui.Font.sized(z, to) }
+        if ch == raw { let _ = v.paint_text(text[at..at + dec.len], box_at) } else { let _ = v.paint_text(std.text.upper(text[at..at + dec.len]), box_at) }
+        pen += face.advance(ch).to_f32() * z / face.units.to_f32() + extra
+        at += dec.len
+    }
+}
+
+priv fn ink_color(c: u32, faint: bool) -> ui.Color {
+    let n = if c & doc.COLOR_SET != 0u32 { c & 0xffffffu32 } else { 0u32 }
+    // Text that isn't being edited is shown halfway to white.
+    if faint { n = ((n >> 1u32) & 0x7f7f7fu32) + 0x7f7f7fu32 }
+    rgb(n)
+}
+
+priv fn paint_label(s: State, mut v: ui.View<Msg>, p: doc.Para, q: layout.Lines, ox: f32, base: f32, b: Brush) {
+    let f = q.label_at
+    let c = s.e.d.resolve_chars(f.format, p.props)
+    let plain = doc.CharProps { spacing: doc.UNSET, caps: .Off, small_caps: .Off }
+    let ink = ink_color(if f.leader != 0u32 { f.leader } else { c.color }, b.faint)
+    // A bullet may come from a spare font.
+    let at: u64 = 0u64
+    let x = ox + f.x * b.k
+    while at < q.label.len() {
+        let dec = std.text.decode_char(q.label, at)
+        let ch: u32 = dec.c
+        let slot = s.e.faces.having(s.e.book, f.face, ch)
+        let w = s.e.book.faces[slot.to_u64()].advance(ch).to_f32() * f.size * b.k / s.e.book.faces[slot.to_u64()].units.to_f32()
+        paint_run(s, mut v, q.label[at..at + dec.len], slot, f.size * b.k, plain, ink, x, base, w, b.k)
+        x += w
+        at += dec.len
+    }
+}
+
+priv fn paint_frag(s: State, mut v: ui.View<Msg>, mut pics: Vec<Pic>, p: doc.Para, q: layout.Lines, fi: u32, ox: f32, base: f32, b: Brush) {
+    let f = q.frags[fi.to_u64()]
+    let k = b.k
+    let c = s.e.d.resolve_chars(f.format, p.props)
+    if c.hidden is .On { return }
+    let size = f.size * k
     let x = ox + f.x * k
     let w = f.width * k
-    if c.highlight & doc.COLOR_SET != 0u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, base - asc, w, asc + desc), fill: rgb(c.highlight) }) }
+    let ink = ink_color(c.color, b.faint)
+    if c.highlight & doc.COLOR_SET != 0u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, base - size * 0.9, w, size * 1.15), fill: rgb(c.highlight) }) }
+    let lift = match c.vert { .Super => size * 0.5, .Sub => 0.0 - size * 0.2, _ => 0.0 }
     if c.object != 0u32 {
         let o: view doc.Object = s.e.d.objects[c.object.to_u64()]
-        if w > 0.0 {
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 1.0, base - asc, w - 2.0, asc + desc), fill: rgb(0xeef1f6u32), radius: 3.0, border_w: 1.0, border_color: rgb(0xb8bfcau32) })
-            let _ = v.paint_text(o.label, ui.PaintText { at: ui.Rect.new(x + 6.0, base - asc, w, asc + desc), color: rgb(0x4a4d52u32), font: ui.Font.sized(11.0 * s.zoom, ui.FACE_REGULAR) })
+        match o.kind {
+            .Field | .Note => {
+                if o.code.starts_with("PAGE") && !o.code.starts_with("PAGEREF") { paint_run(s, mut v, b.numbers.show(b.number), f.face, size, c, ink, x, base - lift, w, k) } else if o.code.starts_with("NUMPAGES") { paint_run(s, mut v, "${b.pages}", f.face, size, c, ink, x, base - lift, w, k) } else { paint_run(s, mut v, o.label, f.face, size, c, ink, x, base - lift, w, k) }
+            }
+            .Inline | .Block => {
+                let h = if o.h > 0.0 { o.h * k } else { size * 1.3 }
+                let y = if o.h > 0.0 { base - h } else { base - size }
+                if s.pics.lookup(o.media) is .Some(id) { if !id.is_none() { pics.push(Pic { id, x, y, w, h }); return } }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 1.0, y, std.num.max(w - 2.0, 1.0), h), fill: rgb(0xeef1f6u32), radius: 3.0, border_w: 1.0, border_color: rgb(0xb8bfcau32) })
+                let _ = v.paint_text(o.label, ui.PaintText { at: ui.Rect.new(x + 6.0, y, w, std.num.min(h, 24.0 * s.zoom)), color: rgb(0x4a4d52u32), font: ui.Font.sized(11.0 * s.zoom, ui.FACE_REGULAR) })
+            }
+            _ => {}
         }
         return
     }
-    let slot = (SLOT_BASE + f.face).to_u8()
     let text: view str = p.text[f.from.to_u64()..f.to.to_u64()]
-    if is_simple(text) {
-        // The toolkit always kerns, and layout, like Word by default, does not. Drawing letter
-        // by letter keeps text exactly where the caret and line breaks expect it.
-        let extra = if c.spacing == doc.UNSET { 0.0 } else { layout.twips(c.spacing) * k }
-        let at: u64 = 0u64
-        let pen = x
-        while at < text.len() {
-            let dec = std.text.decode_char(text, at)
-            let ch: u32 = dec.c
-            let _ = v.paint_text(text[at..at + dec.len], ui.PaintText { at: ui.Rect.new(pen, y, size * 2.0, h), color: ink, font: ui.Font.sized(size, slot) })
-            pen += face.advance(ch).to_f32() * size / face.units.to_f32() + extra
-            at += dec.len
+    if text.byte(0u64) == 9u8 {
+        if f.leader != 0u32 {
+            let dot = match f.leader { 1u32 => ".", 2u32 => "-", _ => "_" }
+            let mark: u32 = match f.leader { 1u32 => 46u32, 2u32 => 45u32, _ => 95u32 }
+            let step = std.num.max(s.e.book.faces[f.face.to_u64()].advance(mark).to_f32() * size / s.e.book.faces[f.face.to_u64()].units.to_f32(), 1.0)
+            // Dots line up between lines when each sits on a multiple of its width.
+            let at = ox + std.f32.ceil((x - ox) / step) * step
+            while at + step <= x + w { paint_run(s, mut v, dot, f.face, size, c, ink, at, base, step, k); at += step }
         }
-    } else {
-        let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, w + size, h), color: ink, font: ui.Font.sized(size, slot) })
+    } else { paint_run(s, mut v, text, f.face, size, c, ink, x, base - lift, w, k) }
+    let wide = w
+    // A line under text runs on under the space to the next word in the same format.
+    if !(c.underline is .Words) && fi.to_u64() + 1u64 < q.frags.len() {
+        let n = q.frags[fi.to_u64() + 1u64]
+        if n.format == f.format && n.x > f.x { wide = (n.x - f.x) * k }
     }
     let thick = std.num.max(size / 16.0, 1.0)
-    if !(c.underline is .Inherit | .None) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, base + size * 0.1, w, thick), fill: ink }) }
-    if c.strike is .On { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, base - size * 0.27, w, thick), fill: ink }) }
+    let under = base + size * 0.1
+    match c.underline {
+        .Inherit | .None => {}
+        .Double => for d in 0..2u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, under + d.to_f32() * thick * 2.0, wide, thick), fill: ink }) }
+        .Dotted | .Dash | .Wave => {
+            let on = if c.underline is .Dash { size * 0.3 } else { thick }
+            let at = x
+            let up = false
+            while at < x + wide {
+                let y = if c.underline is .Wave && up { under + thick } else { under }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at, y, std.num.min(on, x + wide - at), thick), fill: ink })
+                at += if c.underline is .Wave { on } else { on * 1.8 }
+                up = !up
+            }
+        }
+        .Thick => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, under, wide, thick * 2.0), fill: ink }) }
+        _ => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, under, wide, thick), fill: ink }) }
+    }
+    if c.strike is .On { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, base - size * 0.27, wide, thick), fill: ink }) }
+}
+
+/// Pictures on the pages in view that aren't uploaded yet.
+pub fn State.missing_pictures(s: State) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if s.e.d.media.len() < 2u64 { return out }
+    let n = s.page_under(0.0)
+    while n < s.page_count() && s.sheet(n).y <= s.view_h {
+        if s.e.active == 0u32 { s.pictures_in(mut out, s.e.l, n) } else { s.pictures_in(mut out, s.e.aside.l, n); s.pictures_in(mut out, s.e.l, 0u64) }
+        for foot in [false, true] {
+            let i = s.head_story(n, foot)
+            if i != 0u32 && i != s.e.active && !s.e.story_l[i.to_u64()].pages.is_empty() { s.pictures_in(mut out, s.e.story_l[i.to_u64()], 0u64) }
+        }
+        n += 1u64
+    }
+    out
+}
+
+priv fn State.pictures_in(s: State, mut out: Vec<u32>, l: layout.Layout, page: u64) {
+    for x in l.pages[page].slices {
+        let q: view layout.Lines = l.lines[x.para.to_u64()]
+        for i in x.first..x.last { let ln = q.lines[i.to_u64()]; for k in ln.first..ln.first + ln.count {
+            let m = s.e.d.objects[s.e.d.formats[q.frags[k.to_u64()].format.to_u64()].object.to_u64()].media
+            if m != 0u32 && s.pics.lookup(m) is .None { let have = false; for o in out { if o == m { have = true } }; if !have { out.push(m) } }
+        } }
+    }
 }

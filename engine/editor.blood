@@ -10,6 +10,7 @@ pub enum Kind { Typing, Erasing, Other }
 priv struct Step {
     /// Steps with the same number undo together.
     group: u64
+    story: u32
     patch: doc.Patch
     anchor: doc.Pos
     caret: doc.Pos
@@ -32,6 +33,11 @@ pub struct Editor {
     redo: Vec<Step>
     pub changed: bool
     pub path: str
+    /// Story being edited; 0 is the body.
+    pub active: u32
+    pub aside: Aside
+    pub story_l: Vec<layout.Layout>
+    body_caret: doc.Pos
 }
 
 pub fn Editor.new(move d: doc.Document, move book: font.Book, move faces: layout.Faces) -> Editor {
@@ -39,12 +45,22 @@ pub fn Editor.new(move d: doc.Document, move book: font.Book, move faces: layout
     let e = Editor {
         d: move d, l: layout.Layout.empty(), book: move book, faces: move faces
         anchor: zero, caret: zero, goal: -1.0, pending: .None, group: 0u64, undo: [], redo: [], changed: false, path: ""
+        active: 0u32, aside: Aside { paras: [], l: layout.Layout.empty() }, story_l: [], body_caret: zero
     }
     e.relayout()
     e
 }
 
-pub fn Editor.relayout(mut e: Editor) { e.l.full(e.d, e.book, e.faces) }
+pub fn Editor.relayout(mut e: Editor) {
+    e.lay_stories()
+    let was = e.active
+    let (anchor, caret) = (e.anchor, e.caret)
+    e.open_story(0u32)
+    e.l.full(e.d, e.book, e.faces)
+    e.open_story(was)
+    e.anchor = anchor
+    e.caret = caret
+}
 
 pub fn Editor.range(e: Editor) -> (doc.Pos, doc.Pos) {
     if e.caret.before(e.anchor) { (e.caret, e.anchor) } else { (e.anchor, e.caret) }
@@ -67,22 +83,32 @@ pub fn Editor.chars_here(e: Editor) -> doc.CharProps {
 
 pub fn Editor.commit(mut e: Editor, move patch: doc.Patch, anchor: doc.Pos, caret: doc.Pos, kind: Kind) {
     e.l.update(e.d, e.book, e.faces, patch.at, patch.old.len(), patch.now)
+    e.after_change(patch)
     e.redo.clear()
-    e.changed = true
     // A burst of typing in one paragraph is one undo step that keeps the oldest text.
     let n = e.undo.len()
     if !(kind is .Other) && n > 0u64 && patch.now == 1u64 && patch.old.len() == 1u64 {
-        let top = e.undo[n - 1u64].kind == kind && e.undo[n - 1u64].patch.at == patch.at && e.undo[n - 1u64].patch.now == 1u64
+        let top = e.undo[n - 1u64].kind == kind && e.undo[n - 1u64].patch.at == patch.at && e.undo[n - 1u64].story == e.active && e.undo[n - 1u64].patch.now == 1u64
         if top { return }
     }
     e.group += 1u64
-    e.undo.push(Step { group: e.group, patch: move patch, anchor, caret, kind })
+    e.undo.push(Step { group: e.group, story: e.active, patch: move patch, anchor, caret, kind })
 }
 
 /// Ends the current typing burst, so the next edit undoes separately.
 pub fn Editor.seal(mut e: Editor) {
     let n = e.undo.len()
     if n > 0u64 { e.undo[n - 1u64].kind = .Other }
+}
+
+/// Whatever depends on the text beyond its own lines.
+priv fn Editor.after_change(mut e: Editor, p: doc.Patch) {
+    e.changed = true
+    if e.active != 0u32 { e.d.stories[e.active.to_u64()].changed = true; return }
+    let notes = false
+    for q in p.old { for s in q.spans { if e.d.is_note(s.format) { notes = true } } }
+    for i in p.at..p.at + p.now { for s in e.d.paras[i].spans { if e.d.is_note(s.format) { notes = true } } }
+    if notes && e.d.number_notes() { e.relayout() }
 }
 
 pub fn Editor.insert(mut e: Editor, text: str) {
@@ -162,7 +188,7 @@ pub fn Editor.travel(mut e: Editor, m: Move, extend: bool) {
 
 pub fn Editor.caret_line(e: Editor) -> u64 { e.l.lines[e.caret.para].line_at(e.caret.at) }
 
-pub fn Editor.caret_x(e: Editor) -> f32 { e.l.para_x(e.d, e.caret.para) + e.l.x_at(e.d, e.book, e.caret.para, e.caret_line(), e.caret.at) }
+pub fn Editor.caret_x(e: Editor) -> f32 { e.l.find(e.d, e.caret.para.to_u32(), e.caret_line().to_u32()).1.x + e.l.x_at(e.d, e.book, e.caret.para, e.caret_line(), e.caret.at) }
 
 priv fn is_word(b: u8) -> bool {
     b >= 128u8 || (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b == 39u8
@@ -222,7 +248,7 @@ priv fn Editor.step_lines(e: Editor, by: i64) -> doc.Pos {
         if k + 1u64 < e.l.lines[p].lines.len() { k += 1u64 } else if e.beyond(p, false) is .Some(q) { p = q; k = 0u64 } else { break }
         left -= 1i64
     }
-    doc.Pos { para: p, at: e.l.near(e.d, e.book, p, k, e.goal - e.l.para_x(e.d, p)) }
+    doc.Pos { para: p, at: e.l.near(e.d, e.book, p, k, e.goal - e.l.find(e.d, p.to_u32(), k.to_u32()).1.x) }
 }
 
 /// The paragraph drawn directly above or below one, at the column the caret is keeping.
@@ -246,7 +272,8 @@ priv fn Editor.beyond(e: Editor, p: u64, up: bool) -> Option<u64> {
         if q >= e.d.paras.len() { return .None }
         row = e.d.cells[e.d.paras[q].cell.to_u64()].row.to_u64()
     }
-    let to = e.l.cell_under(e.d, e.d.table_of(q), row.to_u32(), e.goal)
+    let left = e.l.find(e.d, q.to_u32(), 0u32).1.x - layout.cell_text_x(e.d, e.d.paras[q].cell)
+    let to = layout.cell_under(e.d, e.d.table_of(q), row.to_u32(), e.goal - left)
     let (first, end) = e.d.cell_range(q, to)
     .Some(if up { end - 1u64 } else { first })
 }
@@ -299,14 +326,15 @@ pub fn Editor.redo_once(mut e: Editor) {
 }
 
 priv fn Editor.revert(mut e: Editor, move s: Step) -> Step {
-    let Step { group, patch, anchor, caret, kind: _ } = move s
-    let back = Step { group, patch: e.d.apply(move patch), anchor: e.anchor, caret: e.caret, kind: .Other }
+    let Step { group, story, patch, anchor, caret, kind: _ } = move s
+    e.open_story(story)
+    let back = Step { group, story, patch: e.d.apply(move patch), anchor: e.anchor, caret: e.caret, kind: .Other }
     e.l.update(e.d, e.book, e.faces, back.patch.at, back.patch.old.len(), back.patch.now)
     e.anchor = anchor
     e.caret = caret
     e.goal = -1.0
     e.pending = .None
-    e.changed = true
+    e.after_change(back.patch)
     back
 }
 
@@ -319,13 +347,13 @@ pub fn Editor.format(mut e: Editor, patch: doc.CharProps) {
     }
     let (a, b) = e.range()
     let p = e.d.format_range(a, b, patch)
-    e.commit(move p, e.anchor, e.caret, .Other)
+    e.did(move p)
 }
 
 pub fn Editor.format_paras(mut e: Editor, patch: doc.ParaProps) {
     let (a, b) = e.range()
     let p = e.d.format_paras(a.para, b.para, patch)
-    e.commit(move p, e.anchor, e.caret, .Other)
+    e.did(move p)
 }
 
 pub fn Editor.selected_text(e: Editor) -> str {
@@ -336,12 +364,14 @@ pub fn Editor.selected_text(e: Editor) -> str {
 /// Page and top of the caret's line on it, both for drawing and for scrolling to it.
 pub fn Editor.caret_place(e: Editor) -> (u64, f32, f32) {
     let k = e.caret_line().to_u32()
-    let page = e.l.page_of(e.d, e.caret.para.to_u32(), k)
-    for s in e.l.pages[page].slices {
-        if s.para.to_u64() != e.caret.para || k < s.first || k >= s.last { continue }
-        let y = s.y
-        for i in s.first..k { y += e.l.lines[e.caret.para].lines[i.to_u64()].height }
-        return (page, y, e.l.lines[e.caret.para].lines[k.to_u64()].height)
-    }
-    (page, 0.0, 14.0)
+    let (page, s) = e.l.find(e.d, e.caret.para.to_u32(), k)
+    let y = s.y
+    for i in s.first..k { y += e.l.lines[e.caret.para].lines[i.to_u64()].height }
+    (page, y, e.l.lines[e.caret.para].lines[k.to_u64()].height)
+}
+
+/// Commits a change that leaves the selection where it is.
+pub fn Editor.did(mut e: Editor, move p: doc.Patch) {
+    let (anchor, caret) = (e.anchor, e.caret)
+    e.commit(move p, anchor, caret, .Other)
 }

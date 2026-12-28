@@ -48,7 +48,9 @@ pub fn Document.replace(mut d: Document, from: Pos, to: Pos, text: str, format: 
 
     let head_spans: Vec<Span> = []
     copy_spans(mut head_spans, d.paras[from.para].spans, 0u32, from.at.to_u32(), 0u32)
-    let props = d.paras[from.para].props
+    // A section ends with its last paragraph's mark, so it stays with the text after the edit.
+    let ends = d.paras[to.para].props.section
+    let props = ParaProps { section: 0u32, ..d.paras[from.para].props }
     let cell = d.paras[from.para].cell
     let made: Vec<Para> = []
     let cur = move head
@@ -58,9 +60,7 @@ pub fn Document.replace(mut d: Document, from: Pos, to: Pos, text: str, format: 
         if i > 0u64 {
             seal(mut spans, cur.len(), head_format)
             let rev = d.stamp()
-            // A section break belongs to the end of its paragraph, so only the last part keeps it.
-            let part = if d.kept[props.kept.to_u64()].contains("<w:sectPr") { ParaProps { kept: 0u32, ..props } } else { props }
-            made.push(Para { text: std.mem.take(mut cur), spans: std.mem.take(mut spans), props: part, cell, rev })
+            made.push(Para { text: std.mem.take(mut cur), spans: std.mem.take(mut spans), props, cell, rev })
         }
         cur.push(lines[i])
         push_span(mut spans, cur.len().to_u32(), format)
@@ -71,7 +71,7 @@ pub fn Document.replace(mut d: Document, from: Pos, to: Pos, text: str, format: 
     cur.push(tail)
     seal(mut spans, cur.len(), if text.is_empty() { head_format } else { format })
     let rev = d.stamp()
-    made.push(Para { text: move cur, spans: move spans, props, cell, rev })
+    made.push(Para { text: move cur, spans: move spans, props: ParaProps { section: ends, ..props }, cell, rev })
     (d.swap(from.para, to.para - from.para + 1u64, move made), end)
 }
 

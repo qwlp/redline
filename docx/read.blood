@@ -121,7 +121,7 @@ priv fn char_prop(c: Cursor, name: str, mut d: doc.Document, theme: Theme, mut o
     }
 }
 
-priv fn para_prop(c: Cursor, name: str, d: doc.Document, mut out: doc.ParaProps) {
+priv fn para_prop(c: Cursor, name: str, mut d: doc.Document, mut out: doc.ParaProps) {
     match name {
         "pStyle" => out.style = d.style_index(c.attr("val") ?? "")
         "keepNext" => out.keep_next = tri(c)
@@ -143,6 +143,8 @@ priv fn para_prop(c: Cursor, name: str, d: doc.Document, mut out: doc.ParaProps)
             let h = int(c.attr("hanging"))
             out.first = if h != doc.UNSET { 0i32 - h } else { int(c.attr("firstLine")) }
         }
+        "outlineLvl" => { let n = int(c.attr("val")); if n >= 0i32 && n <= 9i32 { out.outline = n.to_u32() + 1u32 } }
+        "shd" => { let f = color(c.attr("fill")); out.shade = if f == 0u32 { doc.COLOR_AUTO } else { f } }
         "jc" => out.align = match c.attr("val") ?? "" { "center" => .Center, "right" | "end" => .Right, "both" | "distribute" => .Justify, _ => .Left }
         _ => {}
     }
@@ -161,13 +163,42 @@ pub fn parse_chars(raw: str, mut d: doc.Document, theme: Theme) -> doc.CharProps
     out
 }
 
-pub fn parse_para(raw: str, d: doc.Document) -> doc.ParaProps fails { Error } {
+priv fn read_list(raw: str, d: doc.Document, mut out: doc.ParaProps) fails { Error } {
+    for e in children(raw)? {
+        let n = int(own_attr(e.1, "val")?)
+        if e.0 == "ilvl" { out.level = std.num.clamp(n, 0i32, 8i32).to_u32() }
+        if e.0 == "numId" {
+            out.num = doc.NOT_LISTED
+            if n != 0i32 { for i in 1..d.lists.len() { if d.lists[i].id == n { out.num = i.to_u32() } } }
+        }
+    }
+}
+
+priv fn read_tabs(raw: str) -> Vec<doc.Tab> fails { Error } {
+    let out: Vec<doc.Tab> = []
+    for e in children(raw)? {
+        let at = int(own_attr(e.1, "pos")?)
+        if e.0 != "tab" || at == doc.UNSET { continue }
+        let kind: doc.TabKind = match own_attr(e.1, "val")? ?? "" { "center" => .Center, "right" | "end" => .Right, "decimal" => .Decimal, "bar" => .Bar, "clear" => .Clear, _ => .Left }
+        let leader: u32 = match own_attr(e.1, "leader")? ?? "" { "dot" | "middleDot" => 1u32, "hyphen" => 2u32, "underscore" | "heavy" => 3u32, _ => 0u32 }
+        out.push(doc.Tab { at, kind, leader })
+    }
+    out
+}
+
+pub fn parse_para(raw: str, mut d: doc.Document) -> doc.ParaProps fails { Error } {
     let out = doc.ParaProps {}
     let c = Cursor.open(std.bytes.of_str(raw))
     let depth: u64 = 0u64
     while c.next()? {
         let k = c.kind()
-        if k is .StartTag | .EmptyTag && depth == 1u64 { let n = c.name(); para_prop(c, n, d, mut out) }
+        if k is .StartTag | .EmptyTag && depth == 1u64 { let n = c.name(); 
+            if n == "numPr" { read_list(c.element()?, d, mut out)?; continue }
+            if n == "tabs" { let t = read_tabs(c.element()?)?; out.tabs = d.intern_tabs(move t); continue }
+            // These hold elements whose names would be mistaken for the paragraph's own.
+            if n == "rPr" || n == "pBdr" || n == "sectPr" || n == "pPrChange" { let _ = c.element()?; continue }
+            para_prop(c, n, mut d, mut out)
+        }
         if k is .StartTag { depth += 1u64 } else if k is .EndTag { depth -= 1u64 }
     }
     out
@@ -185,7 +216,7 @@ pub fn children(raw: str) -> Vec<(str, str)> fails { Error } {
 }
 
 /// Formats already read, by their markup: most runs repeat a handful.
-pub struct Reader { pub d: doc.Document, pub cell: u32, theme: Theme, chars: Map<str, u32>, paras: Map<str, doc.ParaProps> }
+pub struct Reader { pub d: doc.Document, pub cell: u32, pub z: zip.Archive, pub rels: Map<str, str>, pub theme: Theme, chars: Map<str, u32>, paras: Map<str, doc.ParaProps> }
 
 priv fn Reader.chars_of(mut r: Reader, move raw: str) -> u32 fails { Error } {
     if r.chars.lookup(raw) is .Some(f) { return f }
@@ -199,7 +230,7 @@ priv fn Reader.chars_of(mut r: Reader, move raw: str) -> u32 fails { Error } {
 
 priv fn Reader.paras_of(mut r: Reader, move raw: str) -> doc.ParaProps fails { Error } {
     if r.paras.lookup(raw) is .Some(p) { return p }
-    let p = parse_para(raw, r.d)?
+    let p = parse_para(raw, mut r.d)?
     r.d.kept.push(raw.clone())
     p.kept = (r.d.kept.len() - 1u64).to_u32()
     r.paras.insert(move raw, p)
@@ -208,9 +239,9 @@ priv fn Reader.paras_of(mut r: Reader, move raw: str) -> doc.ParaProps fails { E
 
 priv const OBJECT: str = "\u{fffc}"
 
-priv struct Build { text: str, spans: Vec<doc.Span>, props: doc.ParaProps }
+pub struct Build { text: str, spans: Vec<doc.Span>, props: doc.ParaProps }
 
-priv fn Build.add(mut b: Build, text: str, format: u32) {
+pub fn Build.add(mut b: Build, text: str, format: u32) {
     if text.is_empty() { return }
     b.text.push(text)
     let end = b.text.len().to_u32()
@@ -219,13 +250,18 @@ priv fn Build.add(mut b: Build, text: str, format: u32) {
 }
 
 priv fn Reader.object(mut r: Reader, mut b: Build, kind: doc.ObjectKind, move raw: str, label: str, format: u32) {
-    r.d.objects.push(doc.Object { kind, raw: move raw, label: label.clone() })
+    r.place(mut b, doc.Object.plain(kind, move raw, label), format)
+}
+
+pub fn Reader.place(mut r: Reader, mut b: Build, move o: doc.Object, format: u32) {
+    r.d.objects.push(move o)
     let base = r.d.formats[format.to_u64()]
     let f = r.d.intern(doc.CharProps { object: (r.d.objects.len() - 1u64).to_u32(), ..base })
     b.add(OBJECT, f)
 }
 
 priv fn Reader.finish(mut r: Reader, move b: Build) {
+    r.fold_fields(mut b)
     let Build { text, spans, props } = move b
     if spans.is_empty() { spans.push(doc.Span { end: 0u32, format: 0u32 }) }
     let rev = r.d.stamp()
@@ -247,12 +283,31 @@ priv fn Reader.paragraph(mut r: Reader, mut c: Cursor) fails { Error } {
         }
         if !(k is .StartTag | .EmptyTag) { continue }
         match name {
-            "pPr" => { let raw = c.element()?; b.props = r.paras_of(move raw)? }
+            "pPr" => {
+                let raw = c.element()?
+                let ends: u32 = 0u32
+                if raw.contains("<w:sectPr") {
+                    // Kept apart, so the paragraph's own markup can be reused without it.
+                    for e in children(raw)? { if e.0 == "sectPr" { ends = r.section(e.1)?; raw = raw.replace(e.1, "") } }
+                }
+                b.props = doc.ParaProps { section: ends, ..r.paras_of(move raw)? }
+            }
             "r" => if k is .StartTag { r.run(mut c, mut b)? }
             "hyperlink" | "ins" | "smartTag" if k is .StartTag => { let raw = c.raw(c.from); r.object(mut b, .Open, move raw, "", 0u32) }
             // Word writes these again itself.
             "proofErr" => { let _ = c.element()? }
             "oMath" | "oMathPara" => { let raw = c.element()?; r.object(mut b, .Inline, move raw, "Equation", 0u32) }
+            "fldSimple" if known_field(c.attr("instr") ?? "") => {
+                let code = c.attr("instr") ?? ""
+                let raw = c.element()?
+                let q = Build { text: "", spans: [], props: doc.ParaProps {} }
+                for e in children(raw)? { if e.0 == "r" { let x = Cursor.open(std.bytes.of_str(e.1)); let _ = x.next()?; r.run(mut x, mut q)? } }
+                let f = if q.spans.is_empty() { 0u32 } else { q.spans[0u64].format }
+                let o = doc.Object.plain(.Field, "", q.text.replace(OBJECT, ""))
+                o.code = code.trim().clone()
+                let plain = r.d.intern(doc.CharProps { object: 0u32, ..r.d.formats[f.to_u64()] })
+                r.place(mut b, move o, plain)
+            }
             "sdt" | "fldSimple" | "customXml" | "AlternateContent" => { let raw = c.element()?; r.object(mut b, .Inline, move raw, "Content", 0u32) }
             _ => { let raw = c.element()?; r.object(mut b, .Hidden, move raw, "", 0u32) }
         }
@@ -287,11 +342,32 @@ priv fn Reader.run(mut r: Reader, mut c: Cursor, mut b: Build) fails { Error } {
             "tab" => { let _ = c.element()?; b.add("\t", format) }
             "br" if kind is .None => { let _ = c.element()?; b.add("\u{b}", format) }
             "br" if (kind ?? "") == "page" => { let _ = c.element()?; b.add("\u{c}", format) }
+            "br" if (kind ?? "") == "column" => { let _ = c.element()?; b.add("\u{e}", format) }
+            "br" => { let _ = c.element()?; b.add("\u{b}", format) }
+            "noBreakHyphen" => { let _ = c.element()?; b.add("\u{2011}", format) }
+            "softHyphen" => { let _ = c.element()?; b.add("\u{ad}", format) }
+            "footnoteReference" | "endnoteReference" if c.attr("customMarkFollows") is .None => {
+                let id = int(c.attr("id"))
+                let raw = c.element()?
+                let k: doc.StoryKind = if name == "footnoteReference" { .Footnote } else { .Endnote }
+                let o = doc.Object.plain(.Note, "", "")
+                for i in 1..r.d.stories.len() { if r.d.stories[i].id == id && r.d.stories[i].kind == k && !r.d.stories[i].paras.is_empty() { o.story = i.to_u32() } }
+                if o.story == 0u32 { r.object(mut b, .Hidden, "<w:r>${rpr}${raw}</w:r>", "", format) } else { r.place(mut b, move o, format) }
+            }
+            "footnoteRef" | "endnoteRef" => {
+                let _ = c.element()?
+                let o = doc.Object.plain(.Field, "", "1")
+                o.code = name.clone()
+                r.place(mut b, move o, format)
+            }
             "lastRenderedPageBreak" => { let _ = c.element()? }
             _ => {
                 let inner = c.element()?
                 let shown = name == "drawing" || name == "pict" || name == "object" || name == "AlternateContent"
-                r.object(mut b, if shown { .Inline } else { .Hidden }, "<w:r>${rpr}${inner}</w:r>", if shown { "Picture" } else { "" }, format)
+                let o = doc.Object.plain(if shown { .Inline } else { .Hidden }, "", if shown { "Picture" } else { "" })
+                if shown { let (m, w, h) = r.picture(inner); o.media = m; o.w = w; o.h = h }
+                o.raw = "<w:r>${rpr}${inner}</w:r>"
+                r.place(mut b, move o, format)
             }
         }
     }
@@ -334,11 +410,11 @@ priv fn read_styles(mut d: doc.Document, theme: Theme, move data: Vec<u8>) fails
         }
     }
     if !rpr.is_empty() { d.default_chars = parse_chars(rpr, mut d, theme)? }
-    if !ppr.is_empty() { d.default_paras = parse_para(ppr, d)? }
+    if !ppr.is_empty() { d.default_paras = parse_para(ppr, mut d)? }
     for i in 1..parents.len() {
         d.styles[i].based_on = d.style_index(parents[i])
         if !bodies[i].0.is_empty() { let p = parse_chars(bodies[i].0, mut d, theme)?; d.styles[i].chars = p }
-        if !bodies[i].1.is_empty() { let p = parse_para(bodies[i].1, d)?; d.styles[i].paras = p }
+        if !bodies[i].1.is_empty() { let p = parse_para(bodies[i].1, mut d)?; d.styles[i].paras = p }
     }
 }
 
@@ -364,31 +440,18 @@ priv fn read_theme(move data: Vec<u8>) -> Theme fails { Error } {
     t
 }
 
-priv fn read_section(raw: str) -> doc.Section fails { Error } {
-    let s = doc.Section {}
-    for e in children(raw)? {
-        let c = Cursor.open(std.bytes.of_str(e.1))
-        let _ = c.next()?
-        let get = [int(c.attr("w")), int(c.attr("h")), int(c.attr("top")), int(c.attr("right")), int(c.attr("bottom")), int(c.attr("left"))]
-        if e.0 == "pgSz" {
-            if get[0u64] > 0i32 { s.width = get[0u64] }
-            if get[1u64] > 0i32 { s.height = get[1u64] }
-        } else if e.0 == "pgMar" {
-            if get[2u64] != doc.UNSET { s.top = std.num.max(get[2u64], 0i32 - get[2u64]) }
-            if get[3u64] != doc.UNSET { s.right = get[3u64] }
-            if get[4u64] != doc.UNSET { s.bottom = std.num.max(get[4u64], 0i32 - get[4u64]) }
-            if get[5u64] != doc.UNSET { s.left = get[5u64] }
+priv fn read_settings(mut d: doc.Document, move data: Vec<u8>) fails { Error } {
+    let c = Cursor.open(move data)
+    d.modern = false
+    while c.next()? {
+        if !(c.kind() is .StartTag | .EmptyTag) { continue }
+        match c.name() {
+            "compatSetting" => if (c.attr("name") ?? "") == "compatibilityMode" { d.modern = int(c.attr("val")) >= 15i32 }
+            "evenAndOddHeaders" => d.even_heads = tri(c) is .On
+            "defaultTabStop" => d.tab_width = std.num.clamp(int(c.attr("val")), 20i32, 31680i32)
+            _ => {}
         }
     }
-    s
-}
-
-priv fn modern(move data: Vec<u8>) -> bool fails { Error } {
-    let c = Cursor.open(move data)
-    while c.next()? {
-        if c.kind() is .StartTag | .EmptyTag && c.name() == "compatSetting" && (c.attr("name") ?? "") == "compatibilityMode" { return int(c.attr("val")) >= 15i32 }
-    }
-    false
 }
 
 /// A paragraph, or an element between paragraphs that is kept whole.
@@ -416,22 +479,37 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
         let data = zipped.bytes_at(i, opts) catch { _ => [] }
         theme = read_theme(move data)?
     }
-    let r = Reader { d: doc.Document.new(), cell: 0u32, theme: move theme, chars: Map.new(), paras: Map.new() }
+    let r = Reader { d: doc.Document.new(), cell: 0u32, z: move zipped, rels: Map.new(), theme: move theme, chars: Map.new(), paras: Map.new() }
+    r.rels = r.rels_of(MAIN)?
+    if r.z.find("word/numbering.xml") is .Some(i) {
+        let data = r.z.bytes_at(i, opts) catch { _ => fail .NotADocument { why: "its lists are damaged" } }
+        read_numbering(mut r.d, r.theme, move data)?
+    }
     // The format's own default when styles say nothing.
-    if zipped.find("word/styles.xml") is .Some(i) {
-        let data = zipped.bytes_at(i, opts) catch { _ => fail .NotADocument { why: "its styles are damaged" } }
+    if r.z.find("word/styles.xml") is .Some(i) {
+        let data = r.z.bytes_at(i, opts) catch { _ => fail .NotADocument { why: "its styles are damaged" } }
         read_styles(mut r.d, r.theme, move data)?
     }
     if r.d.default_chars.font == 0u32 { r.d.default_chars.font = r.d.font_index("Times New Roman") }
     if r.d.default_chars.size == 0u32 { r.d.default_chars.size = 20u32 }
 
     // Written before Word 2013, or by something that doesn't say.
-    if zipped.find("word/settings.xml") is .Some(i) {
-        let data = zipped.bytes_at(i, opts) catch { _ => [] }
-        r.d.modern = modern(move data)?
+    if r.z.find("word/settings.xml") is .Some(i) {
+        let data = r.z.bytes_at(i, opts) catch { _ => [] }
+        read_settings(mut r.d, move data)?
     }
+    // A heading style names its list; the list says which level is that style's.
+    for i in 1..r.d.styles.len() {
+        let n = r.d.styles[i].paras.num
+        if n == 0u32 || n == doc.NOT_LISTED { continue }
+        for k in 0..r.d.lists[n.to_u64()].levels.len() { if r.d.lists[n.to_u64()].levels[k].style == r.d.styles[i].id { r.d.styles[i].paras.level = k.to_u32() } }
+    }
+    r.notes("word/footnotes.xml", .Footnote)?
+    r.notes("word/endnotes.xml", .Endnote)?
+    r.notes("word/comments.xml", .Comment)?
     let c = Cursor.open(move main)
     let inside = false
+    let last: u32 = 0u32
     while c.next()? {
         let k = c.kind()
         if !(k is .StartTag | .EmptyTag) { continue }
@@ -442,7 +520,7 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
         }
         match name {
             "p" => r.paragraph(mut c)?
-            "sectPr" => { let raw = c.element()?; r.d.section = read_section(raw)?; r.d.tail = move raw }
+            "sectPr" => { let raw = c.element()?; last = r.section(raw)? }
             "tbl" => {
                 let raw = c.element()?
                 if !r.table(raw)? { r.block(name, move raw)? }
@@ -453,6 +531,9 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
     if !inside { fail .NotADocument { why: "its main part has no body" } }
     // There is always somewhere to type after a table.
     if r.d.paras.is_empty() || r.d.paras[r.d.paras.len() - 1u64].cell != 0u32 { r.d.push_para("", doc.ParaProps {}, 0u32) }
+    let n = r.d.paras.len()
+    r.d.paras[n - 1u64].props.section = last
+    r.d.number_notes()
     let Reader { d, .. } = move r
     d.source = move bytes
     d

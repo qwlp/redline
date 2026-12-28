@@ -9,13 +9,13 @@ pub struct Loaded {
     pub book: font.Book
     pub faces: layout.Faces
     /// What fontconfig named, and what the window should open instead.
-    found: Vec<str>
+    pub found: Vec<str>
     pub files: Vec<str>
 }
 
 /// Loads regular, bold, italic and bold italic of every font the document names.
 pub fn load_fonts(d: doc.Document) -> Loaded needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    let out = Loaded { book: font.Book.new(), faces: layout.Faces { slots: Map.new() }, found: [], files: [] }
+    let out = Loaded { book: font.Book.new(), faces: layout.Faces.new(), found: [], files: [] }
     let cmds: Vec<std.sys.Command> = []
     let keys: Vec<u32> = []
     for i in 1..d.fonts.len() {
@@ -46,7 +46,7 @@ pub fn load_fonts(d: doc.Document) -> Loaded needs { std.sys.Process, std.sys.Fs
     out
 }
 
-priv fn Loaded.slot_for(mut out: Loaded, file: str, index: u64) -> Option<u32> needs { std.sys.Fs, std.sys.Env } {
+pub fn Loaded.slot_for(mut out: Loaded, file: str, index: u64) -> Option<u32> needs { std.sys.Fs, std.sys.Env } {
     for i in 0..out.found.len() { if out.found[i] == file { return .Some(i.to_u32()) } }
     let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => return .None }
     let face = font.Face.parse(bytes, index) catch { font.Error.NotAFont | font.Error.Truncated => return .None }
@@ -55,6 +55,52 @@ priv fn Loaded.slot_for(mut out: Loaded, file: str, index: u64) -> Option<u32> n
     out.found.push(file.clone())
     out.files.push(move shown)
     .Some((out.files.len() - 1u64).to_u32())
+}
+
+/// Loads fonts for characters the document's own fonts lack. Returns the slots added; `hopeless`
+/// collects characters no installed font has, so they are looked for only once.
+pub fn cover(mut book: font.Book, mut faces: layout.Faces, mut found: Vec<str>, mut hopeless: Vec<u32>, text: str) -> Vec<(u32, str)> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let out: Vec<(u32, str)> = []
+    for ch in text.chars() {
+        let c: u32 = ch
+        if c < layout.COMMON || c == 0xfffcu32 || c == 0x200bu32 || c == 0x200du32 || (c >= 0xfe00u32 && c < 0xfe10u32) { continue }
+        let have = false
+        for f in faces.spare { if book.faces[f.to_u64()].glyph(c) != 0u32 { have = true } }
+        if have || book.faces.len() >= MAX_FACES - 1u64 { continue }
+        let all = true
+        for s in faces.slots.values_view() { if book.faces[s.to_u64()].glyph(c) == 0u32 { all = false } }
+        for h in hopeless { if h == c { all = true } }
+        if all { continue }
+        let cmd = std.sys.command("fc-match")
+        cmd.args = ["-f", "%{index}|%{file}", ":charset=${hex(c)}"]
+        let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+        let ok = false
+        if got.len() == 1u64 {
+            let parts = got[0u64].stdout.split("|")
+            if parts.len() == 2u64 {
+                let l = Loaded { book: std.mem.replace(mut book, font.Book.new()), faces: layout.Faces.new(), found: std.mem.take(mut found), files: [] }
+                for _ in 0..l.found.len() { l.files.push("") }
+                let n = l.found.len()
+                let slot = l.slot_for(parts[1u64], (std.num.parse_u64(parts[0u64]) ?? 0u64) & 0xffffu64)
+                if slot is .Some(s) {
+                    if l.book.faces[s.to_u64()].glyph(c) != 0u32 { faces.spare.push(s); ok = true }
+                    if l.found.len() > n { out.push((s, l.files[s.to_u64()].clone())) }
+                }
+                let Loaded { book: b, found: f, .. } = move l
+                book = move b
+                found = move f
+            }
+        }
+        if !ok { hopeless.push(c) }
+    }
+    out
+}
+
+priv fn hex(c: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    for i in 0..6u32 { let n = ((c >> (20u32 - i * 4u32)) & 15u32).to_u64(); out.push(digits[n..n + 1u64]) }
+    out
 }
 
 /// Stores an adjusted font in the user's cache, once per font file and size.

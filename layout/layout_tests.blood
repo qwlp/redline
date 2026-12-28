@@ -7,7 +7,7 @@ priv fn even_book() -> font.Book {
     b
 }
 
-priv fn none() -> Faces { Faces { slots: Map.new() } }
+priv fn none() -> Faces { Faces.new() }
 
 priv fn doc_of(text: str) -> doc.Document {
     let d = doc.Document.blank()
@@ -47,7 +47,7 @@ priv fn same_pages(a: Layout, b: Layout) -> bool {
 
 test "lines break at spaces, cover the text and stay inside the margins" {
     let d = doc_of(words(200u64))
-    let q = break_para(d, even_book(), none(), 0u64, 200.0)
+    let q = break_para(d, even_book(), none(), 0u64, 200.0, "")
     assert q.lines.len() > 5u64
     let at: u32 = 0u32
     for ln in q.lines {
@@ -60,7 +60,7 @@ test "lines break at spaces, cover the text and stay inside the margins" {
 
 test "a word wider than the line is split, not lost" {
     let d = doc_of("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz")
-    let q = break_para(d, even_book(), none(), 0u64, 60.0)
+    let q = break_para(d, even_book(), none(), 0u64, 60.0, "")
     assert q.lines.len() > 2u64
     assert q.lines[q.lines.len() - 1u64].to.to_u64() == 52u64
 }
@@ -68,7 +68,7 @@ test "a word wider than the line is split, not lost" {
 test "justified lines reach the right margin except the last" {
     let d = doc_of(words(60u64))
     let _ = d.format_paras(0u64, 0u64, doc.ParaProps { align: .Justify })
-    let q = break_para(d, even_book(), none(), 0u64, 200.0)
+    let q = break_para(d, even_book(), none(), 0u64, 200.0, "")
     let ln = q.lines[0u64]
     let f = q.frags[(ln.first + ln.count - 1u32).to_u64()]
     assert std.f32.abs(f.x + f.width - 200.0) < 0.1

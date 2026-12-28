@@ -40,8 +40,9 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
         .Ok(d) => d
         .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 }
     }
-    let Loaded { book, faces, files } = load_fonts(d)
+    let Loaded { book, faces, files, found } = load_fonts(d)
     let s = State {
+        story_page: 0u64, pics: Map.new(), hopeless: [], typed: ""
         e: engine.Editor.new(move d, move book, move faces)
         scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, save: false
     }
@@ -51,6 +52,10 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     for i in 0..files.len() { if !files[i].is_empty() { r.font((SLOT_BASE + i.to_u32()).to_u8(), files[i]) } }
     let spec = ui.app.WindowSpec { theme: .Light, capacity: 512u64, ..ui.app.WindowSpec.standard(1200.0, 800.0) }
     let first = true
+    let known = move found
+    let everything = all_text(s.e.d)
+    for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, everything) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
+    s.e.relayout()
     loop {
         let host = r.window_handle(ui.app.MAIN)
         if r.window(ui.app.MAIN) is .Some(info) {
@@ -62,11 +67,30 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             { _, st, mut v => draw(st, mut v) },
             { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) },
         )
+        // Characters no loaded font has: find one that does, then lay out again.
+        if !s.typed.is_empty() {
+            let t = std.mem.take(mut s.typed)
+            let n = s.e.faces.spare.len()
+            for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, t) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
+            if s.e.faces.spare.len() > n { s.e.relayout(); r.invalidate(ui.app.MAIN) }
+        }
+        for m in s.missing_pictures() {
+            let id = ui.ImageId.none()
+            if picture(s.e.d, m) is .Some(p) {
+                let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
+            }
+            s.pics.insert(m, id)
+            r.invalidate(ui.app.MAIN)
+        }
         if s.save {
+            let story = s.e.active
+            let (anchor, caret) = (s.e.anchor, s.e.caret)
+            s.e.open_story(0u32)
             s.save = false
             s.status = if s.e.path.is_empty() { "Not saved: start with a file name, as in wordcraft letter.docx" } else {
                 if save_file(mut s.e.d, s.e.path) is .Some(m) { "Not saved: $m" } else { s.e.changed = false; "Saved ${s.e.path}" }
             }
+            if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
             r.invalidate(ui.app.MAIN)
         }
         if !more { return 0u8 }
@@ -81,13 +105,12 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
 priv fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
     match move m {
         .Ready => cmds.focus(ui.key("root").child("pages"))
-        .Text { text } => { s.e.insert(text); s.reveal() }
+        .Text { text } => { s.e.insert(text); s.typed.push(text); s.reveal() }
         .Key { key, mods } => {
             if on_key(mut s, key, mods, host) { s.reveal() }
         }
         .Down { x, y, clicks, shift } => {
-            let (page, tx, ty) = s.locate(x, y)
-            s.e.click(page, tx, ty, shift, clicks)
+            click(mut s, x, y, shift, clicks)
             // Double and triple clicks keep the word or paragraph they chose.
             s.pressed = clicks == 1u32
         }
@@ -95,8 +118,7 @@ priv fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs {
             s.pressed = false
         }
         .Drag { x, y } => {
-            let (page, tx, ty) = s.locate(x, y)
-            s.e.click(page, tx, ty, true, 1u32)
+            click(mut s, x, y, true, 1u32)
         }
         .Wheel { dy, zoom } => {
             if zoom { act(mut s, if dy < 0.0 { .ZoomIn } else { .ZoomOut }, host) } else {
@@ -170,7 +192,7 @@ priv fn act(mut s: State, a: Act, host: u64) needs { ui.WindowHost } {
             let n = ui.WindowHost.clipboard_read(host, mut buf.view_of_mut())
             buf.truncate(std.num.min(n, buf.len()))
             let t = buf.to_str() catch { std.Malformed { .. } => "" }
-            if !t.is_empty() { s.e.insert(t.replace("\r\n", "\n").replace("\r", "\n")) }
+            if !t.is_empty() { s.e.insert(t.replace("\r\n", "\n").replace("\r", "\n")); s.typed.push(t) }
         }
         .ZoomIn => s.zoom = std.num.min(s.zoom + 0.1, 5.0)
         .ZoomOut => s.zoom = std.num.max(s.zoom - 0.1, 0.1)
@@ -224,4 +246,50 @@ priv fn time_keys(mut e: engine.Editor, label: str, key: str) needs { std.sys.Ho
     }
     times.sort()
     std.sys.Stdio.eprintln("$label: median ${times[250u64] / 1000u64} us, 99% ${times[495u64] / 1000u64} us, worst ${times[499u64] / 1000u64} us")
+}
+
+/// A click in the pages area. Double-clicking a header, footer or note edits it; double-clicking
+/// the body goes back, as does a single click there while a note is open.
+priv fn click(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) {
+    let page = s.page_under(y)
+    let t = s.sheet(page)
+    let k = s.k()
+    let tx = (x - t.x) / k - t.geo.left
+    let inside = (y - t.y) / k
+    let over: u32 = 0u32
+    let top: f32 = 0.0
+    if inside < t.top { over = s.head_story(page, false); top = s.head_top(page, false) } else if inside > t.top + t.height { over = s.head_story(page, true); top = s.head_top(page, true) } else {
+        for n in s.page_notes(page) { if y >= n.1 { over = n.0; top = n.1 } }
+    }
+    let body = over == 0u32 && inside >= t.top && inside <= t.top + t.height
+    let note = s.e.active != 0u32 && s.e.d.stories[s.e.active.to_u64()].kind is .Footnote
+    if over != s.e.active && !extend {
+        let into_note = over != 0u32 && s.e.d.stories[over.to_u64()].kind is .Footnote
+        if (over != 0u32 && (clicks == 2u32 || into_note)) || (over == 0u32 && s.e.active != 0u32 && body && (clicks == 2u32 || note)) {
+            s.e.open_story(over)
+            s.story_page = page
+        } else if s.e.active != 0u32 { return }
+    }
+    if s.e.active == 0u32 { s.e.click(page, tx, inside - t.top, extend, clicks) } else {
+        s.story_page = page
+        s.e.click(0u64, tx, (y - top) / k, extend, clicks)
+    }
+}
+
+priv fn all_text(d: doc.Document) -> str {
+    let out = ""
+    for p in d.paras { if !p.text.is_ascii() { out.push(p.text) } }
+    for s in d.stories { for p in s.paras { if !p.text.is_ascii() { out.push(p.text) } } }
+    for l in d.lists { for v in l.levels { out.push(v.text) } }
+    out
+}
+
+/// Decodes a picture from the document or its file.
+priv fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
+    let x: view doc.Media = d.media[m.to_u64()]
+    let caps = image.Caps.default()
+    if !x.bytes.is_empty() { return (try image.decode(x.bytes.view_of(), caps)).ok() }
+    let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return .None }
+    let b = z.bytes(x.part, zip.Options.default()) catch { _ => return .None }
+    (try image.decode(b.view_of(), caps)).ok()
 }

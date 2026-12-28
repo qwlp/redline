@@ -53,7 +53,7 @@ pub fn parse_table(raw: str) -> doc.TableProps fails { Error } {
 }
 
 /// One attribute of an element's own tag.
-priv fn own_attr(raw: str, name: str) -> Option<str> fails { Error } {
+pub fn own_attr(raw: str, name: str) -> Option<str> fails { Error } {
     let c = Cursor.open(std.bytes.of_str(raw))
     let _ = c.next()?
     c.attr(name)
@@ -116,7 +116,7 @@ pub fn Reader.table(mut r: Reader, raw: str) -> bool fails { Error } {
     for g in t.grid { total += g }
     if total == 0i32 {
         let n = std.num.max(t.grid.len(), 1u64)
-        let each = std.num.max(r.d.section.width - r.d.section.left - r.d.section.right, 1440i32) / n.to_i32()
+        let each = std.num.max(9360i32, 1440i32) / n.to_i32()
         t.grid.clear()
         for _ in 0..n { t.grid.push(each) }
     }
@@ -189,7 +189,7 @@ priv fn Reader.last_is_block(r: Reader) -> bool {
 }
 
 /// Writes the table covering paragraphs `[a, b)`.
-pub fn write_table(d: doc.Document, mut out: std.bytes.Bytes, rprs: Vec<str>, a: u64, b: u64) fails { Error } {
+pub fn write_table(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, a: u64, b: u64) fails { Error } {
     let t: view doc.Table = d.tables[d.table_of(a).to_u64()]
     out.push_str("<w:tbl>")
     if t.raw.is_empty() {
@@ -213,7 +213,7 @@ pub fn write_table(d: doc.Document, mut out: std.bytes.Bytes, rprs: Vec<str>, a:
             out.push_str("<w:tc>")
             out.push_str(cell_props(d, ix)?)
             if c.merge is .Continue { out.push_str(if c.hidden.is_empty() { "<w:p/>" } else { c.hidden }) }
-            while at < b && d.paras[at].cell == ix { write_para(d, mut out, rprs, at)?; at += 1u64 }
+            while at < b && d.paras[at].cell == ix { write_para(d, mut out, m, at)?; at += 1u64 }
             out.push_str("</w:tc>")
         }
         out.push_str("</w:tr>")

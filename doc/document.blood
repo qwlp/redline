@@ -43,20 +43,31 @@ pub enum ObjectKind {
     Inline
     /// The same for a whole table; alone in its paragraph.
     Block
+    /// Computed text, such as a page number.
+    Field
+    /// A footnote or endnote mark; `story` holds the text.
+    Note
 }
 
-pub struct Object { pub kind: ObjectKind, pub raw: str, pub label: str }
-
-/// Page geometry in twips.
-@derive(Copy, Eq, Show)
-pub struct Section {
-    pub width: i32 = 12240i32
-    pub height: i32 = 15840i32
-    pub top: i32 = 1440i32
-    pub right: i32 = 1440i32
-    pub bottom: i32 = 1440i32
-    pub left: i32 = 1440i32
+pub struct Object {
+    pub kind: ObjectKind
+    pub raw: str
+    pub label: str
+    /// For a field, its instruction, such as `PAGE`; `label` is its last result.
+    pub code: str
+    /// For a picture, its index in `Document.media` and its size in points.
+    pub media: u32
+    pub story: u32
+    pub w: f32
+    pub h: f32
 }
+
+pub fn Object.plain(kind: ObjectKind, move raw: str, label: str) -> Object {
+    Object { kind, raw: move raw, label: label.clone(), code: "", media: 0u32, story: 0u32, w: 90.0, h: 0.0 }
+}
+
+/// An image file: a part of the package, or bytes added here.
+pub struct Media { pub part: str, pub bytes: Vec<u8> }
 
 @derive(Copy, Eq, Show)
 pub struct Pos { pub para: u64, pub at: u64 }
@@ -75,7 +86,17 @@ pub struct Document {
     pub kept: Vec<str>
     pub default_chars: CharProps
     pub default_paras: ParaProps
-    pub section: Section
+    /// Index 0 is the default page.
+    pub sections: Vec<Section>
+    /// Index 0 of these is unused.
+    pub stories: Vec<Story>
+    pub lists: Vec<List>
+    pub tabs: Vec<Vec<Tab>>
+    pub media: Vec<Media>
+    /// Even pages have their own headers.
+    pub even_heads: bool
+    /// Spacing of default tab stops, in twips.
+    pub tab_width: i32
     /// Index 0 is unused.
     pub objects: Vec<Object>
     /// Index 0 of both stands for the body.
@@ -85,9 +106,8 @@ pub struct Document {
     pub modern: bool
     /// The file this came from, so saving keeps every part we do not rewrite.
     pub source: Vec<u8>
-    /// The main part's root tag and closing section markup, verbatim.
+    /// The main part's root tag, verbatim.
     pub root: str
-    pub tail: str
     priv next_rev: u64
 }
 
@@ -101,12 +121,17 @@ pub fn Document.new() -> Document {
         kept: [""]
         default_chars: CharProps {}
         default_paras: ParaProps {}
-        section: Section {}
-        objects: [Object { kind: .Hidden, raw: "", label: "" }]
+        sections: [Section {}]
+        stories: [Story { kind: .Header, paras: [], part: "", root: "", changed: false, id: 0i32, author: "", date: "" }]
+        lists: [List { id: 0i32, group: 0u32, levels: [], fresh: false }]
+        tabs: [[]]
+        media: [Media { part: "", bytes: [] }]
+        even_heads: false, tab_width: 720i32
+        objects: [Object.plain(.Hidden, "", "")]
         cells: [Cell { table: 0u32, row: 0u32, col: 0u32, span: 1u32, merge: .None, props: TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: false }]
         tables: [Table { rows: [], grid: [], props: TABLE_BASE, style: 0u32, raw: "" }]
         modern: true
-        source: [], root: "", tail: ""
+        source: [], root: ""
         next_rev: 1u64
     }
     let _ = d.intern(CharProps {})
@@ -175,14 +200,16 @@ priv fn Document.style_chars(d: Document, style: u32) -> CharProps {
 
 /// The paragraph's formatting with styles and defaults applied.
 pub fn Document.resolve_para(d: Document, p: ParaProps) -> ParaProps {
-    p.over(d.style_paras(d.para_style(p))).over(d.default_paras)
+    let s = d.style_paras(d.para_style(p))
+    p.over(d.list_paras(p)).over(s).over(d.list_paras(s)).over(d.default_paras)
 }
 
 /// The same for a paragraph in place: a table's style comes between its own and the defaults.
 pub fn Document.resolve_at(d: Document, para: u64) -> ParaProps {
     let p: view Para = d.paras[para]
     let table = d.tables[d.cells[p.cell.to_u64()].table.to_u64()].style
-    p.props.over(d.style_paras(d.para_style(p.props))).over(d.style_paras(table)).over(d.default_paras)
+    let s = d.style_paras(d.para_style(p.props))
+    p.props.over(d.list_paras(p.props)).over(s).over(d.list_paras(s)).over(d.style_paras(table)).over(d.default_paras)
 }
 
 priv fn Document.style_paras(d: Document, style: u32) -> ParaProps {

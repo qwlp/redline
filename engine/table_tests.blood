@@ -3,7 +3,7 @@ namespace engine
 priv fn editor_with_table(rows: u64, cols: u64) -> Editor {
     let b = font.Book.new()
     b.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
-    let e = Editor.new(doc.Document.blank(), move b, layout.Faces { slots: Map.new() })
+    let e = Editor.new(doc.Document.blank(), move b, layout.Faces.new())
     e.insert("before")
     e.insert_table(rows, cols)
     e

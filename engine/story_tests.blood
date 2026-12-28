@@ -1,0 +1,42 @@
+namespace engine
+
+priv fn para(text: str) -> doc.Para {
+    doc.Para { text: text.clone(), spans: [doc.Span { end: text.len().to_u32(), format: 0u32 }], props: doc.ParaProps {}, cell: 0u32, rev: 0u64 }
+}
+
+test "editing a header leaves the body alone, and undo finds its way back" {
+    let e = editor_with_table(1u64, 1u64)
+    let h = e.add_story(.Header, [para("head")], "", "")
+    let s = e.d.add_section(doc.Section { heads: [h, 0u32, 0u32, 0u32, 0u32, 0u32] })
+    let n = e.d.paras.len()
+    e.d.paras[n - 1u64].props.section = s
+    e.relayout()
+    let before = everything(e)
+    let top = e.l.pages[0u64].top
+    e.open_story(h)
+    for _ in 0..12 { e.insert("tall\n") }
+    e.open_story(0u32)
+    assert everything(e) == before
+    assert e.l.pages[0u64].top > top
+    for _ in 0..12 { e.undo_once() }
+    e.open_story(0u32)
+    assert e.d.stories[h.to_u64()].paras[0u64].text == "head"
+    assert e.l.pages[0u64].top == top
+}
+
+test "a footnote takes room on the page of its mark" {
+    let e = editor_with_table(1u64, 1u64)
+    e.travel(.DocEnd, false)
+    for _ in 0..40 { e.insert("line\n") }
+    let pages = e.l.pages.len()
+    let note = e.add_story(.Footnote, [para("one"), para("two"), para("three")], "", "")
+    let o = doc.Object.plain(.Note, "", "")
+    o.story = note
+    e.d.objects.push(move o)
+    let f = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32() })
+    e.d.paras[0u64] = doc.Para { text: "\u{fffc}", spans: [doc.Span { end: 3u32, format: f }], props: doc.ParaProps {}, cell: 0u32, rev: 0u64 }
+    assert e.d.number_notes()
+    e.relayout()
+    assert e.l.pages[0u64].notes.len() == 1u64
+    assert e.l.pages.len() > pages || e.l.pages[0u64].slices[e.l.pages[0u64].slices.len() - 1u64].para < 38u32
+}

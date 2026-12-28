@@ -10,9 +10,9 @@ pub fn Editor.insert_table(mut e: Editor, rows: u64, cols: u64) {
     // Tables inside tables are kept and saved but can't be made yet.
     if e.in_table() { return }
     let at = e.caret.para
-    let s = e.d.section
+    let s = e.d.section_at(at)
     let p = e.d.new_table(at, std.num.clamp(rows, 1u64, 500u64), std.num.clamp(cols, 1u64, 63u64), std.num.max(s.width - s.left - s.right, 1440i32))
-    e.commit(move p, e.anchor, e.caret, .Other)
+    e.did(move p)
     e.set_caret(doc.Pos { para: at + 1u64, at: 0u64 }, false)
 }
 
@@ -38,7 +38,7 @@ pub fn Editor.edit_table(mut e: Editor, what: TableEdit) {
     if what is .DeleteTable || (what is .DeleteRow && n == 1u64) || (what is .DeleteColumn && span >= cols) {
         let (a, b) = e.d.table_range(para)
         let p = e.d.swap(a, b - a, [])
-        e.commit(move p, e.anchor, e.caret, .Other)
+        e.did(move p)
         e.set_caret(doc.Pos { para: std.num.min(a, e.d.paras.len() - 1u64), at: 0u64 }, false)
         return
     }
@@ -116,7 +116,7 @@ pub fn Editor.edit_table(mut e: Editor, what: TableEdit) {
         if what is .RowBelow && r == row { rows.push(move again); plans.push(std.mem.take(mut extra)) }
     }
     let p = e.d.rebuild(para, move grid, move rows, move plans)
-    e.commit(move p, e.anchor, e.caret, .Other)
+    e.did(move p)
     // Put the caret in the new row or column, or in what took the deleted one's place.
     let at_row = if what is .RowBelow { row + 1u64 } else { row }
     let at_col = if what is .ColumnRight { edge } else { col }

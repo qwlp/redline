@@ -1,0 +1,224 @@
+/// Sections, stories and lists. Like tables, records are only added, so paragraph swaps undo them.
+namespace doc
+
+@derive(Copy, Eq, Show)
+pub enum Begins { NextPage, Continuous, EvenPage, OddPage, NextColumn }
+
+/// Page setup for the paragraphs up to and including the one that names it. Lengths in twips.
+@derive(Copy, Eq, Show)
+pub struct Section {
+    pub width: i32 = 12240i32
+    pub height: i32 = 15840i32
+    pub top: i32 = 1440i32
+    pub right: i32 = 1440i32
+    pub bottom: i32 = 1440i32
+    pub left: i32 = 1440i32
+    /// Page edge to header and to footer.
+    pub header: i32 = 720i32
+    pub footer: i32 = 720i32
+    pub gutter: i32 = 0i32
+    pub columns: u32 = 1u32
+    pub gap: i32 = 720i32
+    /// A line between columns.
+    pub rule: bool = false
+    pub begins: Begins = .NextPage
+    /// The first page has its own header and footer.
+    pub title: bool = false
+    /// Stories: header, first-page header, even-page header, then the same for footers. 0 is
+    /// the previous section's.
+    pub heads: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32]
+    /// First page number, or `UNSET` to carry on.
+    pub start: i32 = UNSET
+    pub numbers: NumFormat = .Decimal
+    /// Markup as read, in `Document.kept`, and whether a field above has changed since.
+    pub kept: u32 = 0u32
+    pub changed: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum StoryKind { Header, Footer, Footnote, Endnote, Comment }
+
+/// Text outside the body. Editing one swaps its paragraphs with the document's own.
+pub struct Story {
+    pub kind: StoryKind
+    pub paras: Vec<Para>
+    /// Part it came from; empty when new.
+    pub part: str
+    pub root: str
+    pub changed: bool
+    /// Number in the file, for notes and comments.
+    pub id: i32
+    pub author: str
+    pub date: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum NumFormat { Decimal, UpperRoman, LowerRoman, UpperLetter, LowerLetter, Zero, Ordinal, Bullet, None }
+
+@derive(Copy, Eq, Show)
+pub enum Suffix { Tab, Space, Nothing }
+
+pub struct Level {
+    pub format: NumFormat
+    /// `%1` to `%9` stand for the numbers of those levels.
+    pub text: str
+    pub start: i32
+    pub suffix: Suffix
+    pub paras: ParaProps
+    pub chars: CharProps
+    /// Style that uses this level.
+    pub style: str
+}
+
+pub struct List {
+    /// `numId` in the file.
+    pub id: i32
+    /// Lists with the same group carry on each other's numbers.
+    pub group: u32
+    pub levels: Vec<Level>
+    /// Made here, so the file doesn't know it yet.
+    pub fresh: bool
+}
+
+/// `ParaProps.num` for "not in a list, whatever the style says".
+pub const NOT_LISTED: u32 = 0xffffffffu32
+
+@derive(Copy, Eq, Show)
+pub enum TabKind { Left, Center, Right, Decimal, Bar, Clear }
+
+/// `leader`: 0 none, 1 dots, 2 hyphens, 3 a line.
+@derive(Copy, Eq, Show)
+pub struct Tab { pub at: i32, pub kind: TabKind, pub leader: u32 }
+
+pub fn Document.last_section(d: Document) -> Section { d.sections[d.paras[d.paras.len() - 1u64].props.section.to_u64()] }
+
+/// The section holding paragraph `para`.
+pub fn Document.section_at(d: Document, para: u64) -> Section {
+    for i in para..d.paras.len() { if d.paras[i].props.section != 0u32 { return d.sections[d.paras[i].props.section.to_u64()] } }
+    d.sections[0u64]
+}
+
+pub fn Document.add_section(mut d: Document, s: Section) -> u32 {
+    d.sections.push(s)
+    (d.sections.len() - 1u64).to_u32()
+}
+
+pub fn Document.level_of(d: Document, p: ParaProps) -> Option<(u64, u64)> {
+    if p.num == 0u32 || p.num == NOT_LISTED || p.num.to_u64() >= d.lists.len() { return .None }
+    let n = d.lists[p.num.to_u64()].levels.len()
+    if n == 0u64 { .None } else { .Some((p.num.to_u64(), std.num.min(p.level.to_u64(), n - 1u64))) }
+}
+
+pub fn Document.list_paras(d: Document, p: ParaProps) -> ParaProps {
+    if d.level_of(p) is .Some(at) { ParaProps { num: 0u32, ..d.lists[at.0].levels[at.1].paras } } else { ParaProps {} }
+}
+
+priv fn letters(n: i32, base: u8) -> str {
+    // a..z, aa..zz, aaa..zzz, as Word counts.
+    let k = (n - 1i32).to_u64()
+    let c = [base + (k % 26u64).to_u8()]
+    let one = c.to_vec().to_str() catch { std.Malformed { .. } => "" }
+    let out = ""
+    for _ in 0..std.num.min(k / 26u64 + 1u64, 40u64) { out.push(one) }
+    out
+}
+
+priv fn roman(n: i32) -> str {
+    let marks = [(1000i32, "M"), (900i32, "CM"), (500i32, "D"), (400i32, "CD"), (100i32, "C"), (90i32, "XC"), (50i32, "L"), (40i32, "XL"), (10i32, "X"), (9i32, "IX"), (5i32, "V"), (4i32, "IV"), (1i32, "I")]
+    let left = n
+    let out = ""
+    for m in marks { while left >= m.0 { out.push(m.1); left -= m.0 } }
+    out
+}
+
+pub fn NumFormat.show(f: NumFormat, n: i32) -> str {
+    if f is .Bullet | .None { return "" }
+    if n <= 0i32 || n > 32767i32 { return "$n" }
+    match f {
+        .UpperRoman => roman(n)
+        .LowerRoman => roman(n).lower()
+        .UpperLetter => letters(n, 'A')
+        .LowerLetter => letters(n, 'a')
+        .Zero => if n < 10i32 { "0$n" } else { "$n" }
+        .Ordinal => {
+            let teen = n % 100i32 >= 11i32 && n % 100i32 <= 13i32
+            let end = if teen { "th" } else { match n % 10i32 { 1i32 => "st", 2i32 => "nd", 3i32 => "rd", _ => "th" } }
+            "$n$end"
+        }
+        _ => "$n"
+    }
+}
+
+/// A label such as `2.1)` from the running numbers of each level.
+pub fn List.label(l: List, level: u64, counts: [i32; 9]) -> str {
+    let t: view str = l.levels[level].text
+    let out = ""
+    let i: u64 = 0u64
+    let from: u64 = 0u64
+    while i + 1u64 < t.len() {
+        let b = t.byte(i + 1u64)
+        if t.byte(i) == '%' && b >= '1' && b <= '9' {
+            out.push(t[from..i])
+            let k = (b - '1').to_u64()
+            if k < l.levels.len() { out.push(l.levels[k].format.show(counts[k])) }
+            i += 2u64
+            from = i
+        } else { i += 1u64 }
+    }
+    out.push(t[from..t.len()])
+    out
+}
+
+/// A list of nine levels made here: bullets, or numbers in the common 1. a. i. pattern.
+pub fn Document.new_list(mut d: Document, format: NumFormat, text: str) -> u32 {
+    let id: i32 = 0i32
+    let group: u32 = 0u32
+    for l in d.lists { id = std.num.max(id, l.id); group = std.num.max(group, l.group) }
+    let levels: Vec<Level> = []
+    let marks = ["\u{2022}", "\u{25e6}", "\u{25aa}"]
+    for i in 0..9u64 {
+        let f: NumFormat = if i == 0u64 || format is .Bullet { format } else { match i % 3u64 { 0u64 => .Decimal, 1u64 => .LowerLetter, _ => .LowerRoman } }
+        let t = if format is .Bullet { if i == 0u64 && !text.is_empty() { text.clone() } else { marks[i % 3u64].clone() } } else if i == 0u64 && !text.is_empty() { text.clone() } else { "%${i + 1u64}." }
+        levels.push(Level { format: f, text: move t, start: 1i32, suffix: .Tab, paras: ParaProps { left: 720i32 * (i.to_i32() + 1i32), first: -360i32 }, chars: CharProps {}, style: "" })
+    }
+    d.lists.push(List { id: id + 1i32, group: group + 1u32, levels: move levels, fresh: true })
+    (d.lists.len() - 1u64).to_u32()
+}
+
+/// Index of a set of tab stops, adding it if new.
+pub fn Document.intern_tabs(mut d: Document, move t: Vec<Tab>) -> u32 {
+    t.sort_by_key({ x => x.at })
+    for i in 1..d.tabs.len() { if d.tabs[i] == t { return i.to_u32() } }
+    d.tabs.push(move t)
+    (d.tabs.len() - 1u64).to_u32()
+}
+
+/// Numbers footnotes and endnotes in the order their marks appear. True if any mark changed.
+pub fn Document.number_notes(mut d: Document) -> bool {
+    let feet: i32 = 0i32
+    let ends: i32 = 0i32
+    let changed = false
+    for i in 0..d.paras.len() {
+        for k in 0..d.paras[i].spans.len() {
+            let o = d.formats[d.paras[i].spans[k].format.to_u64()].object.to_u64()
+            if o == 0u64 || !(d.objects[o].kind is .Note) { continue }
+            let story = d.objects[o].story.to_u64()
+            let label = if d.stories[story].kind is .Footnote { feet += 1i32; "$feet" } else { ends += 1i32; NumFormat.LowerRoman.show(ends) }
+            if d.objects[o].label == label { continue }
+            changed = true
+            d.paras[i].rev = 0u64
+            // The mark that starts the note's own text.
+            for p in d.stories[story].paras { for s in p.spans {
+                let q = d.formats[s.format.to_u64()].object.to_u64()
+                if q != 0u64 && (d.objects[q].code == "footnoteRef" || d.objects[q].code == "endnoteRef") { d.objects[q].label = label.clone() }
+            } }
+            d.objects[o].label = move label
+        }
+    }
+    changed
+}
+
+pub fn Document.is_note(d: Document, format: u32) -> bool {
+    let o = d.formats[format.to_u64()].object.to_u64()
+    o != 0u64 && d.objects[o].kind is .Note
+}

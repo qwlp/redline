@@ -1,0 +1,84 @@
+/// Headers, footers and notes. The story being edited trades places with the body, so every
+/// command works on it unchanged.
+namespace engine
+
+/// What the body is while a story is being edited.
+pub struct Aside { pub paras: Vec<doc.Para>, pub l: layout.Layout }
+
+/// Bottom of the last line in a story's layout.
+priv fn depth(l: layout.Layout) -> f32 {
+    let h: f32 = 0.0
+    for p in l.pages {
+        for s in p.slices {
+            let y = s.y
+            for i in s.first..s.last { y += l.lines[s.para.to_u64()].lines[i.to_u64()].height }
+            h = std.num.max(h, y)
+        }
+        for r in p.rows { h = std.num.max(h, r.y + r.height) }
+    }
+    h
+}
+
+/// Lays out every story. Call when the document, fonts or page width change.
+pub fn Editor.lay_stories(mut e: Editor) {
+    let was = e.active
+    e.open_story(0u32)
+    e.story_l.clear()
+    e.l.stories.clear()
+    for i in 0..e.d.stories.len() {
+        let l = layout.Layout.empty()
+        if !e.d.stories[i].paras.is_empty() {
+            let s = e.d.sections[e.d.paras[e.d.paras.len() - 1u64].props.section.to_u64()]
+            l.strip = std.num.max(layout.twips(s.width - s.left - s.right - s.gutter), 1.0)
+            let body = std.mem.take(mut e.d.paras)
+            e.d.paras = std.mem.take(mut e.d.stories[i].paras)
+            l.full(e.d, e.book, e.faces)
+            e.d.stories[i].paras = std.mem.replace(mut e.d.paras, move body)
+        }
+        e.l.stories.push(depth(l))
+        e.story_l.push(move l)
+    }
+    e.open_story(was)
+}
+
+/// Makes a story (0 is the body) the one being edited.
+pub fn Editor.open_story(mut e: Editor, ix: u32) {
+    if ix == e.active || (ix != 0u32 && (ix.to_u64() >= e.story_l.len() || (e.d.stories[ix.to_u64()].paras.is_empty()))) { return }
+    e.seal()
+    if e.active != 0u32 {
+        let k = e.active.to_u64()
+        let h = depth(e.l)
+        let body = std.mem.take(mut e.aside.paras)
+        e.d.stories[k].paras = std.mem.replace(mut e.d.paras, move body)
+        let l = std.mem.replace(mut e.aside.l, layout.Layout.empty())
+        e.story_l[k] = std.mem.replace(mut e.l, move l)
+        let grew = std.f32.abs(e.l.stories[k] - h) > 0.01
+        e.l.stories[k] = h
+        e.active = 0u32
+        e.caret = e.body_caret
+        // A taller header leaves the pages less room.
+        if grew { e.l.full(e.d, e.book, e.faces) }
+    }
+    if ix != 0u32 {
+        let k = ix.to_u64()
+        e.body_caret = e.caret
+        let own = std.mem.take(mut e.d.stories[k].paras)
+        e.aside.paras = std.mem.replace(mut e.d.paras, move own)
+        let l = std.mem.replace(mut e.story_l[k], layout.Layout.empty())
+        e.aside.l = std.mem.replace(mut e.l, move l)
+        e.active = ix
+        e.caret = doc.Pos { para: 0u64, at: 0u64 }
+    }
+    e.anchor = e.caret
+    e.goal = -1.0
+    e.pending = .None
+}
+
+/// Adds an empty story and lays it out.
+pub fn Editor.add_story(mut e: Editor, kind: doc.StoryKind, move paras: Vec<doc.Para>, author: str, date: str) -> u32 {
+    let id: i32 = 0i32
+    for s in e.d.stories { if s.kind == kind { id = std.num.max(id, s.id) } }
+    e.d.stories.push(doc.Story { kind, paras: move paras, part: "", root: "", changed: true, id: id + 1i32, author: author.clone(), date: date.clone() })
+    e.lay_stories()
+    (e.d.stories.len() - 1u64).to_u32()
+}

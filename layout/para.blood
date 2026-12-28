@@ -3,7 +3,12 @@ namespace layout
 
 /// Text `[from, to)` drawn at `x` from the paragraph's left edge, in one format.
 @derive(Copy, Eq, Show)
-pub struct Frag { pub from: u32, pub to: u32, pub x: f32, pub width: f32, pub format: u32, pub face: u32, pub size: f32 }
+pub struct Frag { pub from: u32, pub to: u32, pub x: f32, pub width: f32, pub format: u32, pub face: u32, pub size: f32
+    /// For a tab: how the gap is filled, as in `doc.Tab`.
+    pub leader: u32 }
+
+@derive(Copy, Eq, Show)
+pub enum Cut { None, Page, Column }
 
 @derive(Copy, Eq, Show)
 pub struct Line {
@@ -18,8 +23,10 @@ pub struct Line {
     pub base: f32
     pub x: f32
     pub width: f32
-    /// Ends with a page break.
-    pub cut: bool
+    /// Whether what follows starts a new page or column.
+    pub cut: Cut
+    /// Footnotes and endnotes referred to.
+    pub notes: u32
 }
 
 pub struct Lines {
@@ -36,21 +43,24 @@ pub struct Lines {
     pub widow: bool
     pub contextual: bool
     pub style: u32
+    pub section: u32
+    /// List and level, or list 0; `mark` identifies the numbers the label was made from.
+    pub list: u32
+    pub level: u32
+    pub mark: u64
+    pub label: str
+    pub label_at: Frag
+    pub left: f32
+    pub right: f32
+    pub shade: u32
 }
 
 /// What a run needs for measuring, worked out once per format per paragraph.
 @derive(Copy)
-pub struct Ink { pub format: u32, pub face: u32, pub size: f32, pub scale: f32, pub spacing: f32, pub ascent: f32, pub height: f32
+pub struct Ink { pub format: u32, pub face: u32, pub size: f32, pub full: f32, pub scale: f32, pub spacing: f32, pub ascent: f32, pub height: f32
     /// Width of the object this run stands for; negative for ordinary text.
-    pub object: f32 }
-
-pub const OBJECT_WIDTH: f32 = 90.0
-
-@inline
-priv fn Ink.width(k: Ink, book: font.Book, c: u32) -> f32 {
-    if k.object >= 0.0 { return k.object }
-    book.faces[k.face.to_u64()].advance(c).to_f32() * k.scale + k.spacing
-}
+    pub object: f32
+    pub caps: bool, pub small: bool, pub note: bool }
 
 pub fn twips(t: i32) -> f32 { t.to_f32() / 20.0 }
 
@@ -60,7 +70,11 @@ priv fn set_or(t: i32) -> f32 { if t == doc.UNSET { 0.0 } else { twips(t) } }
 pub struct Faces {
     /// `(font, bold, italic)` packed as `font * 4 + bold * 2 + italic`, to a slot in the book.
     pub slots: Map<u32, u32>
+    /// Slots to try, in order, for characters a font lacks.
+    pub spare: Vec<u32>
 }
+
+pub fn Faces.new() -> Faces { Faces { slots: Map.new(), spare: [] } }
 
 pub fn face_key(c: doc.CharProps) -> u32 {
     c.font * 4u32 + (if c.bold is .On { 2u32 } else { 0u32 }) + (if c.italic is .On { 1u32 } else { 0u32 })
@@ -68,48 +82,174 @@ pub fn face_key(c: doc.CharProps) -> u32 {
 
 pub fn Faces.slot(f: Faces, c: doc.CharProps) -> u32 { f.slots.lookup(face_key(c)) ?? 0u32 }
 
+/// Fonts are taken to have every character below this.
+pub const COMMON: u32 = 0x250u32
+
+/// The slot that has `c`: the run's own, else the first spare one, else the run's own box.
+pub fn Faces.having(f: Faces, book: font.Book, own: u32, c: u32) -> u32 {
+    if c < COMMON || book.faces[own.to_u64()].glyph(c) != 0u32 { return own }
+    for s in f.spare { if book.faces[s.to_u64()].glyph(c) != 0u32 { return s } }
+    own
+}
+
+/// Capital of a Latin, Greek or Cyrillic letter.
+pub fn upper(c: u32) -> u32 {
+    if c < 0x61u32 { return c }
+    if c <= 0x7au32 { return c - 32u32 }
+    if (c >= 0xe0u32 && c <= 0xfeu32 && c != 0xf7u32) || (c >= 0x3b1u32 && c <= 0x3c9u32 && c != 0x3c2u32) || (c >= 0x430u32 && c <= 0x44fu32) { return c - 32u32 }
+    if c >= 0x450u32 && c <= 0x45fu32 { return c - 80u32 }
+    if ((c >= 0x100u32 && c <= 0x137u32 && c != 0x131u32) || (c >= 0x14au32 && c <= 0x177u32)) && c % 2u32 == 1u32 { return c - 1u32 }
+    if ((c >= 0x139u32 && c <= 0x148u32) || (c >= 0x179u32 && c <= 0x17eu32)) && c % 2u32 == 0u32 { return c - 1u32 }
+    c
+}
+
+pub const SMALL: f32 = 0.8
+
+/// The character drawn for `c` and its size relative to the run's.
+@inline
+pub fn shown(c: u32, caps: bool, small: bool) -> (u32, f32) {
+    if !caps && !small { return (c, 1.0) }
+    let u = upper(c)
+    (u, if small && !caps && u != c { SMALL } else { 1.0 })
+}
+
+@inline
+priv fn Ink.width(k: Ink, book: font.Book, faces: Faces, c0: u32) -> f32 {
+    if k.object >= 0.0 { return k.object }
+    let (c, part) = shown(c0, k.caps, k.small)
+    if c < COMMON { return book.faces[k.face.to_u64()].advance(c).to_f32() * k.scale * part + k.spacing }
+    let f = faces.having(book, k.face, c).to_u64()
+    book.faces[f].advance(c).to_f32() * k.size * part / book.faces[f].units.to_f32() + k.spacing
+}
+
+pub fn text_width(book: font.Book, faces: Faces, slot: u32, size: f32, text: str) -> f32 {
+    let w: f32 = 0.0
+    for c in text.chars() {
+        let u: u32 = c
+        let f = faces.having(book, slot, u).to_u64()
+        w += book.faces[f].advance(u).to_f32() * size / book.faces[f].units.to_f32()
+    }
+    w
+}
+
+/// Full size, and the size the characters are drawn at.
+pub fn sizes(c: doc.CharProps) -> (f32, f32) {
+    let full = std.num.max(c.size, 2u32).to_f32() / 2.0
+    (full, if c.vert is .Super | .Sub { full * 0.65 } else { full })
+}
+
 priv fn ink_of(d: doc.Document, book: font.Book, faces: Faces, p: doc.ParaProps, format: u32) -> Ink {
     let c = d.resolve_chars(format, p)
     let slot = faces.slot(c)
-    let full = std.num.max(c.size, 2u32).to_f32() / 2.0
-    let size = if c.vert is .Super | .Sub { full * 0.65 } else { full }
+    let (full, size) = sizes(c)
     let f = book.faces[slot.to_u64()]
-    Ink {
-        format, face: slot, size
+    let k = Ink {
+        format, face: slot, size, full
         scale: size / f.units.to_f32()
         spacing: set_or(c.spacing)
         ascent: f.ascent_at(full)
         height: f.line_height(full)
-        object: if c.object == 0u32 { -1.0 } else if d.objects[c.object.to_u64()].kind is .Inline | .Block { OBJECT_WIDTH } else { 0.0 }
+        object: -1.0, caps: c.caps is .On, small: c.small_caps is .On, note: false
     }
+    if c.object != 0u32 {
+        let o: view doc.Object = d.objects[c.object.to_u64()]
+        k.object = match o.kind {
+            .Inline | .Block => o.w
+            .Field | .Note => text_width(book, faces, slot, size, o.label)
+            _ => 0.0
+        }
+        k.note = o.kind is .Note
+        if o.kind is .Inline && o.h > 0.0 {
+            // A picture stands on the baseline.
+            k.height = std.num.max(k.height, o.h + k.height - k.ascent)
+            k.ascent = std.num.max(k.ascent, o.h)
+        }
+    }
+    if c.hidden is .On { k.object = 0.0; k.height = 0.0; k.ascent = 0.0 }
+    k
 }
 
 @inline
-priv fn scalar(d: std.text.Decoded) -> u32 {
+pub fn scalar(d: std.text.Decoded) -> u32 {
     let c: u32 = d.c
     c
 }
 
-/// Default tab stops are every half inch.
-priv const TAB: f32 = 36.0
 /// Rounding slack so text measured to fit exactly still fits.
 priv const SLACK: f32 = 0.01
 
-pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, width: f32) -> Lines {
+/// What both passes over a line need.
+priv struct Job { p: doc.ParaProps, inks: Vec<Ink>, tabs: Vec<doc.Tab>, step: f32, right: f32 }
+
+/// The next tab stop after `x`, both from the paragraph's left edge.
+priv fn Job.stop(j: Job, x: f32) -> doc.Tab {
+    for t in j.tabs { if twips(t.at) > x + 0.05 && !(t.kind is .Clear | .Bar) { return t } }
+    // A hanging indent is itself a stop.
+    let hang = set_or(j.p.left)
+    if set_or(j.p.first) < 0.0 && hang > x + 0.05 { return doc.Tab { at: j.p.left, kind: .Left, leader: 0u32 } }
+    let n = std.f32.floor(x / j.step + 0.001) + 1.0
+    doc.Tab { at: (n * j.step * 20.0 + 0.5).to_i32(), kind: .Left, leader: 0u32 }
+}
+
+/// Where text after a tab at `x` begins. Right, centred and decimal stops look ahead.
+priv fn Job.after_tab(j: Job, para: doc.Para, book: font.Book, faces: Faces, x: f32, at: u64, span: u64) -> (f32, u32) {
+    let t = j.stop(x)
+    let to = twips(t.at)
+    if t.kind is .Left { return (to, t.leader) }
+    let w: f32 = 0.0
+    let point: f32 = -1.0
+    let i = at + 1u64
+    let sp = span
+    while i < para.text.len() {
+        while para.spans[sp].end.to_u64() <= i { sp += 1u64 }
+        let dec = std.text.decode_char(para.text, i)
+        let c = scalar(dec)
+        if c == 9u32 || (c >= 11u32 && c <= 14u32) { break }
+        if c == 46u32 && point < 0.0 { point = w }
+        w += j.inks[sp].width(book, faces, c)
+        i += dec.len
+    }
+    let back = match t.kind { .Right => w, .Center => w / 2.0, .Decimal => if point < 0.0 { w } else { point }, _ => 0.0 }
+    (std.num.max(to - back, x), t.leader)
+}
+
+pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, width: f32, label: str) -> Lines {
     let para: view doc.Para = d.paras[index]
     let p = d.resolve_at(index)
     let left = set_or(p.left)
     let right = set_or(p.right)
     let first = set_or(p.first)
+    let none = Frag { from: 0u32, to: 0u32, x: 0.0, width: 0.0, format: 0u32, face: 0u32, size: 0.0, leader: 0u32 }
     let out = Lines {
         rev: para.rev, width, lines: [], frags: [], height: 0.0
         before: set_or(p.before), after: set_or(p.after)
         keep_next: p.keep_next is .On, keep_lines: p.keep_lines is .On
         page_break: p.page_break is .On, widow: p.widow is .On
         contextual: p.contextual is .On, style: d.para_style(para.props)
+        section: para.props.section, list: 0u32, level: 0u32, mark: 0u64, label: "", label_at: none
+        left, right, shade: p.shade
     }
-    let inks: Vec<Ink> = []
-    for s in para.spans { inks.push(ink_of(d, book, faces, para.props, s.format)) }
+    let j = Job { p, inks: [], tabs: d.tabs[p.tabs.to_u64()].clone(), step: std.num.max(twips(d.tab_width), 1.0), right }
+    for s in para.spans { j.inks.push(ink_of(d, book, faces, para.props, s.format)) }
+    if d.level_of(p) is .Some(at) {
+        out.list = p.num
+        out.label = label.clone()
+        out.level = at.1.to_u32()
+        let lv: view doc.Level = d.lists[at.0].levels[at.1]
+        let last = para.spans[para.spans.len() - 1u64].format
+        let c = lv.chars.over(doc.CharProps { underline: .None, object: 0u32, ..d.resolve_chars(last, para.props) })
+        let slot = faces.slot(c)
+        let size = std.num.max(c.size, 2u32).to_f32() / 2.0
+        let w = text_width(book, faces, slot, size, label)
+        out.label_at = Frag { from: 0u32, to: 0u32, x: left + first, width: w, format: last, face: slot, size, leader: c.color }
+        let end = left + first + w
+        let text_at = match lv.suffix {
+            .Nothing => end
+            .Space => end + size * 0.25
+            .Tab => if end <= left { left } else { twips(j.stop(end).at) }
+        }
+        first = text_at - left
+    }
 
     let text: [u8] = para.text
     let len = para.text.len()
@@ -126,12 +266,12 @@ pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, wi
         while span + 1u64 < para.spans.len() && para.spans[span].end.to_u64() <= at { span += 1u64 }
         let sp = span
         let hard = false
-        let cut = false
+        let cut: Cut = .None
         // Width up to the last character that is not a space: trailing spaces hang in the margin.
         let inked: f32 = 0.0
         while at < len {
             while para.spans[sp].end.to_u64() <= at { sp += 1u64 }
-            let ink = inks[sp]
+            let ink = j.inks[sp]
             let b = text[at]
             let step: u64 = 1u64
             let c = b.to_u32()
@@ -140,25 +280,27 @@ pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, wi
                 c = scalar(dec)
                 step = dec.len
             }
-            if c == 11u32 || c == 12u32 {
+            if c >= 11u32 && c <= 14u32 {
                 at += step
                 brk = at
                 brk_ink = inked
-                cut = c == 12u32
+                cut = if c == 12u32 { .Page } else if c == 14u32 { .Column } else { .None }
                 hard = true
                 break
             }
             if c == 9u32 {
-                let next = (std.f32.floor((indent + x) / TAB + 0.001) + 1.0) * TAB - indent
+                let (to, _) = j.after_tab(para, book, faces, indent + x, at, sp)
+                let next = to - indent
+                // A tab past the margin starts the next line, unless it is all this one has.
+                if next > room + SLACK && at > line_from && j.stop(indent + x).kind is .Left { break }
                 x = next
                 inked = x
                 at += step
                 brk = at
                 brk_ink = inked
-                if x > room { break }
                 continue
             }
-            let w = ink.width(book, c)
+            let w = ink.width(book, faces, c)
             if c == 32u32 {
                 x += w
                 at += step
@@ -171,7 +313,7 @@ pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, wi
             inked = x
             at += step
             // A line may also end after a hyphen, and beside a CJK character.
-            if c == 45u32 || c == 0x2013u32 || c == 0x2014u32 || (c >= 0x2e80u32 && c < 0xfb00u32) {
+            if c == 45u32 || c == 0x2013u32 || c == 0x2014u32 || c == 0x200bu32 || (c >= 0x2e80u32 && c < 0xfb00u32) {
                 brk = at
                 brk_ink = inked
             }
@@ -179,8 +321,8 @@ pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, wi
         let to = if at >= len || hard { at } else if brk > line_from { brk } else { at }
         let ink_width = if at >= len && !hard { inked } else if brk > line_from { brk_ink } else { inked }
         // A page break at the end leaves the paragraph's mark beside it, not on a line of its own.
-        let last = to >= len && (!hard || cut)
-        place_line(mut out, para, book, inks, p, line_from, to, span, indent, room, ink_width, last || hard, cut)
+        let last = to >= len && (!hard || !(cut is .None))
+        place_line(mut out, para, book, faces, j, line_from, to, span, indent, room, ink_width, last || hard, cut)
         line_from = to
         if last { break }
     }
@@ -192,13 +334,13 @@ pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, wi
 
 /// Splits `[from, to)` into fragments and positions them for the paragraph's alignment.
 priv fn place_line(
-    mut out: Lines, para: doc.Para, book: font.Book, inks: Vec<Ink>, p: doc.ParaProps,
-    from: u64, to: u64, span: u64, indent: f32, room: f32, ink_width: f32, ends: bool, cut: bool,
+    mut out: Lines, para: doc.Para, book: font.Book, faces: Faces, j: Job,
+    from: u64, to: u64, span: u64, indent: f32, room: f32, ink_width: f32, ends: bool, cut: Cut,
 ) {
     let text: [u8] = para.text
     let spare = std.num.max(room - ink_width, 0.0)
     let stretch: f32 = 0.0
-    if p.align is .Justify && !ends {
+    if j.p.align is .Justify && !ends {
         // Spaces after the last word take no share.
         let end = to
         while end > from && text[end - 1u64] == 32u8 { end -= 1u64 }
@@ -206,7 +348,7 @@ priv fn place_line(
         for i in from..end { if text[i] == 32u8 { gaps += 1u64 } }
         if gaps > 0u64 { stretch = spare / gaps.to_f32() }
     }
-    let shift: f32 = match p.align { .Center => spare / 2.0, .Right => spare, _ => 0.0 }
+    let shift: f32 = match j.p.align { .Center => spare / 2.0, .Right => spare, _ => 0.0 }
     let first = out.frags.len()
     let x = indent + shift
     let asc: f32 = 0.0
@@ -215,9 +357,12 @@ priv fn place_line(
     let at = from
     let start = from
     let start_x = x
+    let notes: u32 = 0u32
     while at < to {
         while para.spans[sp].end.to_u64() <= at { sp += 1u64 }
-        let ink = inks[sp]
+        let ink = j.inks[sp]
+        let face = ink.face
+        if ink.note { notes += 1u32 }
         asc = std.num.max(asc, ink.ascent)
         below = std.num.max(below, ink.height - ink.ascent)
         let run_end = std.num.min(para.spans[sp].end.to_u64(), to)
@@ -230,41 +375,60 @@ priv fn place_line(
                 c = scalar(dec)
                 step = dec.len
             }
-            let gap = c == 32u32 || c == 9u32 || c == 11u32 || c == 12u32
-            if gap {
+            if c == 32u32 || (c >= 9u32 && c <= 14u32) {
                 // One fragment per word keeps drawn text on our own positions.
-                if at > start { out.frags.push(Frag { from: start.to_u32(), to: at.to_u32(), x: start_x, width: x - start_x, format: ink.format, face: ink.face, size: ink.size }) }
-                if c == 9u32 { x = (std.f32.floor((x - shift) / TAB + 0.001) + 1.0) * TAB + shift } else if c == 32u32 {
-                    x += ink.width(book, c) + stretch
-                }
+                if at > start { out.frags.push(Frag { from: start.to_u32(), to: at.to_u32(), x: start_x, width: x - start_x, format: ink.format, face, size: ink.size, leader: 0u32 }) }
+                if c == 9u32 {
+                    let (next, leader) = j.after_tab(para, book, faces, x - shift, at, sp)
+                    let w = next + shift - x
+                    out.frags.push(Frag { from: at.to_u32(), to: (at + 1u64).to_u32(), x, width: w, format: ink.format, face, size: ink.size, leader })
+                    x += w
+                } else if c == 32u32 { x += ink.width(book, faces, c) + stretch }
                 at += step
                 start = at
                 start_x = x
                 continue
             }
-            x += ink.width(book, c)
+            if c >= COMMON && ink.object < 0.0 {
+                let f = faces.having(book, ink.face, c)
+                if f != face {
+                    if at > start { out.frags.push(Frag { from: start.to_u32(), to: at.to_u32(), x: start_x, width: x - start_x, format: ink.format, face, size: ink.size, leader: 0u32 }) }
+                    start = at
+                    start_x = x
+                    face = f
+                    let q: view font.Face = book.faces[f.to_u64()]
+                    asc = std.num.max(asc, q.ascent_at(ink.full))
+                    below = std.num.max(below, q.line_height(ink.full) - q.ascent_at(ink.full))
+                }
+            } else if face != ink.face {
+                if at > start { out.frags.push(Frag { from: start.to_u32(), to: at.to_u32(), x: start_x, width: x - start_x, format: ink.format, face, size: ink.size, leader: 0u32 }) }
+                start = at
+                start_x = x
+                face = ink.face
+            }
+            x += ink.width(book, faces, c)
             at += step
         }
-        if at > start { out.frags.push(Frag { from: start.to_u32(), to: at.to_u32(), x: start_x, width: x - start_x, format: ink.format, face: ink.face, size: ink.size }) }
+        if at > start { out.frags.push(Frag { from: start.to_u32(), to: at.to_u32(), x: start_x, width: x - start_x, format: ink.format, face, size: ink.size, leader: 0u32 }) }
         start = at
         start_x = x
     }
     if from == to {
-        let ink = inks[std.num.min(sp, inks.len() - 1u64)]
+        let ink = j.inks[std.num.min(sp, j.inks.len() - 1u64)]
         asc = ink.ascent
         below = ink.height - ink.ascent
     }
     let natural = asc + below
-    let height = if p.line == doc.UNSET { natural } else {
-        match p.rule {
-            .Exact => twips(p.line)
-            .AtLeast => std.num.max(natural, twips(p.line))
-            _ => natural * p.line.to_f32() / 240.0
+    let height = if j.p.line == doc.UNSET { natural } else {
+        match j.p.rule {
+            .Exact => twips(j.p.line)
+            .AtLeast => std.num.max(natural, twips(j.p.line))
+            _ => natural * j.p.line.to_f32() / 240.0
         }
     }
     // Extra line spacing goes above the text, as in Word.
     out.lines.push(Line {
         from: from.to_u32(), to: to.to_u32(), first: first.to_u32(), count: (out.frags.len() - first).to_u32()
-        height, base: height - below, x: indent + shift, width: ink_width, cut
+        height, base: height - below, x: indent + shift, width: ink_width, cut, notes
     })
 }

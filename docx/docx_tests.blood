@@ -19,7 +19,7 @@ test "content we do not model is written back verbatim" {
     let picture = "<w:drawing><a:x xmlns:a=\"urn:a\" id=\"7\"/></w:drawing>"
     let tail = "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"rId9\"/><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr>"
     let d = read(pack("$table<w:p><w:bookmarkStart w:id=\"0\" w:name=\"b\"/><w:r><w:t>a</w:t>$picture</w:r></w:p>$tail"))?
-    assert d.section.width == 11906i32
+    assert d.last_section().width == 11906i32
     let out = write(mut d)?
     let xml_text = unpack(out)?
     assert xml_text.contains(table)
