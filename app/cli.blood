@@ -2,7 +2,7 @@
 namespace app
 
 /// Splits `id name=value;name=value`. A backslash keeps the next `;`.
-priv fn parse_call(line: str) -> (str, engine.Args) {
+pub fn parse_call(line: str) -> (str, engine.Args) {
     let space = (try line.find(" ")).ok() ?? line.len()
     let a = engine.Args.none()
     if space < line.len() {

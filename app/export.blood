@@ -47,6 +47,7 @@ priv fn leaves(mut s: State) -> Vec<paper.Leaf> {
     s.e.open_story(0u32)
     let at = s.e.caret
     s.e.set_caret(at, false)
+    let panes = std.mem.replace(mut s.panes, Panes.new())
     let old = (s.zoom, s.scroll, s.view_w, s.view_h, s.marks)
     s.zoom = paper.SCALE * 72.0 / 96.0
     s.window = false
@@ -62,6 +63,7 @@ priv fn leaves(mut s: State) -> Vec<paper.Leaf> {
         paint_sheet(s, mut ink, n)
         out.push(paper.Leaf { ink: move ink, w: t.geo.page_w, h: t.geo.page_h, left: t.x, top: t.y })
     }
+    s.panes = move panes
     s.zoom = old.0
     s.scroll = old.1
     s.view_w = old.2
@@ -104,7 +106,13 @@ priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs } {
 
 /// Writes the document as a PDF, or prints it, in which case `to` names the printer.
 pub fn export(mut s: State, to: str, printing: bool) -> Result<str, str> needs { std.sys.Host } {
+    let story = s.e.active
+    let (anchor, caret) = (s.e.anchor, s.e.caret)
+    s.e.open_story(0u32)
+    let was = s.e.to_print()
     let p = make_pdf(mut s)
+    s.e.back_to(was)
+    if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
     let note = if p.lost { " Some text is missing because its font couldn't be embedded." } else if p.rough { " Arabic, Khmer, Indic and similar text isn't joined correctly in PDF yet." } else { "" }
     let path = to.clone()
     if printing {

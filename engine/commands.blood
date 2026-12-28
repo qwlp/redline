@@ -238,6 +238,11 @@ outline.level|View|Outline|Outline level||level:Level, 0 for body text:n:1
 para.promote|||Promote||
 para.demote|||Demote||
 text.tab|||Tab character||
+outline.expand|View|Outline|Open heading|Alt+Shift++|
+outline.collapse|View|Outline|Close heading|Alt+Shift+-|
+outline.showLevel|View|Outline|Show levels||level:Down to level, 10 for all text:n:3
+outline.expandAll|View|Outline|Show all text||
+outline.firstLineOnly|View|Outline|First lines only||
 outline.promote|View|Outline|Promote|Alt+Shift+Left|
 outline.demote|View|Outline|Demote|Alt+Shift+Right|
 outline.demoteToBody|View|Outline|To body text||

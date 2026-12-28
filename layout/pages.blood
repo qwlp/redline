@@ -63,6 +63,14 @@ pub struct Layout {
     pub stories: Vec<f32>
     /// Set when this lays out a story: one endless page this wide.
     pub strip: f32
+    pub mode: Mode
+    /// Room the window has, in points, for the modes that fill it.
+    pub wide: f32
+    pub tall: f32
+    /// Shows what closed headings hide.
+    pub all: bool
+    /// Only each paragraph's first line, in an outline.
+    pub brief: bool
     /// Gaps between paragraphs are both spaces together instead of the larger, as some files ask.
     pub sums: bool
     /// This paragraph starts the next page: what floats beside it would push it off this one.
@@ -71,7 +79,7 @@ pub struct Layout {
     reach: u32
 }
 
-pub fn Layout.empty() -> Layout { Layout { lines: [], pages: [], geos: [], stories: [], strip: 0.0, sums: false, hold: std.u32.MAX, reach: 0u32 } }
+pub fn Layout.empty() -> Layout { Layout { lines: [], pages: [], geos: [], stories: [], strip: 0.0, mode: .Print, wide: 600.0, tall: 800.0, all: false, brief: false, sums: false, hold: std.u32.MAX, reach: 0u32 } }
 
 /// Space above footnotes, with the line that separates them.
 pub const NOTE_GAP: f32 = 10.0
@@ -116,7 +124,7 @@ priv fn Layout.find_sections(l: Layout, d: doc.Document) -> Vec<Geo> {
         if s != 0u32 || k == n {
             let g = geo_of(d, s, from, k, last)
             last = g.heads
-            out.push(g)
+            out.push(l.shaped(g))
             from = k
         }
     }
@@ -142,7 +150,7 @@ pub fn Layout.full(mut l: Layout, d: doc.Document, book: font.Book, faces: Faces
     let k: u64 = 0u64
     for i in 0..d.paras.len() {
         while k + 1u64 < l.geos.len() && l.geos[k].to.to_u64() <= i { k += 1u64 }
-        l.lines.push(break_para(d, book, faces, i, l.room(d, i, l.geos[k].width), ""))
+        l.lines.push(l.broken(d, book, faces, i, l.room(d, i, l.geos[k].width), ""))
     }
     let _ = l.renumber(d, book, faces)
     l.pages.clear()
@@ -176,7 +184,7 @@ priv fn Layout.renumber(mut l: Layout, d: doc.Document, book: font.Book, faces: 
         }
         if l.lines[i].mark == mark { continue }
         let label = x.label(lv, c)
-        let q = break_para(d, book, faces, i, l.lines[i].width, label)
+        let q = l.broken(d, book, faces, i, l.lines[i].width, label)
         q.mark = mark
         if !q.same_shape(l.lines[i]) { changed = i + 1u64 }
         l.lines[i] = move q
@@ -193,7 +201,12 @@ priv fn Layout.finish(mut l: Layout) {
         n = if l.pages[i].first && g.start != doc.UNSET { g.start } else { n + 1i32 }
         l.pages[i].number = n
         l.pages[i].offset = y
-        y += g.page_h
+        if l.mode.seamless() {
+            y += l.depth_of(i)
+            // The space between two paragraphs is lost where one page ends and the next begins.
+            let n = l.pages[i].slices.len()
+            if n > 0u64 { let s = l.pages[i].slices[n - 1u64]; let q: view Lines = l.lines[s.para.to_u64()]; if s.last.to_u64() == q.lines.len() && s.para.to_u64() + 1u64 < l.lines.len() { y += if l.placed(g, s.para + 1u32) { q.after } else { l.gap_between(q, l.lines[s.para.to_u64() + 1u64]) } } }
+        } else { y += g.page_h }
     }
 }
 
@@ -216,7 +229,7 @@ pub fn Layout.update(mut l: Layout, d: doc.Document, book: font.Book, faces: Fac
     if same {
         for i in at..at + now {
             let w = l.room(d, i, l.geos[l.geo_at(i.to_u32())].width)
-            let fresh = break_para(d, book, faces, i, w, l.lines[i].label)
+            let fresh = l.broken(d, book, faces, i, w, l.lines[i].label)
             if fresh.list != 0u32 && fresh.list == l.lines[i].list && fresh.level == l.lines[i].level { fresh.mark = l.lines[i].mark } else if fresh.list != 0u32 { lists = true }
             if !fresh.same_shape(l.lines[i]) || l.lines[i].bent { same = false }
             l.lines[i] = move fresh
@@ -227,7 +240,7 @@ pub fn Layout.update(mut l: Layout, d: doc.Document, book: font.Book, faces: Fac
         let i: u64 = 0
         for x in move all {
             if i == at { for k in at..at + now {
-                let q = break_para(d, book, faces, k, l.room(d, k, l.geos[l.geo_at(k.to_u32())].width), "")
+                let q = l.broken(d, book, faces, k, l.room(d, k, l.geos[l.geo_at(k.to_u32())].width), "")
                 if q.list != 0u32 { lists = true }
                 out.push(move q)
             } }
@@ -525,7 +538,7 @@ priv fn Layout.notes_on(l: Layout, d: doc.Document, para: u32, line: u32) -> Vec
     let out: Vec<u32> = []
     let q: view Lines = l.lines[para.to_u64()]
     let ln = q.lines[line.to_u64()]
-    if ln.notes == 0u32 { return out }
+    if ln.notes == 0u32 || !(l.mode is .Print) { return out }
     for i in ln.first..ln.first + ln.count {
         let o = d.formats[q.frags[i.to_u64()].format.to_u64()].object.to_u64()
         if o != 0u64 && d.objects[o].kind is .Note && d.stories[d.objects[o].story.to_u64()].kind is .Footnote { out.push(d.objects[o].story) }
@@ -560,7 +573,7 @@ priv fn Layout.column(l: Layout, d: doc.Document, mut page: Page, g: Geo, move a
         let q: view Lines = l.lines[para.to_u64()]
         let n = q.lines.len().to_u32()
         if q.page_break && line == 0u32 && !fresh { stop = .Page; break }
-        let gap = if line > 0u32 { 0.0 } else if above >= 0i64 { l.gap_between(l.lines[above.to_u64()], q) } else if y > 0.0 || l.placed(g, para) { q.before } else { 0.0 }
+        let gap = if line > 0u32 || q.shown == 0u32 { 0.0 } else if above >= 0i64 { l.gap_between(l.lines[above.to_u64()], q) } else if y > 0.0 || l.placed(g, para) { q.before } else { 0.0 }
         let top = y + gap
         let used = top
         let fit = line
@@ -596,7 +609,7 @@ priv fn Layout.column(l: Layout, d: doc.Document, mut page: Page, g: Geo, move a
             break
         }
         y = used
-        above = para.to_i64()
+        if q.shown > 0u32 { above = para.to_i64() }
         para += 1u32
         line = 0u32
         if !(cut is .None) { stop = if cut is .Page { .Page } else { .Column }; break }

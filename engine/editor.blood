@@ -196,6 +196,7 @@ pub fn Editor.set_caret(mut e: Editor, to: doc.Pos, extend: bool) {
     if !extend { e.anchor = to }
     e.goal = -1.0
     e.pending = .None
+    if to.para < e.d.paras.len() && e.d.paras[to.para].tucked { e.unfold(to.para) }
 }
 
 pub fn Editor.travel(mut e: Editor, m: Move, shift: bool) {
@@ -270,14 +271,21 @@ priv fn Editor.step_lines(e: Editor, by: i64) -> doc.Pos {
     let k = e.caret_line()
     let left = by
     while left < 0i64 {
-        if k > 0u64 { k -= 1u64 } else if e.beyond(p, true) is .Some(q) { p = q; k = e.l.lines[p].lines.len() - 1u64 } else { break }
+        if k > 0u64 { k -= 1u64 } else if e.shown_beyond(p, true) is .Some(q) { p = q; k = e.l.lines[p].lines.len() - 1u64 } else { break }
         left += 1i64
     }
     while left > 0i64 {
-        if k + 1u64 < e.l.lines[p].lines.len() { k += 1u64 } else if e.beyond(p, false) is .Some(q) { p = q; k = 0u64 } else { break }
+        if k + 1u64 < e.l.lines[p].lines.len() { k += 1u64 } else if e.shown_beyond(p, false) is .Some(q) { p = q; k = 0u64 } else { break }
         left -= 1i64
     }
     doc.Pos { para: p, at: e.l.near(e.d, e.book, p, k, e.goal - e.l.find(e.d, p.to_u32(), k.to_u32()).1.x) }
+}
+
+/// The same, past any that are hidden.
+priv fn Editor.shown_beyond(e: Editor, p: u64, up: bool) -> Option<u64> {
+    let q = e.beyond(p, up) ?? return .None
+    while e.d.paras[q].tucked { q = e.beyond(q, up) ?? return .None }
+    .Some(q)
 }
 
 /// The paragraph drawn directly above or below one, at the column the caret is keeping.

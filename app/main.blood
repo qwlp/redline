@@ -39,10 +39,13 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     if args.len() == 1u64 && args[0u64] == "commands" { return list_commands() }
     if args.len() == 2u64 && args[0u64] == "--bench" { return bench(args[1u64]) }
     let path = ""
+    // Commands to carry out once the window is open.
+    let orders: Vec<str> = []
     let i: u64 = 0u64
     while i < args.len() {
         // These two belong to the window host.
         if args[i] == "--headless-render" || args[i] == "--frames" { i += 2u64; continue }
+        if args[i] == "--do" && i + 1u64 < args.len() { orders.push(args[i + 1u64].clone()); i += 2u64; continue }
         path = args[i].clone()
         i += 1u64
     }
@@ -53,6 +56,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     let Loaded { book, faces, files, found } = load_fonts(d)
     let s = new_state(engine.Editor.new(move d, move book, move faces))
     s.e.path = move path
+    s.orders = move orders
     s.e.today = today()
     for c in s.commands { if !c.key.is_empty() { s.keys.insert(c.key.clone(), c.id.clone()) } }
     let fonts = s.e.d.fonts.len()
@@ -68,9 +72,8 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     loop {
         let host = r.window_handle(ui.app.MAIN)
         if r.window(ui.app.MAIN) is .Some(info) {
-            s.view_w = info.w
+            s.measure(info.w, info.h)
             s.fine = std.num.clamp(info.scale, 1.0, 4.0)
-            s.view_h = std.num.max(info.h - BAR - FOOT, 1.0)
         }
         let more = r.next(mut s,
             { _, mut sh => sh.window_with(ui.app.MAIN, "WordCraft", spec) },
@@ -300,7 +303,7 @@ pub fn drop_object(mut s: State) {
 /// the body goes back, as does a single click there while a note is open.
 priv fn click(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) {
     if !extend && s.click_object(x, y, clicks) { return }
-    let page = s.page_under(y)
+    let page = s.page_at(x, y)
     let t = s.sheet(page)
     let k = s.k()
     let tx = (x - t.x) / k - t.geo.left
@@ -310,6 +313,7 @@ priv fn click(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) {
     if inside < t.top { over = s.head_story(page, false); top = s.head_top(page, false) } else if inside > t.top + t.height { over = s.head_story(page, true); top = s.head_top(page, true) } else {
         for n in s.page_notes(page) { if y >= n.1 { over = n.0; top = n.1 } }
     }
+    if s.mode().seamless() { over = 0u32 }
     let body = over == 0u32 && inside >= t.top && inside <= t.top + t.height
     let note = s.e.active != 0u32 && s.e.d.stories[s.e.active.to_u64()].kind is .Footnote | .Box
     if over != s.e.active && !extend {
@@ -345,7 +349,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, typed: "", e: move e
+        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), orders: [], typed: "", e: move e
         scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }

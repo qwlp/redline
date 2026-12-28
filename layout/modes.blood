@@ -1,0 +1,56 @@
+/// Ways to lay the text out other than as printed pages.
+namespace layout
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Print, Web, Draft, Outline, Read }
+
+/// Page after page without a break: no margins, headers or footnotes between them.
+pub fn Mode.seamless(m: Mode) -> bool { m is .Web | .Draft | .Outline }
+
+/// Side margin of text without pages, in points.
+pub const SIDE: f32 = 30.0
+
+/// Height the text is cut into; pieces this size keep typing as fast as on paper.
+priv const PIECE: f32 = 800.0
+
+/// A section's shape in a mode. Sections run on, so all of them share one page size.
+pub fn Layout.shaped(l: Layout, g: Geo) -> Geo {
+    if l.mode is .Print { return g }
+    let none = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32]
+    if l.mode is .Read {
+        let w = std.num.max(l.wide, 120.0)
+        return Geo { page_w: w, page_h: std.num.max(l.tall, 120.0), left: SIDE, top: SIDE, bottom: SIDE, width: w - 2.0 * SIDE, columns: 1u32, rule: false, title: false, begins: .Continuous, heads: none, ..g }
+    }
+    let wide = std.num.max(l.wide, 120.0)
+    let width = if l.mode is .Web { wide - 2.0 * SIDE } else { g.width * g.columns.to_f32() + g.gap * (g.columns - 1u32).to_f32() }
+    Geo { page_w: wide, page_h: PIECE, left: SIDE, top: 0.0, bottom: 0.0, width, columns: 1u32, rule: false, title: false, begins: .Continuous, heads: none, ..g }
+}
+
+/// Breaks a paragraph and then hides what the mode or a closed heading hides.
+pub fn Layout.broken(l: Layout, d: doc.Document, book: font.Book, faces: Faces, i: u64, width: f32, label: str) -> Lines {
+    let p: view doc.Para = d.paras[i]
+    let deep: f32 = 0.0
+    if l.mode is .Outline && p.cell == 0u32 {
+        let n = d.resolve_at(i).outline
+        deep = if n == 0u32 || n > 9u32 { 60.0 } else { (n - 1u32).to_f32() * 20.0 }
+    }
+    let q = break_para(d, book, faces, i, std.num.max(width - deep, 40.0), label)
+    if deep > 0.0 {
+        q.width = width
+        q.left += deep
+        q.label_at.x += deep
+        for x in mut q.lines { x.x += deep }
+        for f in mut q.frags { f.x += deep }
+    }
+    let keep: u64 = if p.tucked && !l.all { 0u64 } else if l.mode is .Outline && l.brief && p.cell == 0u32 { 1u64 } else { return q }
+    q.shown = keep.to_u32()
+    if keep >= q.lines.len() { return q }
+    for k in keep..q.lines.len() { let x = q.lines[k]; x.height = 0.0; x.notes = 0u32; x.cut = .None; x.skip = 0.0; q.lines[k] = x }
+    q.height = 0.0
+    for x in q.lines { q.height += x.height }
+    if keep == 0u64 { q.before = 0.0; q.after = 0.0; q.keep_next = false; q.page_break = false; q.anchors = 0u64; q.shade = 0u32; q.borders = 0u32 }
+    q
+}
+
+/// Whether the text shows as it will print.
+pub fn Layout.printed(l: Layout) -> bool { l.mode is .Print && l.all }

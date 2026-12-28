@@ -1,0 +1,123 @@
+/// Views of the document, and headings closed over their text.
+namespace engine
+
+priv const MODES: str = " outline.expand outline.collapse outline.showLevel outline.firstLineOnly outline.expandAll "
+
+pub fn is_mode(id: str) -> bool { MODES.contains(" $id ") }
+
+/// Lays the text out another way. `wide` and `tall` are the window's room in points.
+pub fn Editor.set_mode(mut e: Editor, m: layout.Mode, wide: f32, tall: f32) {
+    let was = e.active
+    let (anchor, caret) = (e.anchor, e.caret)
+    e.open_story(0u32)
+    if e.l.mode == m && e.l.wide == wide && e.l.tall == tall { if was != 0u32 { e.open_story(was); e.anchor = anchor; e.caret = caret }; return }
+    e.l.mode = m
+    e.l.wide = wide
+    e.l.tall = tall
+    e.l.full(e.d, e.book, e.faces)
+    // Notes, headers and boxes are only reached on paper.
+    if was != 0u32 && m is .Print { e.open_story(was); e.anchor = anchor; e.caret = caret }
+}
+
+/// Lays out as printed, with nothing hidden, and says how it was, for `back_to`.
+pub fn Editor.to_print(mut e: Editor) -> layout.Mode {
+    let was = e.l.mode
+    let hid = false
+    for p in e.d.paras { if p.tucked { hid = true } }
+    if was is .Print && !hid { return was }
+    e.l.mode = .Print
+    e.l.all = true
+    e.l.full(e.d, e.book, e.faces)
+    was
+}
+
+pub fn Editor.back_to(mut e: Editor, m: layout.Mode) {
+    if e.l.mode == m && !e.l.all { return }
+    e.l.mode = m
+    e.l.all = false
+    e.l.full(e.d, e.book, e.faces)
+}
+
+/// Commands that look at page numbers need the printed pages.
+pub fn needs_pages(id: str) -> bool { id.starts_with("references.") || id.starts_with("fields.") || id.starts_with("mailings.") || id == "insert.crossReference" || id == "review.wordCount" || id == "edit.goto" }
+
+priv fn level_at(d: doc.Document, i: u64) -> u32 { let n = d.resolve_at(i).outline; if n == 0u32 || n > 9u32 { 10u32 } else { n } }
+
+/// Shows the text a hidden paragraph is under.
+pub fn Editor.unfold(mut e: Editor, para: u64) {
+    let i = para
+    // Every closed heading above that reaches this far opens.
+    let level: u32 = 11u32
+    while i > 0u64 {
+        i -= 1u64
+        let n = level_at(e.d, i)
+        if n < level && n < 10u32 { level = n; if e.d.paras[i].shut { e.fold(i, false) }; if n == 1u32 { break } }
+    }
+    let p = e.d.paras[para].clone()
+    if p.tucked { p.tucked = false; e.d.paras[para] = move p }
+    e.l.full(e.d, e.book, e.faces)
+}
+
+/// Closes or opens a heading without laying out again. Returns whether there was anything under it.
+priv fn Editor.fold(mut e: Editor, para: u64, shut: bool) -> bool {
+    let level = level_at(e.d, para)
+    if level > 9u32 { return false }
+    let i = para + 1u64
+    while i < e.d.paras.len() && level_at(e.d, i) > level {
+        let p = e.d.paras[i].clone()
+        p.tucked = shut
+        if !shut { p.shut = false }
+        e.d.paras[i] = move p
+        i += 1u64
+    }
+    if i == para + 1u64 { return false }
+    let p = e.d.paras[para].clone()
+    p.shut = shut
+    e.d.paras[para] = move p
+    true
+}
+
+pub fn Editor.run_modes(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    if e.active != 0u32 { return .Err("Go back to the text first") }
+    match id {
+        "outline.expand" | "outline.collapse" => {
+            // The heading the caret is under.
+            let i = e.caret.para
+            while i > 0u64 && level_at(e.d, i) > 9u32 { i -= 1u64 }
+            if level_at(e.d, i) > 9u32 { return .Err("Put the caret in or under a heading") }
+            if id == "outline.collapse" { e.set_caret(doc.Pos { para: i, at: std.num.min(if e.caret.para == i { e.caret.at } else { 0u64 }, e.d.paras[i].text.len()) }, false) }
+            if !e.fold(i, id == "outline.collapse") { return .Err("There is nothing under this heading") }
+        }
+        "outline.expandAll" => e.show_to(10u32)
+        "outline.showLevel" => {
+            let n = std.num.clamp(a.int("level", 1i32), 1i32, 10i32).to_u32()
+            let i = e.caret.para
+            while i > 0u64 && level_at(e.d, i) > n { i -= 1u64 }
+            e.show_to(n)
+            if e.d.paras[e.caret.para].tucked {
+                if e.d.paras[i].tucked { for k in 0..e.d.paras.len() { if !e.d.paras[k].tucked { i = k; break } } }
+                if e.d.paras[i].tucked { e.show_to(10u32); e.l.full(e.d, e.book, e.faces); return .Err("No heading is at level $n or above") }
+                e.set_caret(doc.Pos { para: i, at: 0u64 }, false)
+            }
+        }
+        "outline.firstLineOnly" => { e.l.brief = !e.l.brief }
+        _ => return unknown(id)
+    }
+    e.l.full(e.d, e.book, e.faces)
+    done()
+}
+
+/// Shows headings down to a level; 10 shows everything.
+priv fn Editor.show_to(mut e: Editor, n: u32) {
+    let last: Option<u64> = .None
+    for i in 0..e.d.paras.len() {
+        let hide = level_at(e.d, i) > n
+        if hide != e.d.paras[i].tucked || e.d.paras[i].shut {
+            let p = e.d.paras[i].clone()
+            p.tucked = hide
+            p.shut = false
+            e.d.paras[i] = move p
+        }
+        if hide { if last is .Some(k) && !e.d.paras[k].shut { let p = e.d.paras[k].clone(); p.shut = true; e.d.paras[k] = move p } } else { last = .Some(i) }
+    }
+}

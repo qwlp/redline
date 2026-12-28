@@ -99,3 +99,20 @@ pub fn Ink.layer(i: Ink, n: u64) -> view Layer from { i } {
     let b = i.behind.len()
     if n == 0u64 { i.sheet } else if n <= b { i.behind[n - 1u64] } else if n == b + 1u64 { i.body } else { i.front[n - b - 2u64] }
 }
+
+/// Moves all of it up by `by`.
+pub fn Ink.rise(mut i: Ink, by: f32) {
+    for s in mut i.spots { s.y -= by }
+    rise_layer(mut i.sheet, by)
+    rise_layer(mut i.body, by)
+    for l in mut i.behind { rise_layer(mut l, by) }
+    for l in mut i.front { rise_layer(mut l, by) }
+}
+
+priv fn rise_layer(mut l: Layer, by: f32) {
+    for a in mut l.arts { a.y -= by }
+    for p in mut l.pics { p.y -= by }
+    let ops: Vec<Op> = []
+    for o in move std.mem.take(mut l.ops) { ops.push(match move o { .Shape(r) => .Shape(Shape { y: r.y - by, ..r }), .Run(r) => .Run(Run { base: r.base - by, ..r }) }) }
+    l.ops = move ops
+}

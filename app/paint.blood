@@ -14,15 +14,26 @@ priv fn has_change(d: doc.Document, p: doc.Para) -> bool {
 }
 
 /// Everything to draw for the pages in view.
-pub fn view_ink(s: State) -> paper.Ink {
-    let n = s.page_under(0.0)
+pub fn view_ink(s: State) -> paper.Ink { s.ink_from(s.page_under(0.0), 0.0) }
+
+/// The same from page `n`, with the window's top `shift` lower.
+priv fn State.ink_from(s: State, from: u64, shift: f32) -> paper.Ink {
+    let n = from
     let count = s.page_count()
     let ink = paper.Ink.new()
     while n < count {
         let t = s.sheet(n)
-        if t.y > s.view_h { break }
+        if s.past(Sheet { y: t.y - shift, ..t }) { break }
         ink.at = .Sheet
-        ink.shape(paper.Shape { x: t.x, y: t.y, w: t.w, h: t.h, fill: 0xffffffu32, border_w: 1.0, border: 0xd0d3d9u32 })
+        if s.mode().seamless() { ink.shape(paper.Shape { x: 0.0, y: if n == from { std.num.min(t.y, shift) } else { t.y }, w: t.w, h: s.view_h * 3.0 + t.h, fill: 0xffffffu32 }) } else { ink.shape(paper.Shape { x: t.x, y: t.y, w: t.w, h: t.h, fill: 0xffffffu32, border_w: 1.0, border: 0xd0d3d9u32 }) }
+        if s.panes.grid && s.mode() is .Print {
+            // Nine points apart, or more when small.
+            let step = if s.k() >= 0.6 { 9.0 * s.k() } else { 36.0 * s.k() }
+            let x = t.x + step
+            while x < t.x + t.w { ink.shape(paper.Shape { x, y: t.y, w: 1.0, h: t.h, fill: 0xe6ebf2u32 }); x += step }
+            let y = t.y + step
+            while y < t.y + t.h { ink.shape(paper.Shape { x: t.x, y, w: t.w, h: 1.0, fill: 0xe6ebf2u32 }); y += step }
+        }
         paint_sheet(s, mut ink, n)
         n += 1u64
     }
@@ -54,6 +65,19 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>) {
         l.ops.push(.Shape(paper.Shape { x: std.f32.floor(x), y, w: 1.5, h, fill: 0x111111u32 }))
     }
     if !l.ops.is_empty() { show_layer(s, mut v, ink, l, 5000u64) }
+}
+
+/// The pages at the other pane's scroll, without the caret.
+pub fn paint_other(s: State, mut v: ui.View<Msg>) {
+    let shift = s.panes.other - s.scroll
+    let ink = s.ink_from(s.page_under(shift), shift)
+    ink.rise(shift)
+    show_ops(s, mut v, ink, ink.sheet)
+    if ink.behind.is_empty() { show_ops(s, mut v, ink, ink.body); show_images(s, mut v, ink.body, 0u64) } else {
+        for i in 0..ink.behind.len() { show_layer(s, mut v, ink, ink.behind[i], i + 1u64) }
+        show_layer(s, mut v, ink, ink.body, 0u64)
+    }
+    for i in 0..ink.front.len() { show_layer(s, mut v, ink, ink.front[i], 1000u64 + i) }
 }
 
 /// The selected object, if it is in view.
@@ -90,7 +114,7 @@ priv fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer
 priv fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) {
     for op in l.ops {
         match op {
-            .Shape(r) => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x, r.y, r.w, r.h), fill: rgb(r.fill), radius: r.radius, border_w: r.border_w, border_color: rgb(r.border) }) }
+            .Shape(r) => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x, r.y, r.w, r.h), fill: rgb(s.toned(r.fill)), radius: r.radius, border_w: r.border_w, border_color: rgb(s.toned(r.border)) }) }
             .Run(r) => show_run(s, mut v, ink.text[r.from..r.to], r)
         }
     }
@@ -139,13 +163,13 @@ pub fn State.missing_plates(s: State) -> Vec<(u64, paper.Art)> {
 priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run) {
     let h = r.size * 1.5
     if r.face == paper.PLAIN {
-        let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x, r.base - r.size, r.w, h), color: rgb(r.color), font: ui.Font.sized(r.size, ui.FACE_REGULAR) })
+        let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x, r.base - r.size, r.w, h), color: rgb(s.toned(r.color)), font: ui.Font.sized(r.size, ui.FACE_REGULAR) })
         return
     }
     // The toolkit centres (ascent - descent) in the box, each rounded up to whole pixels.
     let face: view font.Face = s.e.book.faces[r.face.to_u64()]
     let drop = (std.f32.ceil(face.draw_ascent.to_f32() * r.size / face.units.to_f32()) - std.f32.ceil(face.draw_descent.to_f32() * r.size / face.units.to_f32()) + h) / 2.0
-    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x, r.base - drop, r.w + r.size, h), color: rgb(r.color), font: ui.Font.sized(r.size, (SLOT_BASE + r.face).to_u8()) })
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x, r.base - drop, r.w + r.size, h), color: rgb(s.toned(r.color)), font: ui.Font.sized(r.size, (SLOT_BASE + r.face).to_u8()) })
 }
 
 /// Draws one page where `State.sheet` puts it.
@@ -159,9 +183,9 @@ pub fn paint_sheet(s: State, mut v: paper.Ink, n: u64) {
     v.at = .Sheet
     if s.e.d.page_color & doc.COLOR_SET != 0u32 && s.window { v.shape(paper.Shape { x: t.x, y: t.y, w: t.w, h: t.h, fill: s.e.d.page_color & 0xffffffu32 }) }
     let sec = s.e.d.sections[t.geo.section.to_u64()]
-    if sec.frame != 0u32 { paint_page_frame(s, mut v, t, sec, k) }
+    if sec.frame != 0u32 && s.mode() is .Print { paint_page_frame(s, mut v, t, sec, k) }
     v.at = .Body
-    if sec.count_by > 0i32 { paint_counts(s, mut v, n, t, sec, k) }
+    if sec.count_by > 0i32 && s.mode() is .Print { paint_counts(s, mut v, n, t, sec, k) }
     if editing { paint_page(s, mut v, s.e.aside.paras, s.e.aside.l, n, ox, oy, false, b) } else { paint_page(s, mut v, s.e.d.paras, s.e.l, n, ox, oy, true, b) }
     if t.geo.rule { for c in 1..t.geo.columns { v.shape(paper.Shape { x: ox + (c.to_f32() * (t.geo.width + t.geo.gap) - t.geo.gap / 2.0) * k, y: oy, w: 0.75 * k, h: t.height * k, fill: 0u32 }) } }
     for foot in [false, true] { paint_story(s, mut v, s.head_story(n, foot), n, ox, s.head_top(n, foot), Brush { faint: s.window, ..b }) }
@@ -211,11 +235,13 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
         if b.review && has_change(s.e.d, paras[para]) { let h: f32 = 0.0; for li in sl.first..sl.last { h += q.lines[li.to_u64()].height }; v.shape(paper.Shape { x: margin - 14.0 * k, y: oy + sl.y * k, w: std.num.max(k, 1.0), h: h * k, fill: 0x808080u32 }) }
         for li in sl.first..sl.last {
             let ln = q.lines[li.to_u64()]
-            if s.marks && li.to_u64() + 1u64 == q.lines.len() { v.run("¶", paper.PLAIN, 10.0 * k, ox + (ln.x + ln.width) * k + 1.0, oy + (y + ln.base) * k, 16.0 * k, 0x7a869au32) }
+            if s.marks && li.to_u64() + 1u64 == q.lines.len() && li < q.shown { v.run("¶", paper.PLAIN, 10.0 * k, ox + (ln.x + ln.width) * k + 1.0, oy + (y + ln.base) * k, 16.0 * k, 0x7a869au32) }
             let top = oy + y * k
             y += ln.height
             // Rows outside the window cost nothing to skip.
-            if top + ln.height * k < 0.0 || top > s.view_h { continue }
+            let over = if s.panes.split { std.f32.abs(s.panes.other - s.scroll) + s.view_h } else { 0.0 }
+            if top + ln.height * k < -over || top > s.view_h + over || li >= q.shown { continue }
+            if li == 0u32 && paras[para].shut && s.window { v.run("+", paper.PLAIN, 13.0 * k, ox + (ln.x - 14.0) * k, top + ln.base * k, 12.0 * k, 0x1a5fb4u32) }
             if selecting && para >= from.para && para <= to.para {
                 let a = if para == from.para { from.at } else { 0u64 }
                 let z = if para == to.para { to.at } else { std.u32.MAX.to_u64() }

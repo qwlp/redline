@@ -12,6 +12,11 @@ priv fn editor_with_table(rows: u64, cols: u64) -> Editor {
 /// Every line shows exactly once, and a full layout gives the same pages.
 priv fn assert_laid_out(e: Editor) {
     let f = layout.Layout.empty()
+    f.mode = e.l.mode
+    f.wide = e.l.wide
+    f.tall = e.l.tall
+    f.all = e.l.all
+    f.brief = e.l.brief
     f.full(e.d, e.book, e.faces)
     assert f.pages.len() == e.l.pages.len()
     let seen: Map<(u32, u32), u32> = Map.new()

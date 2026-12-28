@@ -1,0 +1,196 @@
+/// Around the pages: how they are arranged, the ruler, the list of headings, and the second pane.
+namespace app
+
+pub const NAV: f32 = 230.0
+pub const RULE: f32 = 20.0
+
+/// How the window shows the document, beyond its layout.
+pub struct Panes {
+    /// Pages side by side.
+    pub across: u64
+    /// One row of pages that scrolls sideways.
+    pub sideways: bool
+    /// Nothing but the pages.
+    pub focus: bool
+    pub ruler: bool
+    pub grid: bool
+    pub nav: bool
+    /// Two panes; `low` tells whether the caret is in the lower one, `other` is the other's scroll.
+    pub split: bool
+    pub low: bool
+    pub other: f32
+    /// Reading: column width 0 to 2, and paper 0 white, 1 sepia, 2 inverse.
+    pub column: u32
+    pub tone: u32
+}
+
+pub fn Panes.new() -> Panes { Panes { across: 1u64, sideways: false, focus: false, ruler: false, grid: false, nav: false, split: false, low: false, other: 0.0, column: 1u32, tone: 0u32 } }
+
+pub fn State.bar(s: State) -> f32 { if s.panes.focus { 0.0 } else { BAR } }
+
+pub fn State.foot(s: State) -> f32 { if s.panes.focus { 0.0 } else { FOOT } }
+
+/// The body's layout, wherever it is just now.
+pub fn State.body(s: State) -> view layout.Layout { if s.e.active == 0u32 { s.e.l } else { s.e.aside.l } }
+
+/// Works out the pages area from the window's size, and lays out again if the mode depends on it.
+pub fn State.measure(mut s: State, w: f32, h: f32) {
+    s.view_w = std.num.max(w - (if s.panes.nav && !s.panes.focus { NAV } else { 0.0 }), 1.0)
+    let tall = std.num.max(h - s.bar() - s.foot() - (if s.panes.ruler && !s.panes.focus { RULE } else { 0.0 }), 1.0)
+    s.view_h = if s.panes.split { std.num.max((tall - 6.0) / 2.0, 1.0) } else { tall }
+    let mode = s.mode()
+    if !(mode is .Print) { let (a, b) = s.room_for(mode); s.e.set_mode(mode, a, b) }
+}
+
+pub fn State.mode(s: State) -> layout.Mode { if s.e.active == 0u32 { s.e.l.mode } else { s.e.aside.l.mode } }
+
+/// Room for the text in points. Reading fits as many columns as the chosen width allows.
+pub fn State.room_for(s: State, m: layout.Mode) -> (f32, f32) {
+    let k = s.k()
+    if !(m is .Read) { return (std.f32.floor(s.view_w / k), 0.0) }
+    let want: f32 = match s.panes.column { 0u32 => 300.0, 1u32 => 420.0, _ => 640.0 }
+    let n = std.num.max(std.f32.floor(s.view_w / (want * k)), 1.0)
+    (std.f32.floor(((s.view_w - GAP) / n - GAP) / k), std.f32.floor((s.view_h - 2.0 * GAP) / k))
+}
+
+/// Largest page, for arranging pages in rows.
+pub fn State.largest(s: State) -> (f32, f32) {
+    let (w, h): (f32, f32) = (0.0, 0.0)
+    for g in s.body().geos { w = std.num.max(w, g.page_w); h = std.num.max(h, g.page_h) }
+    (w, h)
+}
+
+/// Pages in a row.
+pub fn State.across(s: State) -> u64 {
+    if s.mode() is .Read { let (w, _) = s.largest(); return std.num.max(std.f32.floor((s.view_w - GAP + 1.0) / (w * s.k() + GAP)).to_u64(), 1u64) }
+    s.panes.across
+}
+
+/// Whether a page is past the end of what shows.
+pub fn State.past(s: State, t: Sheet) -> bool { t.y > s.view_h || (s.panes.sideways && t.x > s.view_w) }
+
+/// Changes the mode, keeping the caret in view.
+pub fn State.show_as(mut s: State, m: layout.Mode) {
+    s.panes.sideways = false
+    s.panes.across = 1u64
+    let (a, b) = s.room_for(m)
+    s.e.set_mode(m, a, b)
+    s.scroll = 0.0
+    s.reveal()
+}
+
+/// Commands that only look, which are all that reading allows.
+pub fn only_looks(id: str) -> bool { id.starts_with("view.") || id.starts_with("caret.") || id.starts_with("select.") || id == "edit.copy" || id == "edit.find" || id == "edit.findNext" || id == "edit.goto" || id == "file.print" || id == "file.exportPdf" || id == "file.save" || id == "file.saveAs" || id == "file.open" || id == "file.new" || id == "file.close" || id == "review.wordCount" || id == "tools.search" }
+
+pub fn State.view_command(mut s: State, id: str, a: engine.Args) -> Option<Result<str, str>> {
+    let g = s.sheet(s.page_under(0.0)).geo
+    match id {
+        "view.printLayout" | "outline.close" => s.show_as(.Print)
+        "view.webLayout" => s.show_as(.Web)
+        "view.draft" => s.show_as(.Draft)
+        "view.outline" => s.show_as(.Outline)
+        "view.readMode" => { if s.mode() is .Read { s.show_as(.Print) } else { s.panes.split = false; s.show_as(.Read); return .Some(.Ok("Reading. Esc goes back to editing")) } }
+        "view.readColumnWidth" => { s.panes.column = match a.text("width") { "narrow" => 0u32, "wide" => 2u32, _ => 1u32 }; if s.mode() is .Read { s.show_as(.Read) } else { return .Some(.Ok("Used in reading view")) } }
+        "view.readPageColor" => { s.panes.tone = match a.text("color") { "sepia" => 1u32, "dark" => 2u32, _ => 0u32 }; if !(s.mode() is .Read) { return .Some(.Ok("Used in reading view")) } }
+        "view.readLayout" => { if a.text("layout") == "paper" { s.show_as(.Print) } else { s.show_as(.Read) } }
+        "view.focus" => s.panes.focus = !s.panes.focus
+        "view.ruler" => s.panes.ruler = !s.panes.ruler
+        "view.gridlines" => s.panes.grid = !s.panes.grid
+        "view.navigationPane" => s.panes.nav = !s.panes.nav
+        "view.split" => { s.panes.split = !s.panes.split; s.panes.low = false; s.panes.other = s.scroll }
+        "view.vertical" => { s.show_as(.Print) }
+        "view.sideToSide" => { s.show_as(.Print); s.panes.split = false; s.panes.sideways = true; s.zoom = std.num.clamp((s.view_h - 32.0) / (g.page_h * 96.0 / 72.0), 0.1, 5.0); s.scroll = 0.0; s.reveal() }
+        "view.multiplePages" => {
+            s.show_as(.Print)
+            let n = std.num.clamp(a.int("pages", 2i32), 1i32, 8i32).to_u64()
+            s.panes.across = n
+            let (w, _) = s.largest()
+            s.zoom = std.num.clamp((s.view_w - GAP * (n + 1u64).to_f32()) / (n.to_f32() * w * 96.0 / 72.0), 0.1, 5.0)
+            s.scroll = 0.0
+            s.reveal()
+        }
+        _ => return .None
+    }
+    .Some(.Ok(""))
+}
+
+/// Paper and ink for reading.
+pub fn State.toned(s: State, c: u32) -> u32 {
+    if s.panes.tone == 0u32 || !s.window || !(s.mode() is .Read) { return c }
+    let (r, g, b) = ((c >> 16u32) & 255u32, (c >> 8u32) & 255u32, c & 255u32)
+    if s.panes.tone == 1u32 { return ((r * 244u32 / 255u32) << 16u32) | ((g * 236u32 / 255u32) << 8u32) | (b * 216u32 / 255u32) }
+    // Dark: light and dark trade places, held off pure black and white.
+    (flipped(r) << 16u32) | (flipped(g) << 8u32) | flipped(b)
+}
+
+priv fn flipped(x: u32) -> u32 { 28u32 + (255u32 - x) * 204u32 / 255u32 }
+
+/// The text's headings: paragraph, level and words.
+pub fn State.headings(s: State) -> Vec<(u64, u32, str)> {
+    let out: Vec<(u64, u32, str)> = []
+    let levels: Vec<u32> = []
+    for i in 0..s.e.d.styles.len() { levels.push(s.e.d.resolve_para(doc.ParaProps { style: i.to_u32() }).outline) }
+    let paras: view Vec<doc.Para> = if s.e.active == 0u32 { s.e.d.paras } else { s.e.aside.paras }
+    for i in 0..paras.len() {
+        let p: view doc.Para = paras[i]
+        let n = if p.props.outline != 0u32 { p.props.outline } else { levels[s.e.d.para_style(p.props).to_u64()] }
+        if n == 0u32 || n > 9u32 || p.text.is_empty() { continue }
+        let t = p.text.replace("\u{fffc}", "").replace("\u{c}", "").replace("\u{e}", "").replace("\u{b}", " ").replace("\t", " ").trim().clone()
+        if !t.is_empty() { out.push((i, n, move t)) }
+    }
+    out
+}
+
+/// The headings beside the pages; choosing one goes there.
+pub fn nav_pane(s: State, mut v: ui.View<Msg>) {
+    let side = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(8.0, 8.0) })
+    v.col("nav", ui.Box { w: .Fixed { pt: NAV }, h: .Fill, gap: 4.0, style: side }) { mut v =>
+        let all = s.headings()
+        let here: u64 = 0u64
+        for i in 0..all.len() { if s.e.active == 0u32 && all[i].0 <= s.e.caret.para { here = i } }
+        let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+        v.text("title", if all.is_empty() { "No headings yet" } else { "Headings" }, small)
+        // A long list shows the part around the caret.
+        let from = if all.len() > 120u64 { std.num.min(if here > 60u64 { here - 60u64 } else { 0u64 }, all.len() - 120u64) } else { 0u64 }
+        v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+            for i in from..std.num.min(from + 120u64, all.len()) {
+                let x = all[i].clone()
+                let cut = if x.2.len() > 40u64 { "${x.2[0u64..x.2.floor_char_boundary(38u64)]}…" } else { x.2.clone() }
+                let pad = ""
+                for _ in 1..x.1 { pad.push("   ") }
+                let st = s.tool_style(mut v, i == here)
+                v.button_styled("h${x.0}", "$pad$cut", st, .Go { para: x.0 })
+            }
+        }
+    }
+}
+
+/// Inches along the top, white where the text goes.
+pub fn paint_ruler(s: State, mut v: ui.View<Msg>) {
+    let t = s.sheet(s.page_under(0.0))
+    let k = s.k()
+    let _ = v.paint_rect(block(t.x, 3.0, t.w, RULE - 6.0, if s.dark { 0x3a3d43u32 } else { 0xd3d7deu32 }))
+    let left = t.x + t.geo.left * k
+    let wide = t.geo.width * t.geo.columns.to_f32() + t.geo.gap * (t.geo.columns - 1u32).to_f32()
+    let _ = v.paint_rect(block(left, 3.0, wide * k, RULE - 6.0, if s.dark { 0x6a6e76u32 } else { 0xffffffu32 }))
+    let tick = if s.dark { 0xe8eaedu32 } else { 0x4a4d52u32 }
+    let i: i32 = 0i32
+    // Eight to the inch, or fewer when they would run together.
+    let step = if k * 9.0 >= 5.0 { 1i32 } else if k * 36.0 >= 5.0 { 4i32 } else { 8i32 }
+    while i.to_f32() * 9.0 * k < t.x + t.w - left && i < 2000i32 {
+        let x = left + i.to_f32() * 9.0 * k
+        if i % 8i32 == 0i32 && i > 0i32 {
+            let _ = v.paint_text("${i / 8i32}", ui.PaintText { at: ui.Rect.new(x - 4.0, 2.0, 24.0, RULE - 4.0), color: rgb(tick), font: ui.Font.sized(10.0, ui.FACE_REGULAR) })
+        } else if i > 0i32 { let h: f32 = if i % 4i32 == 0i32 { 6.0 } else { 3.0 }; let _ = v.paint_rect(block(x, (RULE - h) / 2.0, 1.0, h, tick)) }
+        i += step
+    }
+    // Where the paragraph's lines start and end.
+    if s.e.active == 0u32 {
+        let q: view layout.Lines = s.e.l.lines[s.e.caret.para]
+        let blue = 0x1a5fb4u32
+        let _ = v.paint_rect(block(left + q.left * k - 1.0, 1.0, 2.0, RULE - 2.0, blue))
+        let _ = v.paint_rect(block(left + (q.width - q.right) * k - 1.0, 1.0, 2.0, RULE - 2.0, blue))
+    }
+}
+
+priv fn block(x: f32, y: f32, w: f32, h: f32, c: u32) -> ui.PaintRect { ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: rgb(c), radius: 0.0, border_w: 0.0, border_color: rgb(c) } }

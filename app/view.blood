@@ -5,10 +5,13 @@ pub enum Msg {
     Ready
     Key { key: ui.KeyIn, mods: ui.Mods }
     Text { text: str }
-    Down { x: f32, y: f32, clicks: u32, shift: bool }
+    /// `low` tells which pane, when there are two.
+    Down { x: f32, y: f32, clicks: u32, shift: bool, low: bool }
     Drag { x: f32, y: f32 }
     Up
-    Wheel { dy: f32, zoom: bool }
+    Wheel { dy: f32, zoom: bool, low: bool }
+    /// Puts the caret at a heading.
+    Go { para: u64 }
     /// Runs a command, asking for its settings first if it has any.
     Do { id: str }
     Tab { name: str }
@@ -68,6 +71,9 @@ pub struct State {
     pub fine: f32
     /// Whether this draws to the window rather than to paper.
     pub window: bool
+    pub panes: Panes
+    /// Commands given when starting.
+    pub orders: Vec<str>
     /// Text put in since the fonts were last checked.
     pub typed: str
 }
@@ -92,9 +98,25 @@ priv fn sheet_of(l: layout.Layout, s: State, i: u64) -> Sheet {
     let p: view layout.Page = l.pages[i]
     let g = l.geos[std.num.min(p.geo.to_u64(), l.geos.len() - 1u64)]
     let k = s.k()
+    let base = Sheet { x: 0.0, y: 0.0, w: g.page_w * k, h: g.page_h * k, geo: g, top: p.top, height: p.height, area: p.top, tall: p.height, number: p.number, first: p.first }
+    if l.mode.seamless() {
+        let end = if i + 1u64 < l.pages.len() { l.pages[i + 1u64].offset } else { p.offset + l.depth_of(i) + 60.0 }
+        return Sheet { y: 12.0 + p.offset * k - s.scroll, w: s.view_w, h: (end - p.offset) * k, ..base }
+    }
     // Text not set from the top is moved down, which leaves the foot of the area where it was.
     let rise = s.e.d.sections[g.section.to_u64()].rise
     let drop = if rise is .Center | .Bottom { std.num.max(p.height - l.depth_of(i), 0.0) * (if rise is .Center { 0.5 } else { 1.0 }) } else { 0.0 }
+    let put = Sheet { top: p.top + drop, height: p.height - drop, ..base }
+    let n = s.across()
+    if s.panes.sideways {
+        let (w, _) = s.largest()
+        return Sheet { x: GAP + i.to_f32() * (w * k + GAP) - s.scroll, y: std.num.max((s.view_h - put.h) / 2.0, GAP), ..put }
+    }
+    if n > 1u64 {
+        let (w, h) = s.largest()
+        let side = std.num.max((s.view_w - n.to_f32() * w * k - (n - 1u64).to_f32() * GAP) / 2.0, GAP)
+        return Sheet { x: side + (i % n).to_f32() * (w * k + GAP), y: GAP + (i / n).to_f32() * (h * k + GAP) - s.scroll, ..put }
+    }
     Sheet {
         x: std.num.max((s.view_w - g.page_w * k) / 2.0, GAP), y: GAP + p.offset * k + i.to_f32() * GAP - s.scroll
         w: g.page_w * k, h: g.page_h * k, geo: g, top: p.top + drop, height: p.height - drop, area: p.top, tall: p.height, number: p.number, first: p.first
@@ -105,18 +127,32 @@ pub fn State.sheet(s: State, i: u64) -> Sheet { if s.e.active == 0u32 { sheet_of
 
 pub fn State.max_scroll(s: State) -> f32 {
     let last = s.sheet(s.page_count() - 1u64)
+    if s.panes.sideways { return std.num.max(last.x + s.scroll + last.w + GAP - s.view_w, 0.0) }
     std.num.max(last.y + s.scroll + last.h + GAP - s.view_h, 0.0)
 }
 
-/// Page under window height `y`.
+/// Page under a point of the window.
+pub fn State.page_at(s: State, x: f32, y: f32) -> u64 {
+    let n = s.page_count()
+    let (w, _) = s.largest()
+    let wide = w * s.k() + GAP
+    if s.panes.sideways { return std.num.min(std.num.max((x + s.scroll - GAP) / wide, 0.0).to_u64(), n - 1u64) }
+    let first = s.page_under(y)
+    let k = s.across()
+    if k < 2u64 || s.mode().seamless() { return first }
+    std.num.min(first + std.num.min(std.num.max((x - s.sheet(first).x) / wide, 0.0).to_u64(), k - 1u64), n - 1u64)
+}
+
+/// First page of the row under window height `y`.
 pub fn State.page_under(s: State, y: f32) -> u64 {
     let lo: u64 = 0u64
     let hi = s.page_count()
+    if s.panes.sideways { let (w, _) = s.largest(); return std.num.min(std.num.max((s.scroll - GAP) / (w * s.k() + GAP), 0.0).to_u64(), hi - 1u64) }
     while lo + 1u64 < hi {
         let mid = (lo + hi) / 2u64
         if s.sheet(mid).y <= y { lo = mid } else { hi = mid }
     }
-    lo
+    lo - lo % s.across()
 }
 
 /// The header or footer story of a page.
@@ -217,7 +253,12 @@ priv fn State.box_in(s: State, story: u32, l: layout.Layout, page: u64, t: Sheet
 
 /// Scrolls just enough to show the caret.
 pub fn State.reveal(mut s: State) {
-    let (_, _, y, h) = s.caret_box()
+    let (page, x, y, h) = s.caret_box()
+    if s.panes.sideways {
+        if x < 24.0 || x + 24.0 > s.view_w { s.scroll += s.sheet(page).x - GAP }
+        s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
+        return
+    }
     if y - 24.0 < 0.0 { s.scroll += y - 24.0 }
     if y + h + 24.0 > s.view_h { s.scroll += y + h + 24.0 - s.view_h }
     s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
@@ -229,17 +270,26 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(rgb(if s.dark { 0x2b2d31u32 } else { 0xe6e8ecu32 })) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            ribbon(s, mut v)
+            if !s.panes.focus { ribbon(s, mut v) }
+            v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.panes.nav && !s.panes.focus { nav_pane(s, mut v) }
+            v.col("sheets", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.panes.ruler && !s.panes.focus { let r = v.open_stack("ruler", ui.Box { h: .Fixed { pt: RULE } }); paint_ruler(s, mut v); v.end(move r) }
             let area = v.style(ui.Style { clip_children: true })
+            if s.panes.split && s.panes.low { other_pane(s, mut v, area) }
             let g = v.open_stack("pages", ui.Box { h: .Fill, style: area })
             paint_pages(s, mut v)
             v.end(move g)
-            v.on_input() { move e => route(e, s.pressed) }
+            v.on_input() { move e => route(e, s.pressed, s.panes.low) }
+            if s.panes.split && !s.panes.low { other_pane(s, mut v, area) }
+            }
+            }
+            if s.panes.focus { return }
             let foot = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(12.0, 4.0) })
             v.row("foot", ui.Box { h: .Fixed { pt: FOOT }, gap: 18.0, align: .Center, style: foot }) { mut v =>
                 let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
                 let (page, _, _, _) = s.caret_box()
-                v.text("page", "Page ${page + 1u64} of ${s.page_count()}", small)
+                v.text("page", match s.mode() { .Web => "Web page", .Draft => "Draft", .Outline => "Outline", _ => "Page ${page + 1u64} of ${s.page_count()}" }, small)
                 v.text("zoom", "${(s.zoom * 100.0 + 0.5).to_u64()}%", small)
                 v.text("status", s.status, small)
             }
@@ -248,13 +298,24 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn route(e: ui.InputEvent, pressed: bool) -> ui.Reply<Msg> {
+/// The pane without the caret, with the line between the two.
+priv fn other_pane(s: State, mut v: ui.View<Msg>, area: ui.StyleId) {
+    let line = v.style(ui.Style { bg: .Some(s.quiet()) })
+    let edge = v.open_stack("edge", ui.Box { h: .Fixed { pt: 6.0 }, style: line })
+    v.end(move edge)
+    let g = v.open_stack("other", ui.Box { h: .Fill, style: area })
+    paint_other(s, mut v)
+    v.end(move g)
+    v.on_input() { move e => route(e, false, !s.panes.low) }
+}
+
+priv fn route(e: ui.InputEvent, pressed: bool, low: bool) -> ui.Reply<Msg> {
     match e.kind {
-        .Down { button: .Left, clicks } => .Send(.Down { x: e.x, y: e.y, clicks, shift: e.mods.shift })
+        .Down { button: .Left, clicks } => .Send(.Down { x: e.x, y: e.y, clicks, shift: e.mods.shift, low })
         // Moving without the button held changes nothing, so it must not cause a frame.
         .Move => if pressed { .Send(.Drag { x: e.x, y: e.y }) } else { .Pass }
         .Up { .. } | .Cancel => .Send(.Up)
-        .Wheel { dy, .. } => .Send(.Wheel { dy, zoom: e.mods.cmd })
+        .Wheel { dy, .. } => .Send(.Wheel { dy, zoom: e.mods.cmd, low })
         .Key { key, .. } => .Send(.Key { key, mods: e.mods })
         .Text { text } => .Send(.Text { text: text.clone() })
         _ => .Pass
@@ -266,7 +327,7 @@ pub fn State.missing_pictures(s: State) -> Vec<u32> {
     let out: Vec<u32> = []
     if s.e.d.media.len() < 2u64 { return out }
     let n = s.page_under(0.0)
-    while n < s.page_count() && s.sheet(n).y <= s.view_h {
+    while n < s.page_count() && !s.past(s.sheet(n)) {
         if s.e.active == 0u32 { s.pictures_in(mut out, s.e.l, n) } else { s.pictures_in(mut out, s.e.aside.l, n); s.pictures_in(mut out, s.e.l, 0u64) }
         for foot in [false, true] {
             let i = s.head_story(n, foot)

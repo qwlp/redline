@@ -1,0 +1,46 @@
+namespace engine
+
+priv fn outline() -> Editor {
+    let e = start("top\nbody one\nsub\nbody two\nnext\nbody three")
+    for x in [(0u64, "para.heading1"), (2u64, "para.heading2"), (4u64, "para.heading1")] { e.set_caret(doc.Pos { para: x.0, at: 0u64 }, false); let _ = e.run(x.1, Args.none()) }
+    e
+}
+
+priv fn seen(e: Editor) -> str { let t = ""; for i in 0..e.d.paras.len() { if e.l.lines[i].shown > 0u32 { t.push("${e.d.paras[i].text};") } }; t }
+
+test "a closed heading hides what is under it until the caret goes there" {
+    let e = outline()
+    e.set_caret(doc.Pos { para: 1u64, at: 2u64 }, false)
+    assert e.run("outline.collapse", Args.none()) is .Ok(_)
+    assert seen(e) == "top;next;body three;"
+    e.travel(.Down, false)
+    assert e.caret.para == 4u64
+    e.travel(.Up, false)
+    assert e.caret.para == 0u64
+    e.set_caret(doc.Pos { para: 3u64, at: 0u64 }, false)
+    assert seen(e) == "top;body one;sub;body two;next;body three;"
+    let _ = e.run("outline.showLevel", Args.none().with("level", "2"))
+    assert seen(e) == "top;sub;next;"
+    let was = e.to_print()
+    assert seen(e) == "top;body one;sub;body two;next;body three;"
+    e.back_to(was)
+    assert seen(e) == "top;sub;next;"
+}
+
+test "typing in any mode lays out as starting over does" (seed: u64, mut random: std.Tape) {
+    let e = editor_with_table(3u64, 2u64)
+    let modes: [layout.Mode; 5] = [.Print, .Web, .Draft, .Outline, .Read]
+    let long = ""
+    for _ in 0..60 { long.push("some words ") }
+    for _ in 0..12 {
+        match random.pick(6u64) {
+            0 => { let m = modes[random.pick(5u64)]; e.set_mode(m, 500.0, 400.0) }
+            1 => { let _ = e.run("para.heading1", Args.none()) }
+            2 => { let _ = e.run("outline.collapse", Args.none()) }
+            3 => { let _ = e.run("outline.expand", Args.none()) }
+            4 => e.insert("$long\nmore\n")
+            _ => { let n = random.pick(e.d.paras.len()); e.set_caret(doc.Pos { para: n, at: 0u64 }, false); e.insert("x\u{c}y") }
+        }
+        assert_laid_out(e)
+    }
+}

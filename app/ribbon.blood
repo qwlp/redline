@@ -24,13 +24,30 @@ view.zoom|View|Zoom|Zoom to||percent:Percent:n:100
 view.onePage|View|Zoom|One page||
 view.pageWidth|View|Zoom|Page width||
 view.darkMode|View|Window|Dark window||
+view.printLayout|View|Views|Pages|Ctrl+Alt+P|
+view.webLayout|View|Views|Web page||
+view.draft|View|Views|Draft|Ctrl+Alt+N|
+view.outline|View|Views|Outline|Ctrl+Alt+O|
+view.readMode|View|Views|Read||
+view.readColumnWidth|View|Reading|Column width||width:Width:c=narrow/medium/wide:medium
+view.readPageColor|View|Reading|Paper||color:Colour:c=white/sepia/dark:white
+view.readLayout|View|Reading|Layout||layout:Layout:c=columns/paper:columns
+view.ruler|View|Show|Ruler||
+view.gridlines|View|Show|Gridlines||
+view.navigationPane|View|Show|Headings pane||
+view.focus|View|Show|Only the pages|F11|
+view.vertical|View|Zoom|Pages one above another||
+view.sideToSide|View|Zoom|Pages in a row||
+view.multiplePages|View|Zoom|Several pages||pages:Side by side:n:2
+view.split|View|Window|Split|Ctrl+Alt+S|
+outline.close|View|Outline|Close outline||
 mailings.recipients|Mailings|Start|Choose recipients||path:List (CSV or tab-separated text):t:
 mailings.finish|Mailings|Finish|Merge to a file||path:New file:t:merged.docx;from:From record:n:1;to:To record, or empty for the last:t:
 tools.search|||Search|Alt+Q|
 "
 
 /// What each group shows without opening its full list.
-priv const SHOWN: str = " file.new file.open file.save file.saveAs file.exportPdf file.print insert.picture edit.undo edit.redo edit.paste edit.cut edit.copy edit.copyFormat format.font format.size format.growFont format.shrinkFont format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.color format.highlight format.clear para.bullets para.numbering para.multilevel para.outdent para.indent para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.shading para.borders view.marks para.style para.normal para.heading1 para.heading2 edit.find edit.replace edit.goto insert.coverPage insert.blankPage insert.pageBreak insert.table insert.shape insert.textBox insert.wordArt select.objects arrange.position arrange.wrap arrange.align arrange.bringForward arrange.sendBackward arrange.rotate picture.size picture.crop picture.corrections picture.color picture.style picture.border object.altText shape.fill shape.outline shape.change insert.link insert.bookmark review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader insert.field insert.dateTime insert.symbol design.watermark design.pageColor design.pageBorders layout.margins layout.orientation layout.size layout.columns layout.break para.indents para.spacing references.toc references.updateToc references.footnote references.endnote references.nextFootnote references.caption references.tableOfFigures references.updateFields review.wordCount review.nextComment review.previousComment review.deleteComment review.trackChanges review.markup review.trackingOptions review.accept review.reject review.acceptAll review.rejectAll review.nextChange review.previousChange view.zoomIn view.zoomOut view.zoom100 view.onePage view.pageWidth view.darkMode outline.promote outline.demote outline.moveUp outline.moveDown table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.selectTable table.merge table.split table.columnWidth table.distributeColumns table.cellAlign table.align table.shading table.borders table.sort table.formula "
+priv const SHOWN: str = " file.new file.open file.save file.saveAs file.exportPdf file.print insert.picture edit.undo edit.redo edit.paste edit.cut edit.copy edit.copyFormat format.font format.size format.growFont format.shrinkFont format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.color format.highlight format.clear para.bullets para.numbering para.multilevel para.outdent para.indent para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.shading para.borders view.marks para.style para.normal para.heading1 para.heading2 edit.find edit.replace edit.goto insert.coverPage insert.blankPage insert.pageBreak insert.table insert.shape insert.textBox insert.wordArt select.objects arrange.position arrange.wrap arrange.align arrange.bringForward arrange.sendBackward arrange.rotate picture.size picture.crop picture.corrections picture.color picture.style picture.border object.altText shape.fill shape.outline shape.change insert.link insert.bookmark review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader insert.field insert.dateTime insert.symbol design.watermark design.pageColor design.pageBorders layout.margins layout.orientation layout.size layout.columns layout.break para.indents para.spacing references.toc references.updateToc references.footnote references.endnote references.nextFootnote references.caption references.tableOfFigures references.updateFields review.wordCount review.nextComment review.previousComment review.deleteComment review.trackChanges review.markup review.trackingOptions review.accept review.reject review.acceptAll review.rejectAll review.nextChange review.previousChange view.zoomIn view.zoomOut view.zoom100 view.onePage view.pageWidth view.darkMode view.printLayout view.webLayout view.draft view.outline view.readMode view.ruler view.gridlines view.navigationPane view.focus view.multiplePages view.split outline.promote outline.demote outline.moveUp outline.moveDown table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.selectTable table.merge table.split table.columnWidth table.distributeColumns table.cellAlign table.align table.shading table.borders table.sort table.formula "
 
 pub fn all_commands() -> Vec<engine.Command> {
     let out = engine.commands()
@@ -51,7 +68,7 @@ pub fn State.quiet(s: State) -> ui.Color { rgb(if s.dark { 0xa9aeb6u32 } else { 
 
 pub fn State.theme(s: State) -> ui.tokens.Theme { if s.dark { .Dark } else { .Light } }
 
-priv fn State.tool_style(s: State, mut v: ui.View<Msg>, on: bool) -> ui.StyleId {
+pub fn State.tool_style(s: State, mut v: ui.View<Msg>, on: bool) -> ui.StyleId {
     v.style(ui.Style {
         pad: ui.Insets.xy(7.0, 3.0), radius: 4.0, color: .Some(s.ink()), font: ui.Font.sized(12.5, ui.FACE_REGULAR)
         bg: .Some(if on { rgb(if s.dark { 0x3b5b8cu32 } else { 0xcfe0fcu32 }) } else { s.surface() })
@@ -65,7 +82,8 @@ priv fn is_on(id: str, c: doc.CharProps, p: doc.ParaProps, s: State) -> bool {
         "format.bold" => c.bold is .On, "format.italic" => c.italic is .On, "format.underline" => !(c.underline is .Inherit | .None)
         "format.strikethrough" => c.strike is .On, "format.subscript" => c.vert is .Sub, "format.superscript" => c.vert is .Super
         "para.alignLeft" => p.align is .Left | .Inherit, "para.alignCenter" => p.align is .Center, "para.alignRight" => p.align is .Right, "para.justify" => p.align is .Justify
-        "view.marks" => s.marks, "review.trackChanges" => s.e.d.track, "view.darkMode" => s.dark, _ => false
+        "view.marks" => s.marks, "review.trackChanges" => s.e.d.track, "view.darkMode" => s.dark, "view.ruler" => s.panes.ruler, "view.gridlines" => s.panes.grid, "view.navigationPane" => s.panes.nav, "view.split" => s.panes.split
+        "view.printLayout" => s.mode() is .Print, "view.webLayout" => s.mode() is .Web, "view.draft" => s.mode() is .Draft, "view.outline" => s.mode() is .Outline, "view.readMode" => s.mode() is .Read, _ => false
     }
 }
 
@@ -226,21 +244,34 @@ pub fn State.matches(s: State, text: str) -> Vec<u64> {
     out
 }
 
-priv fn pages_id() -> ui.Id { ui.key("root").child("main").child("pages") }
+priv fn pages_id() -> ui.Id { ui.key("root").child("main").child("middle").child("sheets").child("pages") }
+
+/// Makes one of two panes the one with the caret.
+priv fn State.use_pane(mut s: State, low: bool) {
+    if !s.panes.split || low == s.panes.low { return }
+    s.panes.low = low
+    s.panes.other = std.mem.replace(mut s.scroll, s.panes.other)
+}
 
 pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
     match move m {
-        .Ready => cmds.focus(pages_id())
+        .Ready => {
+            cmds.focus(pages_id())
+            for x in move std.mem.take(mut s.orders) { let (id, a) = parse_call(x); s.status = match s.perform(id, a, host) { .Ok(m) => m, .Err(m) => m } }
+        }
+        .Text { text } if s.mode() is .Read => { let _ = text; s.status = "Reading. Esc goes back to editing" }
+        .Go { para } => { s.e.open_story(0u32); s.e.set_caret(doc.Pos { para, at: 0u64 }, false); let (_, _, y, _) = s.caret_box(); s.scroll = std.num.clamp(s.scroll + y - 40.0, 0.0, s.max_scroll()); if s.panes.sideways { s.reveal() }; cmds.focus(pages_id()) }
         .Text { text } => { s.e.insert(text); s.typed.push(text); s.reveal() }
         .Key { key, mods } => if on_key(mut s, key, mods, host, mut cmds) { s.reveal() }
-        .Down { x, y, clicks, shift } => {
+        .Down { x, y, clicks, shift, low } => {
+            s.use_pane(low)
             click(mut s, x, y, shift, clicks)
             // Double and triple clicks keep the word or paragraph they chose.
             s.pressed = clicks == 1u32 || s.grab is .Some(_)
         }
         .Up => { s.pressed = false; drop_object(mut s) }
         .Drag { x, y } => drag(mut s, x, y)
-        .Wheel { dy, zoom } => if zoom { s.set_zoom(s.zoom + if dy < 0.0 { 0.1 } else { -0.1 }) } else { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()) }
+        .Wheel { dy, zoom, low } => if s.panes.split && low != s.panes.low { let was = std.mem.replace(mut s.scroll, s.panes.other); s.panes.other = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()); s.scroll = was } else if zoom { s.set_zoom(s.zoom + if dy < 0.0 { 0.1 } else { -0.1 }) } else { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()) }
         .Tab { name } => { s.tab = move name; cmds.focus(pages_id()) }
         .More { group } => s.more = move group
         .Do { id } => { start_command(mut s, id, host, mut cmds); s.reveal() }
@@ -326,6 +357,10 @@ pub fn State.set_zoom(mut s: State, z: f32) {
 
 /// Carries out a command of the window or the editor.
 priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result<str, str> needs { ui.WindowHost } {
+    if s.mode() is .Read && !only_looks(id) { return .Err("Reading. Esc goes back to editing") }
+    // Headers and footers are only on pages.
+    if !(s.mode() is .Print) && (id == "insert.editHeader" || id == "insert.editFooter" || id.starts_with("hf.") || id == "references.notes") { s.show_as(.Print) }
+    if s.view_command(id, a) is .Some(r) { return r }
     let page = s.sheet(s.page_under(0.0)).geo
     match id {
         "file.save" => { if s.e.path.is_empty() { return .Err("Use Save as to choose a file first") }; s.want = .Some(("file.save", "")) }
@@ -395,6 +430,7 @@ priv fn combo(key: ui.KeyIn, mods: ui.Mods) -> str {
 priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: ui.Cmds<Msg>) -> bool needs { ui.WindowHost } {
     let shift = mods.shift
     let word = mods.cmd || mods.ctrl
+    if s.mode() is .Read && key is .Backspace | .Delete | .Enter | .Tab | .Space { return true }
     if !mods.opt {
         let done = true
         match key {
@@ -411,6 +447,8 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: 
             .Enter if !word && !shift => s.e.new_paragraph()
             .Tab if !word => if s.e.in_table() { s.e.next_cell(shift) } else if s.e.caret.at == 0u64 && !s.e.has_selection() && s.e.d.level_of(s.e.d.resolve_at(s.e.caret.para)) is .Some(_) { let _ = s.e.run(if shift { "para.outdent" } else { "para.indent" }, engine.Args.none()) } else { s.e.insert("\t") }
             .Space if !word => s.e.insert(" ")
+            .Escape if s.mode() is .Read => s.show_as(.Print)
+            .Escape if s.panes.focus && s.e.active == 0u32 => s.panes.focus = false
             .Escape if s.e.extending => { s.e.extending = false; s.status = "" }
             .Escape if s.e.active != 0u32 => if s.e.d.stories[s.e.active.to_u64()].kind is .Box { s.e.leave_box() } else { s.e.open_story(0u32) }
             _ => done = false
