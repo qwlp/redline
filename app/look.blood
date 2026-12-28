@@ -1,0 +1,85 @@
+/// The window's own colors, icons and small drawing helpers.
+namespace app
+
+/// The face slot of the icon font.
+pub const ICONS: u8 = 255u8
+
+pub fn State.pick(s: State, light: u32, dark: u32) -> ui.Color { rgb(if s.dark { dark } else { light }) }
+
+/// Behind the bars; what stands on it is `surface`.
+pub fn State.chrome(s: State) -> ui.Color { s.pick(0xf3f2f4u32, 0x1d1c1fu32) }
+pub fn State.surface(s: State) -> ui.Color { s.pick(0xffffffu32, 0x29282cu32) }
+pub fn State.ink(s: State) -> ui.Color { s.pick(0x26252au32, 0xe9e7ecu32) }
+pub fn State.quiet(s: State) -> ui.Color { s.pick(0x5d5b63u32, 0xaaa7b0u32) }
+pub fn State.hair(s: State) -> ui.Color { s.pick(0xe2e0e5u32, 0x3d3b41u32) }
+pub fn State.accent(s: State) -> ui.Color { s.pick(0xb0122bu32, 0xff7a86u32) }
+/// Behind what is switched on, pointed at and pressed.
+pub fn State.tint(s: State) -> ui.Color { s.pick(0xf8dfe2u32, 0x55292fu32) }
+pub fn State.over(s: State) -> ui.Color { s.pick(0xeeecf0u32, 0x38363cu32) }
+pub fn State.press(s: State) -> ui.Color { s.pick(0xdfdce2u32, 0x47454bu32) }
+
+pub fn State.theme(s: State) -> ui.tokens.Theme { if s.dark { .Dark } else { .Light } }
+
+/// The icon table and font, taken out of the program's own text.
+pub fn read_icons() -> Map<str, (u32, u32)> {
+    let out: Map<str, (u32, u32)> = Map.new()
+    for line in ICON_TABLE.split("\n") {
+        let p = line.split("|")
+        if p.len() == 3u64 { out.insert(p[0u64].clone(), ((std.num.parse_u64(p[1u64]) ?? 0u64).to_u32(), (std.num.parse_u64(p[2u64]) ?? 0u64).to_u32())) }
+    }
+    out
+}
+
+/// Puts the icon font where the window's text drawing can read it.
+pub fn icon_font() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let b = std.enc.base64_decode_vec(std.bytes.of_str(ICON_FONT), .Standard) catch { std.Malformed { .. } => return .None }
+    cached("icons-${std.enc.hex_str(std.crypto.sha256(b.view_of())[0u64..6u64])}.otf", b)
+}
+
+pub fn State.icon(s: State, id: str) -> u32 { match s.bar.art.lookup(id) { .Some(a) => a.0, .None => 0u32 } }
+
+pub fn State.icon_large(s: State, id: str) -> u32 { match s.bar.art.lookup(id) { .Some(a) => if a.1 != 0u32 { a.1 } else { a.0 }, .None => 0u32 } }
+
+/// An icon in the group that is open, from its top left corner.
+pub fn glyph(mut v: ui.View<Msg>, code: u32, x: f32, y: f32, size: f32, color: ui.Color) {
+    if code == 0u32 { return }
+    let _ = v.paint_text(engine.from_code(code) ?? "", ui.PaintText { at: ui.Rect.new(x, y, size + 2.0, size), color, font: ui.Font.sized(size, ICONS) })
+}
+
+/// A line of text in the group that is open, centered between `y` and `y + h`.
+pub fn words(mut v: ui.View<Msg>, t: str, x: f32, y: f32, w: f32, h: f32, size: f32, color: ui.Color, face: u8, side: ui.TextAlign) {
+    if t.is_empty() || w <= 0.0 { return }
+    // A taller box would be filled from its top.
+    let tall = std.num.min(h, size * 2.1)
+    let _ = v.paint_text(t, ui.PaintText { at: ui.Rect.new(x, y + (h - tall) / 2.0, w, tall), color, font: ui.Font { align: side, ..ui.Font.sized(size, face) } })
+}
+
+pub fn wide(mut v: ui.View<Msg>, t: str, size: f32) -> f32 { v.measure_text(t, ui.Font.sized(size, ui.FACE_REGULAR)) }
+
+/// Opens room for a control at a place in the group that is open. End it with `v.end`.
+pub fn at(mut v: ui.View<Msg>, key: str, x: f32, y: f32) -> ui.Group {
+    v.open_stack(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y } })
+}
+
+/// How something pressed looks: clear until pointed at, tinted while on.
+pub fn State.press_style(s: State, mut v: ui.View<Msg>, on: bool, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { radius, bg: if on { .Some(s.tint()) } else { .None }, hover_bg: .Some(if on { s.tint() } else { s.over() }), pressed_bg: .Some(s.press()) })
+}
+
+/// A button that is only an icon.
+pub fn State.icon_button(s: State, mut v: ui.View<Msg>, key: str, code: u32, x: f32, y: f32, size: f32, on: bool, say: str, move msg: Msg) {
+    let st = s.press_style(mut v, on, 5.0)
+    let g = at(mut v, key, x, y)
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(size, size) })
+    glyph(mut v, code, (size - 20.0) / 2.0, (size - 20.0) / 2.0, 20.0, if on { s.accent() } else { s.ink() })
+    v.end(move b)
+    v.on_click(move msg)
+    v.describe(0u8, say)
+    v.end(move g)
+}
+
+pub fn first_large(t: str) -> str {
+    if t.is_empty() { return "" }
+    let n = std.text.decode_char(t, 0u64).len
+    "${t[0u64..n].upper()}${t[n..t.len()]}"
+}

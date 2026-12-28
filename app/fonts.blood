@@ -3,7 +3,7 @@ namespace app
 
 /// Window face slots below this belong to the toolkit.
 pub const SLOT_BASE: u32 = 16u32
-priv const MAX_FACES: u64 = 240u64
+priv const MAX_FACES: u64 = 239u64
 
 pub struct Loaded {
     pub book: font.Book
@@ -127,7 +127,7 @@ priv fn hex(c: u32) -> str {
 }
 
 /// Stores an adjusted font in the user's cache, once per font file and size.
-priv fn cached(file: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+pub fn cached(file: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     let root = match std.sys.Env.var("XDG_CACHE_HOME") {
         .Some(d) if !d.is_empty() => d.clone()
         _ => { let home = std.sys.Env.var("HOME")?; std.path.join(home, ".cache") }
@@ -139,4 +139,23 @@ priv fn cached(file: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs, std
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return .None }
     std.sys.Fs.write_atomic(to, bytes.view_of()) catch { std.sys.IoError { .. } => return .None }
     .Some(move to)
+}
+
+/// Every font family installed, by name.
+pub fn families() -> Vec<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("fc-list")
+    cmd.args = [":", "family"]
+    let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+    let out: Vec<str> = []
+    if got.is_empty() { return out }
+    let have: Map<str, bool> = Map.new()
+    for l in got[0u64].stdout.split("\n") {
+        // A family with several names gives the usual one first.
+        let n = l.split(",")[0u64].trim().replace("\\", "")
+        if n.is_empty() || n.starts_with(".") || have.lookup(n) is .Some(_) { continue }
+        have.insert(n.clone(), true)
+        out.push(move n)
+    }
+    out.sort_by_key() { x => x.lower() }
+    out
 }

@@ -3,7 +3,7 @@
 # in the app launcher. Run it again to update.
 #
 #   bin/install              build and install
-#   bin/install --default    also open Word, ODT and RTF files with it from now on
+#   bin/install --default    also open .docx and .doc files with it from now on
 #   bin/install --no-build   install what is already in build/
 #   bin/install --uninstall  take it away again (settings and documents stay)
 set -euo pipefail
@@ -28,8 +28,6 @@ refresh() {
 
 build=yes
 opens=no
-# An update keeps what was chosen before.
-if grep -qs '^MimeType=' "$entry"; then opens=yes; fi
 for option in "$@"; do
     case "$option" in
         --no-build) build=no ;;
@@ -85,15 +83,17 @@ if command -v rsvg-convert >/dev/null; then
 fi
 
 mkdir -p "$data/applications"
-# The launcher may not have ~/.local/bin on its path, so the entry names the whole path, quoted
-# because it may hold spaces.
+# The launcher may not have ~/.local/bin on its path, so the entry names the whole path. It is quoted
+# only if it must be: xdg-mime takes the quotes for part of the name and passes the entry over.
+run=$bin/$id
+case "$run" in *[[:space:]]*) run="\"$run\"" ;; esac
 cat > "$entry" <<END
 [Desktop Entry]
 Type=Application
 Name=Redline
 GenericName=Word Processor
 Comment=Write and design documents; open and save Word files
-Exec="$bin/$id" %f
+Exec=$run %f
 TryExec=$bin/$id
 Icon=$id
 Terminal=false
@@ -101,12 +101,17 @@ StartupWMClass=$id
 Categories=Office;WordProcessor;
 Keywords=word;processor;document;docx;writer;text;letter;report;
 END
-# Naming the file types here is enough to take them over from other programs, so only when asked.
-if [ $opens = yes ]; then
-    echo 'MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.ms-word.document.macroEnabled.12;application/vnd.openxmlformats-officedocument.wordprocessingml.template;application/vnd.ms-word.template.macroEnabled.12;application/msword;application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.text-template;application/vnd.oasis.opendocument.text-flat-xml;application/rtf;text/rtf;text/markdown;text/x-tex;' >> "$entry"
-fi
 refresh
 
+# Only the choice itself is recorded. Naming the types in the entry would take over every one of them.
+word="application/vnd.openxmlformats-officedocument.wordprocessingml.document application/msword"
+if [ $opens = yes ]; then
+    command -v xdg-mime >/dev/null || die "xdg-mime isn't installed, so the program that opens .docx files can't be changed"
+    for t in $word; do xdg-mime default "$id.desktop" "$t"; done
+fi
+
 say "Redline is installed. Find it in the app launcher, or run: $id"
-if [ $opens = no ]; then say "Your files still open with the same programs as before; bin/install --default changes that."; fi
+if command -v xdg-mime >/dev/null && [ "$(xdg-mime query default "${word%% *}")" != "$id.desktop" ]; then
+    say "Word files still open with the same program as before; bin/install --default changes that."
+fi
 case ":$PATH:" in *":$bin:"*) ;; *) say "Note: $bin isn't on your PATH, so the command needs its whole path." ;; esac

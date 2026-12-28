@@ -15,8 +15,28 @@ pub enum Msg {
     /// Runs a command, asking for its settings first if it has any.
     Do { id: str }
     Tab { name: str }
-    /// Opens or closes a group's full list.
-    More { group: str }
+    /// Opens the list under a button, or closes it; and what is done in it.
+    Drop { what: str }
+    Take { ix: u64 }
+    Slide { by: i64 }
+    Cells { rows: u64, cols: u64, put: bool }
+    /// Another line of the palette.
+    Step { down: bool }
+    /// The pointer moved over the bar, and it has had time to rest there.
+    Near { x: f32, y: f32 }
+    Rest { moves: u64 }
+    /// Hides or shows the tabs' commands.
+    Thin
+    /// The File page: its part, a folder, a file, the name and kind to save as, and the page shown.
+    Page { part: str }
+    Folder { path: str }
+    File { path: str }
+    Named { edit: ui.FieldChange }
+    Kind { ending: str }
+    SaveHere
+    /// The page is done with, and typing goes to the document again.
+    Back
+    Leafing { on: bool }
     Change { ix: u64, edit: ui.FieldChange }
     Pick { ix: u64, value: str }
     Submit
@@ -84,8 +104,10 @@ pub struct State {
     pub commands: Vec<engine.Command>
     pub keys: Map<str, str>
     pub tab: str
-    /// The group whose full list is open.
-    pub more: str
+    pub bar: Bar
+    pub page: Page
+    /// Commands used last, newest first.
+    pub recent_ids: str = ""
     /// The command waiting for its settings, if `asking`.
     pub form: Form
     pub asking: bool
@@ -138,7 +160,6 @@ pub struct State {
     pub leads: Map<u64, u64>
 }
 
-pub const BAR: f32 = 104.0
 pub const FOOT: f32 = 24.0
 pub const GAP: f32 = 16.0
 
@@ -401,7 +422,7 @@ pub fn State.reveal(mut s: State) {
 pub fn rgb(c: u32) -> ui.Color { ui.Color.srgb(((c >> 16u32) & 255u32).to_u8(), ((c >> 8u32) & 255u32).to_u8(), (c & 255u32).to_u8(), 1.0) }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let root = v.style(ui.Style { bg: .Some(rgb(if s.dark { 0x2b2d31u32 } else { 0xe6e8ecu32 })) })
+    let root = v.style(ui.Style { bg: .Some(s.pick(0xe9e7ecu32, 0x141316u32)) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if !s.panes.focus { ribbon(s, mut v) }
@@ -421,7 +442,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             if s.shows_beside() && !s.panes.focus { beside_pane(s, mut v) } else if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v) }
             }
             if s.panes.focus { return }
-            let foot = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(12.0, 4.0) })
+            let foot = v.style(ui.Style { bg: .Some(s.chrome()), pad: ui.Insets.xy(12.0, 4.0) })
             v.row("foot", ui.Box { h: .Fixed { pt: FOOT }, gap: 18.0, align: .Center, style: foot }) { mut v =>
                 let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
                 let (page, _, _, _) = s.caret_box()
@@ -430,6 +451,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.text("status", s.status, small)
             }
         }
+        tip_box(s, mut v)
+        drop_box(s, mut v)
+        file_page(s, mut v)
         forms(s, mut v)
     }
 }

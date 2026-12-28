@@ -11,7 +11,7 @@ priv fn read_text_file(path: str) -> Result<str, str> needs { std.sys.Fs } {
     .Ok(move t)
 }
 
-priv fn ending(path: str) -> str { let p = path.split("."); p[p.len() - 1u64].lower() }
+pub fn ending(path: str) -> str { let p = path.split("."); p[p.len() - 1u64].lower() }
 
 /// The rows of a list: a spreadsheet's first sheet, or text with commas or tabs.
 priv fn rows_in(path: str) -> Result<Vec<Vec<str>>, str> needs { std.sys.Fs } {

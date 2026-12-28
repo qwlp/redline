@@ -129,6 +129,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     s.orders = move orders
     if !asks.is_empty() { s.status = NEEDS_WORD.clone() } else if !s.e.d.notice.is_empty() { s.status = s.e.d.notice.clone() }
     s.asks = move asks
+    if !s.e.path.is_empty() { remember_file(s.e.path) }
     s.e.today = today()
     s.prefs = Prefs.read()
     s.adopt_prefs()
@@ -138,6 +139,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     for i in 0..files.len() { if !files[i].is_empty() { r.font((SLOT_BASE + i.to_u32()).to_u8(), files[i]) } }
+    if icon_font() is .Some(f) { r.font(ICONS, f) }
     let spec = ui.app.WindowSpec { theme: .Light, capacity: 512u64, ..ui.app.WindowSpec.standard(1200.0, 800.0) }
     let first = true
     let shoot_at: u64 = 0u64
@@ -169,6 +171,17 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             let done = s.e.edits()
             if every > 0u64 && done != s.prefs.mark && now > s.prefs.put_by + every * 60000000000u64 && now > s.prefs.busy + 2000000000u64 && s.e.active == 0u32 { put_by(mut s.e, s.no); s.prefs.put_by = now; s.prefs.mark = done }
         }
+        if !s.page.part.is_empty() && s.page.stale { s.look_round(); r.invalidate(ui.app.MAIN) }
+        if s.page.part == "Print" && s.page.shot_of != .Some(s.page.sheet) {
+            let n = s.page.sheet
+            s.page.shot_of = .Some(n)
+            let old = std.mem.replace(mut s.page.shot, ui.ImageId.none())
+            let id = ui.ImageId.none()
+            if pictures_of(mut s, std.num.min(110.0 * s.fine, 200.0), .Some(n)) is .Ok(all) { if all.len() > 0u64 { let _ = r.with_window(ui.app.MAIN) { mut w => { if !old.is_none() { w.release_image(old) }; id = w.upload_image(all[0u64].pixels.view_of(), all[0u64].w.to_u64(), all[0u64].h.to_u64()) } } } }
+            s.page.shot = id
+            r.invalidate(ui.app.MAIN)
+        }
+        if s.bar.drop == "do:format.font" && s.bar.families.is_empty() { s.bar.families = families(); r.invalidate(ui.app.MAIN) }
         // A turn of the wheel glides to its end, a step for every frame.
         if s.glide != 0.0 { s.roll_on(std.num.clamp((now - std.num.min(s.glided, now)).to_f32() / 1000000.0, 0.5, 12.0)); r.invalidate(ui.app.MAIN) }
         s.glided = now
@@ -236,7 +249,15 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
         if waits { if shoot_at == 0u64 { shoot_at = now + 400000000u64 }; r.set_idle_wait_ms(20u64); r.invalidate(ui.app.MAIN) } else { shoot_at = 0u64 }
         if s.want is .Some(_) && !waits {
             let .Some(w) = std.mem.replace(mut s.want, .None) else { continue }
-            if is_pen(w.0) {
+            if w.0 == "page.save" {
+                s.save_typed()
+                if s.page.part.is_empty() { let _ = r.send(mut s, ui.app.MAIN, .Back, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
+                r.invalidate(ui.app.MAIN)
+            } else if w.0 == "page.go" {
+                let to = s.typed_path()
+                let kind = std.sys.Fs.stat(to) catch { std.sys.IoError { .. } => { s.page.note = "There is no file or folder with that name"; r.invalidate(ui.app.MAIN); continue } }
+                if kind.kind is .Dir { s.page.dir = move to; s.page.name = ui.TextField {}; s.page.stale = true } else { let _ = r.send(mut s, ui.app.MAIN, .File { path: move to }, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
+            } else if is_pen(w.0) {
                 let given = std.mem.replace(mut s.given, engine.Args.none())
                 s.status = match s.pen_command(w.0, given) { .Ok(m) => m, .Err(m) => m }
                 if s.hand.until is .Some(_) { let _ = r.send(mut s, ui.app.MAIN, .Replay, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
@@ -294,6 +315,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                         s.e = engine.Editor.new(move d, move next, move faces)
                         sums = s.e.d.sums.len()
                         s.e.path = if w.0 == "file.open" { w.1.clone() } else { "" }
+                        if w.0 == "file.open" { remember_file(w.1) }
                         s.e.changed = w.0 == "file.copy"
                         s.adopt_prefs()
                         s.e.today = today()
@@ -335,7 +357,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                 s.e.open_story(0u32)
                 if !w.1.is_empty() { s.e.path = w.1.clone() }
                 keep_version(s.e.path)
-                s.status = if save_as(mut s.e, s.e.path) is .Some(m) { "Not saved: $m" } else { s.e.changed = false; "Saved ${s.e.path}.${left_out(s.e.path)}" }
+                s.status = if save_as(mut s.e, s.e.path) is .Some(m) { "Not saved: $m" } else { s.e.changed = false; remember_file(s.e.path); "Saved ${s.e.path}.${left_out(s.e.path)}" }
                 if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
                 if s.going { s.going = false; if !s.e.changed { let _ = r.send(mut s, ui.app.MAIN, .Leave, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) } }
             }
@@ -549,7 +571,7 @@ priv fn new_state(move e: engine.Editor) -> State {
     State {
         story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
         scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
-        commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
+        commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons() }, page: Page.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }
 }
 

@@ -510,3 +510,21 @@ priv fn same_meaning(w: str, lang: str) -> Result<Outcome, str> needs { std.sys.
     }
     said(out)
 }
+
+/// Files opened or saved lately, newest first.
+pub fn recent_files() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<str> = []
+    for l in read_or(state_dir("recent"), "").split("\n") { if l.starts_with("/") { out.push(l.clone()) } }
+    out
+}
+
+pub fn remember_file(path: str) needs { std.sys.Fs, std.sys.Env } {
+    let full = if path.starts_with("/") { path.clone() } else { std.path.join(std.sys.Env.var("PWD") ?? "/", path) }
+    if full.contains("\n") { return }
+    let t = "$full\n"
+    let n: u64 = 1u64
+    for x in recent_files() { if x != full && n < 25u64 { t.push("$x\n"); n += 1u64 } }
+    let _ = put(state_dir("recent"), std.bytes.of_str(t))
+}
+
+pub fn template_names() -> Vec<str> needs { std.sys.Fs, std.sys.Env } { listed(config("templates"), ".docx") }

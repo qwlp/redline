@@ -74,8 +74,9 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>) {
     }
     show_ops(s, mut v, ink, ink.sheet)
     // Pictures are nodes and paint comes before a node's children, so text over a picture needs a
-    // node of its own. Most pages have none, and then the text is painted right here.
-    if ink.behind.is_empty() { show_ops(s, mut v, ink, ink.body); show_images(s, mut v, ink.body, 0u64); show_late(s, mut v, ink.body, 0u64) } else {
+    // node of its own, and so does the text in a box that stands in a line. Most pages have neither,
+    // and then the text is painted right here.
+    if ink.behind.is_empty() && ink.body.arts.is_empty() { show_ops(s, mut v, ink, ink.body); show_images(s, mut v, ink.body, 0u64); show_late(s, mut v, ink.body, 0u64) } else {
         for i in 0..ink.behind.len() { show_layer(s, mut v, ink, ink.behind[i], i + 1u64) }
         show_layer(s, mut v, ink, ink.body, 0u64)
     }
@@ -99,7 +100,7 @@ pub fn paint_other(s: State, mut v: ui.View<Msg>) {
     let ink = s.ink_from(s.page_under(shift), shift)
     ink.rise(shift)
     show_ops(s, mut v, ink, ink.sheet)
-    if ink.behind.is_empty() { show_ops(s, mut v, ink, ink.body); show_images(s, mut v, ink.body, 0u64) } else {
+    if ink.behind.is_empty() && ink.body.arts.is_empty() { show_ops(s, mut v, ink, ink.body); show_images(s, mut v, ink.body, 0u64) } else {
         for i in 0..ink.behind.len() { show_layer(s, mut v, ink, ink.behind[i], i + 1u64) }
         show_layer(s, mut v, ink, ink.body, 0u64)
     }
@@ -171,7 +172,9 @@ priv fn show_late(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
 }
 
 priv fn show_image(mut v: ui.View<Msg>, n: u64, x: f32, y: f32, w: f32, h: f32, id: ui.ImageId) {
-    let g = v.open_stack_at("pic", n, ui.Box { pad: ui.Insets { left: x, top: y }, w: .Hug, h: .Hug })
+    // Held by its lower right corner: a place above the window or left of it can't be padding.
+    if x + w <= 0.0 || y + h <= 0.0 { return }
+    let g = v.open_row_at("pic", n, ui.Box { align: .End, justify: .End, ..ui.Box.fixed(x + w, y + h) })
     v.image("i", ui.Size { w, h }, id)
     v.end(move g)
 }
@@ -363,7 +366,11 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
                     while x < x1 { v.shape(paper.Shape { x, y: top + (ln.base + 1.8) * k + (if up { step * 0.6 } else { 0.0 }), w: std.num.min(step, x1 - x), h: std.num.max(0.7 * k, 1.0), fill: 0xe02020u32 }); x += step; up = !up }
                 }
             }
-            for fi in ln.first..ln.first + ln.count { paint_frag(s, mut v, paras[para], q, fi, ox, top + ln.base * k, b) }
+            let slid = s.slid(paras[para], q, ln, b)
+            for fi in ln.first..ln.first + ln.count {
+                let (dx, grow) = if slid.is_empty() { (0.0f32, 0.0f32) } else { slid[(fi - ln.first).to_u64()] }
+                paint_frag(s, mut v, paras[para], q, fi, ox + dx * k, top + ln.base * k, b, grow)
+            }
             if ln.dash && ln.count > 0u32 {
                 let f = q.frags[(ln.first + ln.count - 1u32).to_u64()]
                 let c = s.e.d.resolve_text(f.format, paras[para])
@@ -567,7 +574,58 @@ priv fn paint_label(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, ox
     }
 }
 
-priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi: u32, ox: f32, base: f32, b: Brush) {
+/// What a page-number field says on this page; none for other fields.
+priv fn number_of(o: doc.Object, b: Brush) -> Option<str> {
+    if o.code.starts_with("PAGE") && !o.code.starts_with("PAGEREF") { .Some(b.numbers.show(b.number)) } else if o.code.starts_with("NUMPAGES") { .Some("${b.pages}") } else { .None }
+}
+
+/// How far each piece of a line moves, and how much wider it gets, because its page numbers aren't
+/// as wide as the ones it was laid out with. Empty if they are.
+priv fn State.slid(s: State, p: doc.Para, q: layout.Lines, ln: layout.Line, b: Brush) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    let n = ln.count.to_u64()
+    let first = ln.first.to_u64()
+    let any = false
+    for i in 0..n {
+        let f = q.frags[first + i]
+        // An object is one U+FFFC.
+        if f.to <= f.from || p.text.byte(f.from.to_u64()) != 0xefu8 { continue }
+        let c = s.e.d.resolve_text(f.format, p)
+        if c.object == 0u32 || c.hidden is .On { continue }
+        let o: view doc.Object = s.e.d.objects[c.object.to_u64()]
+        if !(o.kind is .Field) || s.e.d.as_code(o) { continue }
+        let t = number_of(o, b) ?? continue
+        let more = layout.text_width(s.e.book, s.e.faces, f.face, f.size, t) - f.width
+        if std.f32.abs(more) < 0.05 { continue }
+        if !any { any = true; for _ in 0..n { out.push((0.0, 0.0)) } }
+        out[i].1 = more
+    }
+    if !any { return out }
+    let r = s.e.d.resolve_para(p.props)
+    let from: u64 = 0u64
+    while from < n {
+        let to = from
+        let total: f32 = 0.0
+        while to < n && p.text.byte(q.frags[first + to].from.to_u64()) != '\t' { total += out[to].1; to += 1u64 }
+        // What follows a tab keeps the place its stop gives it.
+        let part: f32 = 0.0
+        if from == 0u64 { part = match r.align { .Center => 0.5, .Right => 1.0, _ => 0.0 } } else if to > from {
+            let (a, z) = (q.frags[first + from].x, q.frags[first + to - 1u64])
+            let end = z.x + z.width
+            for t in s.e.d.tabs[r.tabs.to_u64()] {
+                let at = layout.twips(t.at)
+                if t.kind is .Center && std.f32.abs((a + end) / 2.0 - at) < 0.6 { part = 0.5 }
+                if t.kind is .Right && std.f32.abs(end - at) < 0.6 { part = 1.0 }
+            }
+        }
+        let x = 0.0 - total * part
+        for i in from..to { out[i].0 = x; x += out[i].1 }
+        from = to + 1u64
+    }
+    out
+}
+
+priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi: u32, ox: f32, base: f32, b: Brush, grow: f32 = 0.0) {
     let f = q.frags[fi.to_u64()]
     let k = b.k
     let c = s.e.d.resolve_text(f.format, p)
@@ -575,7 +633,7 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
     if f.extra != 0.0 { c.spacing = (if c.spacing == doc.UNSET { 0i32 } else { c.spacing }) + std.f32.round(f.extra * 20.0).to_i32() }
     let size = f.size * k
     let x = ox + f.x * k
-    let w = f.width * k
+    let w = (f.width + grow) * k
     let change = s.e.d.review is .All && (c.ins != 0u32 || c.del != 0u32)
     if change {
         // One color per author, and the usual marks for each kind of change.
@@ -618,7 +676,7 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
                     write_any(s, mut v, f.face, o.label, z, x + (w - tw) / 2.0, top + side * (if ring == 3u32 { 0.86 } else { 0.5 }) + z * (if ring == 3u32 { 0.0 } else { 0.36 }), ink)
                     return
                 }
-                if o.code.starts_with("PAGE") && !o.code.starts_with("PAGEREF") { paint_run(s, mut v, b.numbers.show(b.number), f.face, size, c, ink, x, base - lift, w, k) } else if o.code.starts_with("NUMPAGES") { paint_run(s, mut v, "${b.pages}", f.face, size, c, ink, x, base - lift, w, k) } else { if o.label.is_ascii() { paint_run(s, mut v, o.label, f.face, size, c, ink, x, base - lift, w, k) } else { write_any(s, mut v, f.face, o.label, size, x, base - lift, ink) } }
+                if number_of(o, b) is .Some(t) { paint_run(s, mut v, t, f.face, size, c, ink, x, base - lift, w, k) } else { if o.label.is_ascii() { paint_run(s, mut v, o.label, f.face, size, c, ink, x, base - lift, w, k) } else { write_any(s, mut v, f.face, o.label, size, x, base - lift, ink) } }
             }
             .Inline | .Block => {
                 if o.place != 0u32 { return }

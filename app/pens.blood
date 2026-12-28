@@ -74,7 +74,7 @@ pub fn State.pen_command(mut s: State, id: str, a: engine.Args) -> Result<str, s
     }
 }
 
-priv fn hex6(c: u32) -> str { let out = ""; for k in [20u32, 16u32, 12u32, 8u32, 4u32, 0u32] { let d = (c >> k) & 15u32; out.push(math.sign(if d < 10u32 { 48u32 + d } else { 55u32 + d })) }; out }
+pub fn hex6(c: u32) -> str { let out = ""; for k in [20u32, 16u32, 12u32, 8u32, 4u32, 0u32] { let d = (c >> k) & 15u32; out.push(math.sign(if d < 10u32 { 48u32 + d } else { 55u32 + d })) }; out }
 
 /// Every ink object in the text, the oldest first.
 priv fn State.inks(s: State) -> Vec<u32> {
