@@ -46,10 +46,13 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     let s = State {
         story_page: 0u64, pics: Map.new(), hopeless: [], typed: ""
         e: engine.Editor.new(move d, move book, move faces)
-        scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, save: false
+        scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, want: .None
+        commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }
     s.e.path = move path
     s.e.today = today()
+    for c in s.commands { if !c.key.is_empty() { s.keys.insert(c.key.clone(), c.id.clone()) } }
+    let fonts = s.e.d.fonts.len()
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     for i in 0..files.len() { if !files[i].is_empty() { r.font((SLOT_BASE + i.to_u32()).to_u8(), files[i]) } }
@@ -70,6 +73,12 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             { _, st, mut v => draw(st, mut v) },
             { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) },
         )
+        if s.e.d.fonts.len() > fonts {
+            for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
+            fonts = s.e.d.fonts.len()
+            s.e.relayout()
+            r.invalidate(ui.app.MAIN)
+        }
         // Characters no loaded font has: find one that does, then lay out again.
         if !s.typed.is_empty() {
             let t = std.mem.take(mut s.typed)
@@ -85,15 +94,36 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             s.pics.insert(m, id)
             r.invalidate(ui.app.MAIN)
         }
-        if s.save {
-            let story = s.e.active
-            let (anchor, caret) = (s.e.anchor, s.e.caret)
-            s.e.open_story(0u32)
-            s.save = false
-            s.status = if s.e.path.is_empty() { "Not saved: start with a file name, as in wordcraft letter.docx" } else {
-                if save_file(mut s.e.d, s.e.path) is .Some(m) { "Not saved: $m" } else { s.e.changed = false; "Saved ${s.e.path}" }
+        if s.want is .Some(_) {
+            let .Some(w) = std.mem.replace(mut s.want, .None) else { continue }
+            if w.0 == "file.open" || w.0 == "file.new" {
+                match open_file(w.1) {
+                    .Err(m) => s.status = move m
+                    .Ok(d) => {
+                        // Fonts already loaded stay; the new document's join them.
+                        let (book, _) = (std.mem.replace(mut s.e.book, font.Book.new()), std.mem.replace(mut s.e.faces, layout.Faces.new()))
+                        let next = move book
+                        let faces = layout.Faces.new()
+                        let extra = add_fonts(mut next, mut faces, mut known, d, 1u64)
+                        for x in cover(mut next, mut faces, mut known, mut s.hopeless, all_text(d)) { extra.push(x.clone()) }
+                        for x in extra { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
+                        s.e = engine.Editor.new(move d, move next, move faces)
+                        s.e.path = w.1.clone()
+                        s.e.today = today()
+                        s.pics = Map.new()
+                        s.scroll = 0.0
+                        fonts = s.e.d.fonts.len()
+                        s.status = w.1.clone()
+                    }
+                }
+            } else {
+                let story = s.e.active
+                let (anchor, caret) = (s.e.anchor, s.e.caret)
+                s.e.open_story(0u32)
+                if !w.1.is_empty() { s.e.path = w.1.clone() }
+                s.status = if save_file(mut s.e.d, s.e.path) is .Some(m) { "Not saved: $m" } else { s.e.changed = false; "Saved ${s.e.path}" }
+                if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
             }
-            if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
             r.invalidate(ui.app.MAIN)
         }
         if !more { return 0u8 }
@@ -102,111 +132,6 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             if !r.is_open(ui.app.MAIN) { std.sys.Stdio.eprintln("Can't open a window"); return 2u8 }
             let _ = r.send(mut s, ui.app.MAIN, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) })
         }
-    }
-}
-
-priv fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
-    match move m {
-        .Ready => cmds.focus(ui.key("root").child("pages"))
-        .Text { text } => { s.e.insert(text); s.typed.push(text); s.reveal() }
-        .Key { key, mods } => {
-            if on_key(mut s, key, mods, host) { s.reveal() }
-        }
-        .Down { x, y, clicks, shift } => {
-            click(mut s, x, y, shift, clicks)
-            // Double and triple clicks keep the word or paragraph they chose.
-            s.pressed = clicks == 1u32
-        }
-        .Up => {
-            s.pressed = false
-        }
-        .Drag { x, y } => {
-            click(mut s, x, y, true, 1u32)
-        }
-        .Wheel { dy, zoom } => {
-            if zoom { act(mut s, if dy < 0.0 { .ZoomIn } else { .ZoomOut }, host) } else {
-                s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll())
-            }
-        }
-        .Do(a) => { act(mut s, a, host); s.reveal() }
-    }
-}
-
-priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64) -> bool needs { ui.WindowHost } {
-    let shift = mods.shift
-    let word = mods.cmd
-    match key {
-        .Left => s.e.travel(if word { .WordLeft } else { .Left }, shift)
-        .Right => s.e.travel(if word { .WordRight } else { .Right }, shift)
-        .Up => s.e.travel(.Up, shift)
-        .Down => s.e.travel(.Down, shift)
-        .Home => s.e.travel(if word { .DocStart } else { .LineStart }, shift)
-        .End => s.e.travel(if word { .DocEnd } else { .LineEnd }, shift)
-        .PageUp => s.e.travel(.PageUp, shift)
-        .PageDown => s.e.travel(.PageDown, shift)
-        .Backspace => s.e.erase(false, word)
-        .Delete => s.e.erase(true, word)
-        .Enter => s.e.insert(if word { "\u{c}\n" } else if shift { "\u{b}" } else { "\n" })
-        .Tab => if s.e.in_table() && !word { s.e.next_cell(shift) } else { s.e.insert("\t") }
-        .Space => s.e.insert(" ")
-        .Char { ch } if word => {
-            let a: Act = match ch {
-                98u32 => .Bold, 105u32 => .Italic, 117u32 => .Underline, 122u32 => if shift { .Redo } else { .Undo }, 121u32 => .Redo
-                99u32 => .Copy, 120u32 => .Cut, 118u32 => .Paste, 97u32 => .SelectAll, 115u32 => .Save
-                108u32 => .Left, 101u32 => .Center, 114u32 => .Right, 106u32 => .Justify
-                93u32 => .Bigger, 91u32 => .Smaller, 61u32 => .ZoomIn, 45u32 => .ZoomOut
-                _ => return false
-            }
-            act(mut s, a, host)
-        }
-        _ => return false
-    }
-    true
-}
-
-priv fn flip(on: bool) -> doc.Tri { if on { .Off } else { .On } }
-
-priv fn act(mut s: State, a: Act, host: u64) needs { ui.WindowHost } {
-    let c = s.e.chars_here()
-    match a {
-        .Bold => s.e.format(doc.CharProps { bold: flip(c.bold is .On) })
-        .Italic => s.e.format(doc.CharProps { italic: flip(c.italic is .On) })
-        .Underline => s.e.format(doc.CharProps { underline: if c.underline is .Inherit | .None { .Single } else { .None } })
-        .Strike => s.e.format(doc.CharProps { strike: flip(c.strike is .On) })
-        .Bigger => s.e.format(doc.CharProps { size: std.num.min(c.size + 2u32, 3276u32) })
-        .Smaller => s.e.format(doc.CharProps { size: std.num.max(c.size, 4u32) - 2u32 })
-        .Left => s.e.format_paras(doc.ParaProps { align: .Left })
-        .Center => s.e.format_paras(doc.ParaProps { align: .Center })
-        .Right => s.e.format_paras(doc.ParaProps { align: .Right })
-        .Justify => s.e.format_paras(doc.ParaProps { align: .Justify })
-        .Undo => s.e.undo_once()
-        .Redo => s.e.redo_once()
-        .SelectAll => s.e.select_all()
-        .Copy | .Cut => {
-            if s.e.has_selection() {
-                let t = s.e.selected_text()
-                let ok = ui.WindowHost.clipboard_write(host, std.bytes.of_str(t)) == 1u64
-                // Never delete text the clipboard did not take.
-                if a is .Cut && ok { s.e.erase(false, false) }
-            }
-        }
-        .Paste => {
-            let buf = std.Vec.zeroed_u8(4194304u64)
-            let n = ui.WindowHost.clipboard_read(host, mut buf.view_of_mut())
-            buf.truncate(std.num.min(n, buf.len()))
-            let t = buf.to_str() catch { std.Malformed { .. } => "" }
-            if !t.is_empty() { s.e.insert(t.replace("\r\n", "\n").replace("\r", "\n")); s.typed.push(t) }
-        }
-        .ZoomIn => s.zoom = std.num.min(s.zoom + 0.1, 5.0)
-        .ZoomOut => s.zoom = std.num.max(s.zoom - 0.1, 0.1)
-        .Save => s.save = true
-        .PageBreak => s.e.insert("\u{c}\n")
-        .Table => s.e.insert_table(3u64, 3u64)
-        .RowBelow => s.e.edit_table(.RowBelow)
-        .ColumnRight => s.e.edit_table(.ColumnRight)
-        .DeleteRow => s.e.edit_table(.DeleteRow)
-        .DeleteColumn => s.e.edit_table(.DeleteColumn)
-        .DeleteTable => s.e.edit_table(.DeleteTable)
     }
 }
 

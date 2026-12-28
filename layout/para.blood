@@ -53,6 +53,8 @@ pub struct Lines {
     pub left: f32
     pub right: f32
     pub shade: u32
+    /// Index into `Document.borders`.
+    pub borders: u32
 }
 
 /// What a run needs for measuring, worked out once per format per paragraph.
@@ -227,7 +229,7 @@ pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, wi
         page_break: p.page_break is .On, widow: p.widow is .On
         contextual: p.contextual is .On, style: d.para_style(para.props)
         section: para.props.section, list: 0u32, level: 0u32, mark: 0u64, label: "", label_at: none
-        left, right, shade: p.shade
+        left, right, shade: p.shade, borders: p.borders
     }
     let j = Job { p, inks: [], tabs: d.tabs[p.tabs.to_u64()].clone(), step: std.num.max(twips(d.tab_width), 1.0), right }
     for s in para.spans { j.inks.push(ink_of(d, book, faces, para.props, s.format)) }

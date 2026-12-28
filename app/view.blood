@@ -9,11 +9,17 @@ pub enum Msg {
     Drag { x: f32, y: f32 }
     Up
     Wheel { dy: f32, zoom: bool }
-    Do(Act)
+    /// Runs a command, asking for its settings first if it has any.
+    Do { id: str }
+    Tab { name: str }
+    /// Opens or closes a group's full list.
+    More { group: str }
+    Change { ix: u64, edit: ui.FieldChange }
+    Pick { ix: u64, value: str }
+    Submit
+    Close
+    Hunt { edit: ui.FieldChange }
 }
-
-@derive(Copy, Eq, Show)
-pub enum Act { Bold, Italic, Underline, Strike, Bigger, Smaller, Left, Center, Right, Justify, Undo, Redo, Cut, Copy, Paste, SelectAll, ZoomIn, ZoomOut, Save, PageBreak, Table, RowBelow, ColumnRight, DeleteRow, DeleteColumn, DeleteTable }
 
 pub struct State {
     pub e: engine.Editor
@@ -25,8 +31,20 @@ pub struct State {
     pub status: str
     /// The left button is held in the pages area.
     pub pressed: bool
-    /// Save was asked for; the main loop, which has file access, does it.
-    pub save: bool
+    /// Work for the main loop, which has file access: a command and its file.
+    pub want: Option<(str, str)>
+    pub commands: Vec<engine.Command>
+    pub keys: Map<str, str>
+    pub tab: str
+    /// The group whose full list is open.
+    pub more: str
+    /// The command waiting for its settings, if `asking`.
+    pub form: Form
+    pub asking: bool
+    pub hunt: ui.TextField
+    pub hunting: bool
+    pub marks: bool
+    pub dark: bool
     /// Page showing the header or note being edited.
     pub story_page: u64
     /// Uploaded pictures, by index in `Document.media`; 0 marks one that can't be shown.
@@ -36,7 +54,7 @@ pub struct State {
     pub typed: str
 }
 
-pub const BAR: f32 = 44.0
+pub const BAR: f32 = 104.0
 pub const FOOT: f32 = 24.0
 priv const GAP: f32 = 16.0
 
@@ -132,62 +150,28 @@ pub fn State.reveal(mut s: State) {
     s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
 }
 
-priv fn rgb(c: u32) -> ui.Color { ui.Color.srgb(((c >> 16u32) & 255u32).to_u8(), ((c >> 8u32) & 255u32).to_u8(), (c & 255u32).to_u8(), 1.0) }
-
-priv fn tool(mut v: ui.View<Msg>, key: str, label: str, on: bool, act: Act) {
-    let st = v.style(ui.Style {
-        pad: ui.Insets.xy(9.0, 5.0), radius: 5.0, color: .Some(rgb(0x202124u32))
-        bg: if on { .Some(rgb(0xcfe0fcu32)) } else { .Some(rgb(0xf7f8fau32)) }
-        hover_bg: .Some(rgb(0xe3e7edu32)), pressed_bg: .Some(rgb(0xc6cedau32))
-    })
-    v.button_styled(key, label, st, .Do(act))
-}
+pub fn rgb(c: u32) -> ui.Color { ui.Color.srgb(((c >> 16u32) & 255u32).to_u8(), ((c >> 8u32) & 255u32).to_u8(), (c & 255u32).to_u8(), 1.0) }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let root = v.style(ui.Style { bg: .Some(rgb(0xe6e8ecu32)) })
-    let bar = v.style(ui.Style { bg: .Some(rgb(0xf7f8fau32)), pad: ui.Insets.xy(10.0, 7.0) })
-    let ink = v.style(ui.Style { color: .Some(rgb(0x202124u32)) })
-    let c = s.e.chars_here()
-    let p = s.e.d.resolve_para(s.e.d.paras[s.e.caret.para].props)
-    v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        v.row("bar", ui.Box { h: .Fixed { pt: BAR }, gap: 3.0, align: .Center, style: bar }) { mut v =>
-            tool(mut v, "undo", "Undo", false, .Undo)
-            tool(mut v, "redo", "Redo", false, .Redo)
-            v.text("font", if c.font == 0u32 { "" } else { s.e.d.fonts[c.font.to_u64()] }, ink)
-            tool(mut v, "smaller", "A-", false, .Smaller)
-            v.text("size", if c.size % 2u32 == 0u32 { "${c.size / 2u32}" } else { "${c.size / 2u32}.5" }, ink)
-            tool(mut v, "bigger", "A+", false, .Bigger)
-            tool(mut v, "bold", "B", c.bold is .On, .Bold)
-            tool(mut v, "italic", "I", c.italic is .On, .Italic)
-            tool(mut v, "underline", "U", !(c.underline is .Inherit | .None), .Underline)
-            tool(mut v, "strike", "S", c.strike is .On, .Strike)
-            tool(mut v, "left", "Left", p.align is .Left | .Inherit, .Left)
-            tool(mut v, "center", "Center", p.align is .Center, .Center)
-            tool(mut v, "right", "Right", p.align is .Right, .Right)
-            tool(mut v, "justify", "Justify", p.align is .Justify, .Justify)
-            if s.e.in_table() {
-                tool(mut v, "row", "Add row", false, .RowBelow)
-                tool(mut v, "column", "Add column", false, .ColumnRight)
-                tool(mut v, "less-row", "Delete row", false, .DeleteRow)
-                tool(mut v, "less-column", "Delete column", false, .DeleteColumn)
-                tool(mut v, "less-table", "Delete table", false, .DeleteTable)
-            } else { tool(mut v, "table", "Table", false, .Table) }
-            tool(mut v, "break", "Page break", false, .PageBreak)
-            tool(mut v, "save", "Save", false, .Save)
+    let root = v.style(ui.Style { bg: .Some(rgb(if s.dark { 0x2b2d31u32 } else { 0xe6e8ecu32 })) })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            ribbon(s, mut v)
+            let area = v.style(ui.Style { clip_children: true })
+            let g = v.open_stack("pages", ui.Box { h: .Fill, style: area })
+            paint_pages(s, mut v)
+            v.end(move g)
+            v.on_input() { move e => route(e, s.pressed) }
+            let foot = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(12.0, 4.0) })
+            v.row("foot", ui.Box { h: .Fixed { pt: FOOT }, gap: 18.0, align: .Center, style: foot }) { mut v =>
+                let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+                let (page, _, _, _) = s.caret_box()
+                v.text("page", "Page ${page + 1u64} of ${s.page_count()}", small)
+                v.text("zoom", "${(s.zoom * 100.0 + 0.5).to_u64()}%", small)
+                v.text("status", s.status, small)
+            }
         }
-        let area = v.style(ui.Style { clip_children: true, bg: .Some(rgb(0xe6e8ecu32)) })
-        let g = v.open_stack("pages", ui.Box { h: .Fill, style: area })
-        paint_pages(s, mut v)
-        v.end(move g)
-        v.on_input() { move e => route(e, s.pressed) }
-        let foot = v.style(ui.Style { bg: .Some(rgb(0xf7f8fau32)), pad: ui.Insets.xy(12.0, 4.0) })
-        v.row("foot", ui.Box { h: .Fixed { pt: FOOT }, gap: 18.0, align: .Center, style: foot }) { mut v =>
-            let small = v.style(ui.Style { color: .Some(rgb(0x4a4d52u32)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-            let (page, _, _, _) = s.caret_box()
-            v.text("page", "Page ${page + 1u64} of ${s.page_count()}", small)
-            v.text("zoom", "${(s.zoom * 100.0 + 0.5).to_u64()}%", small)
-            v.text("status", s.status, small)
-        }
+        forms(s, mut v)
     }
 }
 
@@ -281,8 +265,10 @@ priv fn paint_page(s: State, mut v: ui.View<Msg>, mut pics: Vec<Pic>, paras: Vec
             for li in sl.first..sl.last { h += q.lines[li.to_u64()].height }
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ox + q.left * k, oy + y * k, (q.width - q.left - q.right) * k, h * k), fill: rgb(q.shade) })
         }
+        if q.borders != 0u32 { paint_frame(s, mut v, paras, l, sl, ox, oy, k) }
         for li in sl.first..sl.last {
             let ln = q.lines[li.to_u64()]
+            if s.marks && li.to_u64() + 1u64 == q.lines.len() { let _ = v.paint_text("¶", ui.PaintText { at: ui.Rect.new(ox + (ln.x + ln.width) * k + 1.0, oy + y * k, 16.0 * k, ln.height * k), color: rgb(0x7a869au32), font: ui.Font.sized(10.0 * k, ui.FACE_REGULAR) }) }
             let top = oy + y * k
             y += ln.height
             // Rows outside the window cost nothing to skip.
@@ -300,6 +286,27 @@ priv fn paint_page(s: State, mut v: ui.View<Msg>, mut pics: Vec<Pic>, paras: Vec
             for fi in ln.first..ln.first + ln.count { paint_frag(s, mut v, mut pics, paras[para], q, fi, ox, top + ln.base * k, b) }
         }
     }
+}
+
+/// Lines around a paragraph. Neighbours with the same ones share a single frame.
+priv fn paint_frame(s: State, mut v: ui.View<Msg>, paras: Vec<doc.Para>, l: layout.Layout, sl: layout.Slice, ox: f32, oy: f32, k: f32) {
+    let para = sl.para.to_u64()
+    let q: view layout.Lines = l.lines[para]
+    let b = s.e.d.borders[q.borders.to_u64()]
+    let h: f32 = 0.0
+    for li in sl.first..sl.last { h += q.lines[li.to_u64()].height }
+    let up = para > 0u64 && paras[para - 1u64].cell == paras[para].cell && l.lines[para - 1u64].borders == q.borders && l.lines[para - 1u64].left == q.left && l.lines[para - 1u64].right == q.right
+    let down = para + 1u64 < l.lines.len() && paras[para + 1u64].cell == paras[para].cell && l.lines[para + 1u64].borders == q.borders && l.lines[para + 1u64].left == q.left && l.lines[para + 1u64].right == q.right
+    let x = ox + (q.left - 4.0) * k
+    let w = (q.width - q.left - q.right + 8.0) * k
+    let top = oy + (sl.y - 1.0) * k
+    // Between two that share a frame, the sides run on over the gap.
+    let gap = if down { std.num.max(q.after, l.lines[para + 1u64].before) } else { 0.0 }
+    let bottom = oy + (sl.y + h + 1.0 + gap) * k
+    if sl.first == 0u32 { if up { paint_edge(mut v, b[4u64], x, top, w, false, k) } else { paint_edge(mut v, b[0u64], x, top, w, false, k) } }
+    if !down && sl.last.to_u64() == q.lines.len() { paint_edge(mut v, b[2u64], x, bottom, w, false, k) }
+    paint_edge(mut v, b[1u64], x, top, bottom - top, true, k)
+    paint_edge(mut v, b[3u64], x + w, top, bottom - top, true, k)
 }
 
 priv fn paint_edge(mut v: ui.View<Msg>, b: doc.Border, x: f32, y: f32, len: f32, down: bool, k: f32) {
@@ -409,8 +416,9 @@ priv fn paint_frag(s: State, mut v: ui.View<Msg>, mut pics: Vec<Pic>, p: doc.Par
     let x = ox + f.x * k
     let w = f.width * k
     let ink = ink_color(c.color, b.faint)
+    if c.shade & doc.COLOR_SET != 0u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, base - size * 0.9, w, size * 1.15), fill: rgb(c.shade) }) }
     if c.highlight & doc.COLOR_SET != 0u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, base - size * 0.9, w, size * 1.15), fill: rgb(c.highlight) }) }
-    let lift = match c.vert { .Super => size * 0.5, .Sub => 0.0 - size * 0.2, _ => 0.0 }
+    let lift = match c.vert { .Super => size * 0.5, .Sub => 0.0 - size * 0.2, _ => 0.0 } + (if c.raise == doc.UNSET { 0.0 } else { c.raise.to_f32() / 2.0 * k })
     if c.object != 0u32 {
         let o: view doc.Object = s.e.d.objects[c.object.to_u64()]
         match o.kind {
@@ -438,7 +446,32 @@ priv fn paint_frag(s: State, mut v: ui.View<Msg>, mut pics: Vec<Pic>, p: doc.Par
             let at = ox + std.f32.ceil((x - ox) / step) * step
             while at + step <= x + w { paint_run(s, mut v, dot, f.face, size, c, ink, at, base, step, k); at += step }
         }
-    } else { paint_run(s, mut v, text, f.face, size, c, ink, x, base - lift, w, k) }
+    } else {
+        let y = base - lift
+        let d = std.num.max(size / 22.0, 0.7)
+        if c.shadow is .On { paint_run(s, mut v, text, f.face, size, c, rgb(0xb0b0b0u32), x + d * 1.5, y + d * 1.5, w, k) }
+        if c.emboss is .On || c.engrave is .On {
+            // Light from one side, shade from the other, over paper-coloured letters.
+            let o = if c.emboss is .On { d } else { 0.0 - d }
+            paint_run(s, mut v, text, f.face, size, c, rgb(0x909090u32), x + o, y + o, w, k)
+            paint_run(s, mut v, text, f.face, size, c, rgb(0xf4f4f4u32), x, y, w, k)
+        } else if c.outline is .On {
+            for o in 0..4u32 { let far = if o % 2u32 == 0u32 { d } else { 0.0 - d }; paint_run(s, mut v, text, f.face, size, c, ink, if o < 2u32 { x + far } else { x }, if o < 2u32 { y } else { y + far }, w, k) }
+            paint_run(s, mut v, text, f.face, size, c, rgb(0xffffffu32), x, y, w, k)
+        } else { paint_run(s, mut v, text, f.face, size, c, ink, x, y, w, k) }
+        if c.emphasis > 1u32 { paint_emphasis(s, mut v, text, f.face, size, c, ink, x, y, k) }
+        if s.marks { paint_marks(s, mut v, text, f.face, size, x, y, k) }
+    }
+    if c.boxed is .On {
+        let (t, h) = (base - size * 0.92, size * 1.2)
+        let prev = fi > 0u32 && q.frags[fi.to_u64() - 1u64].format == f.format && q.frags[fi.to_u64() - 1u64].x < f.x
+        let next = fi.to_u64() + 1u64 < q.frags.len() && q.frags[fi.to_u64() + 1u64].format == f.format && q.frags[fi.to_u64() + 1u64].x > f.x
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, t, w, 1.0), fill: ink })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, t + h, w, 1.0), fill: ink })
+        if !prev { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, t, 1.0, h), fill: ink }) }
+        if !next { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + w, t, 1.0, h + 1.0), fill: ink }) }
+    }
+    let line = if c.underline_color & doc.COLOR_SET != 0u32 { ink_color(c.underline_color, b.faint) } else { ink }
     let wide = w
     // A line under text runs on under the space to the next word in the same format.
     if !(c.underline is .Words) && fi.to_u64() + 1u64 < q.frags.len() {
@@ -449,22 +482,54 @@ priv fn paint_frag(s: State, mut v: ui.View<Msg>, mut pics: Vec<Pic>, p: doc.Par
     let under = base + size * 0.1
     match c.underline {
         .Inherit | .None => {}
-        .Double => for d in 0..2u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, under + d.to_f32() * thick * 2.0, wide, thick), fill: ink }) }
+        .Double => for d in 0..2u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, under + d.to_f32() * thick * 2.0, wide, thick), fill: line }) }
         .Dotted | .Dash | .Wave => {
             let on = if c.underline is .Dash { size * 0.3 } else { thick }
             let at = x
             let up = false
             while at < x + wide {
                 let y = if c.underline is .Wave && up { under + thick } else { under }
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at, y, std.num.min(on, x + wide - at), thick), fill: ink })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at, y, std.num.min(on, x + wide - at), thick), fill: line })
                 at += if c.underline is .Wave { on } else { on * 1.8 }
                 up = !up
             }
         }
-        .Thick => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, under, wide, thick * 2.0), fill: ink }) }
-        _ => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, under, wide, thick), fill: ink }) }
+        .Thick => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, under, wide, thick * 2.0), fill: line }) }
+        _ => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, under, wide, thick), fill: line }) }
     }
     if c.strike is .On { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, base - size * 0.27, wide, thick), fill: ink }) }
+    if c.double_strike is .On { for d in 0..2u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, base - size * 0.32 + d.to_f32() * thick * 2.0, wide, thick), fill: ink }) } }
+}
+
+/// Small marks over or under each letter.
+priv fn paint_emphasis(s: State, mut v: ui.View<Msg>, text: str, slot: u32, size: f32, c: doc.CharProps, ink: ui.Color, x: f32, base: f32, k: f32) {
+    let face: view font.Face = s.e.book.faces[slot.to_u64()]
+    let extra = if c.spacing == doc.UNSET { 0.0 } else { layout.twips(c.spacing) * k }
+    let pen = x
+    let r = std.num.max(size * 0.09, 1.0)
+    for ch in text.chars() {
+        let u: u32 = ch
+        let (shown, part) = layout.shown(u, c.caps is .On, c.small_caps is .On)
+        let w = face.advance(shown).to_f32() * size * part / face.units.to_f32()
+        if u != 32u32 {
+            let y = if c.emphasis == 5u32 { base + size * 0.14 } else { base - size * 0.95 }
+            let hollow = c.emphasis == 4u32
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(pen + w / 2.0 - r, y, r * 2.0, if c.emphasis == 3u32 { r * 3.0 } else { r * 2.0 }), fill: if hollow { rgb(0xffffffu32) } else { ink }, radius: r, border_w: if hollow { 1.0 } else { 0.0 }, border_color: ink })
+        }
+        pen += w + extra
+    }
+}
+
+/// Dots for spaces, when formatting marks are shown.
+priv fn paint_marks(s: State, mut v: ui.View<Msg>, text: str, slot: u32, size: f32, x: f32, base: f32, k: f32) {
+    let face: view font.Face = s.e.book.faces[slot.to_u64()]
+    let pen = x
+    for ch in text.chars() {
+        let u: u32 = ch
+        let w = face.advance(u).to_f32() * size / face.units.to_f32()
+        if u == 32u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(pen + w / 2.0 - k * 0.6, base - size * 0.3, k * 1.2, k * 1.2), fill: rgb(0x7a869au32), radius: k }) }
+        pen += w
+    }
 }
 
 /// Pictures on the pages in view that aren't uploaded yet.

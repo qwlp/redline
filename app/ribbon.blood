@@ -1,0 +1,412 @@
+/// The ribbon, search and dialogs, all made from the command table.
+namespace app
+
+/// Commands the window itself carries out.
+priv const OWN: str = "
+file.new|File|File|New||
+file.open|File|File|Open|Ctrl+O|path:File:t:
+file.save|File|File|Save|Ctrl+S|
+file.saveAs|File|File|Save as|F12|path:File:t:
+edit.paste|Home|Clipboard|Paste|Ctrl+V|
+edit.cut|Home|Clipboard|Cut|Ctrl+X|
+edit.copy|Home|Clipboard|Copy|Ctrl+C|
+view.marks|Home|Paragraph|Show marks|Ctrl+Shift+*|
+view.zoomIn|View|Zoom|Zoom in|Ctrl++|
+view.zoomOut|View|Zoom|Zoom out||
+view.zoom100|View|Zoom|100%||
+view.zoom|View|Zoom|Zoom to||percent:Percent:n:100
+view.onePage|View|Zoom|One page||
+view.pageWidth|View|Zoom|Page width||
+view.darkMode|View|Window|Dark window||
+tools.search|||Search|Alt+Q|
+"
+
+/// What each group shows without opening its full list.
+priv const SHOWN: str = " file.new file.open file.save file.saveAs edit.undo edit.redo edit.paste edit.cut edit.copy edit.copyFormat format.font format.size format.growFont format.shrinkFont format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.color format.highlight format.clear para.bullets para.numbering para.multilevel para.outdent para.indent para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.shading para.borders view.marks para.style para.normal para.heading1 para.heading2 edit.find edit.replace edit.goto insert.coverPage insert.blankPage insert.pageBreak insert.table insert.link insert.bookmark review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader insert.field insert.dateTime insert.symbol layout.margins layout.orientation layout.size layout.columns layout.break para.indents para.spacing references.toc references.updateToc references.footnote references.endnote references.nextFootnote references.caption references.tableOfFigures references.updateFields review.wordCount review.nextComment review.previousComment review.deleteComment view.zoomIn view.zoomOut view.zoom100 view.onePage view.pageWidth view.darkMode outline.promote outline.demote outline.moveUp outline.moveDown table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.selectTable table.merge table.split table.columnWidth table.distributeColumns table.cellAlign table.align table.shading table.borders table.sort table.formula "
+
+pub fn all_commands() -> Vec<engine.Command> {
+    let out = engine.commands()
+    out.append_move(engine.read_commands(OWN))
+    out
+}
+
+/// A command waiting for its settings.
+pub fn no_form() -> Form { Form { command: engine.Command { id: "", tab: "", group: "", label: "", key: "", fields: [] }, values: [], error: "" } }
+
+pub struct Form { pub command: engine.Command, pub values: Vec<ui.TextField>, pub error: str }
+
+pub fn State.surface(s: State) -> ui.Color { rgb(if s.dark { 0x1f2125u32 } else { 0xf7f8fau32 }) }
+
+pub fn State.ink(s: State) -> ui.Color { rgb(if s.dark { 0xe8eaedu32 } else { 0x202124u32 }) }
+
+pub fn State.quiet(s: State) -> ui.Color { rgb(if s.dark { 0xa9aeb6u32 } else { 0x4a4d52u32 }) }
+
+pub fn State.theme(s: State) -> ui.tokens.Theme { if s.dark { .Dark } else { .Light } }
+
+priv fn State.tool_style(s: State, mut v: ui.View<Msg>, on: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        pad: ui.Insets.xy(7.0, 3.0), radius: 4.0, color: .Some(s.ink()), font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+        bg: .Some(if on { rgb(if s.dark { 0x3b5b8cu32 } else { 0xcfe0fcu32 }) } else { s.surface() })
+        hover_bg: .Some(rgb(if s.dark { 0x34373du32 } else { 0xe3e7edu32 })), pressed_bg: .Some(rgb(if s.dark { 0x44484fu32 } else { 0xc6cedau32 }))
+    })
+}
+
+/// Whether the text at the caret already has what a command would give it.
+priv fn is_on(id: str, c: doc.CharProps, p: doc.ParaProps, s: State) -> bool {
+    match id {
+        "format.bold" => c.bold is .On, "format.italic" => c.italic is .On, "format.underline" => !(c.underline is .Inherit | .None)
+        "format.strikethrough" => c.strike is .On, "format.subscript" => c.vert is .Sub, "format.superscript" => c.vert is .Super
+        "para.alignLeft" => p.align is .Left | .Inherit, "para.alignCenter" => p.align is .Center, "para.alignRight" => p.align is .Right, "para.justify" => p.align is .Justify
+        "view.marks" => s.marks, "view.darkMode" => s.dark, _ => false
+    }
+}
+
+pub fn ribbon(s: State, mut v: ui.View<Msg>) {
+    let c = s.e.chars_here()
+    let p = s.e.d.resolve_at(s.e.caret.para)
+    let bar = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(8.0, 3.0) })
+    v.col("ribbon", ui.Box { h: .Fixed { pt: BAR }, style: bar, gap: 3.0 }) { mut v =>
+        let tabs: Vec<str> = ["File", "Home", "Insert", "Layout", "References", "Review", "View"]
+        if s.e.in_table() { tabs.push("Table") }
+        v.row("tabs", ui.Box { h: .Fixed { pt: 26.0 }, gap: 2.0, align: .Center }) { mut v =>
+            for t in tabs { let st = s.tool_style(mut v, t == s.tab); v.button_styled(t, t, st, .Tab { name: t.clone() }) }
+            let st = s.tool_style(mut v, false)
+            v.button_styled("search", "Search  Alt+Q", st, .Do { id: "tools.search" })
+        }
+        v.row("groups", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+            let groups: Vec<str> = []
+            for x in s.commands { if x.tab == s.tab { let have = false; for g in groups { if g == x.group { have = true } }; if !have { groups.push(x.group.clone()) } } }
+            for g in groups { group(s, mut v, g, c, p) }
+        }
+    }
+}
+
+/// Names cut down to fit the ribbon; the full one is what screen readers say.
+priv fn short(id: str, label: str) -> str {
+    match id {
+        "edit.copyFormat" => "Copy look", "format.growFont" => "A+", "format.shrinkFont" => "A-", "format.bold" => "B", "format.italic" => "I", "format.underline" => "U"
+        "format.strikethrough" => "abc", "format.subscript" => "x₂", "format.superscript" => "x²", "format.color" => "Colour", "format.clear" => "Clear"
+        "para.bullets" => "• List", "para.numbering" => "1. List", "para.multilevel" => "1.1 List", "para.outdent" => "←", "para.indent" => "→", "para.lineSpacing" => "Spacing", "view.marks" => "¶"
+        "para.heading1" => "H1", "para.heading2" => "H2", "table.insertRowAbove" => "+ Above", "table.insertRowBelow" => "+ Below", "table.insertColumnLeft" => "+ Left", "table.insertColumnRight" => "+ Right"
+        _ => label.clone()
+    }
+}
+
+/// Two rows of buttons over the group's name, which opens the rest.
+priv fn group(s: State, mut v: ui.View<Msg>, name: str, c: doc.CharProps, p: doc.ParaProps) {
+    let shown: Vec<u64> = []
+    let total: u64 = 0u64
+    for i in 0..s.commands.len() {
+        if s.commands[i].tab != s.tab || s.commands[i].group != name { continue }
+        total += 1u64
+        if SHOWN.contains(" ${s.commands[i].id} ") { shown.push(i) }
+    }
+    v.col(name, ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
+        let half = (shown.len() + 1u64) / 2u64
+        for r in 0..2u64 {
+            v.row_ix(r, ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, gap: 1.0, align: .Center }) { mut v =>
+                for k in 0..shown.len() {
+                    if (k < half) != (r == 0u64) { continue }
+                    let x: view engine.Command = s.commands[shown[k]]
+                    let st = s.tool_style(mut v, is_on(x.id, c, p, s))
+                    let label = match x.id {
+                        "format.font" => if c.font == 0u32 { "Font" } else { s.e.d.fonts[c.font.to_u64()].clone() }
+                        "format.size" => if c.size % 2u32 == 0u32 { "${c.size / 2u32} pt" } else { "${c.size / 2u32}.5 pt" }
+                        "para.style" => { let y = s.e.d.para_style(s.e.d.paras[s.e.caret.para].props); if y == 0u32 { "Style" } else { s.e.d.styles[y.to_u64()].name.clone() } }
+                        _ => short(x.id, x.label)
+                    }
+                    let tip = if x.key.is_empty() { x.label.clone() } else { "${x.label} (${x.key})" }
+                    v.button_styled(x.id, label, st, .Do { id: x.id.clone() })
+                    v.describe(0u8, tip)
+                }
+            }
+        }
+        let st = v.style(ui.Style { pad: ui.Insets.xy(6.0, 0.0), radius: 3.0, color: .Some(s.quiet()), font: ui.Font.sized(11.0, ui.FACE_REGULAR), hover_bg: .Some(rgb(if s.dark { 0x34373du32 } else { 0xe3e7edu32 })) })
+        if total > shown.len() { v.button_styled("more", "$name …", st, .More { group: name.clone() }) } else { v.text("name", name, st) }
+    }
+}
+
+/// Whatever sits over the page: a group's list, search, or a command's settings.
+pub fn forms(s: State, mut v: ui.View<Msg>) {
+    if !s.more.is_empty() {
+        ui.kit.dialog(mut v, "more", true, s.more, s.theme(), .Close) { mut v =>
+            v.scroll("list", ui.Box { h: .Fixed { pt: 380.0 } }) { mut v =>
+                for x in s.commands { if x.tab == s.tab && x.group == s.more { row_button(s, mut v, x) } }
+            }
+        }
+        return
+    }
+    if s.hunting {
+        let f: view ui.TextField = s.hunt
+        ui.kit.dialog(mut v, "hunt", true, "Search commands", s.theme(), .Close) { mut v =>
+            ui.kit.field(mut v, "text", "What do you want to do?", f, s.theme(), { move e => .Hunt { edit: move e } })
+            v.key(.Enter, ui.Mods {}, .Submit)
+            for i in s.matches(f.value) { row_button(s, mut v, s.commands[i]) }
+        }
+        return
+    }
+    if s.asking {
+        let f: view Form = s.form
+        ui.kit.dialog(mut v, "form", true, f.command.label, s.theme(), .Close) { mut v =>
+            v.key(.Enter, ui.Mods {}, .Submit)
+            let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+            for i in 0..f.command.fields.len() {
+                let x: view engine.Field = f.command.fields[i]
+                v.col("field$i", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+                    v.text("label", x.label, small)
+                    if x.kind.starts_with("c=") || x.kind == "b" {
+                        let options = if x.kind == "b" { "no/yes" } else { x.kind[2u64..x.kind.len()].clone() }
+                        let all = options.split("/")
+                        let at: u64 = 0u64
+                        // Four to a row keeps long lists inside the dialog.
+                        while at < all.len() {
+                            v.row_ix(at, ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
+                                for k in at..std.num.min(at + 4u64, all.len()) {
+                                    let st = s.tool_style(mut v, f.values[i].value == all[k])
+                                    v.button_styled("o$k", if all[k].is_empty() { "as is" } else { all[k].clone() }, st, .Pick { ix: i, value: all[k].clone() })
+                                }
+                            }
+                            at += 4u64
+                        }
+                    } else {
+                        ui.kit.field(mut v, "value", x.label, f.values[i], s.theme(), { move e => .Change { ix: i, edit: move e } })
+                        if x.kind == "k" {
+                            v.row("swatches", ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
+                                for w in ["000000", "FFFFFF", "C00000", "FF0000", "FFC000", "FFFF00", "92D050", "00B050", "00B0F0", "0070C0", "002060", "7030A0"] {
+                                    let st = v.style(ui.Style { bg: .Some(rgb(engine.Args.none().with("c", w).color("c"))), radius: 3.0, border_w: 1.0, border: .Some(s.quiet()) })
+                                    v.button_box(w, " ", .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, st, .Pick { ix: i, value: w.clone() })
+                                    v.describe(0u8, "Colour $w")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !f.error.is_empty() { let bad = v.style(ui.Style { color: .Some(rgb(if s.dark { 0xff9a8au32 } else { 0xb3261eu32 })) }); v.text("error", f.error, bad) }
+            v.row("buttons", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+                let go = v.style(ui.Style { pad: ui.Insets.xy(16.0, 7.0), radius: 6.0, color: .Some(rgb(0xffffffu32)), bg: .Some(rgb(0x1a5fb4u32)), hover_bg: .Some(rgb(0x164f96u32)), pressed_bg: .Some(rgb(0x123f78u32)) })
+                v.button_styled("ok", "OK", go, .Submit)
+                ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, s.theme(), .Close)
+            }
+        }
+    }
+}
+
+priv fn row_button(s: State, mut v: ui.View<Msg>, x: engine.Command) {
+    let st = s.tool_style(mut v, false)
+    v.button_styled(x.id, if x.key.is_empty() { x.label.clone() } else { "${x.label}   ${x.key}" }, st, .Do { id: x.id.clone() })
+}
+
+/// The commands whose names hold every word typed, best first.
+pub fn State.matches(s: State, text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let want = text.trim().lower()
+    if want.is_empty() { return out }
+    for pass in 0..2u32 {
+        for i in 0..s.commands.len() {
+            if out.len() >= 9u64 { return out }
+            let x: view engine.Command = s.commands[i]
+            if x.id.starts_with("caret.") || x.id == "text.insert" || x.id == "select.range" { continue }
+            let label = x.label.lower()
+            let first = label.starts_with(want)
+            let all = true
+            for w in want.split(" ") { if !label.contains(w) && !x.group.lower().contains(w) { all = false } }
+            if (pass == 0u32 && first) || (pass == 1u32 && all && !first) { out.push(i) }
+        }
+    }
+    out
+}
+
+priv fn pages_id() -> ui.Id { ui.key("root").child("main").child("pages") }
+
+pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
+    match move m {
+        .Ready => cmds.focus(pages_id())
+        .Text { text } => { s.e.insert(text); s.typed.push(text); s.reveal() }
+        .Key { key, mods } => if on_key(mut s, key, mods, host, mut cmds) { s.reveal() }
+        .Down { x, y, clicks, shift } => {
+            click(mut s, x, y, shift, clicks)
+            // Double and triple clicks keep the word or paragraph they chose.
+            s.pressed = clicks == 1u32
+        }
+        .Up => s.pressed = false
+        .Drag { x, y } => click(mut s, x, y, true, 1u32)
+        .Wheel { dy, zoom } => if zoom { s.set_zoom(s.zoom + if dy < 0.0 { 0.1 } else { -0.1 }) } else { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()) }
+        .Tab { name } => { s.tab = move name; cmds.focus(pages_id()) }
+        .More { group } => s.more = move group
+        .Do { id } => { start_command(mut s, id, host, mut cmds); s.reveal() }
+        .Change { ix, edit } => { let _ = s.form.values[ix].apply_change(edit); s.form.error = "" }
+        .Pick { ix, value } => { s.form.values[ix].set(value); s.form.error = "" }
+        .Hunt { edit } => { let _ = s.hunt.apply_change(edit) }
+        .Close => { s.asking = false; s.hunting = false; s.more = ""; cmds.focus(pages_id()) }
+        .Submit => {
+            if s.hunting {
+                let found = s.matches(s.hunt.value)
+                if found.is_empty() { return }
+                let id = s.commands[found[0u64]].id.clone()
+                start_command(mut s, id, host, mut cmds)
+                return
+            }
+            if !s.asking { return }
+            let a = engine.Args.none()
+            for i in 0..s.form.values.len() { a = (move a).with(s.form.command.fields[i].name, s.form.values[i].value) }
+            let id = s.form.command.id.clone()
+            match s.perform(id, a, host) {
+                .Ok(m) => { s.asking = false; s.status = move m; s.reveal(); cmds.focus(pages_id()) }
+                .Err(m) => s.form.error = move m
+            }
+        }
+    }
+}
+
+/// Opens a command's settings, or runs it if it has none.
+priv fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    s.hunting = false
+    s.asking = false
+    s.more = ""
+    if id == "tools.search" {
+        s.hunt = ui.TextField {}
+        s.hunting = true
+        cmds.focus(ui.key("root").child("hunt").child("center").child("middle").child("panel").child("text"))
+        return
+    }
+    for c in s.commands {
+        // Underline's styles are extra; plain use shouldn't stop to ask.
+        if c.id != id || c.fields.is_empty() || id == "format.underline" || id == "format.changeCase" { continue }
+        let f = Form { command: c.clone(), values: [], error: "" }
+        for x in c.fields {
+            let t = ui.TextField { value: s.now(id, x) }
+            t.select_all()
+            f.values.push(move t)
+        }
+        let first = f.command.fields[0u64].kind == "t" || f.command.fields[0u64].kind == "n" || f.command.fields[0u64].kind == "k"
+        s.form = move f
+        s.asking = true
+        let panel = ui.key("root").child("form").child("center").child("middle").child("panel")
+        cmds.focus(if first { panel.child("field0").child("value") } else { panel.child("buttons").child("ok") })
+        return
+    }
+    match s.perform(id, engine.Args.none(), host) { .Ok(m) => s.status = move m, .Err(m) => s.status = move m }
+    cmds.focus(pages_id())
+}
+
+priv fn pts(t: i32) -> str { if t % 20i32 == 0i32 { "${t / 20i32}" } else { "${t.to_f64() / 20.0}" } }
+
+/// What a dialog's field starts with: the present value where there is one.
+priv fn State.now(s: State, id: str, x: engine.Field) -> str {
+    let c = s.e.chars_here()
+    let g = s.e.d.section_at(if s.e.active == 0u32 { s.e.caret.para } else { 0u64 })
+    match (id.clone(), x.name.clone()) {
+        ("format.font", _) => if c.font == 0u32 { "" } else { s.e.d.fonts[c.font.to_u64()].clone() }
+        ("format.size", _) => "${c.size.to_f64() / 2.0}"
+        ("layout.margins", "top") => pts(g.top), ("layout.margins", "bottom") => pts(g.bottom), ("layout.margins", "left") => pts(g.left), ("layout.margins", "right") => pts(g.right)
+        ("layout.pageSetup", "header") => pts(g.header), ("layout.pageSetup", "footer") => pts(g.footer), ("layout.pageSetup", "gutter") => pts(g.gutter)
+        ("edit.find" | "edit.replace" | "edit.replaceAll", "text") => if s.e.has_selection() && s.e.range().0.para == s.e.range().1.para { s.e.selected_text() } else { s.e.query.text.clone() }
+        ("file.saveAs", _) => s.e.path.clone()
+        _ => x.value.clone()
+    }
+}
+
+pub fn State.set_zoom(mut s: State, z: f32) {
+    // Keep the same place at the top of the window.
+    let at = s.scroll / s.zoom
+    s.zoom = std.num.clamp(z, 0.1, 5.0)
+    s.scroll = std.num.clamp(at * s.zoom, 0.0, s.max_scroll())
+}
+
+/// Carries out a command of the window or the editor.
+priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result<str, str> needs { ui.WindowHost } {
+    let page = s.sheet(s.page_under(0.0)).geo
+    match id {
+        "file.save" => { if s.e.path.is_empty() { return .Err("Use Save as to choose a file first") }; s.want = .Some(("file.save", "")) }
+        "file.saveAs" => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some(("file.save", a.text("path").trim().clone())) }
+        "file.open" => {
+            if !a.has("path") { return .Err("Type a file name") }
+            if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Press OK again to open the other one and lose the changes.") }
+            s.want = .Some(("file.open", a.text("path").trim().clone()))
+        }
+        "file.new" => {
+            if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Choose New again to lose the changes.") }
+            s.want = .Some(("file.new", ""))
+        }
+        "edit.copy" | "edit.cut" => {
+            if !s.e.has_selection() { return .Err("Select something first") }
+            let t = s.e.selected_text()
+            let ok = ui.WindowHost.clipboard_write(host, std.bytes.of_str(t)) == 1u64
+            // Never delete text the clipboard did not take.
+            if !ok { return .Err("The clipboard didn't take the text") }
+            if id == "edit.cut" { s.e.erase(false, false) }
+        }
+        "edit.paste" => {
+            let buf = std.Vec.zeroed_u8(4194304u64)
+            let n = ui.WindowHost.clipboard_read(host, mut buf.view_of_mut())
+            buf.truncate(std.num.min(n, buf.len()))
+            let t = buf.to_str() catch { std.Malformed { .. } => "" }
+            if t.is_empty() { return .Err("There is no text to paste") }
+            s.e.insert(t.replace("\r\n", "\n").replace("\r", "\n"))
+            s.typed.push(t)
+        }
+        "view.marks" => s.marks = !s.marks
+        "view.darkMode" => s.dark = !s.dark
+        "view.zoomIn" => s.set_zoom(s.zoom + 0.1)
+        "view.zoomOut" => s.set_zoom(s.zoom - 0.1)
+        "view.zoom100" => s.set_zoom(1.0)
+        "view.zoom" => s.set_zoom((a.num("percent", 100.0) / 100.0).to_f32())
+        "view.pageWidth" => s.set_zoom((s.view_w - 32.0) / (page.page_w * 96.0 / 72.0))
+        "view.onePage" => s.set_zoom((s.view_h - 32.0) / (page.page_h * 96.0 / 72.0))
+        _ => {
+            let r = s.e.run(id, a)
+            if r is .Ok(_) { for f in ["text", "with", "title", "subtitle", "label"] { s.typed.push(a.text(f)) } }
+            return r
+        }
+    }
+    .Ok("")
+}
+
+/// A key press as the command table writes it, such as `Ctrl+Shift+L`.
+priv fn combo(key: ui.KeyIn, mods: ui.Mods) -> str {
+    let name = match key {
+        .Char { ch } => {
+            let u = layout.upper(ch)
+            // Shifted keys arrive as the plain key on some layouts and as the symbol on others.
+            let w = if !mods.shift { u } else { match u { 46u32 => 62u32, 44u32 => 60u32, 61u32 => 43u32, 56u32 => 42u32, _ => u } }
+            engine.from_code(w) ?? ""
+        }
+        .F { n } => "F$n", .Left => "Left", .Right => "Right", .Up => "Up", .Down => "Down", .Enter => "Enter", .Tab => "Tab", .Space => "Space", .Escape => "Esc"
+        .Backspace => "Backspace", .Delete => "Delete", .Home => "Home", .End => "End", .PageUp => "PageUp", .PageDown => "PageDown", _ => ""
+    }
+    "${if mods.cmd || mods.ctrl { "Ctrl+" } else { "" }}${if mods.opt { "Alt+" } else { "" }}${if mods.shift { "Shift+" } else { "" }}$name"
+}
+
+priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: ui.Cmds<Msg>) -> bool needs { ui.WindowHost } {
+    let shift = mods.shift
+    let word = mods.cmd || mods.ctrl
+    if !mods.opt {
+        let done = true
+        match key {
+            .Left => s.e.travel(if word { .WordLeft } else { .Left }, shift)
+            .Right => s.e.travel(if word { .WordRight } else { .Right }, shift)
+            .Up if !word => s.e.travel(.Up, shift)
+            .Down if !word => s.e.travel(.Down, shift)
+            .Home => s.e.travel(if word { .DocStart } else { .LineStart }, shift)
+            .End => s.e.travel(if word { .DocEnd } else { .LineEnd }, shift)
+            .PageUp => s.e.travel(.PageUp, shift)
+            .PageDown => s.e.travel(.PageDown, shift)
+            .Backspace => s.e.erase(false, word)
+            .Delete => s.e.erase(true, word)
+            .Enter if !word && !shift => s.e.new_paragraph()
+            .Tab if !word => if s.e.in_table() { s.e.next_cell(shift) } else if s.e.caret.at == 0u64 && !s.e.has_selection() && s.e.d.level_of(s.e.d.resolve_at(s.e.caret.para)) is .Some(_) { let _ = s.e.run(if shift { "para.outdent" } else { "para.indent" }, engine.Args.none()) } else { s.e.insert("\t") }
+            .Space if !word => s.e.insert(" ")
+            _ => done = false
+        }
+        if done { return true }
+    }
+    if !word && !mods.opt && key is .Char { .. } { return false }
+    let .Some(id) = s.keys.lookup(combo(key, mods)) else {
+        if key is .Char { ch: 45u32 } && word && !shift { s.set_zoom(s.zoom - 0.1); return true }
+        return false
+    }
+    let run = id.clone()
+    start_command(mut s, run, host, mut cmds)
+    true
+}

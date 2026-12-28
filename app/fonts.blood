@@ -16,9 +16,34 @@ pub struct Loaded {
 /// Loads regular, bold, italic and bold italic of every font the document names.
 pub fn load_fonts(d: doc.Document) -> Loaded needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let out = Loaded { book: font.Book.new(), faces: layout.Faces.new(), found: [], files: [] }
+    out.load(d, 1u64)
+    if out.book.faces.len() == 0u64 {
+        out.book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+        out.found.push("")
+        out.files.push("")
+    }
+    out
+}
+
+/// Loads fonts the document has named since it had `from` of them. Returns the slots added.
+pub fn add_fonts(mut book: font.Book, mut faces: layout.Faces, mut found: Vec<str>, d: doc.Document, from: u64) -> Vec<(u32, str)> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let l = Loaded { book: std.mem.replace(mut book, font.Book.new()), faces: std.mem.replace(mut faces, layout.Faces.new()), found: std.mem.take(mut found), files: [] }
+    let n = l.found.len()
+    for _ in 0..n { l.files.push("") }
+    l.load(d, from)
+    let out: Vec<(u32, str)> = []
+    for i in n..l.files.len() { out.push((i.to_u32(), l.files[i].clone())) }
+    let Loaded { book: b, faces: f, found: g, .. } = move l
+    book = move b
+    faces = move f
+    found = move g
+    out
+}
+
+priv fn Loaded.load(mut out: Loaded, d: doc.Document, from: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let cmds: Vec<std.sys.Command> = []
     let keys: Vec<u32> = []
-    for i in 1..d.fonts.len() {
+    for i in from..d.fonts.len() {
         for style in 0..4u64 {
             if keys.len() >= MAX_FACES { break }
             let bold = if style & 2u64 != 0u64 { "bold" } else { "regular" }
@@ -39,11 +64,6 @@ pub fn load_fonts(d: doc.Document) -> Loaded needs { std.sys.Process, std.sys.Fs
         let slot = out.slot_for(parts[1u64], index & 0xffffu64)
         if slot is .Some(s) { out.faces.slots.insert(keys[i], s) }
     }
-    if out.book.faces.len() == 0u64 {
-        out.book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
-        out.files.push("")
-    }
-    out
 }
 
 pub fn Loaded.slot_for(mut out: Loaded, file: str, index: u64) -> Option<u32> needs { std.sys.Fs, std.sys.Env } {
