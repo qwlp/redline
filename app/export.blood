@@ -208,7 +208,7 @@ pub fn export(mut s: State, to: str, printing: bool) -> Result<str, str> needs {
     let path = to.clone()
     if printing {
         let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"
-        path = "$dir/wordcraft-print-${std.perf.now_ns()}.pdf"
+        path = "$dir/redline-print-${std.perf.now_ns()}.pdf"
     }
     std.sys.Fs.write_atomic(path, p.bytes.view_of()) catch { std.sys.IoError { .. } => return .Err("$path can't be written") }
     if !printing { return .Ok("Exported $path.$note") }

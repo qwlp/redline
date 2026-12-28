@@ -611,7 +611,7 @@ pub fn write_odt_as(move d: doc.Document, how: u32) -> Vec<u8> {
     let head = if o.changes.is_empty() && !o.d.track { "" } else { "<text:tracked-changes text:track-changes=\"${o.d.track}\">${o.changes}</text:tracked-changes>" }
     let content = "$TOP<office:document-content $NAMES>$autos<office:body><office:text>$head$body</office:text></office:body></office:document-content>"
     let looks = "$TOP<office:document-styles $NAMES><office:styles>$styles</office:styles><office:automatic-styles>$lists${o.autos}$layouts</office:automatic-styles><office:master-styles>$masters</office:master-styles></office:document-styles>"
-    let about = "$TOP<office:document-meta $NAMES><office:meta><meta:generator>WordCraft</meta:generator>"
+    let about = "$TOP<office:document-meta $NAMES><office:meta><meta:generator>Redline</meta:generator>"
     let tags = ["dc:title", "dc:subject", "meta:initial-creator", "meta:keyword", "dc:description"]
     for i in 0..5u64 { if !o.d.about[i].is_empty() { about.push("<${tags[i]}>${docx.esc(o.d.about[i])}</${tags[i]}>") } }
     about.push("</office:meta></office:document-meta>")

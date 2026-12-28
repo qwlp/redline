@@ -86,13 +86,13 @@ pub fn unlock(move file: Vec<u8>, password: str) -> Result<Vec<u8>, str> {
     if size > body.len() { return .Err("The file is damaged") }
     let (major, minor) = (u16_at(info, 0u64), u16_at(info, 2u64))
     if minor == 2u32 && major >= 2u32 && major <= 4u32 { return unlock_old(info, body, size, password) }
-    if major != 4u32 || minor != 4u32 { return .Err("The file is locked in a way WordCraft can't open") }
+    if major != 4u32 || minor != 4u32 { return .Err("The file is locked in a way Redline can't open") }
     let t = std.text.from_utf8_slice(info[8u64..info.len()]) catch { _ => return .Err("The file is damaged") }
     let at = (try t.find("encryptedKey ")).ok() ?? return .Err("The file isn't locked with a password")
     let one = "<encryptedKey ${t[at + 13u64..t.len()]}"
     let key_part = (try t.find("<keyData ")).ok() ?? return .Err("The file is damaged")
     let two = t[key_part..t.len()].clone()
-    for p in [one.clone(), two.clone()] { if told(p, "cipherAlgorithm") != "AES" || told(p, "cipherChaining") != "ChainingModeCBC" { return .Err("The file is locked in a way WordCraft can't open") } }
+    for p in [one.clone(), two.clone()] { if told(p, "cipherAlgorithm") != "AES" || told(p, "cipherChaining") != "ChainingModeCBC" { return .Err("The file is locked in a way Redline can't open") } }
     let spins = (try std.num.parse_u64(told(one, "spinCount"))).ok() ?? 0u64
     if spins > MOST_SPINS.to_u64() { return .Err("The file is damaged") }
     let kind = told(one, "hashAlgorithm")
@@ -136,7 +136,7 @@ priv fn unlock_old(info: Vec<u8>, body: Vec<u8>, size: u64, password: str) -> Re
     let head = u32_at(info, 8u64).to_u64()
     let bits = u32_at(info, 28u64).to_u64()
     let alg = u32_at(info, 20u64)
-    if alg != 0x660eu32 && alg != 0x660fu32 && alg != 0x6610u32 { return .Err("The file is locked in a way WordCraft can't open") }
+    if alg != 0x660eu32 && alg != 0x660fu32 && alg != 0x6610u32 { return .Err("The file is locked in a way Redline can't open") }
     let v = 12u64 + head
     if v + 72u64 > info.len() || (bits != 128u64 && bits != 192u64 && bits != 256u64) { return .Err("The file is damaged") }
     let h = spun(password, info[v + 4u64..v + 20u64], 50000u32, "SHA1")

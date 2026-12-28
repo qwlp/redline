@@ -23,7 +23,7 @@ priv fn rows_in(path: str) -> Result<Vec<Vec<str>>, str> needs { std.sys.Fs } {
 
 /// Has another program make a picture file, puts that in the text and removes the file.
 priv fn shot_by(mut e: engine.Editor, first: Vec<str>, last: Vec<str>, bad: str) -> Result<str, str> needs { std.sys.Host } {
-    let file = std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "wordcraft-bl-${std.sys.Process.pid()}.picture")
+    let file = std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "redline-${std.sys.Process.pid()}.picture")
     let cmd = std.sys.command(first[0u64])
     for i in 1..first.len() { std.sys.arg(mut cmd, first[i]) }
     std.sys.arg(mut cmd, file)

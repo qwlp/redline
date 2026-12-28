@@ -227,7 +227,7 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
     let tree = out.outline(marks, leaves, first)
     let cat = out.object("<</Type /Catalog /Pages $root 0 R${if tree == 0u64 { "" } else { " /Outlines $tree 0 R" }}>>")
     let name = wide(title)
-    let info = out.object("<</Title <$name> /Producer (WordCraft)>>")
+    let info = out.object("<</Title <$name> /Producer (Redline)>>")
     let start = out.b.len()
     out.b.push_str("xref\n0 ${out.at.len() + 1u64}\n0000000000 65535 f \n")
     for a in out.at { let t = "${10000000000u64 + a}"; out.b.push_str("${t[1u64..11u64]} 00000 n \n") }

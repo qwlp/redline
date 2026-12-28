@@ -39,7 +39,7 @@ pub fn Editor.restrict(mut e: Editor, a: Args, salt: Vec<u8>) -> Result<str, str
     let lock = e.d.guard_lock.clone()
     if !(e.d.guard is .Open) && !lock.is_empty() {
         let parts = lock.split("|")
-        if parts.len() != 3u64 { return .Err("This document was restricted with a kind of password WordCraft can't check") }
+        if parts.len() != 3u64 { return .Err("This document was restricted with a kind of password Redline can't check") }
         let old = std.enc.base64_decode_vec(parts[1u64], .Standard) catch { std.Malformed { .. } => [] }
         let spins = std.num.min((try std.num.parse_u64(parts[2u64])).ok() ?? 0u64, 10000000u64).to_u32()
         if word.is_empty() { return .Err("Type the password this document was restricted with") }

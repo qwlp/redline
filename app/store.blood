@@ -1,4 +1,4 @@
-/// What WordCraft keeps between runs, all under the user's own configuration and state folders:
+/// What Redline keeps between runs, all under the user's own configuration and state folders:
 /// settings, words, templates, macros, copies of unsaved work and earlier versions.
 namespace app
 
@@ -16,7 +16,7 @@ pub fn needs_store(id: str) -> bool { STORE.contains(" $id ") }
 
 priv fn base(name: str, usual: str) -> str needs { std.sys.Env } {
     let root = match std.sys.Env.var(name) { .Some(d) if !d.is_empty() => d.clone(), _ => std.path.join(std.sys.Env.var("HOME") ?? "/tmp", usual) }
-    std.path.join(root, "wordcraft-bl")
+    std.path.join(root, "redline")
 }
 
 priv fn config(leaf: str) -> str needs { std.sys.Env } { std.path.join(base("XDG_CONFIG_HOME", ".config"), leaf) }
@@ -423,7 +423,7 @@ pub fn store_command(mut p: Prefs, mut e: engine.Editor, id: str, a: engine.Args
             }
             let t = if e.has_selection() { e.selected_text() } else { let x = ""; for i in e.caret.para..e.d.paras.len() { x.push(e.d.paras[i].text.replace("\u{fffc}", "")); x.push("\n") }; x }
             if t.trim().is_empty() { return .Err("There is nothing to read from here on") }
-            let file = std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "wordcraft-reading-${std.sys.Process.pid()}.txt")
+            let file = std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "redline-reading-${std.sys.Process.pid()}.txt")
             if !put(file, std.bytes.of_str(t)) { return .Err("The text can't be handed to the reader") }
             let voice = doc.lang_name(e.tongue()).lower()
             let cmd = std.sys.command("sh")

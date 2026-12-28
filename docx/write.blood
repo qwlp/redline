@@ -393,7 +393,7 @@ priv fn relate_all(d: doc.Document, mut p: Package, mut m: Markup, part: str, st
             let id = if x.starts_with("wc-media-") {
                 let n = std.num.parse_f64(x[9u64..x.len()]) catch { std.Malformed { .. } => 0.0 }
                 p.relate(part, "image", d.media[std.num.min(n.to_u64(), d.media.len() - 1u64)].part, false)?
-            } else if x.starts_with("wc-chart-") { p.relate(part, "chart", "word/charts/wordcraft${x[9u64..x.len()]}.xml", false)? } else { p.relate(part, "hyperlink", xml.decode(std.bytes.of_str(x[8u64..x.len()])), true)? }
+            } else if x.starts_with("wc-chart-") { p.relate(part, "chart", "word/charts/redline${x[9u64..x.len()]}.xml", false)? } else { p.relate(part, "hyperlink", xml.decode(std.bytes.of_str(x[8u64..x.len()])), true)? }
             m.ids.insert(x.clone(), move id)
         }
         for k in d.boxes_in(o.to_u32()) { relate_all(d, mut p, mut m, part, k)? }

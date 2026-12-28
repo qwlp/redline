@@ -10,8 +10,8 @@ priv fn why(e: docx.Error) -> str { match e { .NotADocument { why } => why.clone
 /// Opens `path`; a missing file is a new document that will be saved there.
 pub const NEEDS_WORD: str = "This file has a password. Type it in and open the file again"
 
-/// Opens a file. One with a password also opens with the word in WORDCRAFT_PASSWORD, for use without a window.
-pub fn open_file(path: str) -> Result<doc.Document, str> needs { std.sys.Fs, std.sys.Env } { open_with(path, std.sys.Env.var("WORDCRAFT_PASSWORD") ?? "") }
+/// Opens a file. One with a password also opens with the word in REDLINE_PASSWORD, for use without a window.
+pub fn open_file(path: str) -> Result<doc.Document, str> needs { std.sys.Fs, std.sys.Env } { open_with(path, std.sys.Env.var("REDLINE_PASSWORD") ?? "") }
 
 pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { std.sys.Fs } {
     if path.is_empty() { return .Ok(doc.Document.blank()) }
@@ -93,7 +93,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     if args.len() == 3u64 && args[0u64] == "convert" { return convert(args[1u64], args[2u64]) }
     // Part of a command is a mistake, not a file to open.
     if args.len() > 0u64 && (args[0u64] == "convert" || args[0u64] == "run") {
-        std.sys.Stdio.eprintln("Use: wordcraft convert IN OUT, or wordcraft run IN OUT \"id name=value;…\" …")
+        std.sys.Stdio.eprintln("Use: redline convert IN OUT, or redline run IN OUT \"id name=value;…\" …")
         return 2u8
     }
     if args.len() == 1u64 && args[0u64] == "commands" { return list_commands() }
@@ -156,7 +156,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             if was != (s.view_w, s.view_h, s.fine) { r.invalidate(ui.app.MAIN) }
         }
         let more = r.next(mut s,
-            { _, mut sh => { sh.window_with(ui.app.MAIN, "WordCraft Blood", spec); sh.on_close(.Leave); sh.on_quit(.Leave) } },
+            { _, mut sh => { sh.window_with(ui.app.MAIN, "Redline", spec); sh.on_close(.Leave); sh.on_quit(.Leave) } },
             { _, st, mut v => draw(st, mut v) },
             { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) },
         )

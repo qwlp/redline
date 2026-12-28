@@ -132,7 +132,7 @@ priv fn cached(file: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs, std
         .Some(d) if !d.is_empty() => d.clone()
         _ => { let home = std.sys.Env.var("HOME")?; std.path.join(home, ".cache") }
     }
-    let dir = std.path.join(root, "wordcraft/fonts")
+    let dir = std.path.join(root, "redline/fonts")
     let to = std.path.join(dir, "${bytes.len()}-${file.replace("/", "_")}")
     let there = std.sys.Fs.exists(to) catch { std.sys.IoError { .. } => false }
     if there { return .Some(move to) }

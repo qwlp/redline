@@ -403,7 +403,7 @@ pub fn Editor.change_picture(mut e: Editor, move bytes: Vec<u8>, kind: str, w: u
 /// Gives an object new picture bytes.
 pub fn Editor.new_media(mut e: Editor, mut o: doc.Object, move bytes: Vec<u8>, kind: str) {
     let m = e.d.media.len()
-    e.d.media.push(doc.Media { part: "word/media/wordcraft$m.$kind", bytes: move bytes })
+    e.d.media.push(doc.Media { part: "word/media/redline$m.$kind", bytes: move bytes })
     o.media = m.to_u32()
 }
 
