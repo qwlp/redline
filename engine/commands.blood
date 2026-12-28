@@ -79,8 +79,8 @@ styles.modify|Home|Styles|Modify style||name:Style:t:Normal;font:Font:t:;size:Si
 styles.updateToMatch|Home|Styles|Update style to match||
 styles.delete|Home|Styles|Delete style||name:Style:t:
 edit.find|Home|Editing|Find|Ctrl+F|text:Find:t:;case:Match case:b:no;word:Whole words:b:no
-edit.findNext|Home|Editing|Find next|F3|
-edit.findPrevious|Home|Editing|Find previous|Shift+F3|
+edit.findNext|Home|Editing|Find next|Shift+F4|
+edit.findPrevious|Home|Editing|Find previous|Ctrl+Shift+F4|
 edit.replace|Home|Editing|Replace|Ctrl+H|text:Find:t:;with:Replace with:t:;case:Match case:b:no;word:Whole words:b:no
 edit.replaceAll|Home|Editing|Replace all||text:Find:t:;with:Replace with:t:;case:Match case:b:no;word:Whole words:b:no
 edit.goto|Home|Editing|Go to|Ctrl+G|page:Page:n:1
@@ -147,9 +147,9 @@ insert.icon|Insert|Illustrations|Line drawing||name:Such as star heart house clo
 design.effects|Design|Document|Effects on shapes||kind:Every shape has:c=nothing/shadow:shadow
 view.numeral|View|Show|Digits||value:Digits look:c=western/eastern/context:western
 file.encrypt|File|About|Password||password:Password (nothing takes it away):t:;again:The same once more:t:
-table.draw|||Draw a table line||page:Page:n:1;x:From left:n:0;y:From top:n:0;x2:To left:n:0;y2:To top:n:0
-table.eraser|||Rub out a table line||page:Page:n:1;x:From left:n:0;y:From top:n:0
-table.borderPainter|||Paint a table line||page:Page:n:1;x:From left:n:0;y:From top:n:0;size:Width in points:n:0.5;color:Color:k:000000
+table.draw|||Draw a table||
+table.eraser|||Rub out lines||
+table.borderPainter|||Paint borders||size:Width in points:n:0.5;color:Color:k:000000
 chart.type|Insert|Chart|Chart kind||kind:Kind:c=column/stacked column/bar/stacked bar/line/area/stacked area/pie/ring/dots:column
 chart.editData|Insert|Chart|Chart numbers||names:Names, with a semicolon between:t:;values:Numbers, such as Sales=1,2,3:t:
 chart.title|Insert|Chart|Chart title||title:Title (blank for none):t:

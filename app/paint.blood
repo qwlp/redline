@@ -91,6 +91,11 @@ pub fn paint_other(s: State, mut v: ui.View<Msg>) {
 
 /// The selected object, if it is in view.
 pub fn State.chosen(s: State, ink: paper.Ink) -> Option<paper.Spot> {
+    // The box being typed in keeps its frame, so that it can be moved and sized meanwhile.
+    if s.e.active != 0u32 && s.e.d.stories[s.e.active.to_u64()].kind is .Box {
+        let k = s.e.active
+        for p in ink.spots { if s.e.shows(s.e.d.drawings[s.e.d.objects[p.object.to_u64()].drawing.to_u64()]).0 == k { return if s.e.d.drawings[s.e.d.objects[p.object.to_u64()].drawing.to_u64()].table { .None } else { .Some(p) } } }
+    }
     if !s.e.has_selection() { return .None }
     let (_, o) = s.e.object_here() ?? return .None
     for p in ink.spots { if p.object == o { return .Some(p) } }

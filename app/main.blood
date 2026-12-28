@@ -399,8 +399,12 @@ priv fn State.click_object(mut s: State, x: f32, y: f32, clicks: u32) -> bool {
     if s.chosen(ink) is .Some(p) {
         for i in 0..8u32 {
             let (hx, hy) = handle_at(p, i)
-            if std.f32.abs(x - hx) <= 6.0 && std.f32.abs(y - hy) <= 6.0 { s.grab = .Some(Grab { handle: i, x, y, from: p, now: p }); return true }
+            if std.f32.abs(x - hx) <= 6.0 && std.f32.abs(y - hy) <= 6.0 { s.e.leave_box(); s.grab = .Some(Grab { handle: i, x, y, from: p, now: p }); return true }
         }
+        // Its edge moves it, a little way outside too.
+        let out = x < p.x - 4.0 || x > p.x + p.w + 4.0 || y < p.y - 4.0 || y > p.y + p.h + 4.0
+        let within = x > p.x + 5.0 && x < p.x + p.w - 5.0 && y > p.y + 5.0 && y < p.y + p.h - 5.0
+        if !out && !within && p.floats && clicks == 1u32 { s.e.leave_box(); s.grab = .Some(Grab { handle: 8u32, x, y, from: p, now: p }); return true }
     }
     let best: Option<paper.Spot> = .None
     let z: i32 = -1i32

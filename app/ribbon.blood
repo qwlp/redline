@@ -98,7 +98,7 @@ view.ruler|View|Show|Ruler||
 view.gridlines|View|Show|Gridlines||
 table.viewGridlines|Table|Look|Show cell edges||
 view.navigationPane|View|Show|Headings pane||
-view.focus|View|Show|Only the pages|F11|
+view.focus|View|Show|Only the pages||
 view.vertical|View|Zoom|Pages one above another||
 view.sideToSide|View|Zoom|Pages in a row||
 view.multiplePages|View|Zoom|Several pages||pages:Side by side:n:2
@@ -281,8 +281,10 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
         return
     }
     if !s.more.is_empty() {
+        let listed: u32 = 0u32
+        for x in s.commands { if x.tab == s.tab && x.group == s.more { listed += 1u32 } }
         ui.kit.dialog(mut v, "more", true, s.more, s.theme(), .Close) { mut v =>
-            v.scroll("list", ui.Box { h: .Fixed { pt: 380.0 } }) { mut v =>
+            v.scroll("list", ui.Box { h: .Fixed { pt: std.num.min(listed.to_f32() * 21.0 + 6.0, 380.0) } }) { mut v =>
                 for x in s.commands { if x.tab == s.tab && x.group == s.more { row_button(s, mut v, x) } }
             }
         }
