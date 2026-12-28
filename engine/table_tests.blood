@@ -57,7 +57,7 @@ priv fn everything(e: Editor) -> str {
     e.d.text_of(doc.Pos { para: 0u64, at: 0u64 }, doc.Pos { para: e.d.paras.len() - 1u64, at: e.d.paras[e.d.paras.len() - 1u64].text.len() })
 }
 
-priv fn anywhere(e: Editor, mut random: std.Tape) -> doc.Pos {
+fn anywhere(e: Editor, mut random: std.Tape) -> doc.Pos {
     let para = random.pick(e.d.paras.len())
     doc.Pos { para, at: random.pick(e.d.paras[para].text.len() + 1u64) }
 }
@@ -202,4 +202,18 @@ test "a section whose text runs down the page has lines as long as the page is t
     assert g.turn == 1u32 && g.width > was && std.f32.abs(e.l.pages[0u64].height - was) < 0.1
     let d = again(mut e)
     assert d.section_at(0u64).turn == 1u32
+}
+
+test "a new row or column looks like the one it was made from" {
+    let e = editor_with_table(2u64, 2u64)
+    let i: u64 = 0u64
+    while e.d.paras[i].cell == 0u32 { i += 1u64 }
+    e.set_caret(doc.Pos { para: i, at: 0u64 }, false)
+    e.format_paras(doc.ParaProps { after: 0i32, align: .Center })
+    e.edit_table(.RowBelow)
+    e.set_caret(doc.Pos { para: i, at: 0u64 }, false)
+    e.edit_table(.ColumnRight)
+    // Down the first column: the first cell of each row is every third from the first.
+    assert e.d.paras[i + 1u64].props.align is .Center
+    assert e.d.paras[i + 3u64].props.after == 0i32 && e.d.paras[i + 3u64].props.align is .Center
 }

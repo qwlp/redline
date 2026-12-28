@@ -406,3 +406,12 @@ pub fn Editor.new_media(mut e: Editor, mut o: doc.Object, move bytes: Vec<u8>, k
     e.d.media.push(doc.Media { part: "word/media/wordcraft$m.$kind", bytes: move bytes })
     o.media = m.to_u32()
 }
+
+/// The object that alone is selected.
+pub fn Editor.chosen_object(e: Editor) -> Option<u32> {
+    let (a, b) = e.range()
+    if a.para != b.para || b.at != a.at + 3u64 { return .None }
+    let o = e.d.formats[e.d.paras[a.para].format_at(b.at).to_u64()].object
+    if o == 0u32 { return .None }
+    if e.d.objects[o.to_u64()].kind is .Inline { .Some(o) } else { .None }
+}

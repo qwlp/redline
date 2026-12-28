@@ -88,3 +88,20 @@ test "a link written as a field, one to a bookmark and a line of the contents al
     assert line.len() == 1u64
     assert back.d.paras[line[0u64].goes ?? 0u64].text == "Three"
 }
+
+test "moving or copying words elsewhere changes nothing else, and one undo brings it all back" (seed: u64, mut random: std.Tape) {
+    let _ = seed
+    let e = open("one two\nthree\n\nfour five six")
+    let was = all(e)
+    let (a, b, to) = (anywhere(e, mut random), anywhere(e, mut random), anywhere(e, mut random))
+    e.set_caret(a, false)
+    e.set_caret(b, true)
+    let words = e.selected_text()
+    let copy = random.pick(2u64) == 1u64
+    if e.move_text(to, copy) {
+        assert e.selected_text() == words
+        assert all(e).len() == was.len() + (if copy { words.len() } else { 0u64 })
+        e.undo_once()
+        assert all(e) == was
+    }
+}

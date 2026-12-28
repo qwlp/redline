@@ -77,7 +77,7 @@ pub fn Editor.edit_table(mut e: Editor, what: TableEdit) {
                 // A new row inside a merge becomes part of it.
                 let below = r + 1u64 < n && e.d.covered(table, r + 1u64, c.col)
                 if (what is .RowAbove && c.merge is .Continue) || (what is .RowBelow && below) { q.merge = .Continue }
-                extra.push(doc.Plan { from: 0u32, cell: move q })
+                extra.push(doc.Plan { from: 0u32, cell: move q, like: ix })
             }
             if what is .DeleteRow && r == row + 1u64 && c.merge is .Continue {
                 // The merge began in the deleted row, so it now begins here.
@@ -90,7 +90,7 @@ pub fn Editor.edit_table(mut e: Editor, what: TableEdit) {
             if what is .ColumnLeft | .ColumnRight {
                 c.resized = true
                 if edge > c.col && edge < c.col + c.span { c.span += 1u32; added = true } else if edge <= c.col {
-                    if !added { let q = empty_like(c); q.col = edge; q.span = 1u32; list.push(doc.Plan { from: 0u32, cell: move q }); added = true }
+                    if !added { let q = empty_like(c); q.col = edge; q.span = 1u32; let like = if what is .ColumnRight && list.len() > 0u64 { list[list.len() - 1u64].from } else { ix }; list.push(doc.Plan { from: 0u32, cell: move q, like }); added = true }
                     c.col += 1u32
                 }
             }
@@ -109,7 +109,7 @@ pub fn Editor.edit_table(mut e: Editor, what: TableEdit) {
             let q = empty_like(e.d.cells[kept.cells[kept.cells.len() - 1u64].to_u64()])
             q.col = edge
             q.span = 1u32
-            list.push(doc.Plan { from: 0u32, cell: move q })
+            list.push(doc.Plan { from: 0u32, cell: move q, like: kept.cells[kept.cells.len() - 1u64] })
         }
         if what is .RowAbove && r == row { rows.push(blank_row(kept)); plans.push(std.mem.take(mut extra)) }
         // Deleting a column can leave a row with no cells of its own.

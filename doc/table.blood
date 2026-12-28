@@ -168,7 +168,9 @@ pub fn Document.cell_range(d: Document, near: u64, cell: u32) -> (u64, u64) {
 }
 
 /// How a changed table is made: each new cell either takes an old cell's text or starts empty.
-pub struct Plan { pub from: u32, pub cell: Cell }
+pub struct Plan { pub from: u32, pub cell: Cell
+    /// For a new cell, one whose text it takes the look of.
+    pub like: u32 = 0u32 }
 
 pub fn Cell.duplicate(c: Cell) -> Cell { c.clone() }
 
@@ -182,7 +184,7 @@ pub fn Document.rebuild(mut d: Document, para: u64, move grid: Vec<i32>, move ro
     for plan in move plans {
         rows[ri].cells.clear()
         for p in move plan {
-            let Plan { from, cell } = move p
+            let Plan { from, cell, like } = move p
             let ix = d.cells.len().to_u32()
             cell.table = id
             cell.row = ri.to_u32()
@@ -203,7 +205,13 @@ pub fn Document.rebuild(mut d: Document, para: u64, move grid: Vec<i32>, move ro
             }
             if made.len() == n {
                 let rev = d.stamp()
-                made.push(Para { text: "", spans: [Span { end: 0u32, format: 0u32 }], props: ParaProps {}, cell: ix, rev })
+                let q = Para { text: "", spans: [Span { end: 0u32, format: 0u32 }], props: ParaProps {}, cell: ix, rev }
+                if like != 0u32 { for i in a..b { if d.paras[i].cell == like {
+                    q.props = ParaProps { ins: 0u32, del: 0u32, section: 0u32, block: 0u32, ..d.paras[i].props }
+                    let c = d.formats[d.paras[i].spans[d.paras[i].spans.len() - 1u64].format.to_u64()]
+                    q.spans[0u64].format = d.intern(CharProps { object: 0u32, ins: 0u32, del: 0u32, ..c })
+                } } }
+                made.push(move q)
             }
         }
         ri += 1u64

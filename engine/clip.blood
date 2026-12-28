@@ -134,3 +134,39 @@ pub fn Editor.paste_fitting(mut e: Editor, text: str) {
     }
     e.insert_paras(all)
 }
+
+/// Moves the selection to a place outside it, or copies it there, and selects it. False if it can't go.
+pub fn Editor.move_text(mut e: Editor, to: doc.Pos, copy: bool) -> bool {
+    let (a, b) = e.range()
+    if a == b || e.has_block() || to.para >= e.d.paras.len() || (!to.before(a) && !b.before(to)) { return false }
+    // Whole rows aren't text to be put in a line.
+    for i in a.para..b.para + 1u64 { if e.d.paras[i].cell != e.d.paras[a.para].cell { return false } }
+    let steps = e.undo.len()
+    let words = e.copied()
+    let after = b.before(to)
+    if !copy && !after { e.set_caret(a, false); e.set_caret(b, true); e.erase(true, false); if e.has_selection() { return false } }
+    e.set_caret(to, false)
+    e.insert_paras(words)
+    let end = e.caret
+    let start = to
+    if !copy && after {
+        e.set_caret(a, false)
+        e.set_caret(b, true)
+        let size = e.d.paras[a.para].text.len() + e.d.paras.len()
+        e.erase(true, false)
+        // Tracked, the old words stay where they were.
+        if size != e.d.paras[a.para].text.len() + e.d.paras.len() {
+            start = drawn_up(start, a, b)
+            end = drawn_up(end, a, b)
+        }
+    }
+    e.set_caret(start, false)
+    e.set_caret(end, true)
+    if e.undo.len() > steps { e.join_steps(e.undo.len() - steps) }
+    true
+}
+
+/// Where a place after `b` is once everything from `a` to `b` is gone.
+priv fn drawn_up(p: doc.Pos, a: doc.Pos, b: doc.Pos) -> doc.Pos {
+    if p.para == b.para { doc.Pos { para: a.para, at: p.at - b.at + a.at } } else { doc.Pos { para: p.para - (b.para - a.para), at: p.at } }
+}

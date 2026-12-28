@@ -90,6 +90,7 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>) {
     }
     s.fresh_ink(mut l)
     if !l.ops.is_empty() { show_layer(s, mut v, ink, l, 5000u64) }
+    if !s.touch.composing.is_empty() { let q = composing_layer(s); show_layer(s, mut v, q, q.body, 5001u64) }
 }
 
 /// The pages at the other pane's scroll, without the caret.
@@ -272,7 +273,7 @@ priv fn paint_story(s: State, mut v: paper.Ink, ix: u32, page: u64, ox: f32, top
 
 pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.Layout, page: u64, ox: f32, oy: f32, live: bool, b: Brush) {
     let k = b.k
-    let (from, to) = s.e.range()
+    let (from, to) = s.lit()
     let blocked = live && s.e.has_block()
     let selecting = live && from != to
     for f in l.pages[page].floats { paint_float(s, mut v, f, (oy - s.sheet(b.page).y) / k, b) }

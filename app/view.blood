@@ -8,7 +8,7 @@ pub enum Msg {
     /// `low` tells which pane, when there are two.
     Down { x: f32, y: f32, clicks: u32, shift: bool, block: bool, low: bool, follow: bool }
     Drag { x: f32, y: f32 }
-    Up
+    Up { copy: bool }
     Wheel { dy: f32, zoom: bool, low: bool }
     /// Puts the caret at a heading.
     Go { para: u64 }
@@ -37,6 +37,18 @@ pub enum Msg {
     Hunt { edit: ui.FieldChange }
     /// The window was asked to close.
     Leave
+    /// The right button, on the pages.
+    Menu { x: f32, y: f32 }
+    /// A line of that menu.
+    Choose { ix: u64 }
+    /// The pointer came over the pages or left them.
+    Over { on: bool }
+    /// What an input method has put together so far.
+    Compose { text: str }
+    /// Tells the input method where the caret is once more.
+    Settle
+    /// A selection being pulled past the edge goes on.
+    Pull
     /// What to do with unsaved work first: save, drop or stay.
     Part { how: str }
 }
@@ -121,6 +133,7 @@ pub struct State {
     pub orders: Vec<str>
     /// Text put in since the fonts were last checked.
     pub typed: str
+    pub touch: Touch
     /// Lines of generated lists and the paragraphs they are about, while a PDF is made.
     pub leads: Map<u64, u64>
 }
@@ -400,8 +413,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             if s.panes.split && s.panes.low { other_pane(s, mut v, area) }
             let g = v.open_stack("pages", ui.Box { h: .Fill, style: area })
             paint_pages(s, mut v)
+            menu_box(s, mut v)
             v.end(move g)
-            v.on_input() { move e => route(e, s.pressed, s.panes.low) }
+            v.on_input() { move e => route(e, s.pressed, s.panes.low, s.touch.over) }
             if s.panes.split && !s.panes.low { other_pane(s, mut v, area) }
             }
             if s.shows_beside() && !s.panes.focus { beside_pane(s, mut v) } else if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v) }
@@ -428,15 +442,19 @@ priv fn other_pane(s: State, mut v: ui.View<Msg>, area: ui.StyleId) {
     let g = v.open_stack("other", ui.Box { h: .Fill, style: area })
     paint_other(s, mut v)
     v.end(move g)
-    v.on_input() { move e => route(e, false, !s.panes.low) }
+    v.on_input() { move e => route(e, false, !s.panes.low, true) }
 }
 
-priv fn route(e: ui.InputEvent, pressed: bool, low: bool) -> ui.Reply<Msg> {
+priv fn route(e: ui.InputEvent, pressed: bool, low: bool, over: bool) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button: .Left, clicks } => .Send(.Down { x: e.x, y: e.y, clicks, shift: e.mods.shift, block: e.mods.opt, low, follow: e.mods.ctrl || e.mods.cmd })
+        .Down { button: .Right, .. } => .Send(.Menu { x: e.x, y: e.y })
         // Moving without the button held changes nothing, so it must not cause a frame.
-        .Move => if pressed { .Send(.Drag { x: e.x, y: e.y }) } else { .Pass }
-        .Up { .. } | .Cancel => .Send(.Up)
+        .Move => if pressed { .Send(.Drag { x: e.x, y: e.y }) } else if !over { .Send(.Over { on: true }) } else { .Pass }
+        .Leave => .Send(.Over { on: false })
+        .Up { button: .Left } => .Send(.Up { copy: e.mods.ctrl || e.mods.cmd })
+        .Cancel => .Send(.Up { copy: false })
+        .Composing { text, .. } => .Send(.Compose { text: text.clone() })
         .Wheel { dy, .. } => .Send(.Wheel { dy, zoom: e.mods.cmd, low })
         .Key { key, .. } => .Send(.Key { key, mods: e.mods })
         // Alt with a letter comes as the letter it would type.
