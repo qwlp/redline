@@ -99,6 +99,8 @@ priv fn leaves(mut s: State, only: Option<u64>) -> Vec<paper.Leaf> {
     let at = s.e.caret
     s.e.set_caret(at, false)
     let panes = std.mem.replace(mut s.panes, Panes.new())
+    let size = s.size
+    s.size = 1.0
     let old = (s.zoom, s.scroll, s.view_w, s.view_h, s.marks)
     s.zoom = paper.SCALE * 72.0 / 96.0
     s.window = false
@@ -117,6 +119,7 @@ priv fn leaves(mut s: State, only: Option<u64>) -> Vec<paper.Leaf> {
         out.push(paper.Leaf { ink: move ink, w: t.geo.page_w, h: t.geo.page_h, left: t.x, top: t.y, page: n, links: [] })
     }
     s.panes = move panes
+    s.size = size
     s.zoom = old.0
     s.scroll = old.1
     s.view_w = old.2

@@ -11,12 +11,39 @@ pub fn State.chrome(s: State) -> ui.Color { rgb(s.skin.chrome) }
 pub fn State.surface(s: State) -> ui.Color { rgb(s.skin.surface) }
 pub fn State.ink(s: State) -> ui.Color { rgb(s.skin.ink) }
 pub fn State.quiet(s: State) -> ui.Color { rgb(s.skin.quiet) }
-pub fn State.hair(s: State) -> ui.Color { rgb(s.skin.hair) }
+/// Fine lines, and what is behind things pointed at, are see-through, as they lie on glass.
+pub fn State.hair(s: State) -> ui.Color { s.film(s.skin.ink, if s.plain() { 0.34 } else { 0.14 }) }
 pub fn State.accent(s: State) -> ui.Color { rgb(s.skin.accent) }
 /// Behind what is switched on, pointed at and pressed.
-pub fn State.tint(s: State) -> ui.Color { rgb(s.skin.tint) }
-pub fn State.over(s: State) -> ui.Color { rgb(s.skin.over) }
-pub fn State.press(s: State) -> ui.Color { rgb(s.skin.press) }
+pub fn State.tint(s: State) -> ui.Color { s.film(s.skin.accent, if s.dark { 0.2 } else { 0.13 }) }
+pub fn State.over(s: State) -> ui.Color { s.film(s.skin.ink, 0.08) }
+pub fn State.press(s: State) -> ui.Color { s.film(s.skin.ink, 0.16) }
+
+/// A see-through color that looks on a panel as mixing that part of it in would. The window mixes
+/// light and not numbers, so in the dark far less of it is needed.
+pub fn State.film(s: State, c: u32, part: f32) -> ui.Color {
+    let (under, top, want) = (light_of(s.skin.surface), light_of(c), light_of(blend(s.skin.surface, c, part)))
+    let a = if std.f32.abs(top - under) < 0.02 { part } else { std.num.clamp((want - under) / (top - under), 0.004, 1.0) }
+    rgb(c).with_alpha(a)
+}
+
+/// Whether panels are solid: asked for, or a theme that is all contrast.
+pub fn State.plain(s: State) -> bool { s.prefs.get("glass") == "no" || contrast(s.skin.chrome, s.skin.ink) > 18.0 }
+
+/// What stands on a panel, and what is typed into.
+pub fn State.card(s: State) -> ui.Color { if s.plain() { s.surface() } else { s.film(0xffffffu32, if s.dark { 0.055 } else { 0.5 }) } }
+pub fn State.well(s: State) -> ui.Color { if s.plain() { s.chrome() } else if s.dark { ui.Color.srgb(0u8, 0u8, 0u8, 0.24) } else { ui.Color.srgb(255u8, 255u8, 255u8, 0.62) } }
+
+/// A panel of glass: what is under it shows through, blurred.
+pub fn State.glass(s: State, radius: f32) -> ui.Style {
+    let solid = s.plain()
+    ui.Style {
+        overlay: true, blocks_input: false, frost: if solid { 0.0 } else { 1.0 }, radius, squircle: true
+        bg: .Some(s.surface().with_alpha(if solid { 1.0 } else if s.dark { 0.8 } else { 0.66 }))
+        border_w: 1.0, border: .Some(if solid { s.hair() } else if s.dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.2) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.1) })
+        shadow_blur: 26.0, shadow_dy: 8.0, shadow_alpha: if s.dark { 0.42 } else { 0.24 }
+    }
+}
 
 pub fn State.theme(s: State) -> ui.tokens.Theme { if s.dark { .Dark } else { .Light } }
 
@@ -46,9 +73,12 @@ pub fn State.icon(s: State, id: str) -> u32 { match s.bar.art.lookup(id) { .Some
 
 pub fn State.icon_large(s: State, id: str) -> u32 { match s.bar.art.lookup(id) { .Some(a) => if a.1 != 0u32 { a.1 } else { a.0 }, .None => 0u32 } }
 
-/// An icon in the group that is open, from its top left corner.
-pub fn glyph(mut v: ui.View<Msg>, code: u32, x: f32, y: f32, size: f32, color: ui.Color) {
+/// An icon in the group that is open, from its top left corner: a soft shape in the accent and the lines over it.
+pub fn State.glyph(s: State, mut v: ui.View<Msg>, code: u32, x: f32, y: f32, size: f32, color: ui.Color) {
     if code == 0u32 { return }
+    let white = color == ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+    let soft = if white { color.with_alpha(0.28) } else { s.film(s.skin.accent, if s.dark { 0.27 } else { 0.2 }) }
+    let _ = v.paint_text(engine.from_code(code + 0x1000u32) ?? "", ui.PaintText { at: ui.Rect.new(x, y, size + 2.0, size), color: soft, font: ui.Font.sized(size, ICONS) })
     let _ = v.paint_text(engine.from_code(code) ?? "", ui.PaintText { at: ui.Rect.new(x, y, size + 2.0, size), color, font: ui.Font.sized(size, ICONS) })
 }
 
@@ -74,10 +104,10 @@ pub fn State.press_style(s: State, mut v: ui.View<Msg>, on: bool, radius: f32) -
 
 /// A button that is only an icon.
 pub fn State.icon_button(s: State, mut v: ui.View<Msg>, key: str, code: u32, x: f32, y: f32, size: f32, on: bool, say: str, move msg: Msg) {
-    let st = s.press_style(mut v, on, 5.0)
+    let st = s.press_style(mut v, on, 8.0)
     let g = at(mut v, key, x, y)
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(size, size) })
-    glyph(mut v, code, (size - 20.0) / 2.0, (size - 20.0) / 2.0, 20.0, if on { s.accent() } else { s.ink() })
+    s.glyph(mut v, code, (size - 20.0) / 2.0, (size - 20.0) / 2.0, 20.0, if on { s.accent() } else { s.ink() })
     v.end(move b)
     v.on_click(move msg)
     v.describe(0u8, say)
@@ -102,7 +132,7 @@ pub fn State.dialog(s: State, mut v: ui.View<Msg>, key: str, title: str, move ou
             v.spacer("top", .Fixed { pt: 0.0 }, .Fill)
             v.row("middle", ui.Box { h: .Hug }) { mut v =>
                 v.spacer("left", .Fill, .Fixed { pt: 0.0 })
-                let st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), radius: 14.0, pad: ui.Insets.all(20.0), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.3, fade_enter: true, enter_dy: 14.0 })
+                let st = v.style(ui.Style { blocks_input: true, pad: ui.Insets.all(22.0), fade_enter: true, enter_dy: 14.0, ..s.glass(20.0) })
                 v.col("panel", ui.Box { style: st, w: .Fixed { pt: 440.0 }, h: .Hug, gap: 14.0 }) { mut v =>
                     v.describe_dialog()
                     v.key(.Escape, ui.Mods {}, out.clone())
@@ -120,9 +150,9 @@ pub fn State.dialog(s: State, mut v: ui.View<Msg>, key: str, title: str, move ou
 /// A button of a dialog; the first one is filled.
 pub fn State.answer(s: State, mut v: ui.View<Msg>, key: str, label: str, first: bool, move msg: Msg) {
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(16.0, 7.0), radius: 6.0, font: ui.Font.sized(13.0, FIRM), border_w: 1.0
+        pad: ui.Insets.xy(18.0, 8.0), radius: 10.0, font: ui.Font.sized(13.0, FIRM), border_w: 1.0
         border: .Some(if first { rgb(s.skin.fill) } else { s.hair() })
-        color: .Some(if first { rgb(s.skin.on_fill) } else { s.ink() }), bg: .Some(if first { rgb(s.skin.fill) } else { s.surface() })
+        color: .Some(if first { rgb(s.skin.on_fill) } else { s.ink() }), bg: .Some(if first { rgb(s.skin.fill) } else { s.card() })
         hover_bg: .Some(if first { rgb(blend(s.skin.fill, 0x000000u32, 0.14)) } else { s.over() }), pressed_bg: .Some(if first { rgb(blend(s.skin.fill, 0x000000u32, 0.28)) } else { s.press() })
     })
     v.button_styled(key, label, st, move msg)

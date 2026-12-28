@@ -1,0 +1,85 @@
+"""Icons a word processor needs that Phosphor doesn't have, drawn for this project on the same grid
+of 256 with the same line: 16 wide, or 12 for the large ones. Each gives its lines and the soft
+shape behind them, as SVG paths."""
+import math
+
+class Pen:
+    def __init__(self, w): self.w, self.d, self.b = w, [], []
+    def line(self, x1, y1, x2, y2):
+        r = self.w / 2; a = math.atan2(y2 - y1, x2 - x1); nx, ny = -math.sin(a) * r, math.cos(a) * r
+        self.d.append(f'M{x1-nx:.2f},{y1-ny:.2f}L{x2-nx:.2f},{y2-ny:.2f}A{r},{r},0,0,1,{x2+nx:.2f},{y2+ny:.2f}L{x1+nx:.2f},{y1+ny:.2f}A{r},{r},0,0,1,{x1-nx:.2f},{y1-ny:.2f}Z')
+        return self
+    def path(self, *p):
+        for a, b in zip(p, p[1:]): self.line(*a, *b)
+        return self
+    def round(self, x, y, w, h, r, turn=1):
+        if turn: return f'M{x+r:.2f},{y:.2f}H{x+w-r:.2f}A{r},{r},0,0,1,{x+w:.2f},{y+r:.2f}V{y+h-r:.2f}A{r},{r},0,0,1,{x+w-r:.2f},{y+h:.2f}H{x+r:.2f}A{r},{r},0,0,1,{x:.2f},{y+h-r:.2f}V{y+r:.2f}A{r},{r},0,0,1,{x+r:.2f},{y:.2f}Z'
+        return f'M{x+r:.2f},{y:.2f}A{r},{r},0,0,0,{x:.2f},{y+r:.2f}V{y+h-r:.2f}A{r},{r},0,0,0,{x+r:.2f},{y+h:.2f}H{x+w-r:.2f}A{r},{r},0,0,0,{x+w:.2f},{y+h-r:.2f}V{y+r:.2f}A{r},{r},0,0,0,{x+w-r:.2f},{y:.2f}Z'
+    def box(self, x, y, w, h, r=8):
+        k = self.w / 2
+        self.d.append(self.round(x - k, y - k, w + 2 * k, h + 2 * k, r + k) + self.round(x + k, y + k, w - 2 * k, h - 2 * k, max(r - k, 1), 0))
+        return self
+    def soft(self, x, y, w, h, r=6): self.b.append(self.round(x, y, w, h, r)); return self
+    def dot(self, x, y, r=None): r = r or self.w * .75; self.d.append(self.round(x - r, y - r, 2 * r, 2 * r, r)); return self
+    def lines(self, *rows):
+        for x1, x2, y in rows: self.line(x1, y, x2, y)
+        return self
+    def tip(self, x, y, way, k=24):
+        dx, dy = {'u': (0, 1), 'd': (0, -1), 'l': (1, 0), 'r': (-1, 0)}[way]
+        s = [(x + dx * k + dy * k, y + dy * k + dx * k), (x, y), (x + dx * k - dy * k, y + dy * k - dx * k)]
+        return self.path(*s)
+    def page(self): return self.box(48, 32, 160, 192)
+    def grid(self): return self.box(32, 48, 192, 160)
+    def letter(self, x1, x2, top, low):
+        m = (x1 + x2) / 2; k = (low - top) * .64; f = .64 * (m - x1)
+        return self.path((x1, low), (m, top), (x2, low)).line(m - f, top + k, m + f, top + k)
+
+I = {
+    'line-spacing': lambda p: p.line(56, 48, 56, 208).tip(56, 48, 'u').tip(56, 208, 'd').lines((120, 224, 64), (120, 224, 128), (120, 224, 192)),
+    'space-before': lambda p: p.line(128, 32, 128, 88).tip(128, 88, 'd').lines((40, 216, 128), (40, 216, 168), (40, 168, 208)),
+    'space-after': lambda p: p.line(128, 224, 128, 168).tip(128, 168, 'u').lines((40, 216, 48), (40, 216, 88), (40, 168, 128)),
+    'multilevel': lambda p: p.dot(44, 64).dot(84, 128).dot(124, 192).lines((80, 216, 64), (120, 216, 128), (160, 216, 192)),
+    'letter-a': lambda p: p.letter(56, 200, 48, 208),
+    'grow': lambda p: p.letter(28, 156, 64, 208).path((172, 88), (200, 56), (228, 88)),
+    'shrink': lambda p: p.letter(40, 144, 88, 208).path((172, 56), (200, 88), (228, 56)),
+    'letter-glow': lambda p: p.soft(72, 60, 112, 148, 40).letter(56, 200, 48, 208).line(216, 40, 216, 80).line(196, 60, 236, 60),
+    'letter-box': lambda p: p.box(40, 40, 176, 176).letter(88, 168, 80, 176),
+    'double-underline': lambda p: p.path((72, 40), (72, 112), (92, 144), (128, 156), (164, 144), (184, 112), (184, 40)).lines((64, 192, 188), (64, 192, 220)),
+    'merge-cells': lambda p: p.soft(36, 96, 184, 64).grid().lines((32, 224, 96), (32, 224, 160)).line(128, 48, 128, 96).line(128, 160, 128, 208),
+    'split-cells': lambda p: p.soft(36, 96, 184, 64).grid().lines((32, 224, 96), (32, 224, 160)).line(128, 104, 128, 116).line(128, 140, 128, 152),
+    'split-table': lambda p: p.box(32, 32, 192, 72).box(32, 152, 192, 72).line(128, 32, 128, 104).line(128, 152, 128, 224).soft(36, 36, 184, 64),
+    'row-delete': lambda p: p.box(32, 40, 192, 64).soft(36, 44, 184, 56).line(100, 148, 156, 204).line(156, 148, 100, 204),
+    'column-delete': lambda p: p.box(40, 32, 64, 192).soft(44, 36, 56, 184).line(148, 100, 204, 156).line(204, 100, 148, 156),
+    'cell-delete': lambda p: p.grid().line(128, 48, 128, 208).line(32, 128, 224, 128).soft(132, 132, 88, 72),
+    'table-row': lambda p: p.grid().soft(36, 96, 184, 60).lines((32, 224, 96), (32, 224, 160)),
+    'table-column': lambda p: p.grid().soft(96, 52, 64, 152).line(96, 48, 96, 208).line(160, 48, 160, 208),
+    'table-cell': lambda p: p.grid().soft(100, 100, 56, 56).lines((32, 224, 100), (32, 224, 156)).line(100, 48, 100, 208).line(156, 48, 156, 208),
+    'table-head': lambda p: p.grid().soft(36, 52, 184, 48).lines((32, 224, 100), (32, 224, 156)).line(128, 100, 128, 208),
+    'border-all': lambda p: p.box(40, 40, 176, 176).line(128, 40, 128, 216).line(40, 128, 216, 128),
+    'border-outside': lambda p: p.box(40, 40, 176, 176).soft(44, 44, 168, 168).dot(128, 128, 8).dot(128, 92, 8).dot(128, 164, 8).dot(92, 128, 8).dot(164, 128, 8),
+    'page-header': lambda p: p.page().soft(52, 36, 152, 44).line(48, 84, 208, 84),
+    'page-footer': lambda p: p.page().soft(52, 176, 152, 44).line(48, 172, 208, 172),
+    'page-margins': lambda p: p.page().soft(84, 68, 88, 120).line(84, 40, 84, 216).line(172, 40, 172, 216).line(56, 68, 200, 68).line(56, 188, 200, 188),
+    'page-break': lambda p: p.path((56, 32), (56, 88), (200, 88), (200, 32)).path((56, 224), (56, 168), (200, 168), (200, 224)).soft(60, 32, 136, 52).lines((32, 56, 128), (96, 160, 128), (200, 224, 128)),
+    'page-number': lambda p: p.page().soft(52, 36, 152, 184).path((108, 108), (132, 92), (132, 168)),
+    'page-border': lambda p: p.page().soft(80, 64, 96, 128).box(80, 64, 96, 128, 4),
+    'page-mark': lambda p: p.page().soft(52, 36, 152, 184).line(92, 164, 164, 92).line(92, 124, 124, 92).line(132, 164, 164, 132),
+    'page-notes': lambda p: p.page().soft(52, 160, 152, 60).lines((84, 172, 76), (84, 172, 112), (48, 208, 156), (84, 132, 190)),
+    'page-end': lambda p: p.page().soft(52, 36, 152, 56).lines((48, 208, 96), (84, 172, 132), (84, 172, 160), (84, 132, 188)),
+    'page-full': lambda p: p.page().soft(52, 36, 152, 184).path((88, 148), (88, 108)).path((116, 108), (116, 148)).path((160, 108), (160, 148)).dot(138, 118, 8).dot(138, 140, 8),
+    'orientation': lambda p: p.box(32, 40, 104, 152).soft(36, 44, 96, 144).path((168, 112), (224, 112), (224, 216), (104, 216)),
+    'text-wrap': lambda p: p.box(92, 88, 72, 72).soft(96, 92, 64, 64).lines((32, 224, 48), (32, 60, 104), (196, 224, 104), (32, 60, 148), (196, 224, 148), (32, 224, 204)),
+    'text-place': lambda p: p.box(40, 40, 84, 84).soft(44, 44, 76, 76).lines((160, 216, 56), (160, 216, 108), (40, 216, 164), (40, 216, 208)),
+    'text-inline': lambda p: p.box(88, 80, 80, 88).soft(92, 84, 72, 80).lines((32, 56, 168), (200, 224, 168), (32, 224, 212)),
+    'drop-cap': lambda p: p.soft(36, 44, 88, 96).letter(40, 120, 48, 136).lines((156, 216, 56), (156, 216, 96), (156, 216, 136), (40, 216, 176), (40, 168, 212)),
+    'text-down': lambda p: p.line(64, 40, 64, 216).line(112, 40, 112, 216).line(184, 40, 184, 208).tip(184, 216, 'd', 28),
+    'caption': lambda p: p.box(40, 40, 176, 120).soft(44, 44, 168, 112).path((56, 144), (100, 96), (136, 132), (160, 108), (200, 148)).line(72, 204, 184, 204),
+    'columns-text': lambda p: p.lines((40, 108, 56), (40, 108, 104), (40, 108, 152), (40, 108, 200), (148, 216, 56), (148, 216, 104), (148, 216, 152), (148, 216, 200)),
+    'justify-wide': lambda p: p.lines((40, 216, 64), (72, 184, 128), (40, 216, 192)).dot(48, 128, 8).dot(208, 128, 8),
+    'first-line': lambda p: p.soft(36, 44, 184, 40).lines((40, 216, 64)).dot(48, 128, 8).dot(96, 128, 8).dot(144, 128, 8).dot(48, 192, 8).dot(96, 192, 8),
+    'hanging': lambda p: p.lines((40, 216, 56), (104, 216, 104), (104, 216, 152), (104, 216, 200)).tip(72, 152, 'r', 28),
+    'compare': lambda p: p.box(32, 40, 80, 176).box(144, 40, 80, 176).soft(148, 44, 72, 168).lines((56, 88, 88), (168, 200, 88), (56, 88, 128), (168, 200, 168)),
+}
+
+def drawn(name, w):
+    p = Pen(w); I[name](p); return ''.join(p.d), ''.join(p.b)

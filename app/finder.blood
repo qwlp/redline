@@ -111,7 +111,7 @@ pub fn finder_box(s: State, mut v: ui.View<Msg>) {
     v.rect("away", ui.Box.fill())
     v.on_click(.Close)
     v.decorative()
-    let look = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(s.surface()), radius: 14.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.3, fade_enter: true, enter_dy: 10.0, pad: ui.Insets.all(16.0) })
+    let look = v.style(ui.Style { blocks_input: true, fade_enter: true, enter_dy: 10.0, pad: ui.Insets.all(18.0), ..s.glass(20.0) })
     let q = at(mut v, "place", (room - w) / 2.0, (high - h) / 2.0)
     let b = v.open_col("panel", ui.Box { style: look, gap: 12.0, ..ui.Box.fixed(w, h) })
     v.describe_dialog()
@@ -120,7 +120,7 @@ pub fn finder_box(s: State, mut v: ui.View<Msg>) {
     let top = v.open_row("top", ui.Box { h: .Fixed { pt: 34.0 }, gap: 10.0, align: .Center })
     let big = v.style(ui.Style { font: ui.Font.sized(16.0, STRONG), color: .Some(s.ink()) })
     v.text("title", s.finder.title, big)
-    let own = v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.ink()), bg: .Some(s.chrome()), border_w: 1.0, border: .Some(s.hair()), radius: 8.0, pad: ui.Insets.xy(11.0, 7.0) })
+    let own = v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.ink()), bg: .Some(s.well()), border_w: 1.0, border: .Some(s.hair()), radius: 8.0, pad: ui.Insets.xy(11.0, 7.0) })
     v.text_field("text", "Find by name, or paste a file's address", s.finder.seek, .{ style: own }, { move e => .Seek { edit: move e } })
     s.icon_button(mut v, "shut", s.icon("=close"), 0.0, 3.0, 28.0, false, "Close", .Close)
     v.end(move top)
@@ -132,7 +132,7 @@ pub fn finder_box(s: State, mut v: ui.View<Msg>) {
                 let on = x.path == s.finder.dir
                 let st = s.press_style(mut v, on, 7.0)
                 let k = v.open_stack_ix(i, ui.Box { h: .Fixed { pt: 34.0 }, style: st })
-                glyph(mut v, s.icon(x.when), 9.0, 7.0, 20.0, if on { s.accent() } else { s.ink() })
+                s.glyph(mut v, s.icon(x.when), 9.0, 7.0, 20.0, if on { s.accent() } else { s.ink() })
                 words(mut v, x.name, 37.0, 0.0, 118.0, 34.0, 13.0, s.ink(), if on { FIRM } else { THIN }, .Left)
                 v.end(move k)
                 v.on_click(.Into { path: x.path.clone() })
@@ -143,7 +143,7 @@ pub fn finder_box(s: State, mut v: ui.View<Msg>) {
             v.row("where", ui.Box { h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center }) { mut v =>
                 let st = s.press_style(mut v, false, 6.0)
                 let k = v.open_stack("up", ui.Box { style: st, ..ui.Box.fixed(28.0, 28.0) })
-                glyph(mut v, s.icon("=parent"), 4.0, 4.0, 20.0, s.ink())
+                s.glyph(mut v, s.icon("=parent"), 4.0, 4.0, 20.0, s.ink())
                 v.end(move k)
                 v.on_click(.Into { path: folder_of(s.finder.dir) })
                 v.describe(0u8, "The folder above")
@@ -181,7 +181,7 @@ pub fn finder_box(s: State, mut v: ui.View<Msg>) {
 }
 
 priv fn tile(s: State, mut v: ui.View<Msg>, x: Leaf, i: u64, w: f32) {
-    let st = v.style(ui.Style { radius: 9.0, bg: .Some(s.chrome()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), hover_border: .Some(s.accent()), pressed_bg: .Some(s.press()), animate: true })
+    let st = v.style(ui.Style { radius: 9.0, bg: .Some(s.card()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), hover_border: .Some(s.accent()), pressed_bg: .Some(s.press()), animate: true })
     let g = v.open_stack_at("tile", i, ui.Box { style: st, ..ui.Box.fixed(w, TALL) })
     words(mut v, x.name, 8.0, TALL - 25.0, w - 16.0, 20.0, 11.5, s.ink(), THIN, .Center)
     let shot: Option<(ui.ImageId, f32, f32)> = .None
@@ -192,7 +192,7 @@ priv fn tile(s: State, mut v: ui.View<Msg>, x: Leaf, i: u64, w: f32) {
         let p = at(mut v, "shot", (w - pw) / 2.0, 7.0 + (TALL - 36.0 - ph) / 2.0)
         v.image("i", ui.Size { w: pw, h: ph }, q.0)
         v.end(move p)
-    } else { glyph(mut v, s.icon(if x.folder { "=folder" } else { "=picture" }), w / 2.0 - 18.0, 30.0, 36.0, s.quiet()) }
+    } else { s.glyph(mut v, s.icon(if x.folder { "=folder" } else { "=picture" }), w / 2.0 - 18.0, 30.0, 36.0, s.quiet()) }
     v.end(move g)
     v.on_click(if x.folder { .Into { path: x.path.clone() } } else { .Found { path: x.path.clone() } })
     v.describe(0u8, x.name)

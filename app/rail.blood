@@ -76,7 +76,7 @@ pub fn rail_box(s: State, mut v: ui.View<Msg>, which: u32, mut zones: Vec<Zone>)
         let t = "Page ${std.num.min(s.page_under(s.view_h / 2.0) + 1u64, s.page_count())} of ${s.page_count()}"
         let tw = wide(mut v, t, 12.5) + 24.0
         let c = at(mut v, "page told", x - tw - 8.0, std.num.clamp(EDGE + r.1 + r.2 / 2.0 - 15.0, 4.0, std.num.max(h - 34.0, 4.0)))
-        let look = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), radius: 8.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.25, fade_enter: true, fade_exit: true })
+        let look = v.style(ui.Style { fade_enter: true, fade_exit: true, ..s.glass(12.0) })
         let k = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(tw, 30.0) })
         words(mut v, t, 0.0, 0.0, tw, 30.0, 12.5, s.ink(), FIRM, .Center)
         v.end(move k)

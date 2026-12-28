@@ -1,7 +1,7 @@
 /// The pane at the right: what was copied, styles, comments, descriptions of pictures, and shape settings.
 namespace app
 
-pub const SIDE_W: f32 = 240.0
+pub const SIDE_W: f32 = 256.0
 
 priv const SIDES: str = " edit.clipboardPane styles.pane view.altTextPane view.formatShapePane review.commentsPane "
 pub fn is_side(id: str) -> bool { SIDES.contains(" $id ") }
@@ -55,9 +55,9 @@ priv fn State.rows(s: State) -> (str, str, Vec<Row>) {
     }
 }
 
-pub fn side_pane(s: State, mut v: ui.View<Msg>) {
-    let look = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(8.0, 8.0) })
-    v.col("side", ui.Box { w: .Fixed { pt: SIDE_W }, h: .Fill, gap: 4.0, style: look }) { mut v =>
+pub fn side_pane(s: State, mut v: ui.View<Msg>, clear: ui.Insets) {
+    let look = v.style(ui.Style { pad: ui.Insets.all(12.0), ..s.glass(14.0) })
+    v.stack("side room", ui.Box { w: .Fixed { pt: SIDE_W }, h: .Fill, pad: ui.Insets { left: 0.0, right: 8.0, ..clear } }) { mut v => v.col("side", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: look }) { mut v =>
         let (title, none, all) = s.rows()
         let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
         v.row("top", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
@@ -73,7 +73,7 @@ pub fn side_pane(s: State, mut v: ui.View<Msg>) {
             }
             if all.len() > 200u64 { v.text("rest", "${all.len() - 200u64} more aren't listed", small) }
         }
-    }
+    } }
 }
 
 /// Keeps what was copied, the newest last.

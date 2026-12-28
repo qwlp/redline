@@ -452,7 +452,7 @@ priv fn panel(s: State, mut v: ui.View<Msg>, mut zones: Vec<Zone>, p: paper.Spot
     let f = if s.retouch.trial is .Some(t) { t.1 } else { s.e.d.finishes[s.e.d.objects[p.object.to_u64()].finish.to_u64()] }
     let tall: f32 = if light { 178.0 } else { 80.0 }
     let top = if y + BAR_H + 6.0 + tall < s.view_h { y + BAR_H + 6.0 } else { std.num.max(y - tall - 6.0, 4.0) }
-    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 9.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2, fade_enter: true, enter_dy: 6.0 })
+    let look = v.style(ui.Style { fade_enter: true, enter_dy: 6.0, ..s.glass(14.0) })
     zones.push(Zone { x, y: std.num.min(y, top), w: PANEL_W, h: std.num.max(top + tall, y + BAR_H) - std.num.min(y, top), shape: ARROW })
     let g = at(mut v, "panel", x, top)
     let b = v.open_stack("box", ui.Box { style: look, ..ui.Box.fixed(PANEL_W, tall) })
@@ -486,7 +486,7 @@ priv fn panel(s: State, mut v: ui.View<Msg>, mut zones: Vec<Zone>, p: paper.Spot
         let c: view (str, str, bool) = choices[i]
         let w = wide(mut v, c.1, 12.0) + 18.0
         if cx + w > PANEL_W - 8.0 { cx = 10.0; cy += 32.0 }
-        let st = v.style(ui.Style { radius: 13.0, border_w: 1.0, border: .Some(if c.2 { s.accent() } else { s.hair() }), bg: .Some(if c.2 { s.tint() } else { s.surface() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
+        let st = v.style(ui.Style { radius: 13.0, border_w: 1.0, border: .Some(if c.2 { s.accent() } else { s.hair() }), bg: .Some(if c.2 { s.tint() } else { s.card() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
         let q = at(mut v, "chip$i", cx, cy)
         let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
         words(mut v, c.1, 0.0, 0.0, w, 26.0, 12.0, if c.2 { s.accent() } else { s.ink() }, THIN, .Center)

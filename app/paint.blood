@@ -38,7 +38,7 @@ priv fn has_change(d: doc.Document, p: doc.Para) -> bool {
 }
 
 /// Everything to draw for the pages in view.
-pub fn view_ink(s: State) -> paper.Ink { s.ink_from(s.page_under(0.0), 0.0) }
+pub fn view_ink(s: State) -> paper.Ink { s.ink_from(s.page_under(-s.above()), 0.0) }
 
 /// The same from page `n`, with the window's top `shift` lower.
 priv fn State.ink_from(s: State, from: u64, shift: f32) -> paper.Ink {
@@ -49,7 +49,7 @@ priv fn State.ink_from(s: State, from: u64, shift: f32) -> paper.Ink {
         let t = s.sheet(n)
         if s.past(Sheet { y: t.y - shift, ..t }) { break }
         ink.at = .Sheet
-        if s.mode().seamless() { ink.shape(paper.Shape { x: 0.0, y: if n == from { std.num.min(t.y, shift) } else { t.y }, w: t.w, h: s.view_h * 3.0 + t.h, fill: 0xffffffu32 }) } else { ink.shape(paper.Shape { x: t.x, y: t.y, w: t.w, h: t.h, fill: 0xffffffu32, border_w: 1.0, border: 0xd0d3d9u32 }) }
+        if s.mode().seamless() { ink.shape(paper.Shape { x: 0.0, y: if n == from { std.num.min(t.y, shift - s.above()) } else { t.y }, w: t.w, h: s.view_h * 3.0 + t.h, fill: 0xffffffu32 }) } else { ink.shape(paper.Shape { x: t.x, y: t.y, w: t.w, h: t.h, fill: 0xffffffu32, border_w: 1.0, border: 0xd0d3d9u32 }) }
         if s.panes.grid && s.mode() is .Print {
             // Nine points apart, or more when small.
             let step = if s.k() >= 0.6 { 9.0 * s.k() } else { 36.0 * s.k() }
@@ -75,6 +75,16 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>, mut chosen: Option<paper.Spot>
         let all: Vec<paper.Shape> = []
         s.quill_ink(mut all)
         for q in all { ink.shape(q) }
+    }
+    if !s.mode().seamless() {
+        // The pages stand a little off what is behind them.
+        let n = s.page_under(-s.above())
+        while n < s.page_count() {
+            let t = s.sheet(n)
+            if s.past(t) { break }
+            for i in 1..5u32 { let e = i.to_f32() * 3.0; let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(t.x - e, t.y - e + 5.0, t.w + 2.0 * e, t.h + 2.0 * e), fill: ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.09 } else { 0.028 }), radius: e }) }
+            n += 1u64
+        }
     }
     show_ops(s, mut v, ink, ink.sheet)
     // Pictures are nodes and paint comes before a node's children, so text over a picture needs a
@@ -378,7 +388,7 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
             y += ln.height
             // Rows outside the window cost nothing to skip.
             let over = if s.panes.split { std.f32.abs(s.panes.other - s.scroll) + s.view_h } else { 0.0 }
-            if li >= q.shown || (!b.whole && (top + ln.height * k < -over || top > s.view_h + over)) { continue }
+            if li >= q.shown || (!b.whole && (top + ln.height * k < -over - s.above() || top > s.view_h + over + s.beneath())) { continue }
             if li == 0u32 && paras[para].shut && s.window { v.run("+", paper.PLAIN, 13.0 * k, ox + (ln.x - 14.0) * k, top + ln.base * k, 12.0 * k, 0x1a5fb4u32) }
             if blocked { for st in s.e.strips { let (lo, hi) = (std.num.max(st.from, ln.from.to_u64()), std.num.min(st.to, ln.to.to_u64())); if st.para == para && hi > lo {
                 let (xa, xb) = (l.x_at(s.e.d, s.e.book, para, li.to_u64(), lo), l.x_at(s.e.d, s.e.book, para, li.to_u64(), hi))
@@ -466,7 +476,7 @@ priv fn paint_edge(mut v: paper.Ink, b: doc.Border, x: f32, y: f32, len: f32, do
 priv fn paint_row(s: State, mut v: paper.Ink, r: layout.RowBox, ox: f32, oy: f32, k: f32, whole: bool) {
     let top = oy + r.y * k
     let h = r.height * k
-    if whole {} else if top + h < 0.0 || top > s.view_h { return }
+    if whole {} else if top + h < -s.above() || top > s.view_h + s.beneath() { return }
     let d: view doc.Document = s.e.d
     let t: view doc.Table = d.tables[r.table.to_u64()]
     let left = ox + r.x * k

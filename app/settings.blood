@@ -40,7 +40,7 @@ pub fn settings(s: State, mut v: ui.View<Msg>) {
                 let st = v.style(ui.Style { radius: 8.0, hover_bg: if on { .None } else { .Some(s.over()) }, pressed_bg: .Some(s.press()) })
                 let g = at(mut v, p.0, 0.0, i.to_f32() * 40.0)
                 let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(190.0, 37.0) })
-                glyph(mut v, s.icon(p.1), 12.0, 8.5, 20.0, if on { s.accent() } else { s.ink() })
+                s.glyph(mut v, s.icon(p.1), 12.0, 8.5, 20.0, if on { s.accent() } else { s.ink() })
                 words(mut v, p.0, 42.0, 0.0, 140.0, 37.0, 13.5, s.ink(), if on { STRONG } else { THIN }, .Left)
                 v.end(move b)
                 v.on_click(.Section { name: p.0.clone() })
@@ -70,7 +70,7 @@ priv fn title(s: State, mut v: ui.View<Msg>, t: str) {
 
 /// A card with a name, what it means, and its control at the right.
 priv fn card(s: State, mut v: ui.View<Msg>, key: str, name: str, under: str, control: |mut ui.View<Msg>| -> ()) {
-    let st = v.style(ui.Style { radius: 10.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets { left: 16.0, top: 0.0, right: 14.0, bottom: 0.0 } })
+    let st = v.style(ui.Style { radius: 10.0, bg: .Some(s.card()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets { left: 16.0, top: 0.0, right: 14.0, bottom: 0.0 } })
     let tall: f32 = if under.is_empty() { 46.0 } else { 58.0 }
     v.row(key, ui.Box { h: .Fixed { pt: tall }, gap: 12.0, align: .Center, style: st }) { mut v =>
         let g = v.open_stack("said", ui.Box { w: .Fill, h: .Fill })
@@ -119,11 +119,11 @@ priv fn choice(s: State, mut v: ui.View<Msg>, what: str, now: str, all: [(str, s
 }
 
 priv fn State.field_style(s: State, mut v: ui.View<Msg>) -> ui.StyleId {
-    v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.ink()), bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), radius: 7.0, pad: ui.Insets.xy(10.0, 6.0) })
+    v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.ink()), bg: .Some(s.card()), border_w: 1.0, border: .Some(s.hair()), radius: 7.0, pad: ui.Insets.xy(10.0, 6.0) })
 }
 
 priv fn small_button(s: State, mut v: ui.View<Msg>, key: str, t: str, move msg: Msg) {
-    let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 5.0), radius: 7.0, font: ui.Font.sized(12.5, FIRM), color: .Some(s.ink()), bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
+    let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 5.0), radius: 7.0, font: ui.Font.sized(12.5, FIRM), color: .Some(s.ink()), bg: .Some(s.card()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
     v.button_styled(key, t, st, move msg)
 }
 
@@ -156,7 +156,7 @@ priv fn looks(s: State, mut v: ui.View<Msg>, across: f32) {
                 for j in i..std.num.min(i + n, all.len()) {
                     let t: view (str, str, Skin) = all[j]
                     let on = t.0 == chosen
-                    let st = v.style(ui.Style { radius: 11.0, bg: .Some(s.surface()), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { s.accent() } else { s.hair() }), hover_border: .Some(s.accent()), pressed_bg: .Some(s.press()) })
+                    let st = v.style(ui.Style { radius: 11.0, bg: .Some(s.card()), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { s.accent() } else { s.hair() }), hover_border: .Some(s.accent()), pressed_bg: .Some(s.press()) })
                     let g = v.open_stack_ix(j, ui.Box { style: st, ..ui.Box.fixed(each, 120.0) })
                     sample(mut v, t.2, each, 90.0)
                     words(mut v, t.1, 0.0, 91.0, each, 26.0, 12.5, if on { s.accent() } else { s.ink() }, if on { STRONG } else { THIN }, .Center)
@@ -169,6 +169,8 @@ priv fn looks(s: State, mut v: ui.View<Msg>, across: f32) {
         }
     }
     title(s, mut v, "Details")
+    card(s, mut v, "size", "Size of the window's parts", "Buttons, lists and panels; the pages keep their own size") { mut v => choice(s, mut v, "size", s.prefs.get("size"), [("Small", "small"), ("Usual", ""), ("Large", "large"), ("Largest", "huge")]) }
+    card(s, mut v, "glass", "Glass", "The pages show softly through the bars and panels") { mut v => toggle(s, mut v, "Glass", s.prefs.get("glass") != "no", "glass", "", "no") }
     card(s, mut v, "accent", "Accent color", "For buttons, and what is switched on") { mut v =>
         let now = s.prefs.get("accent")
         v.row("dots", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
@@ -208,7 +210,7 @@ priv fn writing(s: State, mut v: ui.View<Msg>) {
         card(s, mut v, x.0, x.1, x.2) { mut v => toggle(s, mut v, x.1, s.pref_on(x.0), x.0, "", "no") }
     }
     title(s, mut v, "Your own replacements")
-    let own = v.style(ui.Style { radius: 10.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets.xy(14.0, 11.0) })
+    let own = v.style(ui.Style { radius: 10.0, bg: .Some(s.card()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets.xy(14.0, 11.0) })
     v.row("add", ui.Box { h: .Hug, gap: 8.0, align: .Center, style: own }) { mut v =>
         let st = s.field_style(mut v)
         v.text_field("slip", "When I type", s.setup.slip, .{ style: st }, { move e => .Typed { field: 2u32, edit: move e } })
@@ -240,10 +242,10 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
     for k in 0..std.num.min(all.len(), 60u64) {
         let c: view engine.Command = s.commands[all[k]]
         let (own, given) = s.keys_for(c)
-        let row = v.style(ui.Style { radius: 9.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets { left: 12.0, top: 0.0, right: 10.0, bottom: 0.0 } })
+        let row = v.style(ui.Style { radius: 9.0, bg: .Some(s.card()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets { left: 12.0, top: 0.0, right: 10.0, bottom: 0.0 } })
         v.row("c$k", ui.Box { h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center, style: row }) { mut v =>
             let g = v.open_stack("said", ui.Box { w: .Fill, h: .Fill })
-            glyph(mut v, s.icon(c.id), 0.0, 12.0, 20.0, s.ink())
+            s.glyph(mut v, s.icon(c.id), 0.0, 12.0, 20.0, s.ink())
             let w = wide(mut v, c.label, 13.5)
             words(mut v, c.label, 32.0, 0.0, w + 10.0, 44.0, 13.5, s.ink(), THIN, .Left)
             words(mut v, s.place_of(all[k]), 44.0 + w, 0.0, 240.0, 44.0, 11.5, s.quiet(), THIN, .Left)
@@ -270,7 +272,7 @@ pub fn record_box(s: State, mut v: ui.View<Msg>) {
     let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.56 } else { 0.32 })), fade_enter: true, fade_exit: true })
     let g = v.open_stack("record", ui.Box { style: veil, ..ui.Box.fill() })
     let (w, h): (f32, f32) = (420.0, 170.0)
-    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 14.0, border_w: 1.0, border: .Some(s.hair()), fade_enter: true, enter_dy: 14.0 })
+    let look = v.style(ui.Style { bg: .Some(s.card()), radius: 14.0, border_w: 1.0, border: .Some(s.hair()), fade_enter: true, enter_dy: 14.0 })
     let q = at(mut v, "place", std.num.max((v.width() - w) / 2.0, 0.0), std.num.max((v.height() - h) / 2.0, 0.0))
     let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(w, h) })
     words(mut v, "Press the keys for $name", 0.0, 18.0, w, 26.0, 15.0, s.ink(), STRONG, .Center)
@@ -317,7 +319,7 @@ priv fn top_bar(s: State, mut v: ui.View<Msg>) {
         v.row("tabs$i", ui.Box { h: .Hug, gap: 5.0 }) { mut v =>
             for j in i..std.num.min(i + 8u64, tabs.len()) {
                 let on = tabs[j] == s.setup.tab
-                let st = v.style(ui.Style { pad: ui.Insets.xy(11.0, 5.0), radius: 14.0, font: ui.Font.sized(12.5, if on { FIRM } else { THIN }), color: .Some(if on { s.accent() } else { s.ink() }), bg: .Some(if on { s.tint() } else { s.surface() }), border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()) })
+                let st = v.style(ui.Style { pad: ui.Insets.xy(11.0, 5.0), radius: 14.0, font: ui.Font.sized(12.5, if on { FIRM } else { THIN }), color: .Some(if on { s.accent() } else { s.ink() }), bg: .Some(if on { s.tint() } else { s.card() }), border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()) })
                 v.button_styled(tabs[j], tabs[j], st, .Set { what: "tab", value: tabs[j].clone() })
             }
         }
@@ -336,10 +338,10 @@ priv fn top_bar(s: State, mut v: ui.View<Msg>) {
             for t in shown { if t.0 == i { on = true } }
             let usual = false
             for t in g.tools { if t.0 == i { usual = true } }
-            let row = v.style(ui.Style { radius: 9.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 } })
+            let row = v.style(ui.Style { radius: 9.0, bg: .Some(s.card()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 } })
             v.row("${g.name} ${c.id}", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, style: row }) { mut v =>
                 let k = v.open_stack("said", ui.Box { w: .Fill, h: .Fill })
-                glyph(mut v, s.icon(c.id), 0.0, 10.0, 20.0, s.ink())
+                s.glyph(mut v, s.icon(c.id), 0.0, 10.0, 20.0, s.ink())
                 words(mut v, c.label, 32.0, 0.0, 400.0, 40.0, 13.0, s.ink(), THIN, .Left)
                 v.end(move k)
                 toggle(s, mut v, c.label, on, "show ${c.id}", if usual { "" } else { "yes" }, if usual { "no" } else { "" })

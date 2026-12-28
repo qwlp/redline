@@ -1,7 +1,7 @@
 /// Around the pages: how they are arranged, the ruler, the list of headings, and the second pane.
 namespace app
 
-pub const NAV: f32 = 230.0
+pub const NAV: f32 = 246.0
 pub const RULE: f32 = 20.0
 
 /// How the window shows the document, beyond its layout.
@@ -28,6 +28,13 @@ pub struct Panes {
 pub fn Panes.new() -> Panes { Panes { across: 1u64, sideways: false, focus: false, ruler: false, grid: false, nav: false, split: false, low: false, other: 0.0, column: 1u32, tone: 0u32, table_lines: false } }
 
 pub fn State.bar(s: State) -> f32 { if s.panes.focus { 0.0 } else { s.bar_height() } }
+
+/// Whether the pages go on under the bars. A line or a ruler at their edge cuts them off there.
+pub fn State.runs_under(s: State) -> bool { s.window && !s.panes.split && !s.panes.ruler && !s.panes.focus }
+
+/// How far above and below the pages area something still shows.
+pub fn State.above(s: State) -> f32 { if s.runs_under() { std.num.max(s.bar(), BAR) } else { 0.0 } }
+pub fn State.beneath(s: State) -> f32 { if s.runs_under() { FOOT } else { 0.0 } }
 
 pub fn State.foot(s: State) -> f32 { if s.panes.focus { 0.0 } else { FOOT } }
 
@@ -70,7 +77,7 @@ pub fn State.across(s: State) -> u64 {
 }
 
 /// Whether a page is past the end of what shows.
-pub fn State.past(s: State, t: Sheet) -> bool { t.y > s.view_h || (s.panes.sideways && t.x > s.view_w) }
+pub fn State.past(s: State, t: Sheet) -> bool { t.y > s.view_h + s.beneath() || (s.panes.sideways && t.x > s.view_w) }
 
 /// Changes the mode, keeping the caret in view.
 pub fn State.show_as(mut s: State, m: layout.Mode) {
@@ -108,13 +115,13 @@ pub fn State.view_command(mut s: State, id: str, a: engine.Args) -> Option<Resul
         "view.navigationPane" => s.panes.nav = !s.panes.nav
         "view.split" => { s.panes.split = !s.panes.split; s.panes.low = false; s.panes.other = s.scroll }
         "view.vertical" => { s.show_as(.Print) }
-        "view.sideToSide" => { s.show_as(.Print); s.panes.split = false; s.panes.sideways = true; s.zoom = std.num.clamp((s.view_h - 32.0) / (g.page_h * 96.0 / 72.0), SMALLEST, LARGEST); s.turn = .None; s.scroll = 0.0; s.reveal() }
+        "view.sideToSide" => { s.show_as(.Print); s.panes.split = false; s.panes.sideways = true; s.zoom = std.num.clamp((s.view_h - 32.0) / (g.page_h * s.inch()), SMALLEST, LARGEST); s.turn = .None; s.scroll = 0.0; s.reveal() }
         "view.multiplePages" => {
             s.show_as(.Print)
             let n = std.num.clamp(a.int("pages", 2i32), 1i32, 8i32).to_u64()
             s.panes.across = n
             let (w, _) = s.largest()
-            s.zoom = std.num.clamp((s.view_w - GAP * (n + 1u64).to_f32()) / (n.to_f32() * w * 96.0 / 72.0), SMALLEST, LARGEST); s.turn = .None
+            s.zoom = std.num.clamp((s.view_w - GAP * (n + 1u64).to_f32()) / (n.to_f32() * w * s.inch()), SMALLEST, LARGEST); s.turn = .None
             s.scroll = 0.0
             s.reveal()
         }
@@ -153,9 +160,9 @@ pub fn State.headings(s: State) -> Vec<(u64, u32, str)> {
 }
 
 /// The headings beside the pages; choosing one goes there.
-pub fn nav_pane(s: State, mut v: ui.View<Msg>) {
-    let side = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(8.0, 8.0) })
-    v.col("nav", ui.Box { w: .Fixed { pt: NAV }, h: .Fill, gap: 4.0, style: side }) { mut v =>
+pub fn nav_pane(s: State, mut v: ui.View<Msg>, clear: ui.Insets) {
+    let side = v.style(ui.Style { pad: ui.Insets.all(12.0), ..s.glass(14.0) })
+    v.stack("nav room", ui.Box { w: .Fixed { pt: NAV }, h: .Fill, pad: ui.Insets { left: 8.0, right: 0.0, ..clear } }) { mut v => v.col("nav", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: side }) { mut v =>
         let all = s.headings()
         let here: u64 = 0u64
         for i in 0..all.len() { if s.e.active == 0u32 && all[i].0 <= s.e.caret.para { here = i } }
@@ -173,7 +180,7 @@ pub fn nav_pane(s: State, mut v: ui.View<Msg>) {
                 v.button_styled("h${x.0}", "$pad$cut", st, .Go { para: x.0 })
             }
         }
-    }
+    } }
 }
 
 /// Inches along the top, white where the text goes.

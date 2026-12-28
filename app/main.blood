@@ -166,6 +166,8 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse } 
     for x in window_fonts() { r.font(x.0, x.1) }
     let spec = ui.app.WindowSpec { theme: .Light, capacity: 512u64, ..ui.app.WindowSpec.standard(1200.0, 800.0) }
     let first = true
+    // The size the window was last drawn at.
+    let sized: f32 = 1.0
     let shoot_at: u64 = 0u64
     let pointer = 0u32
     let looked: u64 = 0u64
@@ -183,6 +185,7 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse } 
         let host = r.window_handle(ui.app.MAIN)
         if r.window(ui.app.MAIN) is .Some(info) {
             if info.focused && !front { in_front() }
+            if sized != s.size { sized = s.size; let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_ui_scale((sized * 1000.0 + 0.5).to_u64()) }; r.invalidate(ui.app.MAIN) }
             front = info.focused
             s.row.w = info.w
             s.row.h = info.h
@@ -764,6 +767,7 @@ pub fn State.adopt_prefs(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     s.desktop = desktop_skin()
     s.take_skin(false)
     if s.prefs.get("ruler") == "yes" { s.panes.ruler = true }
+    s.size = match s.prefs.get("size") { "small" => 1.0, "large" => 1.3, "huge" => 1.5, _ => 1.15 }
 }
 
 /// Long answers go to a panel of their own.

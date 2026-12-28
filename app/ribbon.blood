@@ -133,7 +133,7 @@ pub struct Form { pub command: engine.Command, pub values: Vec<ui.TextField>, pu
 pub fn State.tool_style(s: State, mut v: ui.View<Msg>, on: bool) -> ui.StyleId {
     v.style(ui.Style {
         pad: ui.Insets.xy(7.0, 3.0), radius: 4.0, color: .Some(if on { s.accent() } else { s.ink() }), font: ui.Font.sized(12.5, THIN)
-        bg: .Some(if on { s.tint() } else { s.surface() })
+        bg: .Some(if on { s.tint() } else { s.card() })
         hover_bg: .Some(if on { s.tint() } else { s.over() }), pressed_bg: .Some(s.press())
     })
 }
@@ -780,8 +780,8 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
         "view.zoomOut" => s.step_zoom(false)
         "view.zoom100" => s.set_zoom(1.0)
         "view.zoom" => s.set_zoom((a.num("percent", 100.0) / 100.0).to_f32())
-        "view.pageWidth" => s.fit_zoom((s.view_w - 32.0) / (page.page_w * 96.0 / 72.0), false)
-        "view.onePage" => s.fit_zoom((s.view_h - 32.0) / (page.page_h * 96.0 / 72.0), true)
+        "view.pageWidth" => s.fit_zoom((s.view_w - 32.0) / (page.page_w * s.inch()), false)
+        "view.onePage" => s.fit_zoom((s.view_h - 32.0) / (page.page_h * s.inch()), true)
         _ => {
             let r = s.e.run(id, a)
             if r is .Ok(_) { for f in ["text", "with", "title", "subtitle", "label"] { s.typed.push(a.text(f)) } }

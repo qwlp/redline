@@ -207,6 +207,8 @@ pub struct State {
     pub beside: Beside
     pub row: Strip
     pub rail: Rail = Rail {}
+    /// How much larger than usual the window's own parts are.
+    pub size: f32 = 1.15
     pub no: u32
     pub count: u32
     /// A file with a password that is being opened.
@@ -235,7 +237,10 @@ pub struct State {
 pub const GAP: f32 = 16.0
 
 /// Window points per document point: 100% zoom is 96 dots an inch.
-pub fn State.k(s: State) -> f32 { s.zoom * 96.0 / 72.0 }
+/// Window points in a point of paper at 100%. The window's own size doesn't change the paper's.
+pub fn State.inch(s: State) -> f32 { 96.0 / 72.0 / s.size }
+
+pub fn State.k(s: State) -> f32 { s.zoom * s.inch() }
 
 /// Layout of the body, which steps aside while a header or note is edited.
 pub fn State.page_count(s: State) -> u64 { if s.e.active == 0u32 { s.e.l.pages.len() } else { s.e.aside.l.pages.len() } }
@@ -490,16 +495,22 @@ pub fn State.reveal(mut s: State) {
 pub fn rgb(c: u32) -> ui.Color { ui.Color.srgb(((c >> 16u32) & 255u32).to_u8(), ((c >> 8u32) & 255u32).to_u8(), (c & 255u32).to_u8(), 1.0) }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let root = v.style(ui.Style { bg: .Some(rgb(s.skin.desk)) })
+    // A breath of the accent behind everything gives the glass something to catch.
+    let far = if s.dark { 0.13f32 } else { 0.1f32 }
+    let root = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(blend(s.skin.desk, s.skin.fill, far)), to: rgb(s.skin.desk), vertical: true }) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        // It folds away and comes back in a moment rather than at once.
+        let tall = if s.panes.focus { 0.0f32 } else { v.spring("bar", s.bar_height(), motion.SETTLE) }
+        // The pages go on under the bars, which are glass.
+        let clear = ui.Insets { left: 0.0, top: tall, right: 0.0, bottom: s.foot() }
         v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if !s.panes.focus { ribbon(s, mut v) }
             v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if s.panes.nav && !s.panes.focus { nav_pane(s, mut v) }
-            beside_pane(s, mut v, true)
-            v.col("sheets", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.panes.nav && !s.panes.focus { nav_pane(s, mut v, clear) }
+            beside_pane(s, mut v, true, clear)
+            let whole = v.style(ui.Style { clip_children: true })
+            v.col("sheets", ui.Box { w: .Fill, h: .Fill, pad: clear, style: whole }) { mut v =>
             if s.panes.ruler && !s.panes.focus { let r = v.open_stack("ruler", ui.Box { h: .Fixed { pt: RULE } }); paint_ruler(s, mut v); v.end(move r) }
-            let area = v.style(ui.Style { clip_children: true })
+            let area = v.style(ui.Style { clip_children: !s.runs_under() })
             if s.panes.split && s.panes.low { other_pane(s, mut v, area) }
             let g = v.open_stack("pages", ui.Box { h: .Fill, style: area })
             let chosen: Option<paper.Spot> = .None
@@ -518,11 +529,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.on_input() { move e => { if (e.kind is .Move || (e.kind is .Leave && s.bar.drop.is_empty() && zone_at(zones, e.x, e.y) is .Some(_))) && !s.pressed { if !s.touch.menu.is_empty() { return if s.touch.shape != ARROW { .Send(.Over { shape: ARROW }) } else { .Take } }; if zone_at(zones, e.x, e.y) is .Some(q) { return if q.0 != s.touch.shape || q.1 != s.grid.hot { .Send(.Lit { shape: q.0, name: q.1.clone() }) } else { .Take } } }; let want = if e.kind is .Move { s.shape_at(chosen, spots, e.x, e.y, tables) } else { 0u32 }; if e.kind is .Move && !s.pressed { let near = table_near(tables, e.x, e.y); if near != s.grid.near || s.grid.quiet || !s.grid.hot.is_empty() { return .Send(.Beside { shape: want, table: near }) } }; route(e, s.pressed, s.panes.low, s.touch.shape, want) } }
             if s.panes.split && !s.panes.low { other_pane(s, mut v, area) }
             }
-            beside_pane(s, mut v, false)
-            if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v) }
+            beside_pane(s, mut v, false, clear)
+            if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v, clear) }
             }
-            if s.panes.focus { return }
+        }
+        if !s.panes.focus {
+            ribbon(s, mut v, tall)
+            let low = v.open_col("low", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: std.num.max(v.height() - FOOT, 0.0) } })
             foot(s, mut v)
+            v.end(move low)
         }
         tip_box(s, mut v)
         drop_box(s, mut v)

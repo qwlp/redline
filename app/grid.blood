@@ -321,7 +321,7 @@ pub fn grips(s: State, mut v: ui.View<Msg>, all: Vec<Piece>, mut zones: Vec<Zone
 
 priv fn grip(s: State, mut v: ui.View<Msg>, mut zones: Vec<Zone>, p: Piece, rows: bool, i: u64, x: f32, y: f32, len: f32, on: bool) {
     if len <= 0.0 { return }
-    let st = v.style(ui.Style { bg: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.accent()), radius: 3.0, border_w: 1.0, border: .Some(s.surface()), animate: true, fade_enter: true })
+    let st = v.style(ui.Style { bg: .Some(if on { s.accent() } else { rgb(0xc3c3ccu32) }), hover_bg: .Some(s.accent()), radius: 3.0, border_w: 1.0, border: .Some(rgb(0xffffffu32)), animate: true, fade_enter: true })
     let key = if rows { "row${p.page}-$i" } else { "col${p.page}-$i" }
     // A little more than shows can be pressed.
     zones.push(Zone { x, y, w: if rows { 16.0 } else { len }, h: if rows { len } else { 16.0 }, shape: if s.grid.pull is .Some(_) { GRABBING } else { GRAB } })
@@ -436,7 +436,7 @@ priv fn grid_panel(s: State, mut v: ui.View<Msg>, mut zones: Vec<Zone>, t: u32, 
     let w: f32 = if kind == "fill" { 206.0 } else if kind == "align" { 190.0 } else { 320.0 }
     let tall: f32 = match kind { "fill" => 164.0, "lines" => 122.0, "align" => 162.0, "style" => 148.0, "size" => 112.0, _ => 48.0 }
     let top = if y + BAR_H + 6.0 + tall < s.view_h { y + BAR_H + 6.0 } else { std.num.max(y - tall - 6.0, 4.0) }
-    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 9.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2, fade_enter: true, enter_dy: 6.0 })
+    let look = v.style(ui.Style { fade_enter: true, enter_dy: 6.0, ..s.glass(14.0) })
     // The gap up to the bar counts too, so nothing changes on the way.
     zones.push(Zone { x, y: std.num.min(y, top), w, h: std.num.max(top + tall, y + BAR_H) - std.num.min(y, top), shape: ARROW })
     let g = at(mut v, "table panel $kind", x, top)
@@ -497,7 +497,7 @@ priv fn grid_panel(s: State, mut v: ui.View<Msg>, mut zones: Vec<Zone>, t: u32, 
 
 priv fn chip(s: State, mut v: ui.View<Msg>, what: str, name: str, on: bool, x: f32, y: f32) -> f32 {
     let w = wide(mut v, name, 12.0) + 18.0
-    let st = v.style(ui.Style { radius: 13.0, border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), bg: .Some(if on { s.tint() } else { s.surface() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
+    let st = v.style(ui.Style { radius: 13.0, border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), bg: .Some(if on { s.tint() } else { s.card() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
     let q = at(mut v, "chip $what", x, y)
     let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
     words(mut v, name, 0.0, 0.0, w, 26.0, 12.0, if on { s.accent() } else { s.ink() }, THIN, .Center)
@@ -522,7 +522,7 @@ priv fn swatch(s: State, mut v: ui.View<Msg>, what: str, color: str, x: f32, y: 
 /// One of the nine places text can sit in a cell, drawn as three short lines there.
 priv fn spot(s: State, mut v: ui.View<Msg>, what: str, say: str, r: u32, c: u32, on: bool) {
     let (w, h) = (52.0f32, 32.0f32)
-    let st = v.style(ui.Style { radius: 5.0, border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), bg: .Some(if on { s.tint() } else { s.surface() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
+    let st = v.style(ui.Style { radius: 5.0, border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), bg: .Some(if on { s.tint() } else { s.card() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
     let q = at(mut v, "spot $what", 12.0 + c.to_f32() * 57.0, 10.0 + r.to_f32() * 37.0)
     let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, h) })
     for i in 0..3u32 {
@@ -550,7 +550,7 @@ pub fn measure(mut v: ui.View<Msg>, tools: Vec<Offer>, mut sizes: Vec<f32>) -> f
 
 /// A small floating bar of buttons. `table` tells whose they are.
 pub fn tool_row(s: State, mut v: ui.View<Msg>, mut zones: Vec<Zone>, key: str, tools: Vec<Offer>, sizes: Vec<f32>, across: f32, x: f32, y: f32, table: bool) {
-    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 9.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2, fade_enter: true, enter_dy: 6.0 })
+    let look = v.style(ui.Style { fade_enter: true, enter_dy: 6.0, ..s.glass(14.0) })
     zones.push(Zone { x: x - 4.0, y: y - 4.0, w: across + 8.0, h: BAR_H + 6.0, shape: ARROW })
     let g = at(mut v, key, x, y)
     let b = v.open_stack("bar", ui.Box { style: look, ..ui.Box.fixed(across, BAR_H) })
@@ -568,7 +568,7 @@ pub fn tool_row(s: State, mut v: ui.View<Msg>, mut zones: Vec<Zone>, key: str, t
         let st = s.press_style(mut v, t.on, 6.0)
         let q = at(mut v, "tool$i", cx, 5.0)
         let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(sizes[i], 30.0) })
-        if !t.icon.is_empty() { glyph(mut v, s.icon(t.icon), 5.0, 5.0, 20.0, c) }
+        if !t.icon.is_empty() { s.glyph(mut v, s.icon(t.icon), 5.0, 5.0, 20.0, c) }
         if !t.name.is_empty() { words(mut v, t.name, if t.icon.is_empty() { 10.0 } else { 28.0 }, 0.0, sizes[i], 30.0, 12.5, c, THIN, .Left) }
         v.end(move k)
         v.on_click(if table { .Grid { what: t.id.clone() } } else { .Retouch { what: t.id.clone() } })

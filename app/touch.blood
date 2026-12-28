@@ -209,7 +209,7 @@ pub fn menu_box(s: State, mut v: ui.View<Msg>) {
     if s.touch.menu.is_empty() { return }
     let (places, tall) = menu_places(s.touch.menu)
     let look = s.e.shared_look(3000u64)
-    let paper = v.style(ui.Style { bg: .Some(s.surface()), radius: 12.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.35, fade_enter: true, fade_exit: true, enter_dy: 5.0, overlay: true })
+    let paper = v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: 5.0, ..s.glass(16.0) })
     let g = at(mut v, "menu", s.touch.at.0, s.touch.at.1)
     let b = v.open_stack("list", ui.Box { style: paper, ..ui.Box.fixed(WIDE, tall) })
     for i in 0..places.len() { if s.touch.menu[i].id.is_empty() { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(MENU_RIM + 6.0, places[i].y + LINE / 2.0, WIDE - 2.0 * MENU_RIM - 12.0, 1.0), fill: s.hair() }) } }
@@ -220,17 +220,17 @@ pub fn menu_box(s: State, mut v: ui.View<Msg>) {
         let so = c.kind == 2u32 && is_so(c.id, look)
         let on = s.touch.on == .Some(i)
         let ink = if so { s.accent() } else if c.id.starts_with("table.delete") { rgb(readable(0xd93025u32, s.skin.surface, 4.5)) } else { s.ink() }
-        let st = v.style(ui.Style { radius: 7.0, bg: if so { .Some(s.tint()) } else if on { .Some(s.over()) } else { .None }, hover_bg: .Some(if so { s.tint() } else { s.over() }), pressed_bg: .Some(s.press()) })
+        let st = v.style(ui.Style { radius: 9.0, bg: if so { .Some(s.tint()) } else if on { .Some(s.over()) } else { .None }, hover_bg: .Some(if so { s.tint() } else { s.over() }), pressed_bg: .Some(s.press()) })
         let q = at(mut v, "at $i", r.x, r.y)
         let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(r.w, r.h) })
         let icon = if c.id == "review.spelling" { 0u32 } else { s.icon(c.id) }
         if c.kind == 1u32 {
-            glyph(mut v, icon, (r.w - 20.0) / 2.0, 7.0, 20.0, ink)
+            s.glyph(mut v, icon, (r.w - 20.0) / 2.0, 7.0, 20.0, ink)
             words(mut v, c.label, 0.0, 30.0, r.w, 16.0, 11.0, s.quiet(), THIN, .Center)
-        } else if c.kind > 1u32 { glyph(mut v, icon, (r.w - 18.0) / 2.0, (r.h - 18.0) / 2.0, 18.0, ink) } else {
+        } else if c.kind > 1u32 { s.glyph(mut v, icon, (r.w - 18.0) / 2.0, (r.h - 18.0) / 2.0, 18.0, ink) } else {
             // A better spelling stands out and needs no icon.
             let fix = c.id == "review.spelling" && c.args.text("action") == "change"
-            glyph(mut v, icon, 9.0, 6.5, 17.0, s.quiet())
+            s.glyph(mut v, icon, 9.0, 6.5, 17.0, s.quiet())
             words(mut v, c.label, if c.id == "review.spelling" { 12.0 } else { 36.0 }, 0.0, r.w - 40.0, r.h, 13.0, ink, if fix { FIRM } else { THIN }, .Left)
             if !c.key.is_empty() { words(mut v, c.key, r.w - 130.0, 0.0, 120.0, r.h, 11.5, s.quiet(), THIN, .Right) }
         }

@@ -1,8 +1,11 @@
 /// The bars at the top: the title row, the tabs, and the tab's groups of commands.
 namespace app
 
-pub const TOP: f32 = 40.0
-pub const TABS: f32 = 30.0
+pub const TOP: f32 = 47.0
+pub const TABS: f32 = 33.0
+/// From the window's edge to what stands on the bar, and how much lower the row of documents is.
+pub const INSET: f32 = 18.0
+pub const DROP: f32 = 6.0
 priv const CARD: f32 = 96.0
 /// Height of a group's buttons, above its name.
 priv const DEEP: f32 = 70.0
@@ -204,7 +207,7 @@ pub fn State.parts(s: State, mut v: ui.View<Msg>, room: f32) -> Vec<Part> {
             }
         }
     }
-    let x: f32 = 8.0
+    let x: f32 = 0.0
     for i in 0..out.len() {
         out[i].x = x
         if out[i].name == "Styles" {
@@ -220,8 +223,8 @@ pub fn State.parts(s: State, mut v: ui.View<Msg>, room: f32) -> Vec<Part> {
     out
 }
 
-pub const BAR: f32 = 176.0
-pub fn State.bar_height(s: State) -> f32 { if s.bar.thin { TOP + TABS + 4.0 } else { BAR } }
+pub const BAR: f32 = 188.0
+pub fn State.bar_height(s: State) -> f32 { if s.bar.thin { TOP + TABS + 8.0 } else { BAR } }
 
 priv const GAPS: f32 = 17.0
 priv const TILE: f32 = 92.0
@@ -278,34 +281,41 @@ pub fn State.tabs(s: State) -> Vec<str> {
     tabs
 }
 
-pub fn ribbon(s: State, mut v: ui.View<Msg>) {
+pub fn ribbon(s: State, mut v: ui.View<Msg>, tall: f32) {
     let room = v.width()
-    let back = v.style(ui.Style { bg: .Some(s.chrome()) })
-    // It folds away and comes back in a moment rather than at once.
-    let tall = v.spring("bar", s.bar_height(), motion.SETTLE)
-    v.col("ribbon", ui.Box { h: .Fixed { pt: tall }, style: back }) { mut v =>
-        let g = v.open_stack("title", ui.Box { h: .Fixed { pt: TOP } })
+    let whole = v.open_stack("ribbon", ui.Box { h: .Fixed { pt: tall } })
+    let sheet = v.style(s.glass(18.0))
+    let g = v.open_stack("glass", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 8.0, top: 7.0, right: 8.0, bottom: 5.0 } })
+    let b = v.open_stack("b", ui.Box { style: sheet, ..ui.Box.fill() })
+    v.end(move b)
+    v.end(move g)
+    let above = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("on it", ui.Box { w: .Fill, h: .Fill, style: above }) { mut v =>
+        let g = v.open_stack("title", ui.Box { h: .Fixed { pt: TOP }, pad: ui.Insets { left: 0.0, top: DROP } })
+        let row = v.open_stack("row", ui.Box.fill())
         title_row(s, mut v, room)
+        v.end(move row)
         v.end(move g)
         let g = v.open_stack("tabs", ui.Box { h: .Fixed { pt: TABS } })
         tab_row(s, mut v)
         corner_row(s, mut v, room)
         v.end(move g)
         if tall > TOP + TABS + 12.0 {
-            let card = v.style(ui.Style { bg: .Some(s.surface()), radius: 8.0, border_w: 1.0, border: .Some(s.hair()), clip_children: true })
-            let g = v.open_stack("holder", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, top: 2.0, right: 8.0, bottom: 6.0 } })
+            let card = v.style(ui.Style { clip_children: true })
+            let g = v.open_stack("holder", ui.Box { h: .Fill, pad: ui.Insets { left: INSET, top: 2.0, right: INSET, bottom: 6.0 } })
             let b = v.open_stack("card", ui.Box { h: .Fill, style: card })
             let c = s.e.shared_look(3000u64)
             let p = s.e.d.resolve_at(s.e.caret.para)
             // Another tab's commands fade in and rise a little.
             let fresh = v.style(ui.Style { fade_enter: true, enter_dy: 7.0 })
             let own = v.open_stack("of ${s.tab}", ui.Box { w: .Fill, h: .Fill, style: fresh })
-            for x in s.parts(mut v, room - 16.0) { one_part(s, mut v, x, c, p) }
+            for x in s.parts(mut v, room - INSET * 2.0) { one_part(s, mut v, x, c, p) }
             v.end(move own)
             v.end(move b)
             v.end(move g)
         }
     }
+    v.end(move whole)
     v.on_input() { move e => match e.kind { .Move => .Send(.Near { x: e.x, y: e.y }), .Leave => .Send(.Near { x: -1.0, y: -1.0 }), _ => .Pass } }
 }
 
@@ -318,7 +328,7 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
     if ny >= BELOW {
         let from = views_from(room)
         for i in 0..VIEWS.len() { let a = from + i.to_f32() * 28.0; if nx >= a && nx < a + 26.0 { say = VIEWS[i].1.clone(); x = a; y = v.height() - FOOT - 31.0 } }
-    } else if ny >= 5.0 && ny < 36.0 {
+    } else if ny >= 5.0 + DROP && ny < 36.0 + DROP {
         let (from, each) = s.tab_room(room)
         for i in 0..s.row.order.len() {
             let a = from + i.to_f32() * each
@@ -326,16 +336,16 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
             let e: view engine.Editor = s.editor_of(s.row.order[i])
             say = if e.path.is_empty() { "Never saved" } else if e.changed { "${e.path}, with changes that aren't saved" } else { e.path.clone() }
             x = a
-            y = 40.0
+            y = TOP
         }
         let a = from + s.row.order.len().to_f32() * each + 2.0
-        if nx >= a && nx < a + 28.0 { say = "New document"; x = a; y = 40.0 }
+        if nx >= a && nx < a + 28.0 { say = "New document"; x = a; y = TOP }
     } else if ny >= TOP && ny < TOP + TABS {
         let used = s.row_end(mut v)
         for c in s.corners(room, used) { if nx >= c.x && nx < c.x + 26.0 { say = c.say.clone(); key = c.key.clone(); x = c.x; y = TOP + TABS + 2.0 } }
     } else if ny > TOP + TABS && !s.bar.thin {
-        for p in s.parts(mut v, room - 16.0) { for t in p.tools {
-            let (a, b) = (p.x + t.x + 8.0, TOP + TABS + 7.0 + t.y)
+        for p in s.parts(mut v, room - INSET * 2.0) { for t in p.tools {
+            let (a, b) = (p.x + t.x + INSET, TOP + TABS + 7.0 + t.y)
             if nx < a || nx >= a + t.w || ny < b || ny >= b + t.h || t.look is .Style | .Whole { continue }
             let c: view engine.Command = s.commands[t.ix]
             // A button with its name on it only has its keys to tell.
@@ -349,17 +359,17 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
     if say.is_empty() { return }
     let (w, k) = (wide(mut v, say, 12.0), if key.is_empty() { 0.0 } else { wide(mut v, key, 11.5) + 12.0 })
     let all = w + k + 20.0
-    let look = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(s.pick(0x2a272eu32, 0x47424eu32)), radius: 5.0, shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.2, fade_enter: true })
+    let look = v.style(ui.Style { fade_enter: true, ..s.glass(9.0) })
     let g = at(mut v, "tip", std.num.max(std.num.min(x, room - all - 6.0), 4.0), y)
     let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(all, 25.0) })
-    words(mut v, say, 10.0, 0.0, w + 4.0, 25.0, 12.0, rgb(0xffffffu32), THIN, .Left)
-    if !key.is_empty() { words(mut v, key, 22.0 + w, 0.0, k, 25.0, 11.5, rgb(0xc9c3d1u32), THIN, .Left) }
+    words(mut v, say, 10.0, 0.0, w + 4.0, 25.0, 12.0, s.ink(), THIN, .Left)
+    if !key.is_empty() { words(mut v, key, 22.0 + w, 0.0, k, 25.0, 11.5, s.quiet(), THIN, .Left) }
     v.end(move b)
     v.end(move g)
 }
 
 priv fn tab_row(s: State, mut v: ui.View<Msg>) {
-    let x: f32 = 10.0
+    let x: f32 = INSET
     // Before the buttons, as nothing painted after them shows. The mark behind the open tab slides to it.
     let first = wide(mut v, "File", 13.0) + 28.0
     let (from, across) = (x + first, 0.0f32)
@@ -367,13 +377,13 @@ priv fn tab_row(s: State, mut v: ui.View<Msg>) {
     for t in s.tabs() { let w = wide(mut v, t, 13.0) + 20.0; if t == s.tab { from = k; across = w }; k += w + 2.0 }
     let ux = v.spring("line x", from, motion.SNAP)
     let uw = v.spring("line w", across, motion.SNAP)
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ux, 2.0, uw, 24.0), fill: s.tint(), radius: 7.0 })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ux, 1.0, uw, 26.0), fill: s.tint(), radius: 9.0 })
     // File opens a page of its own.
     let w = wide(mut v, "File", 13.0) + 22.0
-    let st = v.style(ui.Style { radius: 5.0, bg: .Some(rgb(s.skin.fill)), hover_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.16))), pressed_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.3))) })
-    let g = at(mut v, "File", x, 2.0)
-    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 24.0) })
-    words(mut v, "File", 0.0, 0.0, w, 24.0, 13.0, rgb(s.skin.on_fill), FIRM, .Center)
+    let st = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(s.skin.fill)), hover_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.16))), pressed_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.3))) })
+    let g = at(mut v, "File", x, 1.0)
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
+    words(mut v, "File", 0.0, 0.0, w, 26.0, 13.0, rgb(s.skin.on_fill), FIRM, .Center)
     v.end(move b)
     v.on_click(.Page { part: "Home" })
     v.describe(0u8, "File")
@@ -383,10 +393,10 @@ priv fn tab_row(s: State, mut v: ui.View<Msg>) {
         let on = t == s.tab
         let own = !USUAL.contains(" $t ")
         let w = wide(mut v, t, 13.0) + 20.0
-        let st = v.style(ui.Style { radius: 7.0, hover_bg: if on { .None } else { .Some(s.over()) }, pressed_bg: .Some(s.press()) })
-        let g = at(mut v, t, x, 2.0)
-        let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 24.0) })
-        words(mut v, t, 0.0, 0.0, w, 24.0, 13.0, if on || own { s.accent() } else { s.ink() }, if on { STRONG } else { THIN }, .Center)
+        let st = v.style(ui.Style { radius: 9.0, hover_bg: if on { .None } else { .Some(s.over()) }, pressed_bg: .Some(s.press()) })
+        let g = at(mut v, t, x, 1.0)
+        let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
+        words(mut v, t, 0.0, 0.0, w, 26.0, 13.0, if on || own { s.accent() } else { s.ink() }, if on { STRONG } else { THIN }, .Center)
         v.end(move b)
         v.on_click(.Tab { name: t.clone() })
         v.describe(if on { 1u8 } else { 0u8 }, t)
@@ -405,12 +415,12 @@ priv fn one_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: do
         if p.more {
             // The name opens everything the group has.
             let open = s.bar.drop == p.key()
-            let st = s.press_style(mut v, open, 4.0)
+            let st = s.press_style(mut v, open, 6.0)
             let w = wide(mut v, p.name, 11.0)
             let h = at(mut v, "more", (p.w - w - 24.0) / 2.0, DEEP + 0.5)
             let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w + 24.0, 15.0) })
             words(mut v, p.name, 5.0, 0.0, w + 4.0, 15.0, 11.0, s.quiet(), THIN, .Left)
-            glyph(mut v, s.icon("=down"), w + 9.0, 2.0, 11.0, s.quiet())
+            s.glyph(mut v, s.icon("=down"), w + 9.0, 2.0, 11.0, s.quiet())
             v.end(move k)
             v.on_click(.Drop { what: p.key() })
             v.describe(0u8, "More of ${p.name}")
@@ -429,28 +439,28 @@ priv fn one_tool(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, c: doc.CharPro
     let what = if whole { p.key() } else { "do:${x.id}" }
     let on = (!whole && is_on(x.id, c, q, s)) || (drops && s.bar.drop == what)
     let ink = if on { s.accent() } else { s.ink() }
-    let st = if t.look is .Box { v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()) }) } else { s.press_style(mut v, on, 5.0) }
+    let st = if t.look is .Box { v.style(ui.Style { radius: 8.0, bg: .Some(s.well()), border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()) }) } else { s.press_style(mut v, on, 8.0) }
     let g = at(mut v, if whole { "whole" } else { x.id }, t.x, t.y)
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(t.w, t.h) })
     match t.look {
         .Large | .Whole => {
-            glyph(mut v, s.icon_large(x.id), (t.w - 26.0) / 2.0, 5.0, 26.0, ink)
+            s.glyph(mut v, s.icon_large(x.id), (t.w - 26.0) / 2.0, 5.0, 26.0, ink)
             let (a, d) = halves(if whole { p.name.clone() } else { short(x.id, x.label) })
             words(mut v, a, 0.0, 34.0, t.w, 16.0, 12.0, ink, THIN, .Center)
-            if d.is_empty() { if drops { glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 52.0, 12.0, s.quiet()) } } else {
+            if d.is_empty() { if drops { s.glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 52.0, 12.0, s.quiet()) } } else {
                 words(mut v, d, 0.0, 49.0, if drops { t.w - 14.0 } else { t.w }, 16.0, 12.0, ink, THIN, .Center)
-                if drops { let w = wide(mut v, d, 12.0); glyph(mut v, s.icon("=down"), (t.w - 14.0 + w) / 2.0 + 2.0, 52.0, 12.0, s.quiet()) }
+                if drops { let w = wide(mut v, d, 12.0); s.glyph(mut v, s.icon("=down"), (t.w - 14.0 + w) / 2.0 + 2.0, 52.0, 12.0, s.quiet()) }
             }
         }
         .Line => {
-            glyph(mut v, s.icon(x.id), 6.0, (t.h - 18.0) / 2.0, 18.0, ink)
+            s.glyph(mut v, s.icon(x.id), 6.0, (t.h - 18.0) / 2.0, 18.0, ink)
             words(mut v, short(x.id, x.label), 29.0, 0.0, t.w - 30.0, t.h, 12.0, ink, THIN, .Left)
-            if drops { glyph(mut v, s.icon("=down"), t.w - 16.0, (t.h - 12.0) / 2.0, 12.0, s.quiet()) }
+            if drops { s.glyph(mut v, s.icon("=down"), t.w - 16.0, (t.h - 12.0) / 2.0, 12.0, s.quiet()) }
         }
         .Box => {
             let label = if x.id == "format.font" { if c.font == 0u32 { "Font" } else { s.e.d.fonts[c.font.to_u64()].clone() } } else if c.size % 2u32 == 0u32 { "${c.size / 2u32}" } else { "${c.size / 2u32}.5" }
             words(mut v, label, 8.0, 0.0, t.w - 28.0, t.h, 12.5, s.ink(), THIN, .Left)
-            glyph(mut v, s.icon("=down"), t.w - 17.0, 8.0, 12.0, s.quiet())
+            s.glyph(mut v, s.icon("=down"), t.w - 17.0, 8.0, 12.0, s.quiet())
         }
         _ => {
             let side = std.num.min(t.h - 2.0, 20.0)
@@ -459,9 +469,9 @@ priv fn one_tool(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, c: doc.CharPro
                 // The strip under the icon is the color it gave last.
                 let color = s.bar.colors.lookup(x.id) ?? (if x.id == "format.highlight" { 0xffe600u32 } else if x.id == "format.color" { 0xd0021bu32 } else { 0xb9c4d0u32 })
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left + 1.5, t.h - 6.5, side - 3.0, 3.5), fill: rgb(color), radius: 1.0 })
-                glyph(mut v, s.icon(if x.id == "format.color" { "para.normal" } else { x.id }), left + 1.5, 2.0, side - 3.0, ink)
-            } else { glyph(mut v, s.icon(x.id), left, (t.h - side) / 2.0, side, ink) }
-            if drops { glyph(mut v, s.icon("=down"), t.w - 13.0, (t.h - 10.0) / 2.0, 10.0, s.quiet()) }
+                s.glyph(mut v, s.icon(if x.id == "format.color" { "para.normal" } else { x.id }), left + 1.5, 2.0, side - 3.0, ink)
+            } else { s.glyph(mut v, s.icon(x.id), left, (t.h - side) / 2.0, side, ink) }
+            if drops { s.glyph(mut v, s.icon("=down"), t.w - 13.0, (t.h - 10.0) / 2.0, 10.0, s.quiet()) }
         }
     }
     v.end(move b)
@@ -474,7 +484,7 @@ priv fn one_tool(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, c: doc.CharPro
 priv fn style_tile(s: State, mut v: ui.View<Msg>, t: Knob) {
     let y: view doc.Style = s.e.d.styles[t.ix]
     let on = s.e.d.para_style(s.e.d.paras[s.e.caret.para].props) == t.ix.to_u32()
-    let st = v.style(ui.Style { radius: 5.0, border_w: if on { 1.5 } else { 1.0 }, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
+    let st = v.style(ui.Style { radius: 10.0, bg: .Some(if on { s.tint() } else { s.card() }), border_w: if on { 1.5 } else { 1.0 }, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
     let g = v.open_stack_at("style", t.ix, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: t.x, top: t.y } })
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(t.w, t.h) })
     let c = s.e.d.resolve_chars(0u32, doc.ParaProps { style: t.ix.to_u32(), ..doc.ParaProps {} })

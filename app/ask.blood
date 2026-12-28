@@ -10,7 +10,7 @@ pub fn ask_form(s: State, mut v: ui.View<Msg>) {
         v.key(.Enter, ui.Mods {}, .Submit)
         let name = v.style(ui.Style { color: .Some(s.ink()), font: ui.Font.sized(13.0, THIN) })
         let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
-        let own = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 7.0, bg: .Some(s.chrome()), color: .Some(s.ink()), border_w: 1.0, border: .Some(s.hair()), font: ui.Font.sized(13.0, THIN) })
+        let own = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 7.0, bg: .Some(s.well()), color: .Some(s.ink()), border_w: 1.0, border: .Some(s.hair()), font: ui.Font.sized(13.0, THIN) })
         // Long ones scroll rather than leave the window.
         for i in 0..f.command.fields.len() {
             let x: view engine.Field = f.command.fields[i]
@@ -71,7 +71,7 @@ priv fn stepped(t: str, by: f64) -> str {
 }
 
 priv fn stepper(s: State, mut v: ui.View<Msg>, key: str, sign: str, move msg: Msg) {
-    let st = v.style(ui.Style { radius: 7.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()), animate: true })
+    let st = v.style(ui.Style { radius: 7.0, bg: .Some(s.card()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()), animate: true })
     let g = v.open_stack(key, ui.Box { style: st, ..ui.Box.fixed(30.0, 30.0) })
     words(mut v, sign, 0.0, 0.0, 30.0, 29.0, 16.0, s.ink(), THIN, .Center)
     v.end(move g)
@@ -102,7 +102,7 @@ priv fn options(s: State, mut v: ui.View<Msg>, i: u64, now: str, all: Vec<str>) 
     let g = v.open_stack("options", ui.Box.fixed(ROOM, y + 28.0))
     for k in 0..all.len() {
         let on = now == all[k]
-        let st = v.style(ui.Style { radius: 14.0, border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), bg: .Some(if on { s.tint() } else { s.surface() }), hover_bg: .Some(if on { s.tint() } else { s.over() }), pressed_bg: .Some(s.press()), animate: true })
+        let st = v.style(ui.Style { radius: 14.0, border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), bg: .Some(if on { s.tint() } else { s.card() }), hover_bg: .Some(if on { s.tint() } else { s.over() }), pressed_bg: .Some(s.press()), animate: true })
         let q = at(mut v, "o$k", spots[k].0, spots[k].1)
         let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(spots[k].2, 28.0) })
         words(mut v, shown_as(all[k]), 0.0, 0.0, spots[k].2, 28.0, 12.5, if on { s.accent() } else { s.ink() }, if on { FIRM } else { THIN }, .Center)

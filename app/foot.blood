@@ -2,7 +2,7 @@
 /// are shown and how large.
 namespace app
 
-pub const FOOT: f32 = 32.0
+pub const FOOT: f32 = 45.0
 
 /// What is counted while nothing else is happening.
 pub struct Tally {
@@ -62,19 +62,25 @@ priv fn tongue_name(code: str) -> str {
 priv struct Item { pub id: str, pub icon: str, pub text: str, pub say: str, pub on: bool }
 
 pub const VIEWS: [(str, str); 4] = [("view.printLayout", "Pages"), ("view.webLayout", "One long page"), ("view.readMode", "Read"), ("view.focus", "Focus on the text")]
-priv const ZOOM_W: f32 = 218.0
+priv const ZOOM_W: f32 = 228.0
 
 /// Where the view buttons start.
 pub fn views_from(room: f32) -> f32 { room - ZOOM_W - VIEWS.len().to_f32() * 28.0 - 22.0 }
 
 pub fn foot(s: State, mut v: ui.View<Msg>) {
     let room = v.width()
-    let look = v.style(ui.Style { bg: .Some(s.chrome()) })
-    let g = v.open_stack("foot", ui.Box { h: .Fixed { pt: FOOT }, style: look })
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, room, 1.0), fill: s.hair() })
+    let look = v.style(s.glass(16.0))
+    let g = v.open_stack("foot", ui.Box { h: .Fixed { pt: FOOT } })
+    let k = v.open_stack("glass", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 8.0, top: 3.0, right: 8.0, bottom: 8.0 } })
+    let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fill() })
+    v.end(move b)
+    v.end(move k)
+    let above = v.style(ui.Style { overlay: true, blocks_input: false })
+    let low = v.open_stack("low", ui.Box { w: .Fill, h: .Fill, style: above, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 9.0 } })
+    let on = v.open_stack("on it", ui.Box.fill())
     let end = views_from(room) - 12.0
     if views_from(room) > 200.0 {
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(room - ZOOM_W - 12.0, 9.0, 1.0, FOOT - 18.0), fill: s.hair() })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(room - ZOOM_W - 12.0, 9.0, 1.0, 14.0), fill: s.hair() })
     }
     let all: Vec<Item> = []
     all.push(Item { id: "edit.goto", icon: "=document", text: match s.mode() { .Web => "Web page", .Draft => "Draft", .Outline => "Outline", _ => "Page ${std.num.min(s.page_under(s.view_h / 2.0) + 1u64, s.page_count())} of ${s.page_count()}" }, say: "Go to a page", on: false })
@@ -90,16 +96,16 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
     let note = if s.status.is_empty() { if s.tally.left > 0u64 { if s.tally.left == 1u64 { "A document wasn't saved last time" } else { "${s.tally.left} documents weren't saved last time" } } else { "" } } else { s.status.clone() }
     let fetch = s.status.is_empty() && s.tally.left > 0u64
     let need = if note.is_empty() { 0.0 } else { std.num.min(wide(mut v, note, 12.0) + (if fetch { 128.0 } else { 34.0 }), 460.0) }
-    let x: f32 = 8.0
+    let x: f32 = 16.0
     for i in 0..all.len() {
         let t: view Item = all[i]
         let w = wide(mut v, t.text, 12.0) + (if t.icon.is_empty() { 16.0 } else { 36.0 })
         if x + w > end - (if i == 0u64 { 0.0 } else { std.num.min(need, 200.0) }) { break }
-        let st = s.press_style(mut v, false, 6.0)
+        let st = s.press_style(mut v, false, 8.0)
         let q = at(mut v, t.id, x, 4.0)
         let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 24.0) })
         let ink = if t.on { s.accent() } else { s.quiet() }
-        if !t.icon.is_empty() { glyph(mut v, s.icon(t.icon), 7.0, 4.0, 16.0, ink) }
+        if !t.icon.is_empty() { s.glyph(mut v, s.icon(t.icon), 7.0, 4.0, 16.0, ink) }
         words(mut v, t.text, if t.icon.is_empty() { 8.0 } else { 28.0 }, 0.0, w, 24.0, 12.0, ink, if t.on { FIRM } else { THIN }, .Left)
         v.end(move k)
         v.on_click(.Do { id: t.id.clone() })
@@ -110,11 +116,11 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
     let left = end - x - 12.0
     if !note.is_empty() && left > 60.0 {
         let w = std.num.min(need, left)
-        let st = v.style(ui.Style { radius: 12.0, bg: .Some(if fetch { s.tint() } else { s.surface() }), border_w: 1.0, border: .Some(s.hair()), fade_enter: true, fade_exit: true, enter_dy: 6.0 })
+        let st = v.style(ui.Style { radius: 12.0, bg: .Some(if fetch { s.tint() } else { s.card() }), border_w: 1.0, border: .Some(s.hair()), fade_enter: true, fade_exit: true, enter_dy: 6.0 })
         let q = at(mut v, "note ${s.tally.turn}", x + 8.0, 4.0)
         let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 24.0) })
         words(mut v, note, 13.0, 0.0, w - (if fetch { 112.0 } else { 20.0 }), 24.0, 12.0, s.ink(), THIN, .Left)
-        if fetch { glyph(mut v, s.icon("=close"), w - 23.0, 6.0, 12.0, s.quiet()) }
+        if fetch { s.glyph(mut v, s.icon("=close"), w - 23.0, 6.0, 12.0, s.quiet()) }
         if fetch {
             let go = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(s.skin.fill)), hover_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.14))) })
             let h = at(mut v, "go", w - 92.0, 3.0)
@@ -141,6 +147,8 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
     let q = at(mut v, "size", room - ZOOM_W, 0.0)
     zoom_bar(s, mut v)
     v.end(move q)
+    v.end(move on)
+    v.end(move low)
     v.end(move g)
     v.on_input() { move e => match e.kind { .Move => .Send(.Near { x: e.x, y: BELOW + e.y }), .Leave => .Send(.Near { x: -1.0, y: -1.0 }), _ => .Pass } }
 }

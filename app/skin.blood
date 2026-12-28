@@ -28,7 +28,7 @@ pub const THEMES: [(str, bool, u32, u32, u32); 12] = [
 pub const ACCENTS: [(str, str); 9] = [("Red", "c0203a"), ("Orange", "c4570f"), ("Yellow", "b98900"), ("Green", "2b8a3e"), ("Teal", "0b7f8c"), ("Blue", "1f66c1"), ("Indigo", "4a4fc4"), ("Purple", "8238b0"), ("Pink", "c2307a")]
 
 priv fn part_of(c: u32, shift: u32) -> f32 { std.f32.pow(((c >> shift) & 255u32).to_f32() / 255.0, 2.2) }
-priv fn light_of(c: u32) -> f32 { 0.2126 * part_of(c, 16u32) + 0.7152 * part_of(c, 8u32) + 0.0722 * part_of(c, 0u32) }
+pub fn light_of(c: u32) -> f32 { 0.2126 * part_of(c, 16u32) + 0.7152 * part_of(c, 8u32) + 0.0722 * part_of(c, 0u32) }
 
 /// How well one color is told from another, from 1 to 21.
 pub fn contrast(a: u32, b: u32) -> f32 { let (x, y) = (light_of(a) + 0.05, light_of(b) + 0.05); if x > y { x / y } else { y / x } }
@@ -50,7 +50,7 @@ pub fn skin_of(dark: bool, base: u32, ink: u32, accent: u32) -> Skin {
     let words = if contrast(fill, white) >= 4.5 || contrast(fill, white) > contrast(fill, 0x101010u32) { white } else { 0x101010u32 }
     Skin {
         dark, chrome: base, surface, desk: if dark { blend(base, black, 0.3) } else { blend(base, ink, 0.055) }
-        ink: readable(ink, surface, 7.0), quiet: readable(blend(ink, surface, if strong { 0.12 } else { 0.27 }), base, 4.6)
+        ink: readable(ink, surface, 7.0), quiet: readable(blend(ink, surface, if strong { 0.12 } else { 0.27 }), base, 6.0)
         hair: blend(surface, ink, if strong { 0.32 } else { 0.13 }), accent: readable(readable(accent, surface, 4.6), tint, 4.6)
         fill: if words == white { readable_under(fill) } else { fill }, on_fill: words, tint, over: blend(surface, ink, 0.07), press: blend(surface, ink, 0.15)
         side: if dark { blend(base, accent, 0.13) } else { readable_under(blend(accent, black, 0.2)) }

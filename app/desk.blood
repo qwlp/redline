@@ -214,12 +214,12 @@ pub fn State.measure_beside(mut s: State, w: f32, h: f32) {
         s.beside.fit = false
         s.zoom = s.aim()
         s.turn = .None
-        let to = std.num.min(s.zoom, fitting(s.e.l, room - SEAM - s.beside.w))
+        let to = std.num.min(s.zoom, s.fitting(s.e.l, room - SEAM - s.beside.w))
         s.beside.sizes = (s.zoom, to)
         s.beside.back = [(s.no, s.zoom, to)]
         if s.beside_ix() is .Some(i) {
             let was = s.others[i].zoom
-            s.others[i].zoom = std.num.min(was, fitting(s.others[i].e.l, s.beside.w))
+            s.others[i].zoom = std.num.min(was, s.fitting(s.others[i].e.l, s.beside.w))
             s.others[i].scroll = s.others[i].scroll * s.others[i].zoom / was
             s.beside.back.push((s.others[i].no, was, s.others[i].zoom))
         }
@@ -228,10 +228,10 @@ pub fn State.measure_beside(mut s: State, w: f32, h: f32) {
 }
 
 /// The size at which the widest page fits.
-priv fn fitting(l: layout.Layout, w: f32) -> f32 {
+priv fn State.fitting(s: State, l: layout.Layout, w: f32) -> f32 {
     let most: f32 = 1.0
     for g in l.geos { most = std.num.max(most, g.page_w) }
-    std.num.clamp((w - 2.0 * GAP) / (most * 96.0 / 72.0), SMALLEST, LARGEST)
+    std.num.clamp((w - 2.0 * GAP) / (most * s.inch()), SMALLEST, LARGEST)
 }
 
 /// Shows a document in the pane at one side.

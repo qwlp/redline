@@ -8,9 +8,9 @@ priv fn find_room(room: f32) -> f32 { if room > 900.0 { 210.0 } else { 34.0 } }
 
 /// Where the row starts and how wide each tab is.
 pub fn State.tab_room(s: State, room: f32) -> (f32, f32) {
-    let from: f32 = 8.0
+    let from: f32 = 14.0
     let n = std.num.max(s.row.order.len().to_f32(), 1.0)
-    (from, std.num.clamp((room - from - 34.0 - find_room(room) - 24.0) / n, 24.0, 232.0))
+    (from, std.num.clamp((room - from - 34.0 - find_room(room) - 36.0) / n, 24.0, 232.0))
 }
 
 pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
@@ -43,10 +43,10 @@ pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
     v.describe(0u8, "New document")
     v.end(move g)
     let pill = find_room(room)
-    let look = v.style(ui.Style { radius: 8.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()), animate: true })
-    let g = at(mut v, "find", room - pill - 8.0, 6.0)
+    let look = v.style(ui.Style { radius: 14.0, bg: .Some(s.well()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()), animate: true })
+    let g = at(mut v, "find", room - pill - 16.0, 6.0)
     let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(pill, 28.0) })
-    glyph(mut v, s.icon("tools.search"), 8.0, 5.0, 18.0, s.quiet())
+    s.glyph(mut v, s.icon("tools.search"), 8.0, 5.0, 18.0, s.quiet())
     if pill > 100.0 {
         words(mut v, "Search", 33.0, 0.0, 70.0, 28.0, 12.5, s.quiet(), THIN, .Left)
         words(mut v, "Ctrl+Shift+P", pill - 100.0, 0.0, 90.0, 28.0, 11.0, s.quiet(), THIN, .Right)
@@ -58,7 +58,7 @@ pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
 }
 
 /// The row's own color, lifted a little toward the text's.
-priv fn State.raised(s: State, part: f32) -> ui.Color { rgb(blend(s.skin.chrome, s.skin.ink, part)) }
+priv fn State.raised(s: State, part: f32) -> ui.Color { s.film(s.skin.ink, part) }
 
 priv fn State.plain_press(s: State, mut v: ui.View<Msg>, radius: f32) -> ui.StyleId { v.style(ui.Style { radius, hover_bg: .Some(s.raised(0.08)), pressed_bg: .Some(s.raised(0.16)) }) }
 
@@ -77,8 +77,8 @@ priv fn one_tab(s: State, mut v: ui.View<Msg>, q: Slip, each: f32) {
     let st = v.style(ui.Style { radius: 9.0, clip_children: true, bg: if lifted { .Some(s.raised(0.13)) } else { .None }, hover_bg: if on || q.gone { .None } else { .Some(s.raised(0.07)) } })
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, TAB_H - 1.0) })
     let small = full < 70.0
-    glyph(mut v, s.icon("=document"), if small { (full - 18.0) / 2.0 } else { 9.0 }, 6.0, 18.0, if on && !away { s.accent() } else { s.quiet() })
-    let near = !q.gone && s.bar.near_x >= q.x && s.bar.near_x < q.x + w && s.bar.near_y >= 4.0 && s.bar.near_y < 36.0
+    s.glyph(mut v, s.icon("=document"), if small { (full - 18.0) / 2.0 } else { 9.0 }, 6.0, 18.0, if on && !away { s.accent() } else { s.quiet() })
+    let near = !q.gone && s.bar.near_x >= q.x && s.bar.near_x < q.x + w && s.bar.near_y >= 4.0 + DROP && s.bar.near_y < 36.0 + DROP
     if !small {
         let t = shortened(mut v, q.name, 12.5, full - 33.0 - 30.0)
         words(mut v, t, 33.0, 0.0, full - 33.0 - 28.0, TAB_H - 1.0, 12.5, if on && !away { s.ink() } else { s.quiet() }, if on { FIRM } else { THIN }, .Left)
@@ -87,7 +87,7 @@ priv fn one_tab(s: State, mut v: ui.View<Msg>, q: Slip, each: f32) {
             let cross = s.plain_press(mut v, 6.0)
             let c = at(mut v, "shut", full - 26.0, 4.5)
             let k = v.open_stack("k", ui.Box { style: cross, ..ui.Box.fixed(21.0, 21.0) })
-            glyph(mut v, s.icon("=close"), 3.5, 3.5, 14.0, s.quiet())
+            s.glyph(mut v, s.icon("=close"), 3.5, 3.5, 14.0, s.quiet())
             v.end(move k)
             v.on_click(.TabShut { no })
             v.describe(0u8, "Close ${q.name}")
@@ -132,7 +132,7 @@ pub struct Corner { pub id: str, pub say: str, pub key: str, pub x: f32, pub on:
 pub fn State.corners(s: State, room: f32, used: f32) -> Vec<Corner> {
     let all: Vec<(str, str, str)> = [("=fold", if s.bar.thin { "Show the commands" } else { "Hide the commands" }, "Ctrl+F1"), ("edit.redo", "Redo", "Ctrl+Y"), ("edit.undo", "Undo", "Ctrl+Z"), ("file.save", "Save", "Ctrl+S"), ("view.sideBySide", "Two documents side by side", ""), ("review.commentsPane", "Comments pane", ""), ("view.darkMode", "Light or dark", ""), ("file.share", "Send by email", "")]
     let out: Vec<Corner> = []
-    let x = room - 36.0
+    let x = room - 44.0
     for i in 0..all.len() {
         if x < used + 12.0 { break }
         let c = all[i].clone()
@@ -143,7 +143,7 @@ pub fn State.corners(s: State, room: f32, used: f32) -> Vec<Corner> {
 }
 
 pub fn State.row_end(s: State, mut v: ui.View<Msg>) -> f32 {
-    let x = 10.0 + wide(mut v, "File", 13.0) + 28.0
+    let x = INSET + wide(mut v, "File", 13.0) + 28.0
     for t in s.tabs() { x += wide(mut v, t, 13.0) + 22.0 }
     x
 }
@@ -175,9 +175,9 @@ pub fn haul_box(s: State, mut v: ui.View<Msg>) {
     let name = title_of(s.editor_of(h.no)).replace(" *", "")
     let (cx, cy) = (std.num.clamp(h.x - 40.0, 4.0, std.num.max(w - 244.0, 4.0)), std.num.clamp(h.y + 10.0, 4.0, std.num.max(s.row.h - 62.0, 4.0)))
     let g = at(mut v, "card", cx, cy)
-    let card = v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true, radius: 10.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.35 })
+    let card = v.style(ui.Style { fade_enter: true, ..s.glass(14.0) })
     let b = v.open_stack("b", ui.Box { style: card, ..ui.Box.fixed(240.0, 52.0) })
-    glyph(mut v, s.icon("=document"), 12.0, 14.0, 24.0, s.accent())
+    s.glyph(mut v, s.icon("=document"), 12.0, 14.0, 24.0, s.accent())
     let t = shortened(mut v, name, 13.0, 184.0)
     words(mut v, t, 46.0, 7.0, 186.0, 20.0, 13.0, s.ink(), FIRM, .Left)
     words(mut v, say, 46.0, 26.0, 186.0, 18.0, 12.0, s.quiet(), THIN, .Left)
@@ -187,34 +187,38 @@ pub fn haul_box(s: State, mut v: ui.View<Msg>) {
 
 /// The second pane with the line beside it. Opening, it comes in from its side of the window and
 /// the pages in front make room for it.
-pub fn beside_pane(s: State, mut v: ui.View<Msg>, left: bool) {
+pub fn beside_pane(s: State, mut v: ui.View<Msg>, left: bool, clear: ui.Insets) {
     if !s.shows_beside() || s.panes.focus || s.beside.left != left { return }
     let across = std.f32.floor((s.beside.w + SEAM) * s.beside.open)
     if across < 1.0 { return }
-    let clip = v.style(ui.Style { clip_children: true, bg: .Some(rgb(s.skin.desk)) })
+    let clip = v.style(ui.Style { clip_children: true })
     let g = v.open_row("second", ui.Box { w: .Fixed { pt: across }, h: .Fill, style: clip, justify: if left { .End } else { .Start } })
     if !left { seam(s, mut v) }
     let area = v.style(ui.Style { clip_children: true })
     let p = v.open_stack("beside", ui.Box { w: .Fixed { pt: s.beside.w }, h: .Fill, style: area })
+    let q = v.open_stack("clear", ui.Box { w: .Fill, h: .Fill, pad: clear })
+    let inner = v.open_stack("in", ui.Box.fill())
     paint_beside(s, mut v)
     // The pane without the caret is a little darker.
     let shade = v.open_stack("shade", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.14)), overlay: true, blocks_input: false }) })
     v.end(move shade)
     let none: Vec<Zone> = []
     rail_box(s, mut v, 3u32, mut none)
-    v.end(move p)
+    v.end(move inner)
     v.on_input() { move e => match e.kind {
         .Down { button: .Left, clicks } => .Send(.GoBeside { x: e.x, y: e.y, clicks, shift: e.mods.shift })
         .Down { button: .Right, .. } => .Send(.GoBeside { x: e.x, y: e.y, clicks: 0u32, shift: false })
         .Wheel { dy, .. } => .Send(.Roll { dy, zoom: e.mods.cmd || e.mods.ctrl })
         _ => .Pass
     } }
+    v.end(move q)
+    v.end(move p)
     if left { seam(s, mut v) }
     v.end(move g)
 }
 
 priv fn seam(s: State, mut v: ui.View<Msg>) {
-    let look = v.style(ui.Style { bg: .Some(if s.beside.held { s.accent() } else { s.chrome() }), hover_bg: .Some(s.accent()) })
+    let look = v.style(ui.Style { bg: if s.beside.held { .Some(s.accent()) } else { .None }, hover_bg: .Some(s.accent()) })
     let g = v.open_stack("seam", ui.Box { w: .Fixed { pt: SEAM }, h: .Fill, style: look })
     v.end(move g)
     let held = s.beside.held

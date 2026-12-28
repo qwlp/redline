@@ -184,7 +184,7 @@ pub fn zoom_bar(s: State, mut v: ui.View<Msg>) {
             } }
             continue
         }
-        let st = s.press_style(mut v, false, 4.0)
+        let st = s.press_style(mut v, false, 7.0)
         let k = v.open_stack_at("step", i, ui.Box { style: st, ..ui.Box.fixed(22.0, 20.0) })
         // Drawn, as a minus and a plus this small are only a line or two.
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(6.0, 9.0, 10.0, 1.5), fill: s.ink() })
@@ -193,7 +193,7 @@ pub fn zoom_bar(s: State, mut v: ui.View<Msg>) {
         v.on_click(.Do { id: if i == 0u64 { "view.zoomOut" } else { "view.zoomIn" } })
         v.describe(0u8, if i == 0u64 { "Zoom out" } else { "Zoom in" })
     }
-    let st = s.press_style(mut v, false, 4.0)
+    let st = s.press_style(mut v, false, 7.0)
     let k = v.open_stack("size", ui.Box { style: st, ..ui.Box.fixed(48.0, 20.0) })
     let t = "${(s.zoom * 100.0 + 0.5).to_u64()}%"
     words(mut v, t, 0.0, 0.0, 48.0, 20.0, 12.0, s.ink(), THIN, .Center)
