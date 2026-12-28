@@ -1,0 +1,260 @@
+/// Text and paragraph commands beyond the everyday ones.
+namespace engine
+
+priv const TEXT: str = " para.distribute para.rtl para.ltr para.asianTypography para.dialog format.fontDialog format.scale format.textEffects insert.dropCap layout.hyphenation layout.documentGrid layout.sectionRtl layout.fitOnePage list.multilevelPreset list.define styles.apply styles.inspector styles.manage "
+
+pub fn is_text(id: str) -> bool { TEXT.contains(" $id ") }
+
+pub fn Editor.run_text(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let (x, y) = e.range()
+    let r = e.d.resolve_at(x.para)
+    match id {
+        "para.distribute" => e.format_paras(doc.ParaProps { align: if r.align is .Distribute { .Left } else { .Distribute } })
+        "para.rtl" => e.format_paras(doc.ParaProps { rtl: .On })
+        "para.ltr" => e.format_paras(doc.ParaProps { rtl: .Off })
+        "para.asianTypography" => {
+            let bits: u32 = 0u32
+            for q in [("lineStarts", 0u32), ("breakWords", 2u32), ("hanging", 4u32), ("latinSpace", 6u32), ("digitSpace", 8u32)] { if a.has(q.0) { bits |= (if a.yes(q.0) { 1u32 } else { 2u32 }) << q.1 } }
+            if bits == 0u32 { return .Err("Choose at least one setting") }
+            e.format_paras(doc.ParaProps { asian: bits })
+            return .Ok("Saved with the document. Lines here are broken the same way as before")
+        }
+        "para.dialog" => {
+            let p = doc.ParaProps { left: a.twips("left", doc.UNSET), right: a.twips("right", doc.UNSET), first: a.twips("first", doc.UNSET), before: a.twips("before", doc.UNSET), after: a.twips("after", doc.UNSET) }
+            p.align = match a.text("align") { "left" => .Left, "center" => .Center, "right" => .Right, "justify" => .Justify, "distribute" => .Distribute, _ => .Inherit }
+            if a.has("line") {
+                let n = a.num("line", 1.0)
+                match a.text("rule") { "exactly" => { p.rule = .Exact; p.line = a.twips("line", 240i32) }, "at least" => { p.rule = .AtLeast; p.line = a.twips("line", 240i32) }, _ => { if n < 0.06 || n > 132.0 { return .Err("Line spacing is from 0.06 to 132 lines") }; p.rule = .Multiple; p.line = std.f64.round(n * 240.0).to_i32() } }
+            }
+            for q in [("keepNext", 0u32), ("keepLines", 1u32), ("pageBreak", 2u32), ("widow", 3u32), ("undivided", 4u32), ("unnumbered", 5u32)] {
+                if !a.has(q.0) { continue }
+                let t = doc.Tri.of(a.yes(q.0))
+                match q.1 { 0u32 => p.keep_next = t, 1u32 => p.keep_lines = t, 2u32 => p.page_break = t, 3u32 => p.widow = t, 4u32 => p.undivided = t, _ => p.uncounted = t }
+            }
+            e.format_paras(p)
+        }
+        "format.fontDialog" => {
+            let c = doc.CharProps {}
+            if a.has("font") { c.font = e.d.font_index(a.text("font").trim()) }
+            if a.has("size") { let n = a.num("size", 0.0); if n < 1.0 || n > 1638.0 { return .Err("A size is from 1 to 1638 points") }; c.size = std.f64.round(n * 2.0).to_u32() }
+            if a.has("color") { c.color = a.color("color") }
+            if a.has("spacing") { c.spacing = a.twips("spacing", 0i32) }
+            if a.has("position") { c.raise = a.twips("position", 0i32) / 10i32 }
+            if a.has("scale") { c.stretch = std.num.clamp(a.int("scale", 100i32), 1i32, 600i32).to_u32() }
+            for q in [("bold", 0u32), ("italic", 1u32), ("strike", 2u32), ("doubleStrike", 3u32), ("smallCaps", 4u32), ("allCaps", 5u32), ("hidden", 6u32)] {
+                if !a.has(q.0) { continue }
+                let t = doc.Tri.of(a.yes(q.0))
+                match q.1 { 0u32 => c.bold = t, 1u32 => c.italic = t, 2u32 => c.strike = t, 3u32 => c.double_strike = t, 4u32 => c.small_caps = t, 5u32 => c.caps = t, _ => c.hidden = t }
+            }
+            match a.text("underline") { "none" => c.underline = .None, "single" => c.underline = .Single, "double" => c.underline = .Double, "dotted" => c.underline = .Dotted, "dash" => c.underline = .Dash, "wave" => c.underline = .Wave, _ => {} }
+            match a.text("raised") { "superscript" => c.vert = .Super, "subscript" => c.vert = .Sub, "neither" => c.vert = .Base, _ => {} }
+            let none = doc.CharProps {}
+            if c == none { return .Err("Choose something to change") }
+            e.format(c)
+        }
+        "format.scale" => {
+            let n = a.int("percent", 100i32)
+            if n < 1i32 || n > 600i32 { return .Err("The width is from 1 to 600 percent") }
+            e.format(doc.CharProps { stretch: n.to_u32() })
+        }
+        "format.textEffects" => match a.text("effect") {
+            "shadow" => e.format(doc.CharProps { shadow: .On, outline: .Off, emboss: .Off, engrave: .Off })
+            "outline" => e.format(doc.CharProps { outline: .On, shadow: .Off, emboss: .Off, engrave: .Off })
+            "outline and shadow" => e.format(doc.CharProps { outline: .On, shadow: .On, emboss: .Off, engrave: .Off })
+            "raised" => e.format(doc.CharProps { emboss: .On, engrave: .Off, outline: .Off, shadow: .Off })
+            "pressed in" => e.format(doc.CharProps { engrave: .On, emboss: .Off, outline: .Off, shadow: .Off })
+            _ => e.format(doc.CharProps { emboss: .Off, engrave: .Off, outline: .Off, shadow: .Off })
+        }
+        "insert.dropCap" => return e.drop_cap(a)
+        "layout.hyphenation" => {
+            let old = e.d.look()
+            e.d.divides = a.text("mode") != "off"
+            e.d.settings_changed = true
+            e.looked(move old)
+            if e.d.divides { return .Ok("Words are divided by English rules of thumb. Ctrl+- marks a place yourself") }
+        }
+        "layout.documentGrid" | "layout.sectionRtl" => {
+            let story = e.active
+            e.open_story(0u32)
+            let s = e.d.section_at(e.caret.para)
+            if id == "layout.sectionRtl" { s.rtl = !s.rtl } else {
+                let n = a.int("lines", 0i32)
+                let room = s.height - std.num.max(s.top, 0i32 - s.top) - std.num.max(s.bottom, 0i32 - s.bottom)
+                if n < 0i32 || n > 200i32 { return .Err("A page has from 1 to 200 lines, or 0 for no grid") }
+                s.pitch = if n == 0i32 { 0i32 } else { room / n }
+            }
+            e.set_section(s)
+            e.open_story(story)
+        }
+        "layout.fitOnePage" => return e.shrink()
+        "list.multilevelPreset" | "list.define" => {
+            let n = e.d.new_list(.Decimal, "")
+            let i = n.to_u64()
+            let kind = a.text("style")
+            let sofar = ""
+            for k in 0..9u64 {
+                let own = "%${k + 1u64}"
+                if k > 0u64 { sofar.push(".") }
+                sofar.push(own)
+                let (f, text): (doc.NumFormat, str) = if id == "list.define" && a.has("level${k + 1u64}") {
+                    let t = a.text("level${k + 1u64}")
+                    (docx.num_format(a.text("format${k + 1u64}")), if t.contains("%") { t } else { "$own$t" })
+                } else { match kind {
+                    "legal" => (.Decimal, "$sofar.")
+                    "outline" => (match k % 5u64 { 0u64 => .UpperRoman, 1u64 => .UpperLetter, 2u64 => .Decimal, 3u64 => .LowerLetter, _ => .LowerRoman }, if k < 3u64 { "$own." } else { "$own)" })
+                    "bullets" => (.Bullet, match k % 3u64 { 0u64 => "•", 1u64 => "◦", _ => "▪" })
+                    "chapters" => (.Decimal, if k == 0u64 { "Chapter $own" } else { sofar.clone() })
+                    "headings" => (.Decimal, sofar.clone())
+                    _ => (match k % 3u64 { 0u64 => .Decimal, 1u64 => .LowerLetter, _ => .LowerRoman }, "$own)")
+                } }
+                let deep = kind == "headings" || kind == "chapters"
+                e.d.lists[i].levels[k].format = f
+                e.d.lists[i].levels[k].text = move text
+                e.d.lists[i].levels[k].suffix = if deep { .Space } else { .Tab }
+                e.d.lists[i].levels[k].paras = if deep { doc.ParaProps { left: 0i32, first: 0i32 } } else if kind == "legal" { doc.ParaProps { left: 432i32 + 216i32 * k.to_i32(), first: -432i32 - 216i32 * k.to_i32() } } else { doc.ParaProps { left: 360i32 * (k.to_i32() + 1i32), first: -360i32 } }
+            }
+            if kind == "headings" || kind == "chapters" {
+                // Tied to the heading styles, so that every heading takes its number.
+                let old = e.d.look()
+                for k in 0..9u64 {
+                    let s = e.d.usual_style("heading ${k + 1u64}").to_u64()
+                    if s == 0u64 { continue }
+                    e.d.styles[s].paras.num = n
+                    e.d.styles[s].paras.level = k.to_u32()
+                    e.d.styles[s].changed = true
+                    let key = e.d.styles[s].id.clone()
+                    e.d.lists[i].levels[k].style = move key
+                }
+                e.looked(move old)
+            } else { e.format_paras(doc.ParaProps { num: n, level: 0u32, left: doc.UNSET, first: doc.UNSET }) }
+        }
+        "styles.apply" => {
+            let name = a.text("name").trim().clone()
+            let s = e.d.usual_style(name)
+            if s == 0u32 { return .Err("There is no style called $name") }
+            return match e.d.styles[s.to_u64()].kind { .Paragraph => e.run("para.style", Args.none().with("name", name)), .Character => e.run("format.charStyle", Args.none().with("name", name)), _ => e.run("table.style", Args.none().with("style", name)) }
+        }
+        "styles.inspector" => {
+            let p = e.d.paras[x.para].props
+            let own = e.d.formats[e.format_here().to_u64()]
+            let c = e.chars_here()
+            let s = e.d.para_style(p).to_u64()
+            let t = "Paragraph style: ${if s == 0u64 { "none" } else { e.d.styles[s].name }}"
+            if own.style != 0u32 { t.push(". Character style: ${e.d.styles[own.style.to_u64()].name}") }
+            t.push(". Text: ${if c.font == 0u32 { "the usual font" } else { e.d.fonts[c.font.to_u64()] }}, ${c.size.to_f64() / 2.0} pt")
+            let bare = doc.CharProps { style: 0u32, kept: 0u32, object: 0u32, ins: 0u32, del: 0u32, ..own }
+            let plain = doc.CharProps {}
+            let direct = bare != plain
+            let shape = doc.ParaProps { style: 0u32, kept: 0u32, section: 0u32, ins: 0u32, del: 0u32, ..p }
+            let flat = doc.ParaProps {}
+            let shaped = shape != flat
+            t.push(if direct && shaped { ". Formatted directly on top: text and paragraph" } else if direct { ". Formatted directly on top: text" } else if shaped { ". Formatted directly on top: paragraph" } else { ". Nothing formatted directly on top" })
+            return .Ok(move t)
+        }
+        "styles.manage" => {
+            let used: Vec<bool> = []
+            for _ in e.d.styles { used.push(false) }
+            for p in e.d.paras { used[e.d.para_style(p.props).to_u64()] = true }
+            let t = ""
+            for i in 1..e.d.styles.len() { if !e.d.styles[i].name.is_empty() && !e.d.styles[i].name.ends_with("(deleted)") { t.push("${if t.is_empty() { "" } else { ", " }}${e.d.styles[i].name}${if used[i] { " (used)" } else { "" }}") } }
+            return .Ok(if t.is_empty() { "No styles yet" } else { t })
+        }
+        _ => return unknown(id)
+    }
+    let _ = y
+    done()
+}
+
+/// Sets a paragraph's first letter large, sunk into its first lines.
+priv fn Editor.drop_cap(mut e: Editor, a: Args) -> Result<str, str> {
+    let at = e.range().0.para
+    if e.d.paras[at].cell != 0u32 { return .Err("A dropped letter can't stand in a table") }
+    let off = a.text("place") == "none"
+    // One already there is put back first.
+    let lone: Option<u64> = if e.d.paras[at].props.drop > 0u32 { .Some(at) } else if at > 0u64 && e.d.paras[at - 1u64].props.drop > 0u32 { .Some(at - 1u64) } else { .None }
+    let steps: u64 = 1u64
+    if lone is .Some(i) {
+        if i + 1u64 >= e.d.paras.len() { return .Err("There is no paragraph after the letter") }
+        let body = e.d.paras[i + 1u64].clone()
+        let f = body.spans[0u64].format
+        let letter = e.d.paras[i].text.clone()
+        let q = new_para(letter, 0u32, f)
+        q.props = body.props
+        doc.join(mut q, body)
+        e.put(i, 2u64, [move q])
+        at = i
+        steps = 2u64
+        if off { e.set_caret(doc.Pos { para: at, at: 0u64 }, false); return done() }
+    }
+    if off { return .Err("There is no dropped letter here") }
+    let p = e.d.paras[at].clone()
+    let end = std.text.next_grapheme(p.text, 0u64)
+    if p.text.len() <= end || p.text.byte(0u64) <= 32u8 || p.text.starts_with("\u{fffc}") { return .Err("The paragraph has to start with a letter and go on after it") }
+    let n = std.num.clamp(a.int("lines", 3i32), 2i32, 10i32)
+    // Big enough that a capital reaches from the top of the first line to the foot of the last.
+    let q: view layout.Lines = e.l.lines[at]
+    let tall = q.lines[0u64].height
+    let c = e.d.resolve_text(p.spans[0u64].format, p)
+    let face: view font.Face = e.book.faces[e.faces.slot(c).to_u64()]
+    let size = std.num.max(c.size, 2u32).to_f32() / 2.0
+    let cap: f32 = 0.7
+    let big = std.f32.floor((((n - 1i32).to_f32() * tall + size * cap) / cap) * 2.0)
+    let low = (big / 2.0 - size) * (face.line_height(1.0) - face.ascent_at(1.0))
+    let own = e.d.formats[p.spans[0u64].format.to_u64()]
+    let f = e.d.intern(doc.CharProps { size: big.to_u32(), raise: 0i32 - std.f32.round(low * 2.0).to_i32(), ..own })
+    let letter = new_para(p.text[0u64..end].clone(), p.props.style, f)
+    letter.props = doc.ParaProps { style: p.props.style, drop: n.to_u32(), drop_out: a.text("place") == "margin", line: std.f32.round(tall * n.to_f32() * 20.0).to_i32(), rule: .Exact, first: 0i32, after: 0i32, keep_next: .On }
+    let rest = p.cut(end, p.text.len())
+    e.put(at, 1u64, [move letter, move rest])
+    e.set_caret(doc.Pos { para: at + 1u64, at: 0u64 }, false)
+    e.join_steps(steps)
+    done()
+}
+
+/// Makes the text a little smaller until it takes a page less.
+priv fn Editor.shrink(mut e: Editor) -> Result<str, str> {
+    let story = e.active
+    e.open_story(0u32)
+    let pages = e.l.pages.len()
+    if pages < 2u64 { return .Err("The document already fits on one page") }
+    let old = e.d.look()
+    let was: Vec<doc.Para> = []
+    for p in e.d.paras { was.push(p.clone()) }
+    for step in 1..7u32 {
+        // Half a point at a time, in the styles, the defaults and text with a size of its own.
+        let base = e.d.default_chars
+        base.size = smaller(if base.size == 0u32 { 20u32 } else { base.size })
+        e.d.default_chars = base
+        for i in 1..e.d.styles.len() { if e.d.styles[i].chars.size != 0u32 { e.d.styles[i].chars.size = smaller(e.d.styles[i].chars.size); e.d.styles[i].changed = true } }
+        for i in 0..e.d.paras.len() {
+            let p = e.d.paras[i].clone()
+            for s in mut p.spans { let c = e.d.formats[s.format.to_u64()]; if c.size != 0u32 { s.format = e.d.intern(doc.CharProps { size: smaller(c.size), ..c }) } }
+            e.d.paras[i] = move p
+        }
+        e.d.defaults_changed = true
+        e.l.full(e.d, e.book, e.faces)
+        if e.l.pages.len() < pages {
+            // Both halves of the change undo together: the text first, then the look.
+            let now: Vec<doc.Para> = []
+            for p in e.d.paras { now.push(p.clone()) }
+            let n = was.len()
+            e.d.paras = move was
+            e.looked(move old)
+            let (anchor, caret) = (e.anchor, e.caret)
+            e.put(0u64, n, move now)
+            e.anchor = anchor
+            e.caret = caret
+            e.join_steps(2u64)
+            e.open_story(story)
+            return .Ok("Made ${step.to_f64() / 2.0} pt smaller, which takes ${e.page_total()} pages")
+        }
+    }
+    let _ = e.d.wear(move old)
+    e.d.paras = move was
+    e.relayout()
+    .Err("It can't be made to fit without text too small to read")
+}
+
+priv fn Editor.page_total(e: Editor) -> u64 { if e.active == 0u32 { e.l.pages.len() } else { e.aside.l.pages.len() } }
+
+priv fn smaller(n: u32) -> u32 { if n > 13u32 { n - 1u32 } else { n } }

@@ -58,7 +58,7 @@ priv fn hex4(n: u32) -> str {
 /// A character as UTF-16 in hex.
 priv fn utf16(c: u32) -> str { if c < 0x10000u32 { hex4(c) } else { "${hex4(0xd800u32 + ((c - 0x10000u32) >> 10u32))}${hex4(0xdc00u32 + ((c - 0x10000u32) & 0x3ffu32))}" } }
 
-priv fn is_joined(c: u32) -> bool { (c >= 0x590u32 && c < 0x10a0u32) || (c >= 0x1780u32 && c < 0x1ab0u32) || (c >= 0xfb1du32 && c < 0xfe00u32) || (c >= 0xfe70u32 && c < 0xff00u32) }
+priv fn is_joined(c: u32) -> bool { (c >= 0x700u32 && c < 0x10a0u32) || (c >= 0x1780u32 && c < 0x1ab0u32) }
 
 pub struct Pdf { pub bytes: Vec<u8>
     /// Some text is in a script whose letters join or reorder, which is written unjoined.

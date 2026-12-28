@@ -173,6 +173,8 @@ pub fn Reader.section(mut r: Reader, raw: str) -> u32 fails { Error } {
                 }
                 s.frame = r.d.intern_borders(b)
             }
+            "bidi" => s.rtl = tri(c) is .On
+            "docGrid" => { let k = c.attr("type") ?? "default"; if k != "default" { s.pitch = std.num.clamp(int(c.attr("linePitch")), 0i32, 31680i32) } }
             "titlePg" => s.title = tri(c) is .On
             "pgNumType" => { s.start = int(c.attr("start")); s.numbers = num_format(c.attr("fmt") ?? "") }
             _ => {}
@@ -436,7 +438,10 @@ pub fn section_xml(d: doc.Document, s: doc.Section, refs: Map<u32, str>) -> str 
     if !(s.rise is .Top) { out.push("<w:vAlign w:val=\"${match s.rise { .Center => "center", .Bottom => "bottom", _ => "both" }}\"/>") }
     for k in kids { if k.0 == "noEndnote" { out.push(k.1) } }
     if s.title { out.push("<w:titlePg/>") }
-    for k in kids { if k.0 == "textDirection" || k.0 == "bidi" || k.0 == "rtlGutter" || k.0 == "docGrid" { out.push(k.1) } }
+    for k in kids { if k.0 == "textDirection" { out.push(k.1) } }
+    if s.rtl { out.push("<w:bidi/>") }
+    for k in kids { if k.0 == "rtlGutter" { out.push(k.1) } }
+    if s.pitch > 0i32 { out.push("<w:docGrid w:type=\"lines\" w:linePitch=\"${s.pitch}\"/>") } else { for k in kids { if k.0 == "docGrid" && !k.1.contains("w:type=\"") { out.push(k.1) } } }
     out.push("</w:sectPr>")
     out
 }
@@ -515,7 +520,7 @@ pub fn Package.settings(mut p: Package, d: doc.Document) fails { Error } {
     let out = "$HEAD${c.raw(c.from)}"
     let mine: Vec<(str, str)> = [
         ("displayBackgroundShape", if d.page_color & doc.COLOR_SET != 0u32 { "<w:displayBackgroundShape/>" } else { "" }), ("trackRevisions", if d.track { "<w:trackRevisions/>" } else { "" })
-        ("defaultTabStop", "<w:defaultTabStop w:val=\"${d.tab_width}\"/>"), ("evenAndOddHeaders", if d.even_heads { "<w:evenAndOddHeaders/>" } else { "" })]
+        ("defaultTabStop", "<w:defaultTabStop w:val=\"${d.tab_width}\"/>"), ("autoHyphenation", if d.divides { "<w:autoHyphenation/>" } else { "" }), ("evenAndOddHeaders", if d.even_heads { "<w:evenAndOddHeaders/>" } else { "" })]
     // The schema fixes the order, so each of ours goes before the first child that belongs after it.
     let at: u64 = 0u64
     for k in children(t)? {

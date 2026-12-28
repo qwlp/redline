@@ -93,7 +93,8 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, t) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             if s.e.faces.spare.len() > n { s.e.relayout(); r.invalidate(ui.app.MAIN) }
         }
-        if s.e.d.drawings.len() > 1u64 {
+        if s.stretches() { let w = view_ink(s).wants; if s.fetch(w) { r.invalidate(ui.app.MAIN) } }
+        if s.e.d.drawings.len() > 1u64 || s.stretches() {
             s.load_outlines()
             let fresh = s.missing_plates()
             // Zooming leaves many sizes behind; drop them all once in a while.

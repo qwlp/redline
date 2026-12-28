@@ -416,7 +416,8 @@ pub fn Editor.caret_place(e: Editor) -> (u64, f32, f32) {
     let j = k.to_u64()
     let skip = q.lines[j].skip
     while q.lines[j].height == 0.0 && j + 1u64 < q.lines.len() { j += 1u64 }
-    (page, y + skip, q.lines[j].height - skip)
+    let h = q.lines[j].height - skip
+    (page, y + skip, if h > 0.0 { h } else { q.lines[j].base * 1.15 })
 }
 
 /// Commits a change that leaves the selection where it is.

@@ -235,6 +235,24 @@ file.properties|File|About|Properties||title:Title:t:;subject:Subject:t:;author:
 insert.docProperty|Insert|Text|Document property||which:Property:c=title/author/subject/keywords/comments:title
 outline.promoteToHeading1|View|Outline|To heading 1||
 outline.level|View|Outline|Outline level||level:Level, 0 for body text:n:1
+format.fontDialog|Home|Font|All font settings||font:Font:f:;size:Size:n:;color:Colour:k:;bold:Bold:c=/yes/no:;italic:Italic:c=/yes/no:;underline:Underline:c=/none/single/double/dotted/dash/wave:;strike:Strikethrough:c=/yes/no:;doubleStrike:Double strikethrough:c=/yes/no:;raised:Raised or lowered:c=/superscript/subscript/neither:;smallCaps:Small caps:c=/yes/no:;allCaps:All caps:c=/yes/no:;hidden:Hidden:c=/yes/no:;scale:Letter width in percent:n:;spacing:Space between letters:n:;position:Raised by, in points:n:
+format.scale|Home|Font|Letter width||percent:Percent:n:150
+format.textEffects|Home|Font|Text effect||effect:Effect:c=shadow/outline/outline and shadow/raised/pressed in/none:shadow
+para.dialog|Home|Paragraph|All paragraph settings||align:Align:c=/left/center/right/justify/distribute:;left:Left indent:n:;right:Right indent:n:;first:First line (negative hangs):n:;before:Space before:n:;after:Space after:n:;line:Line spacing:n:;rule:Measured:c=in lines/at least/exactly:in lines;keepNext:Keep with next:c=/yes/no:;keepLines:Keep lines together:c=/yes/no:;pageBreak:Page break before:c=/yes/no:;widow:Widow control:c=/yes/no:;undivided:Don't divide words:c=/yes/no:;unnumbered:Leave out of line numbers:c=/yes/no:
+para.distribute|Home|Paragraph|Distribute|Ctrl+Shift+J|
+para.rtl|Home|Paragraph|Right to left||
+para.ltr|Home|Paragraph|Left to right||
+para.asianTypography|Home|Paragraph|East Asian line rules||lineStarts:Marks never start a line:c=/yes/no:;breakWords:Break Latin words anywhere:c=/yes/no:;hanging:Marks may hang in the margin:c=/yes/no:;latinSpace:Space beside Latin text:c=/yes/no:;digitSpace:Space beside digits:c=/yes/no:
+list.multilevelPreset|Home|Paragraph|Ready-made multilevel list||style:Style:c=legal/outline/parentheses/bullets/headings/chapters:legal
+list.define|Home|Paragraph|Define multilevel list||level1:Level 1, %1 for the number:t:%1.;format1:Numbers:c=decimal/upperRoman/lowerRoman/upperLetter/lowerLetter:decimal;level2:Level 2:t:%2);format2:Numbers:c=decimal/upperRoman/lowerRoman/upperLetter/lowerLetter:lowerLetter;level3:Level 3:t:%3.;format3:Numbers:c=decimal/upperRoman/lowerRoman/upperLetter/lowerLetter:lowerRoman
+styles.apply|Home|Styles|Apply a style|Ctrl+Shift+S|name:Style:t:
+styles.inspector|Home|Styles|What is formatted here|Shift+F1|
+styles.manage|Home|Styles|List styles||
+insert.dropCap|Insert|Text|Dropped letter||place:Place:c=in the text/margin/none:in the text;lines:Lines:n:3
+layout.hyphenation|Layout|Page setup|Divide words||mode:Mode:c=automatic/off:automatic
+layout.documentGrid|Layout|Page setup|Line grid||lines:Lines on a page, 0 for no grid:n:36
+layout.sectionRtl|Layout|Page setup|Columns right to left||
+layout.fitOnePage|Layout|Page setup|Shrink by a page||
 para.promote|||Promote||
 para.demote|||Demote||
 text.tab|||Tab character||

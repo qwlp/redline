@@ -16,7 +16,7 @@ pub enum Underline { Inherit, None, Single, Double, Thick, Dotted, Dash, Wave, W
 pub enum Vert { Inherit, Base, Super, Sub }
 
 @derive(Copy, Eq, Hash, Show)
-pub enum Align { Inherit, Left, Center, Right, Justify }
+pub enum Align { Inherit, Left, Center, Right, Justify, Distribute }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum LineRule { Inherit, Multiple, Exact, AtLeast }
@@ -67,6 +67,8 @@ pub struct CharProps {
     pub kept: u32 = 0u32
     /// Index into `Document.objects` when the span is an inline object; 0 is none.
     pub object: u32 = 0u32
+    /// Width of the letters as a percentage; 0 inherits.
+    pub stretch: u32 = 0u32
 }
 
 priv fn pick(top: u32, base: u32) -> u32 { if top == 0u32 { base } else { top } }
@@ -103,6 +105,7 @@ pub fn CharProps.over(top: CharProps, base: CharProps) -> CharProps {
         style: pick(top.style, base.style)
         kept: pick(top.kept, base.kept)
         object: pick(top.object, base.object)
+        stretch: pick(top.stretch, base.stretch)
     }
 }
 
@@ -142,6 +145,16 @@ pub struct ParaProps {
     /// Index into `Document.sections` when a section ends with this paragraph.
     pub section: u32 = 0u32
     pub kept: u32 = 0u32
+    /// Reads from right to left; then `left` is the side it starts from.
+    pub rtl: Tri = .Inherit
+    /// Never divide words.
+    pub undivided: Tri = .Inherit
+    /// Lines the letter in this paragraph sinks into the next one, and whether it stands in the margin.
+    pub drop: u32 = 0u32
+    pub drop_out: bool = false
+    /// Rules for Chinese, Japanese and Korean text, two bits each: line starts, any-letter breaks,
+    /// hanging marks, space beside Latin, space beside digits. 0 inherits, 1 on, 2 off.
+    pub asian: u32 = 0u32
 }
 
 pub fn ParaProps.over(top: ParaProps, base: ParaProps) -> ParaProps {
@@ -171,5 +184,14 @@ pub fn ParaProps.over(top: ParaProps, base: ParaProps) -> ParaProps {
         outline: pick(top.outline, base.outline)
         section: pick(top.section, base.section)
         kept: pick(top.kept, base.kept)
+        rtl: top.rtl.over(base.rtl)
+        undivided: top.undivided.over(base.undivided)
+        drop: top.drop, drop_out: top.drop_out, asian: asian_over(top.asian, base.asian)
     }
+}
+
+priv fn asian_over(top: u32, base: u32) -> u32 {
+    let out: u32 = 0u32
+    for i in 0..5u32 { let t = (top >> (i * 2u32)) & 3u32; out |= (if t != 0u32 { t } else { (base >> (i * 2u32)) & 3u32 }) << (i * 2u32) }
+    out
 }

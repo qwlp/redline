@@ -51,6 +51,11 @@ priv fn char_markup(d: doc.Document, name: str, c: doc.CharProps) -> str {
         "highlight" => if c.highlight == 0u32 { "" } else { "<w:highlight w:val=\"${highlight_name(c.highlight)}\"/>" }
         "color" => if c.color == 0u32 { "" } else { "<w:color w:val=\"${hex(c.color)}\"/>" }
         "spacing" => if c.spacing == doc.UNSET { "" } else { "<w:spacing w:val=\"${c.spacing}\"/>" }
+        "w" => if c.stretch == 0u32 { "" } else { "<w:w w:val=\"${c.stretch}\"/>" }
+        // The same again for scripts read from the right, which the format keeps apart.
+        "szCs" => if c.size == 0u32 { "" } else { "<w:szCs w:val=\"${c.size}\"/>" }
+        "bCs" => toggle("bCs", c.bold)
+        "iCs" => toggle("iCs", c.italic)
         "sz" => if c.size == 0u32 { "" } else { "<w:sz w:val=\"${c.size}\"/>" }
         "u" => {
             let kind = match c.underline { .Inherit => return "", .None => "none", .Single => "single", .Double => "double", .Thick => "thick", .Dotted => "dotted", .Dash => "dash", .Wave => "wave", .Words => "words" }
@@ -90,6 +95,10 @@ priv fn para_markup(d: doc.Document, name: str, p: doc.ParaProps) -> str {
     match name {
         "pStyle" => if p.style == 0u32 { "" } else { "<w:pStyle w:val=\"${esc(d.styles[p.style.to_u64()].id)}\"/>" }
         "keepNext" => toggle("keepNext", p.keep_next)
+        "bidi" => toggle("bidi", p.rtl)
+        "suppressAutoHyphens" => toggle("suppressAutoHyphens", p.undivided)
+        "framePr" => if p.drop == 0u32 { "" } else { "<w:framePr w:dropCap=\"${if p.drop_out { "margin" } else { "drop" }}\" w:lines=\"${p.drop}\" w:wrap=\"around\" w:vAnchor=\"text\" w:hAnchor=\"${if p.drop_out { "page" } else { "text" }}\"/>" }
+        "kinsoku" | "wordWrap" | "overflowPunct" | "autoSpaceDE" | "autoSpaceDN" => match (p.asian >> asian_at(name)) & 3u32 { 0u32 => "", 1u32 => "<w:$name/>", _ => "<w:$name w:val=\"0\"/>" }
         "suppressLineNumbers" => toggle("suppressLineNumbers", p.uncounted)
         "keepLines" => toggle("keepLines", p.keep_lines)
         "pageBreakBefore" => toggle("pageBreakBefore", p.page_break)
@@ -132,7 +141,7 @@ priv fn para_markup(d: doc.Document, name: str, p: doc.ParaProps) -> str {
             t.push("</w:tabs>")
             t
         }
-        "jc" => match p.align { .Inherit => "", .Left => "<w:jc w:val=\"left\"/>", .Center => "<w:jc w:val=\"center\"/>", .Right => "<w:jc w:val=\"right\"/>", .Justify => "<w:jc w:val=\"both\"/>" }
+        "jc" => match p.align { .Inherit => "", .Left => "<w:jc w:val=\"left\"/>", .Center => "<w:jc w:val=\"center\"/>", .Right => "<w:jc w:val=\"right\"/>", .Justify => "<w:jc w:val=\"both\"/>", .Distribute => "<w:jc w:val=\"distribute\"/>" }
         _ => ""
     }
 }

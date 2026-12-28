@@ -87,6 +87,9 @@ priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs } {
     }
     s.load_outlines()
     let pages = leaves(mut s)
+    let wants: Vec<u32> = []
+    for p in pages { for w in p.ink.wants { if !wants.contains(w) { wants.push(w) } } }
+    if s.fetch(wants) { pages = leaves(mut s) }
     s.drawable = move kept
     for p in pages { for n in 0..2u64 + p.ink.behind.len() + p.ink.front.len() { for q in p.ink.layer(n).pics {
         if q.finish == 0u32 || photos.lookup(q.key()) is .Some(_) { continue }
@@ -113,7 +116,7 @@ pub fn export(mut s: State, to: str, printing: bool) -> Result<str, str> needs {
     let p = make_pdf(mut s)
     s.e.back_to(was)
     if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
-    let note = if p.lost { " Some text is missing because its font couldn't be embedded." } else if p.rough { " Arabic, Khmer, Indic and similar text isn't joined correctly in PDF yet." } else { "" }
+    let note = if p.lost { " Some text is missing because its font couldn't be embedded." } else if p.rough { " Khmer, Indic and similar text isn't joined correctly in PDF yet." } else { "" }
     let path = to.clone()
     if printing {
         let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"

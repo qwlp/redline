@@ -117,6 +117,7 @@ priv fn char_prop(c: Cursor, name: str, mut d: doc.Document, theme: doc.Theme, m
         "em" => out.emphasis = match c.attr("val") ?? "" { "dot" => 2u32, "comma" => 3u32, "circle" => 4u32, "underDot" => 5u32, _ => 1u32 }
         "color" => out.color = color(c.attr("val"))
         "spacing" => out.spacing = int(c.attr("val"))
+        "w" => { let n = int(c.attr("val")); if n >= 1i32 && n <= 600i32 { out.stretch = n.to_u32() } }
         "sz" => { let n = int(c.attr("val")); if n >= 2i32 && n <= 3276i32 { out.size = n.to_u32() } }
         "highlight" => out.highlight = highlight(c.attr("val") ?? "")
         "u" => { out.underline_color = color(c.attr("color")); out.underline = match c.attr("val") ?? "single" {
@@ -137,6 +138,10 @@ priv fn para_prop(c: Cursor, name: str, mut d: doc.Document, mut out: doc.ParaPr
         "pageBreakBefore" => out.page_break = tri(c)
         "widowControl" => out.widow = tri(c)
         "contextualSpacing" => out.contextual = tri(c)
+        "bidi" => out.rtl = tri(c)
+        "suppressAutoHyphens" => out.undivided = tri(c)
+        "framePr" => { let k = c.attr("dropCap") ?? "none"; if k != "none" { out.drop = std.num.clamp(int(c.attr("lines")), 1i32, 10i32).to_u32(); out.drop_out = k == "margin" } }
+        "kinsoku" | "wordWrap" | "overflowPunct" | "autoSpaceDE" | "autoSpaceDN" => { let i = asian_at(name); out.asian = (out.asian & ~(3u32 << i)) | ((if tri(c) is .On { 1u32 } else { 2u32 }) << i) }
         "spacing" => {
             out.before = int(c.attr("before"))
             out.after = int(c.attr("after"))
@@ -153,7 +158,7 @@ priv fn para_prop(c: Cursor, name: str, mut d: doc.Document, mut out: doc.ParaPr
         }
         "outlineLvl" => { let n = int(c.attr("val")); if n >= 0i32 && n <= 9i32 { out.outline = n.to_u32() + 1u32 } }
         "shd" => { let f = color(c.attr("fill")); out.shade = if f == 0u32 { doc.COLOR_AUTO } else { f } }
-        "jc" => out.align = match c.attr("val") ?? "" { "center" => .Center, "right" | "end" => .Right, "both" | "distribute" => .Justify, _ => .Left }
+        "jc" => out.align = match c.attr("val") ?? "" { "center" => .Center, "right" | "end" => .Right, "both" => .Justify, "distribute" | "thaiDistribute" => .Distribute, _ => .Left }
         _ => {}
     }
 }
@@ -518,6 +523,7 @@ priv fn read_settings(mut d: doc.Document, move data: Vec<u8>) fails { Error } {
             "compatSetting" => if (c.attr("name") ?? "") == "compatibilityMode" { d.modern = int(c.attr("val")) >= 15i32 }
             "doNotUseHTMLParagraphAutoSpacing" => d.sum_gaps = tri(c) is .On
             "trackRevisions" => d.track = tri(c) is .On
+            "autoHyphenation" => d.divides = tri(c) is .On
             "evenAndOddHeaders" => d.even_heads = tri(c) is .On
             "defaultTabStop" => d.tab_width = std.num.clamp(int(c.attr("val")), 20i32, 31680i32)
             _ => {}
@@ -614,3 +620,6 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
     d.source = move bytes
     d
 }
+
+/// Where a rule for East Asian text sits in `ParaProps.asian`.
+pub fn asian_at(name: str) -> u32 { match name { "kinsoku" => 0u32, "wordWrap" => 2u32, "overflowPunct" => 4u32, "autoSpaceDE" => 6u32, _ => 8u32 } }

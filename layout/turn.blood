@@ -1,0 +1,227 @@
+/// Text that runs from right to left, and where words may be divided.
+namespace layout
+
+/// 2 for right-to-left letters, 1 for left-to-right ones, 3 for digits, 0 for what takes its
+/// direction from its neighbours.
+priv fn leaning(c: u32) -> u32 {
+    if (c >= 0x590u32 && c < 0x900u32 && !(c >= 0x660u32 && c <= 0x669u32)) || (c >= 0xfb1du32 && c < 0xfe00u32) || (c >= 0xfe70u32 && c < 0xff00u32) || c == 0x200fu32 { return 2u32 }
+    if (c >= 48u32 && c <= 57u32) || (c >= 0x660u32 && c <= 0x669u32) { return 3u32 }
+    if (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32) || (c >= 0xc0u32 && c < 0x2000u32) || c >= 0x2c00u32 { return 1u32 }
+    0u32
+}
+
+/// Whether a character makes a paragraph's words change places.
+pub fn turns(c: u32) -> bool { c >= 0x590u32 && leaning(c) == 2u32 }
+
+/// Whether a word is cut between two characters because they may be read in different directions.
+pub fn parts_at(a: u32, b: u32) -> bool { leaning(a) != leaning(b) }
+
+/// Puts the words of the lines from `from` on in the order they are read on the page. The words
+/// stay in the order of the text in `Lines.frags`; only where they stand changes.
+pub fn Lines.turn(mut q: Lines, para: doc.Para, rtl: bool, from: u64) {
+    q.turned = true
+    q.rtl = rtl
+    if rtl && !q.label.is_empty() { q.label_at.x = q.width - q.label_at.x - q.label_at.width }
+    let base: u32 = if rtl { 1u32 } else { 0u32 }
+    for li in from..q.lines.len() {
+        let ln = q.lines[li]
+        if rtl && !q.bent { ln.x = std.num.max(q.width - ln.x - ln.width, 0.0); q.lines[li] = ln }
+        let n = ln.count.to_u64()
+        if n == 0u64 { continue }
+        let first = ln.first.to_u64()
+        // Words and the gaps after them: width, kind, fragment.
+        let items: Vec<(f32, u32, u64)> = []
+        for i in 0..n {
+            let f = q.frags[first + i]
+            items.push((f.width, leaning(scalar(std.text.decode_char(para.text, f.from.to_u64()))), i))
+            if i + 1u64 < n {
+                let gap = q.frags[first + i + 1u64].x - f.x - f.width
+                if gap > 0.01 { items.push((gap, 0u32, std.u64.MAX)) }
+            }
+        }
+        // A point or a comma between digits belongs to the number.
+        for i in 1u64..std.num.max(items.len(), 2u64) - 1u64 {
+            if items[i].1 == 0u32 && items[i].2 != std.u64.MAX && items[i - 1u64].1 == 3u32 && items[i + 1u64].1 == 3u32 {
+                let f = q.frags[first + items[i].2]
+                if f.to == f.from + 1u32 { let b = para.text.byte(f.from.to_u64()); if b == '.' || b == ',' || b == ':' || b == '/' { items[i].1 = 3u32 } }
+            }
+        }
+        // Numbers read left to right, and after such text they are part of it. What has no
+        // direction takes that of both its neighbours if they agree, or else the paragraph's.
+        let levels: Vec<u32> = []
+        let strong = base
+        let lean: Vec<u32> = []
+        for it in items {
+            if it.1 == 2u32 { strong = 1u32; lean.push(1u32); levels.push(1u32) } else if it.1 == 1u32 { strong = 0u32; lean.push(0u32); levels.push(base * 2u32) } else if it.1 == 3u32 { lean.push(strong); levels.push(if strong == 0u32 { base * 2u32 } else { 2u32 }) } else { lean.push(9u32); levels.push(base) }
+        }
+        let i: u64 = 0u64
+        while i < lean.len() {
+            if lean[i] != 9u32 { i += 1u64; continue }
+            let to = i
+            while to < lean.len() && lean[to] == 9u32 { to += 1u64 }
+            let a = if i == 0u64 { base } else { lean[i - 1u64] }
+            let b = if to == lean.len() { base } else { lean[to] }
+            let v = if a != b { base } else if a == 1u32 { 1u32 } else { base * 2u32 }
+            for k in i..to { levels[k] = v }
+            i = to
+        }
+        // Runs at or above each level swap end for end, the highest first.
+        let order: Vec<u64> = []
+        for i in 0..items.len() { order.push(i) }
+        for v in 0..2u32 {
+            let l = 2u32 - v
+            let i: u64 = 0u64
+            while i < order.len() {
+                if levels[order[i]] < l { i += 1u64; continue }
+                let j = i
+                while j < order.len() && levels[order[j]] >= l { j += 1u64 }
+                let (a, b) = (i, j)
+                while a + 1u64 < b { b -= 1u64; let t = order[a]; order[a] = order[b]; order[b] = t; a += 1u64 }
+                i = j
+            }
+        }
+        let x = ln.x
+        for o in order {
+            let it = items[o]
+            if it.2 != std.u64.MAX { let f = q.frags[first + it.2]; f.x = x; f.rtl = levels[o] == 1u32; q.frags[first + it.2] = f }
+            x += it.0
+        }
+    }
+}
+
+/// How an Arabic letter's four forms are found: the first of them, and whether it joins the next
+/// letter. The forms are alone, last, first and middle; letters that don't join on have two.
+priv const FORMS: [(u32, u32, bool); 49] = [
+    (0x621u32, 0xfe80u32, false), (0x622u32, 0xfe81u32, false), (0x623u32, 0xfe83u32, false), (0x624u32, 0xfe85u32, false), (0x625u32, 0xfe87u32, false), (0x626u32, 0xfe89u32, true), (0x627u32, 0xfe8du32, false)
+    (0x628u32, 0xfe8fu32, true), (0x629u32, 0xfe93u32, false), (0x62au32, 0xfe95u32, true), (0x62bu32, 0xfe99u32, true), (0x62cu32, 0xfe9du32, true), (0x62du32, 0xfea1u32, true), (0x62eu32, 0xfea5u32, true)
+    (0x62fu32, 0xfea9u32, false), (0x630u32, 0xfeabu32, false), (0x631u32, 0xfeadu32, false), (0x632u32, 0xfeafu32, false), (0x633u32, 0xfeb1u32, true), (0x634u32, 0xfeb5u32, true), (0x635u32, 0xfeb9u32, true)
+    (0x636u32, 0xfebdu32, true), (0x637u32, 0xfec1u32, true), (0x638u32, 0xfec5u32, true), (0x639u32, 0xfec9u32, true), (0x63au32, 0xfecdu32, true), (0x641u32, 0xfed1u32, true), (0x642u32, 0xfed5u32, true)
+    (0x643u32, 0xfed9u32, true), (0x644u32, 0xfeddu32, true), (0x645u32, 0xfee1u32, true), (0x646u32, 0xfee5u32, true), (0x647u32, 0xfee9u32, true), (0x648u32, 0xfeedu32, false), (0x649u32, 0xfeefu32, false)
+    (0x64au32, 0xfef1u32, true), (0x679u32, 0xfb66u32, true), (0x67eu32, 0xfb56u32, true), (0x686u32, 0xfb7au32, true), (0x688u32, 0xfb88u32, false), (0x691u32, 0xfb8cu32, false), (0x698u32, 0xfb8au32, false)
+    (0x6a9u32, 0xfb8eu32, true), (0x6afu32, 0xfb92u32, true), (0x6bau32, 0xfb9eu32, false), (0x6beu32, 0xfbaau32, true), (0x6c1u32, 0xfba6u32, true), (0x6ccu32, 0xfbfcu32, true), (0x6d2u32, 0xfbaeu32, false)
+]
+
+priv fn form_of(c: u32) -> Option<(u32, bool)> { for f in FORMS { if f.0 == c { return .Some((f.1, f.2)) } }; .None }
+
+/// Marks above and below letters don't come between them.
+priv fn is_mark(c: u32) -> bool { (c >= 0x64bu32 && c <= 0x65fu32) || c == 0x670u32 || (c >= 0x6d6u32 && c <= 0x6edu32) }
+
+/// The letter before `at`, or after the one there, marks aside; 0 if there is none.
+priv fn letter_by(text: str, at: u64, on: bool) -> u32 {
+    let i = at
+    if on { i += std.text.decode_char(text, i).len }
+    loop {
+        if on { if i >= text.len() { return 0u32 } } else {
+            if i == 0u64 { return 0u32 }
+            i -= 1u64
+            let b: [u8] = text
+            while i > 0u64 && b[i] & 0xc0u8 == 0x80u8 { i -= 1u64 }
+        }
+        let dec = std.text.decode_char(text, i)
+        let c = scalar(dec)
+        if !is_mark(c) { return c }
+        if on { i += dec.len }
+    }
+    0u32
+}
+
+/// The shape a letter takes beside its neighbours, or the letter itself where it has no other.
+/// After a lam, an alef is part of the lam's shape and comes back as nothing to draw.
+pub fn joined(book: font.Book, faces: Faces, slot: u32, text: str, at: u64, c: u32) -> u32 {
+    if c < 0x620u32 || c > 0x6ffu32 { return c }
+    joined_by(text, at, c, { u => book.faces[faces.having(book, slot, u).to_u64()].glyph(u) != 0u32 })
+}
+
+/// The same, asking `has` which shapes can be drawn.
+pub fn joined_by(text: str, at: u64, c: u32, has: u32 -> bool) -> u32 {
+    if c < 0x620u32 || c > 0x6ffu32 { return c }
+    if form_of(c) is .Some(f) {
+        let before = letter_by(text, at, false)
+        let after = letter_by(text, at, true)
+        let held = before == 0x640u32 || (form_of(before) ?? (0u32, false)).1
+        let holds = f.1 && (after == 0x640u32 || (form_of(after) is .Some(_) && after != 0x621u32))
+        let alef = { let k = if c == 0x644u32 { after } else { c }; match k { 0x622u32 => 0xfef5u32, 0x623u32 => 0xfef7u32, 0x625u32 => 0xfef9u32, 0x627u32 => 0xfefbu32, _ => 0u32 } }
+        let form = f.0 + (if c == 0x621u32 { 0u32 } else if held && holds { 3u32 } else if holds { 2u32 } else if held { 1u32 } else { 0u32 })
+        if alef != 0u32 && (c == 0x644u32 || before == 0x644u32) && has(alef) { form = if c != 0x644u32 { 0xadu32 } else if held { alef + 1u32 } else { alef } }
+        if form == 0xadu32 || has(form) { return form }
+    }
+    c
+}
+
+/// What stands for a character in text read from the right.
+pub fn mirrored(c: u32) -> u32 {
+    match c { 40u32 => 41u32, 41u32 => 40u32, 91u32 => 93u32, 93u32 => 91u32, 123u32 => 125u32, 125u32 => 123u32, 60u32 => 62u32, 62u32 => 60u32, 0xabu32 => 0xbbu32, 0xbbu32 => 0xabu32, _ => c }
+}
+
+priv fn vowel(b: u8) -> bool { b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' || b == 'y' }
+
+priv const ENDINGS: [str; 24] = ["tion", "sion", "ment", "ness", "less", "ful", "able", "ible", "ing", "ally", "ity", "ous", "ive", "ture", "ship", "hood", "ward", "wise", "ist", "ism", "age", "ance", "ence", "ly"]
+priv const STARTS: [str; 21] = ["notwith", "counter", "inter", "under", "super", "trans", "over", "micro", "multi", "anti", "auto", "fore", "semi", "non", "pre", "pro", "dis", "mis", "con", "com", "sub"]
+/// Letters that say one sound together, or start a syllable together.
+priv const PAIRS: str = " ch sh th ph wh gh ck qu bl br cl cr dr fl fr gl gr pl pr sc sk sl sm sn sp st sw tr tw wr kn gn "
+
+/// Places in an English word where it may be divided: rules of thumb for syllables, not a dictionary.
+pub fn divisions(word: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let w = word.lower()
+    let n = w.len()
+    if n < 6u64 || !w.is_ascii() || w.len() != word.len() { return out }
+    for i in 0..n { let b = w.byte(i); if b < 'a' || b > 'z' { return out } }
+    // A name or a short form in capitals stays whole.
+    if word.byte(1u64) >= 'A' && word.byte(1u64) <= 'Z' { return out }
+    let ok: Vec<bool> = []
+    for _ in 0..n { ok.push(false) }
+    for i in 2u64..n - 2u64 {
+        // Between vowels: one consonant goes with the next syllable, two are shared.
+        if vowel(w.byte(i - 1u64)) && !vowel(w.byte(i)) && vowel(w.byte(i + 1u64)) { ok[i] = true }
+        if i >= 2u64 && vowel(w.byte(i - 2u64)) && !vowel(w.byte(i - 1u64)) && !vowel(w.byte(i)) && vowel(w.byte(i + 1u64)) {
+            let pair = w[i - 1u64..i + 1u64].clone()
+            if pair == "th" {} else if PAIRS.contains(" $pair ") { ok[i - 1u64] = true } else { ok[i] = true }
+        }
+        if i + 2u64 < n && i >= 2u64 && vowel(w.byte(i - 2u64)) && !vowel(w.byte(i - 1u64)) && !vowel(w.byte(i)) && !vowel(w.byte(i + 1u64)) && vowel(w.byte(i + 2u64)) { ok[i] = true }
+    }
+    for e in ENDINGS { if n > e.len() + 2u64 && w.ends_with(e) { let at = n - e.len(); ok[at] = true; if at > 1u64 { ok[at - 1u64] = false }; if at + 1u64 < n { ok[at + 1u64] = false } } }
+    for s in STARTS { if n > s.len() + 2u64 && w.starts_with(s) { for i in 0..s.len() { ok[i] = false }; ok[s.len()] = true; if s.len() + 1u64 < n { ok[s.len() + 1u64] = false }; break } }
+    // At least two letters stay and three move on, and a silent last syllable never stands alone.
+    for i in 2u64..n - 2u64 {
+        if !ok[i] { continue }
+        let sound = false
+        for k in i..n { if vowel(w.byte(k)) && !(k + 1u64 == n && w.byte(k) == 'e') { sound = true } }
+        let before = false
+        for k in 0..i { if vowel(w.byte(k)) { before = true } }
+        if sound && before { out.push(i) }
+    }
+    out
+}
+
+/// The furthest place after `from` where the text may be divided with a hyphen and still fit in
+/// `room`, and how wide the line is there. `x` is the width up to `from`.
+pub fn Job.divide(j: Job, para: doc.Para, book: font.Book, faces: Faces, from: u64, span: u64, x: f32, room: f32) -> Option<(u64, f32)> {
+    let text: [u8] = para.text
+    let end = from
+    while end < para.text.len() && text[end] != 32u8 && !(text[end] >= 9u8 && text[end] <= 14u8) { end += 1u64 }
+    if !j.divides { let soft = false; for i in from..end { if text[i] == 0xadu8 && i > 0u64 && text[i - 1u64] == 0xc2u8 { soft = true } }; if !soft { return .None } }
+    // Only the letters of the word count, not a quote before or a comma after.
+    let (a, b) = (from, end)
+    while a < b && !((text[a] | 32u8) >= 'a' && (text[a] | 32u8) <= 'z') { a += 1u64 }
+    while b > a && !((text[b - 1u64] | 32u8) >= 'a' && (text[b - 1u64] | 32u8) <= 'z') { b -= 1u64 }
+    let cuts: Vec<u64> = if j.divides { divisions(para.text[a..b]) } else { [] }
+    let best: Option<(u64, f32)> = .None
+    let sp = span
+    let at = from
+    let pen = x
+    while at < end {
+        while para.spans[sp].end.to_u64() <= at { sp += 1u64 }
+        let ink = j.inks[sp]
+        let dec = std.text.decode_char(para.text, at)
+        let c = joined(book, faces, ink.face, para.text, at, scalar(dec))
+        let hyphen = ink.width(book, faces, 45u32)
+        if ink.object >= 0.0 { break }
+        if at > a && cuts.contains(at - a) && pen + hyphen <= room + SLACK { best = .Some((at, pen + hyphen)) }
+        pen += ink.width(book, faces, c)
+        at += dec.len
+        if c == 0xadu32 && at < end && pen + hyphen <= room + SLACK { best = .Some((at, pen + hyphen)) }
+        if pen > room + SLACK { break }
+    }
+    best
+}

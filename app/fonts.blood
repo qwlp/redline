@@ -48,10 +48,12 @@ priv fn Loaded.load(mut out: Loaded, d: doc.Document, from: u64) needs { std.sys
             if keys.len() >= MAX_FACES { break }
             let bold = if style & 2u64 != 0u64 { "bold" } else { "regular" }
             let slant = if style & 1u64 != 0u64 { "italic" } else { "roman" }
+            // Aptos Display also calls itself Aptos: the style tells them apart.
+            let face = match style { 0u64 => "Regular", 1u64 => "Italic", 2u64 => "Bold", _ => "Bold Italic" }
             // Commas, colons and dashes are fontconfig syntax, so a name cannot smuggle options in.
             let name = d.fonts[i].replace("\\", "").replace(":", "\\:").replace("-", "\\-").replace(",", "\\,")
             let cmd = std.sys.command("fc-match")
-            cmd.args = ["-f", "%{index}|%{file}", "${name}:${bold}:${slant}"]
+            cmd.args = ["-f", "%{index}|%{file}", "${name}:${bold}:${slant}:style=$face"]
             cmds.push(move cmd)
             keys.push((i * 4u64 + style).to_u32())
         }

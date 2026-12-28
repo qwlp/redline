@@ -1,0 +1,61 @@
+namespace engine
+
+test "a divided word fits its line and needs no change to the text" {
+    let e = start("Understanding misinformation constantly requires considerable determination throughout international communications departments everywhere nowadays certainly")
+    let before = e.d.paras[0u64].text.clone()
+    let ragged = e.l.lines[0u64].lines.len()
+    e.set_mode(.Web, 200.0, 0.0)
+    let _ = e.run("layout.hyphenation", Args.none().with("mode", "automatic"))
+    let any = false
+    for l in e.l.lines[0u64].lines { assert l.width <= e.l.lines[0u64].width + 0.1; if l.dash { any = true } }
+    assert any && e.d.paras[0u64].text == before
+    let _ = ragged
+}
+
+test "words divide where syllables meet" {
+    assert layout.divisions("running").contains(4u64) && !layout.divisions("running").contains(3u64)
+    assert layout.divisions("station") == [3u64] && layout.divisions("NATO").is_empty() && layout.divisions("through").is_empty() && layout.divisions("whether").is_empty()
+}
+
+test "right to left the first word stands rightmost, and the caret follows" {
+    let e = start("שלום abc עולם")
+    let _ = e.run("para.rtl", Args.none())
+    let f: view Vec<layout.Frag> = e.l.lines[0u64].frags
+    assert f[0u64].x > f[1u64].x && f[1u64].x > f[2u64].x
+    let end = e.l.lines[0u64].width
+    let at = { let a = e.l.x_at(e.d, e.book, 0u64, 0u64, 0u64); a }
+    assert std.f32.abs(at - end) < 1.0
+    for i in [0u64, 2u64, 8u64, 10u64, 12u64] { let x = e.l.x_at(e.d, e.book, 0u64, 0u64, i); assert e.l.near(e.d, e.book, 0u64, 0u64, x) == i }
+}
+
+test "a dropped letter makes room beside itself, survives a file, and comes back out" {
+    let e = start("Once upon a time there was a paragraph long enough to go on for several lines, so that a large letter could stand at its start with the words beside it and then below it, as they do in old books that people still like to read.")
+    let was = words(e)
+    let _ = e.run("insert.dropCap", Args.none().with("lines", "3").with("place", "in the text"))
+    assert e.d.paras[0u64].text == "O" && e.l.lines[1u64].lines[0u64].x > e.l.lines[0u64].lines[0u64].width
+    assert e.l.lines[1u64].lines[3u64].x < e.l.lines[1u64].lines[2u64].x
+    assert e.l.pages[0u64].slices[0u64].y == e.l.pages[0u64].slices[1u64].y
+    let d = again(mut e)
+    assert d.paras[0u64].props.drop == 3u32
+    let _ = e.run("insert.dropCap", Args.none().with("place", "none"))
+    assert words(e) == was
+}
+
+test "typing with all of these on lays out as starting over does" (seed: u64, mut random: std.Tape) {
+    let e = start("Extraordinary circumstances notwithstanding, the committee deliberated interminably about whether paragraphs should be hyphenated.\nשלום עולם and more\nlast")
+    let _ = e.run("layout.hyphenation", Args.none().with("mode", "automatic"))
+    let _ = e.run("layout.documentGrid", Args.none().with("lines", "30"))
+    for _ in 0..12 {
+        let n = random.pick(e.d.paras.len())
+        e.set_caret(doc.Pos { para: n, at: 0u64 }, false)
+        match random.pick(6u64) {
+            0 => { let _ = e.run("insert.dropCap", Args.none().with("lines", "2")) }
+            1 => { let _ = e.run("insert.dropCap", Args.none().with("place", "none")) }
+            2 => { let _ = e.run("para.distribute", Args.none()) }
+            3 => { let _ = e.run("para.rtl", Args.none()) }
+            4 => e.insert("some more words\n")
+            _ => e.erase(true, false)
+        }
+        assert_laid_out(e)
+    }
+}

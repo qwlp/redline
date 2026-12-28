@@ -34,7 +34,29 @@ pub fn Layout.broken(l: Layout, d: doc.Document, book: font.Book, faces: Faces, 
         let n = d.resolve_at(i).outline
         deep = if n == 0u32 || n > 9u32 { 60.0 } else { (n - 1u32).to_f32() * 20.0 }
     }
-    let q = break_para(d, book, faces, i, std.num.max(width - deep, 40.0), label)
+    let zones = if p.cell == 0u32 && i > 0u64 && l.mode is .Print | .Web | .Read { l.drop_zone(d, book, faces, i) } else { [] }
+    let after_drop = !zones.is_empty()
+    let q = if after_drop { break_around(d, book, faces, i, width, label, .Some(Bend { zones: move zones, lines: [], frags: [] })) } else { break_para(d, book, faces, i, std.num.max(width - deep, 40.0), label) }
+    if after_drop { q.dropped = true; q.before = 0.0 }
+    if l.sinks(d, i) {
+        // The letter itself takes no height: the next paragraph's lines stand beside it.
+        q.before = set_or(d.resolve_at(i + 1u64).before)
+        q.after = 0.0
+        q.keep_next = true
+        q.height = 0.0
+        for k in 0..q.lines.len() { let x = q.lines[k]; x.height = 0.0; if p.props.drop_out { x.x -= x.width + 6.0 }; q.lines[k] = x }
+        if p.props.drop_out { let by = q.lines[0u64].width + 6.0; for f in mut q.frags { f.x -= by } }
+    }
+    let pitch = if p.cell == 0u32 { l.geos[l.geo_at(i.to_u32())].pitch } else { 0.0 }
+    if pitch > 0.0 && l.mode is .Print {
+        // Each line takes whole rows of the grid.
+        q.height = 0.0
+        for k in 0..q.lines.len() {
+            let x = q.lines[k]
+            if x.height > 0.0 { let h = std.f32.ceil(x.height / pitch - 0.01) * pitch; x.base += (h - x.height) / 2.0; x.height = h; q.lines[k] = x }
+            q.height += x.height
+        }
+    }
     if deep > 0.0 {
         q.width = width
         q.left += deep
@@ -54,3 +76,15 @@ pub fn Layout.broken(l: Layout, d: doc.Document, book: font.Book, faces: Faces, 
 
 /// Whether the text shows as it will print.
 pub fn Layout.printed(l: Layout) -> bool { l.mode is .Print && l.all }
+
+/// Whether a paragraph is a letter dropped into the next one.
+pub fn Layout.sinks(l: Layout, d: doc.Document, i: u64) -> bool { d.paras[i].props.drop > 0u32 && d.paras[i].cell == 0u32 && i + 1u64 < d.paras.len() && d.paras[i + 1u64].cell == 0u32 && d.paras[i + 1u64].props.drop == 0u32 && l.mode is .Print | .Web | .Read }
+
+/// The corner a paragraph leaves free for the dropped letter before it.
+pub fn Layout.drop_zone(l: Layout, d: doc.Document, book: font.Book, faces: Faces, i: u64) -> Vec<Rect> {
+    if i == 0u64 || !l.sinks(d, i - 1u64) || d.paras[i - 1u64].props.drop_out { return [] }
+    let q = break_para(d, book, faces, i - 1u64, 1000.0, "")
+    let own = break_para(d, book, faces, i, 1.0e6, "")
+    let h = own.lines[0u64].height * d.paras[i - 1u64].props.drop.to_f32()
+    [Rect { x: -1000.0, y: 0.0, w: 1000.0 + q.lines[0u64].width + 4.0, h: h - 0.5 }]
+}

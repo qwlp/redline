@@ -49,6 +49,10 @@ pub struct Section {
     /// Twips from the text; 0 lets us choose.
     pub count_gap: i32 = 0i32
     pub recount: Recount = .Page
+    /// Columns run from right to left.
+    pub rtl: bool = false
+    /// Twips between the lines of a grid the text sits on; 0 for none.
+    pub pitch: i32 = 0i32
     /// Markup as read, in `Document.kept`, and whether a field above has changed since.
     pub kept: u32 = 0u32
     pub changed: bool = false

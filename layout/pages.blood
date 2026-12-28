@@ -53,6 +53,7 @@ pub struct Geo {
     /// Stories, with "same as the previous section" resolved.
     pub heads: [u32; 6]
     pub start: i32, pub numbers: doc.NumFormat
+    pub rtl: bool, pub pitch: f32
 }
 
 pub struct Layout {
@@ -104,7 +105,7 @@ priv fn geo_of(d: doc.Document, ix: u32, from: u32, to: u32, last: [u32; 6]) -> 
         left: twips(s.left + s.gutter), top: twips(s.top), bottom: twips(s.bottom)
         width: std.num.max((whole - gap * (n - 1u32).to_f32()) / n.to_f32(), 1.0), gap, columns: n
         rule: s.rule, begins: s.begins, title: s.title, header: twips(s.header), footer: twips(s.footer)
-        heads, start: s.start, numbers: s.numbers
+        heads, start: s.start, numbers: s.numbers, rtl: s.rtl, pitch: twips(s.pitch)
     }
 }
 
@@ -113,7 +114,7 @@ priv fn Layout.find_sections(l: Layout, d: doc.Document) -> Vec<Geo> {
     let n = d.paras.len().to_u32()
     if l.strip > 0.0 {
         let g = geo_of(d, 0u32, 0u32, n, [0u32, 0u32, 0u32, 0u32, 0u32, 0u32])
-        out.push(Geo { page_h: 1.0e7, top: 0.0, bottom: 0.0, left: 0.0, width: l.strip, columns: 1u32, ..g })
+        out.push(Geo { page_h: 1.0e7, top: 0.0, bottom: 0.0, left: 0.0, width: l.strip, columns: 1u32, pitch: 0.0, ..g })
         return out
     }
     let from: u32 = 0u32
@@ -213,6 +214,8 @@ priv fn Layout.finish(mut l: Layout) {
 /// After an edit put `now` paragraphs where `was` were at `at`: re-breaks only those, then
 /// re-flows pages until they line up with the old ones.
 pub fn Layout.update(mut l: Layout, d: doc.Document, book: font.Book, faces: Faces, at: u64, was: u64, now: u64) {
+    // A dropped letter depends on there being a paragraph after it to sink into.
+    if at > 0u64 && at <= d.paras.len() && d.paras[at - 1u64].props.drop > 0u32 { l.update(d, book, faces, at - 1u64, was + 1u64, now + 1u64); return }
     let same = was == now
     let lists = false
     for i in at..at + was { if l.lines[i].list != 0u32 { lists = true } }
@@ -248,6 +251,14 @@ pub fn Layout.update(mut l: Layout, d: doc.Document, book: font.Book, faces: Fac
             i += 1u64
         }
         l.lines = move out
+    }
+    // A dropped letter shapes the paragraph after it.
+    let next = at + now
+    if next < l.lines.len() && (l.lines[next].dropped || (next > 0u64 && d.paras[next - 1u64].props.drop > 0u32)) {
+        let q = l.broken(d, book, faces, next, l.lines[next].width, l.lines[next].label)
+        q.mark = l.lines[next].mark
+        l.lines[next] = move q
+        same = false
     }
     // The paragraph after the edit may see a different one before it.
     let settled = at + now + 1u64
@@ -398,9 +409,11 @@ priv fn Layout.straighten(mut l: Layout, d: doc.Document, book: font.Book, faces
             let q: view Lines = l.lines[i]
             let kept: Vec<Line> = []
             for k in 0..from { kept.push(q.lines[k]) }
-            let fresh = break_around(d, book, faces, i, q.width, q.label, .Some(Bend { zones: [], lines: kept, frags: if from > 0u64 { q.frags.clone() } else { [] } }))
+            let fresh = break_around(d, book, faces, i, q.width, q.label, .Some(Bend { zones: l.drop_zone(d, book, faces, i), lines: kept, frags: if from > 0u64 { q.frags.clone() } else { [] } }))
             fresh.mark = q.mark
-            fresh.bent = from > 0u64
+            fresh.bent = from > 0u64 || q.dropped
+            fresh.dropped = q.dropped
+            if q.dropped { fresh.before = q.before }
             l.lines[i] = move fresh
             l.reach = i.to_u32() + 1u32
         }
@@ -435,11 +448,14 @@ priv fn Layout.bend(mut l: Layout, d: doc.Document, book: font.Book, faces: Face
         for k in s.first.to_u64()..q.lines.len() { h += q.lines[k].height }
         let near: Vec<Rect> = []
         for z in zones { if z.y < s.y + h + 0.01 && z.y + z.h > s.y && z.x < s.x + q.width && z.x + z.w > s.x { near.push(Rect { x: z.x - s.x, y: z.y - s.y, w: z.w, h: z.h }) } }
-        if near.is_empty() && !q.bent { continue }
+        if near.is_empty() && (!q.bent || (q.dropped && s.first == 0u32)) { continue }
+        if s.first == 0u32 { for z in l.drop_zone(d, book, faces, i) { near.push(z) } }
         let kept: Vec<Line> = []
         for k in 0..s.first { kept.push(q.lines[k.to_u64()]) }
         let fresh = break_around(d, book, faces, i, q.width, q.label, .Some(Bend { zones: move near, lines: kept, frags: if s.first > 0u32 { q.frags.clone() } else { [] } }))
         fresh.mark = q.mark
+        fresh.dropped = q.dropped
+        if q.dropped { fresh.before = q.before }
         if s.first > 0u32 && q.bent { fresh.bent = true }
         if fresh.lines == q.lines && fresh.bent == q.bent { continue }
         let moved = fresh.lines != q.lines
@@ -511,7 +527,7 @@ priv fn Layout.region(l: Layout, d: doc.Document, mut page: Page, g: Geo, move a
     let next = move at
     let low = top
     for c in 0..g.columns {
-        let (to, y, stop) = l.column(d, mut page, g, move next, c.to_f32() * (g.width + g.gap), top, limit)
+        let (to, y, stop) = l.column(d, mut page, g, move next, (if g.rtl { g.columns - 1u32 - c } else { c }).to_f32() * (g.width + g.gap), top, limit)
         next = move to
         low = std.num.max(low, y)
         if stop is .Done | .Page { return (move next, low, stop) }
@@ -644,24 +660,25 @@ pub fn Lines.line_at(q: Lines, at: u64) -> u64 {
 pub fn Layout.x_at(l: Layout, d: doc.Document, book: font.Book, para: u64, line: u64, at: u64) -> f32 {
     let q: view Lines = l.lines[para]
     let ln = q.lines[line]
-    let x = ln.x
+    let x = if q.rtl { ln.x + ln.width } else { ln.x }
     for i in ln.first..ln.first + ln.count {
         let f = q.frags[i.to_u64()]
         if at < f.from.to_u64() { break }
-        if at >= f.to.to_u64() { x = f.x + f.width; if at == f.to.to_u64() { return x } else { continue } }
-        return f.x + width_of(d, book, para, f, at)
+        if at >= f.to.to_u64() { x = if f.rtl { f.x } else { f.x + f.width }; if at == f.to.to_u64() { return x } else { continue } }
+        let w = width_of(d, book, para, f, at)
+        return if f.rtl { f.x + f.width - w } else { f.x + w }
     }
     // Between fragments there are only spaces: share the gap out evenly.
     let gap_from: u64 = ln.from.to_u64()
     let gap_to: u64 = ln.to.to_u64()
-    let x0 = ln.x
+    let x0 = if q.rtl { ln.x + ln.width } else { ln.x }
     let x1: f32 = -1.0
     for i in ln.first..ln.first + ln.count {
         let f = q.frags[i.to_u64()]
-        if f.to.to_u64() <= at { gap_from = f.to.to_u64(); x0 = f.x + f.width } else if x1 < 0.0 { gap_to = f.from.to_u64(); x1 = f.x }
+        if f.to.to_u64() <= at { gap_from = f.to.to_u64(); x0 = if f.rtl { f.x } else { f.x + f.width } } else if x1 < 0.0 { gap_to = f.from.to_u64(); x1 = if f.rtl { f.x + f.width } else { f.x } }
     }
     if gap_to <= gap_from { return x0 }
-    if x1 < 0.0 { x1 = x0 + 3.0 * (gap_to - gap_from).to_f32() }
+    if x1 < 0.0 { x1 = x0 + (if q.rtl { -3.0 } else { 3.0 }) * (gap_to - gap_from).to_f32() }
     x0 + (x1 - x0) * (at - gap_from).to_f32() / (gap_to - gap_from).to_f32()
 }
 
@@ -676,11 +693,12 @@ priv fn width_of(d: doc.Document, book: font.Book, para: u64, f: Frag, at: u64) 
     let n: f32 = 0.0
     while i < at {
         let dec = std.text.decode_char(d.paras[para].text, i)
-        let (u, part) = shown(scalar(dec), c.caps is .On, c.small_caps is .On)
-        x += face.advance(u).to_f32() * scale * part
+        let (u, part) = shown(joined_by(d.paras[para].text, i, scalar(dec), { u => face.glyph(u) != 0u32 }), c.caps is .On, c.small_caps is .On)
+        if u != 0xadu32 { x += face.advance(u).to_f32() * scale * part * (if c.stretch == 0u32 { 1.0 } else { c.stretch.to_f32() / 100.0 }) }
         n += 1.0
         i += dec.len
     }
+    x += n * f.extra
     if c.spacing == doc.UNSET { x } else { x + n * twips(c.spacing) }
 }
 
@@ -715,6 +733,8 @@ pub fn Layout.hit(l: Layout, d: doc.Document, book: font.Book, page: u64, x: f32
         }
     }
     let para = at.para.to_u64()
+    // Left of the text a dropped letter pushed aside is that letter.
+    if l.lines[para].dropped && line < l.lines[para].lines.len() && x - at.x < l.lines[para].lines[line].x - 4.0 && l.lines[para].lines[line].x > l.lines[para].left + 1.0 { return doc.Pos { para: para - 1u64, at: l.near(d, book, para - 1u64, 0u64, x - at.x) } }
     // Of lines side by side, the one the point is over or the last one left of it.
     while line > at.first.to_u64() && l.lines[para].lines[line - 1u64].height == 0.0 && x - at.x < l.lines[para].lines[line].x - 4.0 { line -= 1u64 }
     doc.Pos { para, at: l.near(d, book, para, line, x - at.x) }
@@ -731,7 +751,7 @@ pub fn Layout.near(l: Layout, d: doc.Document, book: font.Book, para: u64, line:
     let gap: f32 = 1.0e9
     while at <= limit {
         let dx = std.f32.abs(l.x_at(d, book, para, line, at) - x)
-        if dx <= gap { gap = dx; best = at } else { break }
+        if dx <= gap { gap = dx; best = at } else if !l.lines[para].turned { break }
         if at >= limit { break }
         at += std.text.decode_char(d.paras[para].text, at).len
     }

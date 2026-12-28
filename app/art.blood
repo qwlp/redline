@@ -221,3 +221,44 @@ priv fn bent(preset: str, u: f32, v: f32) -> f32 {
         _ => v
     }
 }
+
+/// Letters wider or narrower than their font draws them, as outlines.
+pub fn paint_wide(s: State, mut v: paper.Ink, text: str, slot: u32, size: f32, c: doc.CharProps, ink: u32, x: f32, base: f32, extra: f32) {
+    let p = paper.Path.new(ink, paper.NO_INK, 0.0)
+    let wide = c.stretch.to_f32() / 100.0
+    let pen: f32 = 0.0
+    for ch in text.chars() {
+        let raw: u32 = ch
+        let (u, part) = layout.shown(raw, c.caps is .On, c.small_caps is .On)
+        let one = s.e.faces.having(s.e.book, slot, u)
+        let face: view font.Face = s.e.book.faces[one.to_u64()]
+        let z = size * part / face.units.to_f32()
+        if s.files.lookup(one) is .Some(data) {
+            let loops = font.outline(data.view_of(), face.index, face.glyph(u)) catch { _ => [] }
+            // `trace` scales both ways alike, so the widening is done after.
+            let q = paper.Path.new(ink, paper.NO_INK, 0.0)
+            for l in loops { trace(mut q, l, 0.0, z) }
+            for piece in move q.pieces { let made: Vec<paper.Pt> = []; for t in piece { made.push(paper.Pt { x: pen + t.x * wide, y: t.y }) }; p.pieces.push(move made) }
+        } else if !v.wants.contains(one) { v.wants.push(one) }
+        pen += face.advance(u).to_f32() * z * wide + extra
+    }
+    if p.pieces.is_empty() { return }
+    let a = paper.Art { x, y: base, w: pen, h: size, paths: [move p] }
+    a.trim()
+    v.art(move a)
+}
+
+/// Whether some text needs its letters' outlines.
+pub fn State.stretches(s: State) -> bool { for c in s.e.d.formats { if c.stretch != 0u32 && c.stretch != 100u32 { return true } }; for x in s.e.d.styles { if x.chars.stretch != 0u32 && x.chars.stretch != 100u32 { return true } }; false }
+
+/// Reads the font files whose outlines a drawing lacked. Returns whether there were any.
+pub fn State.fetch(mut s: State, slots: Vec<u32>) -> bool needs { std.sys.Fs } {
+    let any = false
+    for x in slots {
+        if s.files.lookup(x) is .Some(_) { continue }
+        let f = s.e.book.faces[x.to_u64()].file.clone()
+        s.files.insert(x, std.sys.Fs.read(f) catch { std.sys.IoError { .. } => [] })
+        any = true
+    }
+    any
+}

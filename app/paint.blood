@@ -149,7 +149,7 @@ pub fn State.missing_finished(s: State) -> Vec<paper.Pic> {
 /// Drawings on the pages in view whose pixels aren't in the window yet, with their keys.
 pub fn State.missing_plates(s: State) -> Vec<(u64, paper.Art)> {
     let out: Vec<(u64, paper.Art)> = []
-    if s.e.d.drawings.len() < 2u64 { return out }
+    if s.e.d.drawings.len() < 2u64 && !s.stretches() { return out }
     let ink = view_ink(s)
     for n in 0..2u64 + ink.behind.len() + ink.front.len() {
         for a in ink.layer(n).arts {
@@ -248,11 +248,22 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
                 if a <= ln.to.to_u64() && z >= ln.from.to_u64() && (z > ln.from.to_u64() || para < to.para) {
                     let xa = if a <= ln.from.to_u64() { ln.x } else { l.x_at(s.e.d, s.e.book, para, li.to_u64(), a) }
                     let xb = if z >= ln.to.to_u64() { ln.x + ln.width + (if z > ln.to.to_u64() { 4.0 } else { 0.0 }) } else { l.x_at(s.e.d, s.e.book, para, li.to_u64(), z) }
+                    if q.turned && (q.rtl || xb < xa) {
+                        // Right to left, the start of a line is its right end.
+                        if a <= ln.from.to_u64() && q.rtl { xa = ln.x + ln.width }
+                        if z >= ln.to.to_u64() && q.rtl { xb = ln.x }
+                        if xb < xa { let t = xa; xa = xb; xb = t }
+                    }
                     if xb > xa { v.shape(paper.Shape { x: ox + xa * k, y: top + ln.skip * k, w: (xb - xa) * k, h: std.num.max(ln.height - ln.skip, 12.0) * k, fill: (0xb7d3fbu32) }) }
                 }
             }
             if li == 0u32 && !q.label.is_empty() { paint_label(s, mut v, paras[para], q, ox, top + ln.base * k, b) }
             for fi in ln.first..ln.first + ln.count { paint_frag(s, mut v, paras[para], q, fi, ox, top + ln.base * k, b) }
+            if ln.dash && ln.count > 0u32 {
+                let f = q.frags[(ln.first + ln.count - 1u32).to_u64()]
+                let c = s.e.d.resolve_text(f.format, paras[para])
+                paint_run(s, mut v, "-", f.face, f.size * k, c, ink_color(c.color, b.faint), ox + (if q.rtl { ln.x } else { f.x + f.width }) * k, top + ln.base * k, f.size * k, k)
+            }
         }
     }
 }
@@ -334,6 +345,7 @@ priv fn is_simple(t: str) -> bool {
 /// Draws text letter by letter where the toolkit's kerning would move it off layout's positions.
 priv fn paint_run(s: State, mut v: paper.Ink, text: str, slot: u32, size: f32, c: doc.CharProps, ink: u32, x: f32, base: f32, w: f32, k: f32) {
     let face: view font.Face = s.e.book.faces[slot.to_u64()]
+    if c.stretch != 0u32 && c.stretch != 100u32 { paint_wide(s, mut v, text, slot, size, c, ink, x, base, if c.spacing == doc.UNSET { 0.0 } else { layout.twips(c.spacing) * k }); return }
     if !is_simple(text) {
         v.run(text, slot, size, x, base, w, ink)
         return
@@ -347,9 +359,36 @@ priv fn paint_run(s: State, mut v: paper.Ink, text: str, slot: u32, size: f32, c
         let raw: u32 = dec.c
         let (ch, part) = layout.shown(raw, caps, small)
         let z = size * part
+        if raw == 0xadu32 { at += dec.len; continue }
         if ch == raw { v.run(text[at..at + dec.len], slot, z, pen, base, z, ink) } else { v.run(std.text.upper(text[at..at + dec.len]), slot, z, pen, base, z, ink) }
         pen += face.advance(ch).to_f32() * z / face.units.to_f32() + extra
         at += dec.len
+    }
+}
+
+/// Draws a fragment, letter by letter from its right end if it reads that way.
+priv fn paint_words(s: State, mut v: paper.Ink, p: doc.Para, f: layout.Frag, size: f32, c: doc.CharProps, ink: u32, x: f32, base: f32, w: f32, k: f32) {
+    let (from, to) = (f.from.to_u64(), f.to.to_u64())
+    if !f.rtl {
+        // Arabic letters on their own in other text still need joining, so only plain text goes whole.
+        paint_run(s, mut v, p.text[from..to], f.face, size, c, ink, x, base, w, k)
+        return
+    }
+    let face: view font.Face = s.e.book.faces[f.face.to_u64()]
+    let extra = if c.spacing == doc.UNSET { 0.0 } else { layout.twips(c.spacing) * k }
+    let wide = if c.stretch == 0u32 { 1.0 } else { c.stretch.to_f32() / 100.0 }
+    let pen = x + w
+    let at = from
+    while at < to {
+        let dec = std.text.decode_char(p.text, at)
+        let u = layout.joined_by(p.text, at, layout.scalar(dec), { q => face.glyph(q) != 0u32 })
+        at += dec.len
+        if u == 0xadu32 { continue }
+        let one = face.advance(u).to_f32() * size / face.units.to_f32() * wide
+        pen -= one
+        let shape = layout.mirrored(u)
+        paint_run(s, mut v, std.text.from_scalar(shape), f.face, size, c, ink, pen, base, one, k)
+        pen -= extra
     }
 }
 
@@ -393,6 +432,7 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
     let k = b.k
     let c = s.e.d.resolve_text(f.format, p)
     if c.hidden is .On { return }
+    if f.extra != 0.0 { c.spacing = (if c.spacing == doc.UNSET { 0i32 } else { c.spacing }) + std.f32.round(f.extra * 20.0).to_i32() }
     let size = f.size * k
     let x = ox + f.x * k
     let w = f.width * k
@@ -435,16 +475,16 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
     } else {
         let y = base - lift
         let d = std.num.max(size / 22.0, 0.7)
-        if c.shadow is .On { paint_run(s, mut v, text, f.face, size, c, (0xb0b0b0u32), x + d * 1.5, y + d * 1.5, w, k) }
+        if c.shadow is .On { paint_words(s, mut v, p, f, size, c, (0xb0b0b0u32), x + d * 1.5, y + d * 1.5, w, k) }
         if c.emboss is .On || c.engrave is .On {
             // Light from one side, shade from the other, over paper-coloured letters.
             let o = if c.emboss is .On { d } else { 0.0 - d }
-            paint_run(s, mut v, text, f.face, size, c, (0x909090u32), x + o, y + o, w, k)
-            paint_run(s, mut v, text, f.face, size, c, (0xf4f4f4u32), x, y, w, k)
+            paint_words(s, mut v, p, f, size, c, (0x909090u32), x + o, y + o, w, k)
+            paint_words(s, mut v, p, f, size, c, (0xf4f4f4u32), x, y, w, k)
         } else if c.outline is .On {
-            for o in 0..4u32 { let far = if o % 2u32 == 0u32 { d } else { 0.0 - d }; paint_run(s, mut v, text, f.face, size, c, ink, if o < 2u32 { x + far } else { x }, if o < 2u32 { y } else { y + far }, w, k) }
-            paint_run(s, mut v, text, f.face, size, c, (0xffffffu32), x, y, w, k)
-        } else { paint_run(s, mut v, text, f.face, size, c, ink, x, y, w, k) }
+            for o in 0..4u32 { let far = if o % 2u32 == 0u32 { d } else { 0.0 - d }; paint_words(s, mut v, p, f, size, c, ink, if o < 2u32 { x + far } else { x }, if o < 2u32 { y } else { y + far }, w, k) }
+            paint_words(s, mut v, p, f, size, c, (0xffffffu32), x, y, w, k)
+        } else { paint_words(s, mut v, p, f, size, c, ink, x, y, w, k) }
         if c.emphasis > 1u32 { paint_emphasis(s, mut v, text, f.face, size, c, ink, x, y, k) }
         if s.marks { paint_marks(s, mut v, text, f.face, size, x, y, k) }
     }

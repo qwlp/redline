@@ -34,14 +34,16 @@ pub struct Layer { pub arts: Vec<Art>, pub pics: Vec<Pic>, pub ops: Vec<Op> }
 @derive(Copy)
 pub struct Spot { pub object: u32, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub page: u64, pub floats: bool }
 
-pub struct Ink { pub spots: Vec<Spot>, pub sheet: Layer, pub behind: Vec<Layer>, pub body: Layer, pub front: Vec<Layer>, pub text: str, pub at: Depth }
+pub struct Ink { pub spots: Vec<Spot>, pub sheet: Layer, pub behind: Vec<Layer>, pub body: Layer, pub front: Vec<Layer>, pub text: str, pub at: Depth
+    /// Faces whose outlines were needed but aren't loaded.
+    pub wants: Vec<u32> }
 
 @derive(Copy, Eq, Show)
 pub enum Depth { Sheet, Behind, Body, Front }
 
 pub fn Layer.new() -> Layer { Layer { arts: [], pics: [], ops: [] } }
 
-pub fn Ink.new() -> Ink { Ink { spots: [], sheet: Layer.new(), behind: [], body: Layer.new(), front: [], text: "", at: .Body } }
+pub fn Ink.new() -> Ink { Ink { spots: [], sheet: Layer.new(), behind: [], body: Layer.new(), front: [], text: "", at: .Body, wants: [] } }
 
 /// What is drawn next goes here, in a layer of its own if behind or before the text.
 pub fn Ink.go(mut i: Ink, d: Depth) {
