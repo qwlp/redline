@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>WordCraft Blood: a drop of blood with a W written in it</title>
+  <defs>
+    <linearGradient id="b" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#ff5a55"/><stop offset="0.45" stop-color="#d3122a"/><stop offset="1" stop-color="#7a0419"/>
+    </linearGradient>
+  </defs>
+  <path d="M256 14C222 92 78 212 78 326C78 424 157 498 256 498S434 424 434 326C434 212 290 92 256 14Z" fill="url(#b)"/>
+  <path d="M202 142C160 192 122 246 113 298" fill="none" stroke="#fff" stroke-opacity="0.42" stroke-width="17" stroke-linecap="round"/>
+  <path d="M160 262L208 410L256 296L304 410L352 262" fill="none" stroke="#fff" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

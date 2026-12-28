@@ -156,7 +156,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             if was != (s.view_w, s.view_h, s.fine) { r.invalidate(ui.app.MAIN) }
         }
         let more = r.next(mut s,
-            { _, mut sh => { sh.window_with(ui.app.MAIN, "WordCraft", spec); sh.on_close(.Leave); sh.on_quit(.Leave) } },
+            { _, mut sh => { sh.window_with(ui.app.MAIN, "WordCraft Blood", spec); sh.on_close(.Leave); sh.on_quit(.Leave) } },
             { _, st, mut v => draw(st, mut v) },
             { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) },
         )
