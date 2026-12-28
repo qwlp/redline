@@ -677,6 +677,8 @@ uint32_t ui_text_shape_band(
 ) {
     if (!t || !runs || !text_bytes || !out || want_band > (int32_t)UI_MAX_DRAW_BAND) return 0;
     Emit em = { .out = out, .n = start, .cap = cap };
+    uint32_t open_slot = UI_NO_CLIP;
+    float open_rect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     for (uint32_t i = 0; i < run_count; i++) {
         const TextRun *tr = &runs[i];
         if (((tr->align & UI_RUN_OVERLAY) != 0) != overlay) continue;
@@ -723,12 +725,24 @@ uint32_t ui_text_shape_band(
             cx = x0; cy = y0; cw = fmaxf(0.0f, x1 - x0); ch = fmaxf(0.0f, y1 - y0);
         }
         if (!isfinite(cx) || !isfinite(cy) || !(cw > 0.5f) || !(ch > 0.5f)) continue;
-        // Every text run requires a clip slot; fail closed (drop) when the clip table is full.
-        if (!clips || !clip_count || *clip_count >= clip_cap) continue;
+        // A letter on its own lies well within its box, so it shares its clip's slot, or one that cuts
+        // nothing. A page is drawn letter by letter, and a slot for each would soon take them all.
+        bool alone = tr->byte_len <= 4u && !(isfinite(tr->fade_y) && tr->fade_y > 0.0f);
+        // The clip it has as a rect, or all there is.
+        float open_now[4] = { -32000.0f, -32000.0f, 64000.0f, 64000.0f };
+        if (!clip_indexed && (tr->clip[2] != 0.0f || tr->clip[3] != 0.0f)) for (int c = 0; c < 4; c++) open_now[c] = tr->clip[c];
+        bool open_same = open_slot != UI_NO_CLIP && memcmp(open_now, open_rect, sizeof(open_now)) == 0;
+        // Every other run requires a clip slot; fail closed (drop) when the clip table is full. Some are
+        // kept for what lies over the page.
+        if (!clips || !clip_count) continue;
+        if (!(alone && (has_ref || open_same)) && *clip_count >= (overlay ? clip_cap : clip_cap - 2048u)) continue;
         SizedFont *fb = get_font(t, FALLBACK_SLOT, tr->size_milli);
         SizedFont *f = get_font(t, tr->face, tr->size_milli);
         if (!f) continue;
-        uint32_t slot = (*clip_count)++;
+        uint32_t slot;
+        if (alone && has_ref) memcpy(&slot, &tr->clip, sizeof(slot));
+        else if (alone && open_same) slot = open_slot;
+        else slot = (*clip_count)++;
         float clip_y = cy, clip_h = ch;
         uint32_t clip_ix = slot;
         bool has_fade_rect = clip_indexed
@@ -740,7 +754,13 @@ uint32_t ui_text_shape_band(
             clip_y = clip_indexed ? ref_clip.rect[1] : tr->clip[1];
             clip_h = clip_indexed ? ref_clip.rect[3] : tr->clip[3];
         }
-        if (has_ref) {
+        if (alone) {
+            if (!has_ref && !open_same) {
+                open_slot = slot;
+                memcpy(open_rect, open_now, sizeof(open_rect));
+                clips[slot] = (ClipRect){ .rect = { open_now[0], open_now[1], open_now[2], open_now[3] }, .radii = { 0.0f, 0.0f, 0.0f, 0.0f } };
+            }
+        } else if (has_ref) {
             clips[slot] = ui_clip_intersect_aabb(ref_clip, cx, clip_y, cw, clip_h);
         } else {
             clips[slot] = (ClipRect){

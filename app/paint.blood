@@ -709,7 +709,7 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
     if c.shade & doc.COLOR_SET != 0u32 { v.shape(paper.Shape { x: x, y: base - size * 0.9, w: w, h: size * 1.15, fill: (c.shade) }) }
     if c.highlight & doc.COLOR_SET != 0u32 { v.shape(paper.Shape { x: x, y: base - size * 0.9, w: w, h: size * 1.15, fill: (c.highlight) }) }
     // Letters this small can't be read, and a window full of them is a great many: a soft line stands for them.
-    if s.window && size * s.fine < 3.7 && c.object == 0u32 && !b.whole {
+    if s.window && size * s.fine < 4.1 && c.object == 0u32 && !b.whole {
         let t: view str = p.text[f.from.to_u64()..f.to.to_u64()]
         if !t.trim().is_empty() { v.shape(paper.Shape { x, y: base - size * 0.55, w, h: size * 0.5, fill: s.toned(ink), alpha: if c.bold is .On { 0.55 } else { 0.34 } }) }
         return
