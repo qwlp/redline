@@ -284,32 +284,34 @@ pub fn grips(s: State, mut v: ui.View<Msg>, all: Vec<Piece>, mut zones: Vec<Zone
         if p.table != s.grid.near || p.y + p.h < 24.0 || p.y > s.view_h { continue }
         let t: view doc.Table = s.e.d.tables[p.table.to_u64()]
         let (nr, nc) = (t.rows.len(), t.grid.len())
-        // Along the window's top once the table's own is out of view.
-        let y = std.num.max(p.y - 19.0, 2.0)
+        // Those for columns go with the table's top, so they never lie on its text.
+        let y = p.y - 13.0
+        let top = y > -8.0 || s.grid.pull is .Some(_)
         let x = std.num.max(p.x - 19.0, 2.0)
         let all_rows = ours && b.0 == 0u64 && b.1 + 1u64 == nr
         let all_cols = ours && b.2 == 0u32 && b.3.to_u64() + 1u64 == nc
-        for i in 0..nc {
+        if top { for i in 0..nc {
             let w = p.cols[i + 1u64] - p.cols[i]
             if w < 26.0 { continue }
             let c = s.column_of(p.table, i)
             grip(s, mut v, mut zones, p, false, i, p.cols[i] + 9.0, y, w - 18.0, all_rows && c >= b.2 && c <= b.3)
-        }
+        } }
         for r in p.rows {
             if r.2 < 14.0 || r.1 + r.2 < 0.0 || r.1 > s.view_h { continue }
             let gap = if r.2 < 30.0 { 5.0f32 } else { 9.0 }
             grip(s, mut v, mut zones, p, true, r.0, x, r.1 + gap, r.2 - gap * 2.0, all_cols && r.0 >= b.0 && r.0 <= b.1)
         }
-        for i in 0..nc + 1u64 { plus(s, mut v, mut zones, p, false, i, p.cols[i], y + 8.0) }
+        if top { for i in 0..nc + 1u64 { plus(s, mut v, mut zones, p, false, i, p.cols[i], y + 8.0) } }
         for r in p.rows {
             if r.1 + r.2 < 0.0 || r.1 > s.view_h { continue }
             if r.0 == 0u64 { plus(s, mut v, mut zones, p, true, 0u64, x + 8.0, r.1) }
             plus(s, mut v, mut zones, p, true, r.0 + 1u64, x + 8.0, r.1 + r.2)
         }
         // The corner takes the whole table.
+        if !top { continue }
         let st = v.style(ui.Style { bg: .Some(if all_rows && all_cols { s.accent() } else { s.surface() }), hover_bg: .Some(s.accent()), radius: 3.0, border_w: 1.0, border: .Some(s.accent()), fade_enter: true })
-        zones.push(Zone { x: x - 13.0, y: y - 13.0, w: 12.0, h: 12.0, shape: HAND })
-        let g = at(mut v, "corner${p.page}", x - 13.0, y - 13.0)
+        zones.push(Zone { x: x - 13.0, y: y - 6.0, w: 12.0, h: 12.0, shape: HAND })
+        let g = at(mut v, "corner${p.page}", x - 13.0, y - 6.0)
         let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(12.0, 12.0) })
         v.end(move k)
         let (table, page) = (p.table, p.page)
@@ -327,8 +329,8 @@ priv fn grip(s: State, mut v: ui.View<Msg>, mut zones: Vec<Zone>, p: Piece, rows
     zones.push(Zone { x, y, w: if rows { 16.0 } else { len }, h: if rows { len } else { 16.0 }, shape: if s.grid.pull is .Some(_) { GRABBING } else { GRAB } })
     let g = at(mut v, key, x, y)
     let hit = v.open_stack("hit", if rows { ui.Box.fixed(16.0, len) } else { ui.Box.fixed(len, 16.0) })
-    let q = at(mut v, "in", if rows { 5.0 } else { 0.0 }, if rows { 0.0 } else { 5.0 })
-    let k = v.open_stack("b", ui.Box { style: st, ..(if rows { ui.Box.fixed(7.0, len) } else { ui.Box.fixed(len, 7.0) }) })
+    let q = at(mut v, "in", if rows { 5.0 } else { 0.0 }, if rows { 0.0 } else { 7.0 })
+    let k = v.open_stack("b", ui.Box { style: st, ..(if rows { ui.Box.fixed(7.0, len) } else { ui.Box.fixed(len, 4.0) }) })
     v.end(move k)
     v.end(move q)
     v.end(move hit)

@@ -219,16 +219,12 @@ fn ign_dither_srgb(pixel_pos: vec2<f32>, premul: vec4<f32>) -> vec3<f32> {
 
 // A frosted box: what lies behind it, blurred and livelier, under the box's own color. The two are
 // mixed as the eye sees them; behind a dark box the light is held back so that text stays readable.
-// Near the rim the picture bends, as it does at the edge of thick glass.
-fn frost_under(fill: vec4<f32>, seen: f32, pos: vec2<f32>, p: vec2<f32>, half_sz: vec2<f32>, d: f32) -> vec4<f32> {
-    let edge = clamp(1.0 + d / 14.0, 0.0, 1.0);
-    let out = normalize(p / max(half_sz, vec2<f32>(1.0)) + vec2<f32>(0.0001));
-    let bend = out * edge * edge * 16.0;
+fn frost_under(fill: vec4<f32>, seen: f32, pos: vec2<f32>) -> vec4<f32> {
     let vp = max(u.viewport_pt * u.scale, vec2<f32>(1.0));
-    let raw = textureSampleLevel(soft_tex, soft_samp, (pos - bend * u.scale) / vp, 0.0).rgb;
+    let raw = textureSampleLevel(soft_tex, soft_samp, pos / vp, 0.0).rgb;
     var back = vec3<f32>(txb_srgb_encode(raw.r), txb_srgb_encode(raw.g), txb_srgb_encode(raw.b));
     let grey = dot(back, vec3<f32>(0.299, 0.587, 0.114));
-    back = clamp(mix(vec3<f32>(grey), back, 1.7), vec3<f32>(0.0), vec3<f32>(1.0));
+    back = clamp(mix(vec3<f32>(grey), back, 1.15), vec3<f32>(0.0), vec3<f32>(1.0));
     let own_lin = fill.rgb / max(fill.a, 0.0001);
     let own = vec3<f32>(txb_srgb_encode(own_lin.r), txb_srgb_encode(own_lin.g), txb_srgb_encode(own_lin.b));
     let light = dot(own, vec3<f32>(0.299, 0.587, 0.114));
@@ -284,7 +280,7 @@ fn quad_fs(in: QuadVOut) -> @location(0) vec4<f32> {
     let d = sdf_rrect(p, half_sz, rad, (q.flags & 1u) != 0u);
     let frosted = (q.flags & 16u) != 0u;
     let seen = f16x4(q.border).w;
-    if (frosted && d < 1.0) { fill = frost_under(fill, seen, in.pos.xy, p, half_sz, d); }
+    if (frosted && d < 1.0) { fill = frost_under(fill, seen, in.pos.xy); }
     // Sharp axis-aligned rectangles (panes, 1px hairlines, scrims) use exact coverage so adjacent
     // opaque panes keep alpha 1.0 with no translucent AA seams.
     var fill_cov = clamp(0.5 - d / (2.0 * aa), 0.0, 1.0);
@@ -399,17 +395,6 @@ fn quad_fs(in: QuadVOut) -> @location(0) vec4<f32> {
     if (bw > 0.01 && ink.w > 0.001) {
         let inner_cov = clamp(0.5 - (d + bw) / (2.0 * aa), 0.0, 1.0);
         bc = ink * clamp(fill_cov - inner_cov, 0.0, 1.0);
-        // The rim of glass catches the light from above, most at the upper left.
-        if (frosted) {
-            let lit = clamp(0.5 - 0.5 * p.y / max(half_sz.y, 1.0), 0.0, 1.0);
-            let left = clamp(0.5 - 0.5 * p.x / max(half_sz.x, 1.0), 0.0, 1.0);
-            bc = bc * (0.35 + 0.65 * lit * (0.6 + 0.4 * left));
-        }
-    }
-    if (frosted) {
-        // A soft sheen just under the upper edge.
-        let sheen = exp(-max(in.pt.y - q.rect.y, 0.0) / 9.0) * 0.045 * seen;
-        fill = vec4<f32>(min(fill.rgb + vec3<f32>(sheen), vec3<f32>(fill.a)), fill.a);
     }
     let quad_col = bc + fill * max(fill_cov - bc.a, 0.0);
     out_col = quad_col + out_col * (1.0 - clamp(quad_col.a, 0.0, 1.0));

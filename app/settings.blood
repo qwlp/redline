@@ -170,7 +170,7 @@ priv fn looks(s: State, mut v: ui.View<Msg>, across: f32) {
     }
     title(s, mut v, "Details")
     card(s, mut v, "size", "Size of the window's parts", "Buttons, lists and panels; the pages keep their own size") { mut v => choice(s, mut v, "size", s.prefs.get("size"), [("Small", "small"), ("Usual", ""), ("Large", "large"), ("Largest", "huge")]) }
-    card(s, mut v, "glass", "Glass", "The pages show softly through the bars and panels") { mut v => toggle(s, mut v, "Glass", s.prefs.get("glass") != "no", "glass", "", "no") }
+    card(s, mut v, "glass", "Glass", "A hint of the page shows through the bars and panels") { mut v => toggle(s, mut v, "Glass", s.prefs.get("glass") != "no", "glass", "", "no") }
     card(s, mut v, "accent", "Accent color", "For buttons, and what is switched on") { mut v =>
         let now = s.prefs.get("accent")
         v.row("dots", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>

@@ -495,9 +495,7 @@ pub fn State.reveal(mut s: State) {
 pub fn rgb(c: u32) -> ui.Color { ui.Color.srgb(((c >> 16u32) & 255u32).to_u8(), ((c >> 8u32) & 255u32).to_u8(), (c & 255u32).to_u8(), 1.0) }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    // A breath of the accent behind everything gives the glass something to catch.
-    let far = if s.dark { 0.13f32 } else { 0.1f32 }
-    let root = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(blend(s.skin.desk, s.skin.fill, far)), to: rgb(s.skin.desk), vertical: true }) })
+    let root = v.style(ui.Style { bg: .Some(rgb(s.skin.desk)) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         // It folds away and comes back in a moment rather than at once.
         let tall = if s.panes.focus { 0.0f32 } else { v.spring("bar", s.bar_height(), motion.SETTLE) }
