@@ -23,6 +23,7 @@ pub fn Editor.field_value(e: Editor, code: str, para: u64) -> Option<str> {
         "SECTION" => .Some("${e.l.geo_at(para.to_u32()) + 1u64}")
         "NUMWORDS" => .Some("${e.count().words}")
         "NUMCHARS" => .Some("${e.count().letters}")
+        "CITATION" => .Some(e.cite_text(code))
         "PAGEREF" | "REF" if parts.len() > 1u64 => {
             let at = e.find_bookmark(parts[1u64])?
             if parts[0u64].upper() == "REF" { .Some(e.plain_text(at)) } else { .Some("${e.l.pages[e.l.page_of(e.d, at.to_u32(), 0u32)].number}") }
@@ -67,7 +68,7 @@ priv fn opening(code: str) -> str { "<w:r><w:fldChar w:fldCharType=\"begin\"/></
 priv const CLOSING: str = "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"
 
 /// Paragraphs `[from, to]` of the first generated list whose code starts with `word`.
-priv fn Editor.find_block(e: Editor, word: str, after: u64) -> Option<(u64, u64, str)> {
+pub fn Editor.find_block(e: Editor, word: str, after: u64) -> Option<(u64, u64, str)> {
     let from: u64 = 0u64
     let code = ""
     let open = false
@@ -135,7 +136,7 @@ pub fn Editor.shown_text(e: Editor, para: u64) -> str {
 }
 
 /// Builds the paragraphs of a contents list or table of figures.
-priv fn Editor.build_block(mut e: Editor, code: str) -> Vec<doc.Para> {
+priv fn Editor.build_contents(mut e: Editor, code: str) -> Vec<doc.Para> {
     let made: Vec<doc.Para> = []
     let s = e.d.last_section()
     let stop = e.d.intern_tabs([doc.Tab { at: s.width - s.left - s.right - s.gutter, kind: .Right, leader: 1u32 }])
@@ -148,6 +149,13 @@ priv fn Editor.build_block(mut e: Editor, code: str) -> Vec<doc.Para> {
         made.push(move p)
     }
     if made.is_empty() { made.push(new_para(if figures { "No captions found." } else { "No headings found." }, 0u32, 0u32)) }
+    made
+}
+
+/// The paragraphs of any generated list, with the marks that let it be found and updated.
+pub fn Editor.build_block(mut e: Editor, code: str) -> Vec<doc.Para> {
+    let word = code.upper()
+    let made = if word.starts_with("INDEX") { e.build_index() } else if word.starts_with("TOA") { e.build_authorities() } else if word.starts_with("BIBLIOGRAPHY") { e.build_works() } else { e.build_contents(code) }
     e.d.objects.push(doc.Object.plain(.Hidden, opening(code), ""))
     let a = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32() })
     e.d.objects.push(doc.Object.plain(.Hidden, CLOSING.clone(), ""))
@@ -162,7 +170,7 @@ priv fn Editor.build_block(mut e: Editor, code: str) -> Vec<doc.Para> {
 }
 
 /// Rebuilds a generated list where it stands. Done twice, as its own length can move the pages.
-priv fn Editor.refresh_block(mut e: Editor, word: str, after: u64) -> Option<u64> {
+pub fn Editor.refresh_block(mut e: Editor, word: str, after: u64) -> Option<u64> {
     let steps: u64 = 0u64
     let end: Option<u64> = .None
     for _ in 0..2 {
@@ -206,7 +214,7 @@ pub fn Editor.update_fields(mut e: Editor) -> u64 {
 }
 
 /// Positions of all objects a test accepts, in order.
-priv fn Editor.objects_where(e: Editor, want: doc.ObjectKind, starts: str) -> Vec<(doc.Pos, u64)> {
+pub fn Editor.objects_where(e: Editor, want: doc.ObjectKind, starts: str) -> Vec<(doc.Pos, u64)> {
     let out: Vec<(doc.Pos, u64)> = []
     for i in 0..e.d.paras.len() {
         let from: u64 = 0u64
@@ -256,6 +264,7 @@ pub fn Editor.run_references(mut e: Editor, id: str, a: Args) -> Result<str, str
             e.put(b.0, b.1 - b.0 + 1u64, [move p])
             e.set_caret(doc.Pos { para: b.0, at: 0u64 }, false)
         }
+        "references.sources" | "references.citation" | "references.citationStyle" | "references.bibliography" | "references.markEntry" | "references.index" | "references.updateIndex" | "references.markCitation" | "references.tableOfAuthorities" | "references.updateAuthorities" | "references.updateFigures" => return e.run_cite(id, a)
         "references.addText" => return e.run_para("para.outlineLevel", a)
         "references.footnote" | "references.endnote" => {
             if e.active != 0u32 { return .Err("Notes go in the main text") }
@@ -305,6 +314,7 @@ pub fn Editor.run_references(mut e: Editor, id: str, a: Args) -> Result<str, str
             let n = e.update_fields()
             let after: u64 = 0u64
             while e.refresh_block("TOC", after) is .Some(end) { after = end; n += 1u64 }
+            for w in ["INDEX", "TOA", "BIBLIOGRAPHY"] { if e.refresh_block(w, 0u64) is .Some(_) { n += 1u64 } }
             return .Ok("Updated $n")
         }
         "fields.next" | "fields.previous" => { let all = e.objects_where(.Field, ""); return e.jump(all, id == "fields.previous", "fields") }

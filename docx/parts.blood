@@ -285,7 +285,7 @@ pub fn Reader.picture(mut r: Reader, raw: str) -> (u32, f32, f32) {
 }
 
 /// Fields whose result we work out or show as one piece.
-priv const FIELDS: [str; 26] = ["PAGE", "NUMPAGES", "SECTIONPAGES", "SECTION", "DATE", "TIME", "CREATEDATE", "SAVEDATE", "PRINTDATE", "FILENAME", "AUTHOR", "TITLE", "SUBJECT", "KEYWORDS", "SEQ", "PAGEREF", "STYLEREF", "MERGEFIELD", "DOCPROPERTY", "NUMWORDS", "NUMCHARS", "USERNAME", "COMMENTS", "LASTSAVEDBY", "EDITTIME", "QUOTE"]
+priv const FIELDS: [str; 29] = ["PAGE", "NUMPAGES", "SECTIONPAGES", "SECTION", "DATE", "TIME", "CREATEDATE", "SAVEDATE", "PRINTDATE", "FILENAME", "AUTHOR", "TITLE", "SUBJECT", "KEYWORDS", "SEQ", "PAGEREF", "STYLEREF", "MERGEFIELD", "DOCPROPERTY", "NUMWORDS", "NUMCHARS", "USERNAME", "COMMENTS", "LASTSAVEDBY", "EDITTIME", "QUOTE", "XE", "TA", "CITATION"]
 
 pub fn known_field(code: str) -> bool {
     let word = code.trim().split(" ")[0u64].upper()

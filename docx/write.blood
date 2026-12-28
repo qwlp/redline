@@ -466,6 +466,7 @@ pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
     if restyle { let old = p.text("word/styles.xml"); let now = styles_xml(mut d, old)?; p.put("word/styles.xml", std.bytes.of_str(now))? }
     if d.settings_changed { p.settings(d)? }
     p.lists(mut d)?
+    p.sources(mut d)?
     // Parts for headers and footers made here, and the ids the sections name them by.
     let refs: Map<u32, str> = Map.new()
     for i in 1..d.stories.len() {

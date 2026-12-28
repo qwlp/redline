@@ -1,0 +1,86 @@
+/// The list of cited works, which the format keeps in a part of its own.
+namespace docx
+
+priv const BIB: str = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography"
+
+/// Finds and reads the part holding the sources.
+pub fn Reader.read_sources(mut r: Reader) fails { Error } {
+    for n in 1..30u32 {
+        let part = "customXml/item$n.xml"
+        let i = r.z.find(part) ?? continue
+        let bytes = r.z.bytes_at(i, zip.Options.default()) catch { _ => continue }
+        let t = bytes.to_str() catch { std.Malformed { .. } => continue }
+        if !t.contains(BIB) || !t.contains("Sources") { continue }
+        let c = Cursor.open(std.bytes.of_str(t))
+        while c.next()? && !(c.kind() is .StartTag | .EmptyTag) {}
+        if c.name() != "Sources" { continue }
+        r.d.sources_part = part
+        r.d.cite_style = match c.attr("StyleName") ?? "" { "" => "APA", x => x.clone() }
+        if c.kind() is .EmptyTag { return }
+        let whole = c.element()?
+        for e in children(whole)? { if e.0 == "Source" { r.d.sources.push(read_source(e.1)?) } }
+        return
+    }
+}
+
+pub fn read_source(raw: str) -> doc.Source fails { Error } {
+    let s = doc.Source { tag: "", kind: "Book", author: "", title: "", year: "", city: "", publisher: "", journal: "", volume: "", issue: "", pages: "", url: "", raw: raw.clone() }
+    for e in children(raw)? {
+        let v = text_in(e.1)
+        match e.0 {
+            "Tag" => s.tag = move v, "SourceType" => s.kind = move v, "Title" => s.title = move v, "Year" => s.year = move v, "City" => s.city = move v
+            "Publisher" => s.publisher = move v, "JournalName" | "BookTitle" | "InternetSiteTitle" | "PeriodicalTitle" => s.journal = move v
+            "Volume" => s.volume = move v, "Issue" => s.issue = move v, "Pages" => s.pages = move v, "URL" => s.url = move v
+            "Author" => {
+                for a in children(e.1)? { if a.0 != "Author" { continue }; for l in children(a.1)? {
+                    if l.0 == "Corporate" { s.author = text_in(l.1) }
+                    if l.0 != "NameList" { continue }
+                    for p in children(l.1)? {
+                        let (last, first) = (text_in(child(p.1, "Last")?), text_in(child(p.1, "First")?))
+                        let mid = text_in(child(p.1, "Middle")?)
+                        if !s.author.is_empty() { s.author.push("; ") }
+                        s.author.push(last)
+                        if !first.is_empty() { s.author.push(", $first") }
+                        if !mid.is_empty() { s.author.push(" $mid") }
+                    }
+                } }
+            }
+            _ => {}
+        }
+    }
+    s
+}
+
+priv fn put(name: str, v: str) -> str { if v.is_empty() { "" } else { "<b:$name>${esc(v)}</b:$name>" } }
+
+priv fn source_xml(s: doc.Source, n: u64) -> str {
+    if !s.raw.is_empty() { return s.raw.clone() }
+    let people = ""
+    for a in s.author.split(";") {
+        let t = a.trim()
+        if t.is_empty() { continue }
+        let parts = t.split(",")
+        people.push("<b:Person>${put("Last", parts[0u64].trim())}${if parts.len() > 1u64 { put("First", parts[1u64].trim()) } else { "" }}</b:Person>")
+    }
+    let who = if people.is_empty() { "" } else { "<b:Author><b:Author><b:NameList>$people</b:NameList></b:Author></b:Author>" }
+    let host = match s.kind { "JournalArticle" => "JournalName", "BookSection" => "BookTitle", "InternetSite" => "InternetSiteTitle", _ => "PeriodicalTitle" }
+    "<b:Source>${put("Tag", s.tag)}${put("SourceType", s.kind)}$who${put("Title", s.title)}${put("Year", s.year)}${put("City", s.city)}${put("Publisher", s.publisher)}${put(host, s.journal)}${put("Volume", s.volume)}${put("Issue", s.issue)}${put("Pages", s.pages)}${put("URL", s.url)}<b:RefOrder>${n + 1u64}</b:RefOrder></b:Source>"
+}
+
+pub fn Package.sources(mut p: Package, mut d: doc.Document) fails { Error } {
+    if !d.sources_changed { return }
+    if d.sources_part.is_empty() {
+        let n: u64 = 1u64
+        while p.z.find("customXml/item$n.xml") is .Some(_) { n += 1u64 }
+        d.sources_part = "customXml/item$n.xml"
+        let props = "customXml/itemProps$n.xml"
+        // The part is told apart by an id; the last digits are its number.
+        p.put(props, std.bytes.of_str("$HEAD<ds:datastoreItem ds:itemID=\"{5A2C81D4-6E0B-4B57-9C35-${100000000000u64 + n}}\" xmlns:ds=\"http://schemas.openxmlformats.org/officeDocument/2006/customXml\"><ds:schemaRefs><ds:schemaRef ds:uri=\"$BIB\"/></ds:schemaRefs></ds:datastoreItem>"))?
+        p.declare(props, "application/vnd.openxmlformats-officedocument.customXmlProperties+xml")?
+        let _ = p.relate(d.sources_part, "customXmlProps", props, false)?
+        let _ = p.relate(MAIN, "customXml", d.sources_part, false)?
+    }
+    let out = "<b:Sources SelectedStyle=\"\" StyleName=\"${esc(d.cite_style)}\" xmlns:b=\"$BIB\" xmlns=\"$BIB\">"
+    for i in 0..d.sources.len() { out.push(source_xml(d.sources[i], i)) }
+    p.put(d.sources_part.clone(), std.bytes.of_str("$HEAD$out</b:Sources>"))?
+}

@@ -1,0 +1,384 @@
+/// Citations and the lists made from marks in the text: bibliography, index, authorities.
+namespace engine
+
+/// Pieces of a formatted entry; the flag is italic.
+priv struct Entry { pub bits: Vec<(str, bool)> }
+
+priv fn Entry.add(mut b: Entry, t: str, italic: bool) { if !t.is_empty() { b.bits.push((t.clone(), italic)) } }
+
+priv const CITE_STYLES: [str; 7] = ["APA", "MLA", "Chicago", "Harvard", "Turabian", "IEEE", "ISO 690 (numbered)"]
+
+/// The style we have for the one a document names; other programs add their edition to it.
+priv fn cite_kind(name: str) -> str {
+    let n = name.upper()
+    if n.contains("IEEE") || n.contains("NUMER") || n.contains("NUMBERED") || n.contains("GB") { return if n.contains("IEEE") { "IEEE" } else { "ISO" } }
+    if n.contains("MLA") { "MLA" } else if n.contains("CHICAGO") { "Chicago" } else if n.contains("TURABIAN") { "Turabian" } else if n.contains("HARVARD") { "Harvard" } else { "APA" }
+}
+
+priv fn people(s: doc.Source) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for a in s.author.split(";") {
+        let p = a.split(",")
+        if p[0u64].trim().is_empty() { continue }
+        out.push((p[0u64].trim().clone(), if p.len() > 1u64 { p[1u64].trim().clone() } else { "" }))
+    }
+    out
+}
+
+priv fn initials(first: str) -> str {
+    let out = ""
+    for w in first.replace(".", " ").replace("-", " ").split(" ") { if !w.is_empty() { let n = std.text.decode_char(w, 0u64).len; out.push("${if out.is_empty() { "" } else { " " }}${w[0u64..n].upper()}.") } }
+    out
+}
+
+/// Tags cited, in the order they first appear.
+priv fn Editor.cited(e: Editor) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in e.objects_where(.Field, "") {
+        let c = e.d.objects[x.1].code.clone()
+        if !c.upper().starts_with("CITATION") { continue }
+        let tags = cite_tags(c)
+        for t in tags { if !out.contains(t) { out.push(t.clone()) } }
+    }
+    out
+}
+
+/// `CITATION tag \l 1033 \p 12 \m other`: every tag it names.
+priv fn cite_tags(code: str) -> Vec<str> {
+    let w: Vec<str> = []
+    for x in code.split(" ") { if !x.is_empty() { w.push(x.clone()) } }
+    let out: Vec<str> = []
+    for i in 1..w.len() { if i == 1u64 || w[i - 1u64] == "\\m" { out.push(w[i].clone()) } }
+    out
+}
+
+priv fn cite_switch(code: str, key: str) -> str {
+    let at = (try code.find("\\$key ")).ok() ?? return ""
+    let t = code[at + 3u64..code.len()].trim().clone()
+    let end = (try t.find(if t.starts_with("\"") { "\" " } else { " " })).ok() ?? t.len()
+    let v = t[0u64..end].clone()
+    v.replace("\"", "").clone()
+}
+
+/// What a citation shows in the text.
+pub fn Editor.cite_text(e: Editor, code: str) -> str {
+    let kind = cite_kind(e.d.cite_style)
+    let pages = cite_switch(code, "p")
+    let out = ""
+    for t in cite_tags(code) {
+        let i = e.d.source_tagged(t) ?? return "Unknown source: $t"
+        let s: view doc.Source = e.d.sources[i]
+        if !out.is_empty() { out.push(if kind == "IEEE" || kind == "ISO" { ", " } else { "; " }) }
+        if kind == "IEEE" || kind == "ISO" {
+            let n: u64 = 1u64
+            for c in e.cited() { if c.lower() == t.lower() { break }; n += 1u64 }
+            out.push("$n")
+            continue
+        }
+        let p = people(s)
+        let and = if kind == "APA" { " & " } else { " and " }
+        let who = match p.len() { 0u64 => if s.title.is_empty() { s.tag.clone() } else { s.title.clone() }, 1u64 => p[0u64].0.clone(), 2u64 => "${p[0u64].0}$and${p[1u64].0}", _ => "${p[0u64].0} et al." }
+        let year = if s.year.is_empty() { "n.d." } else { s.year.clone() }
+        out.push(match kind { "MLA" => who, "APA" | "Harvard" => "$who, $year", _ => "$who $year" })
+    }
+    if !pages.is_empty() { out.push(match kind { "MLA" => " $pages", "APA" | "Harvard" | "IEEE" | "ISO" => ", p. $pages", _ => ", $pages" }) }
+    if kind == "IEEE" || kind == "ISO" { "[$out]" } else { "($out)" }
+}
+
+/// All a list of works says about one of them.
+priv fn work(s: doc.Source, kind: str) -> Entry {
+    let b = Entry { bits: [] }
+    let p = people(s)
+    let who = ""
+    for i in 0..p.len() {
+        let (last, first) = (p[i].0.clone(), p[i].1.clone())
+        let one = match kind {
+            "APA" | "Harvard" => if first.is_empty() { last } else { "$last, ${initials(first)}" }
+            "IEEE" | "ISO" => if first.is_empty() { last } else { "${initials(first)} $last" }
+            _ => if first.is_empty() { last } else if i == 0u64 { "$last, $first" } else { "$first $last" }
+        }
+        if i > 0u64 { who.push(if i + 1u64 == p.len() { if kind == "APA" { ", & " } else if p.len() == 2u64 { " and " } else { ", and " } } else { ", " }) }
+        who.push(one)
+    }
+    let article = !s.journal.is_empty()
+    let year = if s.year.is_empty() { "n.d." } else { s.year.clone() }
+    let house = if !s.city.is_empty() && !s.publisher.is_empty() { "${s.city}: ${s.publisher}" } else { "${s.city}${s.publisher}" }
+    let stop = if who.ends_with(".") { "" } else { "." }
+    match kind {
+        "APA" | "Harvard" => {
+            // Without an author the title stands first.
+            if !who.is_empty() { b.add("$who ($year). ", false) }
+            b.add(s.title, !article)
+            b.add(if who.is_empty() { ". ($year). " } else { ". " }, false)
+            if article { b.add(s.journal, true); b.add("${if s.volume.is_empty() { "" } else { ", ${s.volume}" }}${if s.issue.is_empty() { "" } else { "(${s.issue})" }}${if s.pages.is_empty() { "" } else { ", ${s.pages}" }}. ", false) }
+            if !house.is_empty() { b.add("${if kind == "APA" && !s.publisher.is_empty() { s.publisher.clone() } else { house }}. ", false) }
+            if !s.url.is_empty() { b.add(if kind == "APA" { s.url.clone() } else { "Available at: ${s.url}." }, false) }
+        }
+        "IEEE" | "ISO" => {
+            if !who.is_empty() { b.add("$who, ", false) }
+            if article { b.add("\u{201c}${s.title},\u{201d} ", false); b.add(s.journal, true); b.add("${if s.volume.is_empty() { "" } else { ", vol. ${s.volume}" }}${if s.issue.is_empty() { "" } else { ", no. ${s.issue}" }}${if s.pages.is_empty() { "" } else { ", pp. ${s.pages}" }}, ", false) } else { b.add(s.title, true); b.add(", ", false) }
+            b.add("${if house.is_empty() { "" } else { "$house, " }}$year.${if s.url.is_empty() { "" } else { " [Online]. Available: ${s.url}" }}", false)
+        }
+        _ => {
+            let mla = kind == "MLA"
+            if !who.is_empty() { b.add("$who$stop ", false) }
+            if !mla { b.add("$year. ", false) }
+            if article {
+                b.add("\u{201c}${s.title}.\u{201d} ", false)
+                b.add(s.journal, true)
+                b.add(if mla { "${if s.volume.is_empty() { "" } else { ", vol. ${s.volume}" }}${if s.issue.is_empty() { "" } else { ", no. ${s.issue}" }}, $year${if s.pages.is_empty() { "" } else { ", pp. ${s.pages}" }}. " } else { "${if s.volume.is_empty() { "" } else { " ${s.volume}" }}${if s.issue.is_empty() { "" } else { " (${s.issue})" }}${if s.pages.is_empty() { "" } else { ": ${s.pages}" }}. " }, false)
+            } else { b.add(s.title, true); b.add(". ", false) }
+            if !house.is_empty() { b.add(if mla { "${s.publisher}${if article { "" } else { ", $year" }}. " } else { "$house. " }, false) } else if mla && !article { b.add("$year. ", false) }
+            if !s.url.is_empty() { b.add("${s.url}.", false) }
+        }
+    }
+    b
+}
+
+priv fn flat(b: Entry) -> str { let t = ""; for x in b.bits { t.push(x.0) }; t }
+
+pub fn Editor.build_works(mut e: Editor) -> Vec<doc.Para> {
+    let kind = cite_kind(e.d.cite_style)
+    let numbered = kind == "IEEE" || kind == "ISO"
+    let style = e.d.usual_style("bibliography")
+    let list: Vec<Entry> = []
+    if numbered {
+        for t in e.cited() { if e.d.source_tagged(t) is .Some(i) { list.push(work(e.d.sources[i], kind)) } }
+    } else {
+        for s in e.d.sources { list.push(work(s, kind)) }
+        list.sort_by_key() { x => flat(x).lower() }
+    }
+    let slant = e.d.intern(doc.CharProps { italic: .On })
+    let made: Vec<doc.Para> = []
+    let n: u64 = 0u64
+    for x in list {
+        n += 1u64
+        let p = new_para(if numbered { "[$n]\t" } else { "" }, style, 0u32)
+        for b in x.bits { doc.join(mut p, new_para(b.0, 0u32, if b.1 { slant } else { 0u32 })) }
+        // Later lines hang under the first.
+        p.props.left = if numbered { 480i32 } else { 720i32 }
+        p.props.first = if numbered { -480i32 } else { -720i32 }
+        made.push(move p)
+    }
+    if made.is_empty() { made.push(new_para(if numbered { "Nothing is cited yet." } else { "There are no sources yet." }, 0u32, 0u32)) }
+    made
+}
+
+/// The quoted text after a field's word or switch.
+priv fn quoted(code: str, after: str) -> str {
+    let a = (try code.find(after)).ok() ?? return ""
+    let t = code[a + after.len()..code.len()].trim().clone()
+    if !t.starts_with("\"") { return "" }
+    let z = (try t[1u64..t.len()].find("\"")).ok() ?? return ""
+    t[1u64..z + 1u64].clone()
+}
+
+/// The number of the page a place is on.
+pub fn Editor.page_at(e: Editor, p: doc.Pos) -> i32 {
+    let q: view layout.Lines = e.l.lines[p.para]
+    let line: u32 = 0u32
+    for i in 0..q.lines.len() { if q.lines[i].from.to_u64() <= p.at { line = i.to_u32() } }
+    e.l.pages[e.l.page_of(e.d, p.para.to_u32(), line)].number
+}
+
+priv struct Mark { pub key: str, pub main: str, pub sub: str, pub see: str, pub pages: Vec<i32>, pub strong: bool }
+
+priv fn listed(pages: Vec<i32>) -> str { let t = ""; for p in pages { t.push("${if t.is_empty() { "" } else { ", " }}$p") }; t }
+
+pub fn Editor.build_index(mut e: Editor) -> Vec<doc.Para> {
+    let all: Vec<Mark> = []
+    for x in e.objects_where(.Field, "") {
+        let code: view str = e.d.objects[x.1].code
+        if !code.upper().starts_with("XE ") { continue }
+        let t = quoted(code, code[0u64..2u64])
+        let cut = (try t.find(":")).ok() ?? t.len()
+        let (main, sub) = (t[0u64..cut].trim().clone(), if cut < t.len() { t[cut + 1u64..t.len()].trim().clone() } else { "" })
+        if main.is_empty() { continue }
+        let see = quoted(code, "\\t")
+        let page = e.page_at(x.0)
+        let key = "${main.lower()}\t${sub.lower()}"
+        let known = false
+        for m in mut all { if m.key == key { known = true; if see.is_empty() { if !m.pages.contains(page) { m.pages.push(page) } } else { m.see = see.clone() } } }
+        if !known { all.push(Mark { key: move key, main: move main, sub: move sub, pages: if see.is_empty() { [page] } else { [] }, see: move see, strong: code.contains("\\b") }) }
+    }
+    all.sort_by_key() { m => m.key.clone() }
+    let (one, two) = (e.d.usual_style("index 1"), e.d.usual_style("index 2"))
+    let bold = e.d.intern(doc.CharProps { bold: .On })
+    let made: Vec<doc.Para> = []
+    let last = ""
+    for m in all {
+        if m.main.lower() != last && !m.sub.is_empty() { made.push(new_para(m.main, one, 0u32)) }
+        last = m.main.lower()
+        let p = new_para(if m.sub.is_empty() { m.main.clone() } else { m.sub.clone() }, if m.sub.is_empty() { one } else { two }, 0u32)
+        if !m.pages.is_empty() { doc.join(mut p, new_para(", ", 0u32, 0u32)); doc.join(mut p, new_para(listed(m.pages), 0u32, if m.strong { bold } else { 0u32 })) }
+        if !m.see.is_empty() { doc.join(mut p, new_para(". ${m.see}", 0u32, 0u32)) }
+        made.push(move p)
+    }
+    if made.is_empty() { made.push(new_para("No index entries found.", 0u32, 0u32)) }
+    made
+}
+
+priv const AUTHORITIES: [str; 7] = ["Cases", "Statutes", "Other Authorities", "Rules", "Treatises", "Regulations", "Constitutional Provisions"]
+
+pub fn Editor.build_authorities(mut e: Editor) -> Vec<doc.Para> {
+    // Category, text and pages.
+    let all: Vec<(u64, str, Vec<i32>)> = []
+    for x in e.objects_where(.Field, "") {
+        let code: view str = e.d.objects[x.1].code
+        if !code.upper().starts_with("TA ") { continue }
+        let t = quoted(code, "\\l")
+        if t.is_empty() { continue }
+        let n = std.num.clamp(std.num.parse_u64(cite_switch(code, "c")) ?? 1u64, 1u64, 7u64) - 1u64
+        let page = e.page_at(x.0)
+        let known = false
+        for m in mut all { if m.0 == n && m.1 == t { known = true; if !m.2.contains(page) { m.2.push(page) } } }
+        if !known { all.push((n, move t, [page])) }
+    }
+    all.sort_by_key() { m => m.1.lower() }
+    let s = e.d.last_section()
+    let stop = e.d.intern_tabs([doc.Tab { at: s.width - s.left - s.right - s.gutter, kind: .Right, leader: 1u32 }])
+    let (head, style) = (e.d.usual_style("toa heading"), e.d.usual_style("table of authorities"))
+    let made: Vec<doc.Para> = []
+    for k in 0..7u64 {
+        let first = true
+        for m in all {
+            if m.0 != k { continue }
+            if first { let names = AUTHORITIES; made.push(new_para(names[k], head, 0u32)); first = false }
+            let p = new_para("${m.1}\t${listed(m.2)}", style, 0u32)
+            p.props.tabs = stop
+            made.push(move p)
+        }
+    }
+    if made.is_empty() { made.push(new_para("No marked citations found.", 0u32, 0u32)) }
+    made
+}
+
+pub fn Editor.run_cite(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let base = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }
+    match id {
+        "references.sources" => {
+            match a.text("do") {
+                "add or change" => return e.set_source(a)
+                "remove" => {
+                    let i = e.d.source_tagged(a.text("tag")) ?? return .Err("There is no source called ${a.text("tag")}")
+                    let old = e.d.look()
+                    let kept: Vec<doc.Source> = []
+                    for k in 0..e.d.sources.len() { if k != i { kept.push(e.d.sources[k].clone()) } }
+                    e.d.sources = move kept
+                    e.d.sources_changed = true
+                    e.looked(move old)
+                }
+                _ => {}
+            }
+            if e.d.sources.is_empty() { return .Ok("There are no sources yet") }
+            let t = ""
+            for s in e.d.sources { t.push("${if t.is_empty() { "" } else { "; " }}${s.tag}: ${s.author}, ${s.title}") }
+            return .Ok(move t)
+        }
+        "references.citation" => {
+            let tag = a.text("tag").trim().clone()
+            let steps: u64 = 1u64
+            if a.has("title") || a.has("author") { match e.set_source(a) { .Err(m) => return .Err(m), .Ok(t) => { tag = move t; steps = 2u64 } } }
+            if e.d.source_tagged(tag) is .None { return .Err(if tag.is_empty() { "Name a source, or fill in a new one" } else { "There is no source called $tag" }) }
+            let code = "CITATION $tag${if a.has("pages") { " \\p \"${a.text("pages").trim().replace("\"", "")}\"" } else { "" }} \\l 1033"
+            e.set_caret(e.range().1, false)
+            let label = e.cite_text(code)
+            e.insert_object(field(code, label), base)
+            let _ = e.update_fields()
+            e.join_steps(steps)
+        }
+        "references.citationStyle" => {
+            let old = e.d.look()
+            e.d.cite_style = a.text("style").clone()
+            e.d.sources_changed = true
+            e.looked(move old)
+            let _ = e.update_fields()
+            let _ = e.refresh_block("BIBLIOGRAPHY", 0u64)
+            if e.find_block("BIBLIOGRAPHY", 0u64) is .Some(_) { e.join_steps(2u64) }
+        }
+        "references.markEntry" => {
+            let t = if a.has("entry") { a.text("entry").trim().clone() } else { e.selected_text().trim().clone() }
+            if t.is_empty() || t.contains("\n") { return .Err("Choose the words to list, or type them") }
+            let clean = t.replace("\"", "'")
+            let code = "XE \"$clean${if a.has("under") { ":${a.text("under").trim().replace("\"", "'")}" } else { "" }}\"${if a.has("see") { " \\t \"See ${a.text("see").trim().replace("\"", "'")}\"" } else { "" }}${if a.yes("bold") { " \\b" } else { "" }}"
+            e.set_caret(e.range().1, false)
+            e.insert_object(field(code, ""), base)
+        }
+        "references.markCitation" => {
+            let t = if a.has("entry") { a.text("entry").trim().clone() } else { e.selected_text().trim().clone() }
+            if t.is_empty() || t.contains("\n") { return .Err("Choose the citation, or type it") }
+            let n: u64 = 1u64
+            let names = AUTHORITIES
+            for i in 0..7u64 { if names[i].lower() == a.text("kind").lower() { n = i + 1u64 } }
+            let clean = t.replace("\"", "'")
+            e.set_caret(e.range().1, false)
+            e.insert_object(field("TA \\l \"$clean\" \\s \"$clean\" \\c $n", ""), base)
+        }
+        "references.bibliography" => return e.place_block("BIBLIOGRAPHY", "BIBLIOGRAPHY", a.text("title"))
+        "references.index" => return e.place_block("INDEX", "INDEX \\e \", \" \\c \"1\"", a.text("title"))
+        "references.tableOfAuthorities" => return e.place_block("TOA", "TOA \\h \\c \"1\" \\p", a.text("title"))
+        "references.updateIndex" => if e.refresh_block("INDEX", 0u64) is .None { return .Err("There is no index") }
+        "references.updateAuthorities" => if e.refresh_block("TOA", 0u64) is .None { return .Err("There is no table of authorities") }
+        "references.updateFigures" => if e.refresh_block("TOC \\H", 0u64) is .None { return .Err("There is no table of figures") }
+        _ => return unknown(id)
+    }
+    done()
+}
+
+/// Puts a generated list before the caret's paragraph, or updates the one there is.
+priv fn Editor.place_block(mut e: Editor, word: str, code: str, title: str) -> Result<str, str> {
+    if e.find_block(word, 0u64) is .Some(_) { let _ = e.refresh_block(word, 0u64); return .Ok("Updated the one already there") }
+    if e.in_table() || e.active != 0u32 { return .Err("That goes in the main text") }
+    let made = e.build_block(code)
+    if !title.trim().is_empty() {
+        let h = e.d.usual_style("heading 1")
+        let all: Vec<doc.Para> = [new_para(title.trim(), h, 0u32)]
+        all.append_move(move made)
+        made = move all
+    }
+    let at = e.caret.para
+    let count = made.len()
+    made.push(e.d.paras[at].clone())
+    e.put(at, 1u64, move made)
+    e.set_caret(doc.Pos { para: at + count, at: 0u64 }, false)
+    let _ = e.refresh_block(word, 0u64)
+    e.join_steps(3u64)
+    done()
+}
+
+/// Adds a source or changes the one with its tag. `Ok` is the tag.
+priv fn Editor.set_source(mut e: Editor, a: Args) -> Result<str, str> {
+    let tag = ""
+    for c in a.text("tag").trim().chars() { let u: u32 = c; if (u >= 48u32 && u <= 57u32) || (u >= 65u32 && u <= 90u32) || (u >= 97u32 && u <= 122u32) || u > 127u32 || u == 95u32 || u == 45u32 { tag.push_char(c) } }
+    let author = a.text("author").trim().replace(" and ", "; ").replace(" & ", "; ").clone()
+    if tag.is_empty() {
+        if author.is_empty() && !a.has("title") { return .Err("Give the source a title or an author") }
+        // The first author's name and the year, and a number if that is taken.
+        let base = ""
+        for c in (if author.is_empty() { a.text("title") } else { author.split(",")[0u64].clone() }).chars() { let u: u32 = c; if base.len() < 12u64 && ((u >= 65u32 && u <= 90u32) || (u >= 97u32 && u <= 122u32)) { base.push_char(c) } }
+        base.push(a.text("year").trim())
+        if base.is_empty() { base = "Source" }
+        tag = base.clone()
+        let n: u64 = 2u64
+        while e.d.source_tagged(tag) is .Some(_) { tag = "${base}_$n"; n += 1u64 }
+    }
+    let old = e.d.look()
+    let at = e.d.source_tagged(tag)
+    let s = match at { .Some(i) => e.d.sources[i].clone(), .None => doc.Source { tag: tag.clone(), kind: "Book", author: "", title: "", year: "", city: "", publisher: "", journal: "", volume: "", issue: "", pages: "", url: "", raw: "" } }
+    s.raw = ""
+    if a.has("kind") { s.kind = match a.text("kind") { "article" => "JournalArticle", "website" => "InternetSite", "chapter" => "BookSection", "report" => "Report", _ => "Book" } }
+    if a.has("author") { s.author = move author }
+    if a.has("title") { s.title = a.text("title").trim().clone() }
+    if a.has("year") { s.year = a.text("year").trim().clone() }
+    if a.has("city") { s.city = a.text("city").trim().clone() }
+    if a.has("publisher") { s.publisher = a.text("publisher").trim().clone() }
+    if a.has("journal") { s.journal = a.text("journal").trim().clone() }
+    if a.has("volume") { s.volume = a.text("volume").trim().clone() }
+    if a.has("issue") { s.issue = a.text("issue").trim().clone() }
+    if a.has("range") { s.pages = a.text("range").trim().clone() }
+    if a.has("url") { s.url = a.text("url").trim().clone() }
+    if at is .Some(i) { e.d.sources[i] = move s } else { e.d.sources.push(move s) }
+    e.d.sources_changed = true
+    e.looked(move old)
+    .Ok(move tag)
+}

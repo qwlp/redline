@@ -131,6 +131,17 @@ references.endnote|References|Notes|Endnote|Ctrl+Alt+D|
 references.nextFootnote|References|Notes|Next note||
 references.caption|References|Captions|Caption||label:Label:c=Figure/Table/Equation:Figure;text:Text:t:
 references.tableOfFigures|References|Captions|Table of figures||label:Label:c=Figure/Table/Equation:Figure
+references.updateFigures|References|Captions|Update table of figures||
+references.citation|References|Citations|Citation||tag:Source's tag, or empty for a new one:t:;pages:Pages cited:t:;kind:Kind:c=book/article/website/chapter/report:book;author:Authors (Last, First and Last, First):t:;title:Title:t:;year:Year:t:;publisher:Publisher:t:;city:City:t:;journal:Journal, book or site it is in:t:;volume:Volume:t:;issue:Issue:t:;range:Its pages:t:;url:Web address:t:
+references.sources|References|Citations|Sources||do:Do:c=list/add or change/remove:list;tag:Tag:t:;kind:Kind:c=book/article/website/chapter/report:book;author:Authors (Last, First and Last, First):t:;title:Title:t:;year:Year:t:;publisher:Publisher:t:;city:City:t:;journal:Journal, book or site it is in:t:;volume:Volume:t:;issue:Issue:t:;range:Its pages:t:;url:Web address:t:
+references.citationStyle|References|Citations|Citation style||style:Style:c=APA/MLA/Chicago/Harvard/Turabian/IEEE/ISO 690 (numbered):APA
+references.bibliography|References|Citations|Bibliography||title:Heading:t:Bibliography
+references.markEntry|References|Index|Mark entry|Alt+Shift+X|entry:Entry (empty uses the selection):t:;under:Entry below it:t:;see:See instead:t:;bold:Bold page number:b:no
+references.index|References|Index|Index||title:Heading:t:Index
+references.updateIndex|References|Index|Update index||
+references.markCitation|References|Authorities|Mark citation|Alt+Shift+I|entry:Citation (empty uses the selection):t:;kind:Kind:c=Cases/Statutes/Other Authorities/Rules/Treatises/Regulations/Constitutional Provisions:Cases
+references.tableOfAuthorities|References|Authorities|Table of authorities||title:Heading:t:Table of Authorities
+references.updateAuthorities|References|Authorities|Update authorities||
 references.updateFields|References|Fields|Update fields|F9|
 fields.unlink|References|Fields|Turn field into text|Ctrl+Shift+F9|
 fields.setCode|References|Fields|Edit field code||code:Field code:t:

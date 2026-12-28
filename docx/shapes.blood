@@ -43,11 +43,11 @@ priv fn own_int(raw: str, name: str) -> i64 {
     std.num.clamp(v, -1.0e11, 1.0e11).to_i64()
 }
 
-priv fn text_in(raw: str) -> str {
+pub fn text_in(raw: str) -> str {
     let a = (try raw.find(">")).ok() ?? return ""
     let b = a + 1u64
     while b < raw.len() && raw.byte(b) != 60u8 { b += 1u64 }
-    raw[a + 1u64..b].trim().clone()
+    xml.decode(std.bytes.of_str(raw[a + 1u64..b])).trim().clone()
 }
 
 priv fn channel(c: f64) -> u32 { std.num.clamp(c + 0.5, 0.0, 255.0).to_u32() }

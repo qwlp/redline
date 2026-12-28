@@ -1,0 +1,27 @@
+/// Works a document cites.
+namespace doc
+
+pub struct Source {
+    /// What citations name it by.
+    pub tag: str
+    /// The file format's name for its kind: `Book`, `JournalArticle`, `InternetSite` and so on.
+    pub kind: str
+    /// `Last, First; Last, First`.
+    pub author: str
+    pub title: str
+    pub year: str
+    pub city: str
+    pub publisher: str
+    pub journal: str
+    pub volume: str
+    pub issue: str
+    pub pages: str
+    pub url: str
+    /// As read, or nothing for one made or changed here.
+    pub raw: str
+}
+
+pub fn Document.source_tagged(d: Document, tag: str) -> Option<u64> {
+    for i in 0..d.sources.len() { if d.sources[i].tag.lower() == tag.trim().lower() { return .Some(i) } }
+    .None
+}

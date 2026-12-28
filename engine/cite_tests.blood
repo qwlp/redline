@@ -1,0 +1,45 @@
+namespace engine
+
+priv fn cite(mut e: Editor, author: str, year: str) { let _ = e.run("references.citation", Args.none().with("author", author).with("title", "Work of $year").with("year", year)) }
+
+priv fn shown(e: Editor) -> str { let t = ""; for i in 0..e.d.paras.len() { t.push(e.shown_text(i)); t.push("\n") }; t }
+
+test "citations follow the chosen style, and numbers follow first use" {
+    let e = start("x")
+    cite(mut e, "Zed, Ann", "2001")
+    cite(mut e, "Abel, Bo; Cole, Di", "1999")
+    let t = shown(e)
+    assert t.contains("Zed, 2001") && t.contains("Abel & Cole, 1999")
+    let _ = e.run("references.bibliography", Args.none())
+    let u = shown(e)
+    // By author, not by use.
+    assert (u.find("Abel, B.") ?? 9999u64) < (u.find("Zed, A.") ?? 0u64)
+    let _ = e.run("references.citationStyle", Args.none().with("style", "IEEE"))
+    let w = shown(e)
+    assert w.contains("[1]") && (w.find("A. Zed") ?? 9999u64) < (w.find("B. Abel") ?? 0u64)
+}
+
+test "sources and citations survive a file" {
+    let e = start("x")
+    cite(mut e, "O'Neil, Jo", "2010")
+    let d = again(mut e)
+    assert d.sources.len() == 1u64 && d.sources[0u64].author == "O'Neil, Jo" && d.sources[0u64].year == "2010"
+    let found = false
+    for o in d.objects { if o.code.starts_with("CITATION") && o.label.contains("2010") { found = true } }
+    assert found
+}
+
+test "an index lists each entry once, in order, and updates in place" {
+    let e = start("beta alpha")
+    for w in ["beta", "alpha", "beta", "alpha:part"] { let _ = e.run("references.markEntry", Args.none().with("entry", w)) }
+    let _ = e.run("references.index", Args.none())
+    let n = e.d.paras.len()
+    let t = shown(e)
+    assert t.contains("alpha, 1\npart, 1\nbeta, 1\n")
+    let _ = e.run("references.updateIndex", Args.none())
+    assert e.d.paras.len() == n
+    let before = shown(e)
+    let _ = e.run("references.markEntry", Args.none().with("entry", "gamma"))
+    let _ = e.run("references.updateFields", Args.none())
+    assert shown(e) != before && shown(e).contains("gamma, 1")
+}
