@@ -18,11 +18,15 @@ pub const UPDOWN: u32 = 27u32
 pub const RISING: u32 = 28u32
 pub const FALLING: u32 = 29u32
 
+/// Over the lines of a table.
+pub const ACROSS: u32 = 30u32
+pub const ALONG: u32 = 31u32
+
 /// Shows a shape; 0 leaves it as it is and only gets things ready.
 pub fn show_pointer(host: u64, kind: u32) needs { ui.WindowHost, Mouse } {
     if kind != 0u32 {
         // The toolkit puts its own shape back when the mouse comes in, so it gets the nearest it knows.
-        let near = match kind { BEAM => ui.PointerCursor.Text, HAND => ui.PointerCursor.Pointer, SIDEWAYS => ui.PointerCursor.ResizeEW, UPDOWN => ui.PointerCursor.ResizeNS, _ => ui.PointerCursor.Default }
+        let near = match kind { BEAM => ui.PointerCursor.Text, HAND => ui.PointerCursor.Pointer, SIDEWAYS | ACROSS => ui.PointerCursor.ResizeEW, UPDOWN | ALONG => ui.PointerCursor.ResizeNS, _ => ui.PointerCursor.Default }
         let _ = ui.WindowHost.set_cursor(host, near.raw())
     }
     let _ = Mouse.shape(kind)

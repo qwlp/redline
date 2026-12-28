@@ -1,0 +1,134 @@
+/// A command's settings, each with the control that suits it.
+namespace app
+
+priv const ROOM: f32 = 400.0
+
+pub fn ask_form(s: State, mut v: ui.View<Msg>) {
+    let f: view Form = s.form
+    let id: view str = f.command.id
+    s.dialog(mut v, "form", f.command.label, .Close) { mut v =>
+        v.key(.Enter, ui.Mods {}, .Submit)
+        let name = v.style(ui.Style { color: .Some(s.ink()), font: ui.Font.sized(13.0, THIN) })
+        let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
+        let own = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 7.0, bg: .Some(s.chrome()), color: .Some(s.ink()), border_w: 1.0, border: .Some(s.hair()), font: ui.Font.sized(13.0, THIN) })
+        // Long ones scroll rather than leave the window.
+        for i in 0..f.command.fields.len() {
+            let x: view engine.Field = f.command.fields[i]
+            let now = f.values[i].value.clone()
+            let key = "field$i"
+            if x.kind == "b" {
+                v.row(key, ui.Box { h: .Fixed { pt: 26.0 }, align: .Center }) { mut v =>
+                    v.text("label", x.label, name)
+                    v.spacer("gap", .Fill, .Fixed { pt: 0.0 })
+                    switch_of(s, mut v, i, x.label, now == "yes")
+                }
+                continue
+            }
+            if x.kind == "n" {
+                v.row(key, ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, gap: 4.0 }) { mut v =>
+                    let g = v.open_stack("label", ui.Box.fixed(238.0, 30.0))
+                    words(mut v, x.label, 0.0, 0.0, 238.0, 30.0, 13.0, s.ink(), THIN, .Left)
+                    v.end(move g)
+                    stepper(s, mut v, "less", "−", .Pick { ix: i, value: stepped(now.clone(), -1.0) })
+                    v.text_field("value", "", f.values[i], .{ style: own }, { move e => .Change { ix: i, edit: move e } })
+                    stepper(s, mut v, "more", "+", .Pick { ix: i, value: stepped(now.clone(), 1.0) })
+                }
+                continue
+            }
+            v.col(key, ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+                v.text("label", x.label, small)
+                if x.kind.starts_with("c=") {
+                    let all: Vec<str> = []
+                    for o in x.kind[2u64..x.kind.len()].clone().split("/") { all.push(o.clone()) }
+                    options(s, mut v, i, now, all)
+                    return
+                }
+                if x.kind == "k" { colors(s, mut v, i, now) }
+                v.text_field("value", if x.kind == "k" { "Six hex digits, such as 1A73E8" } else { "" }, f.values[i], .{ style: own }, { move e => .Change { ix: i, edit: move e } })
+                if i == 0u64 && !f.hints.is_empty() {
+                    let all: Vec<str> = []
+                    for h in f.hints { if all.len() < 12u64 { all.push(h.clone()) } }
+                    options(s, mut v, 0u64, now, all)
+                }
+            }
+        }
+        if !f.error.is_empty() { let bad = v.style(ui.Style { color: .Some(rgb(if s.dark { 0xff9a8au32 } else { 0xb3261eu32 })), font: ui.Font.sized(13.0, THIN) }); v.text("error", f.error, bad) }
+        v.row("buttons", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+            v.spacer("gap", .Fill, .Fixed { pt: 0.0 })
+            s.answer(mut v, "cancel", "Cancel", false, .Close)
+            s.answer(mut v, "ok", if id.starts_with("insert.") { "Insert" } else if id.starts_with("edit.find") || id == "edit.advancedFind" { "Find" } else if id == "edit.goto" { "Go" } else if id.starts_with("edit.replace") { "Replace" } else { "Apply" }, true, .Submit)
+        }
+    }
+}
+
+/// A number one step up or down; an empty one starts from nothing.
+priv fn stepped(t: str, by: f64) -> str {
+    let n = if t.trim().is_empty() { 0.0f64 } else { (try std.num.parse_f64(t.trim())).ok() ?? return t.clone() }
+    let to = n + by
+    if to < 0.0 && n >= 0.0 { to = 0.0 }
+    let r = (to * 100.0 + (if to < 0.0 { -0.5 } else { 0.5 })).to_i64()
+    if r % 100i64 == 0i64 { "${r / 100i64}" } else { "${r.to_f64() / 100.0}" }
+}
+
+priv fn stepper(s: State, mut v: ui.View<Msg>, key: str, sign: str, move msg: Msg) {
+    let st = v.style(ui.Style { radius: 7.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()), animate: true })
+    let g = v.open_stack(key, ui.Box { style: st, ..ui.Box.fixed(30.0, 30.0) })
+    words(mut v, sign, 0.0, 0.0, 30.0, 29.0, 16.0, s.ink(), THIN, .Center)
+    v.end(move g)
+    v.on_click(move msg)
+    v.describe(0u8, key)
+}
+
+priv fn switch_of(s: State, mut v: ui.View<Msg>, i: u64, name: str, on: bool) {
+    let u = v.spring("knob", if on { 1.0 } else { 0.0 }, motion.SNAP)
+    let st = v.style(ui.Style { radius: 11.0, bg: .Some(rgb(blend(s.skin.press, s.skin.fill, u))), border_w: 1.0, border: .Some(rgb(blend(blend(s.skin.press, s.skin.ink, 0.3), s.skin.fill, u))) })
+    let g = v.open_stack("value", ui.Box { style: st, ..ui.Box.fixed(40.0, 22.0) })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(3.0 + 18.0 * u, 3.0, 16.0, 16.0), fill: rgb(blend(blend(s.skin.ink, s.skin.surface, 0.25), s.skin.on_fill, u)), radius: 8.0 })
+    v.end(move g)
+    v.on_click(.Pick { ix: i, value: if on { "no" } else { "yes" } })
+    v.describe(if on { 1u8 } else { 0u8 }, name)
+}
+
+/// Answers side by side, on as many lines as they need.
+priv fn options(s: State, mut v: ui.View<Msg>, i: u64, now: str, all: Vec<str>) {
+    let spots: Vec<(f32, f32, f32)> = []
+    let (x, y) = (0.0f32, 0.0f32)
+    for a in all {
+        let w = std.num.min(wide(mut v, shown_as(a), 12.5) + 22.0, ROOM)
+        if x + w > ROOM { x = 0.0; y += 34.0 }
+        spots.push((x, y, w))
+        x += w + 6.0
+    }
+    let g = v.open_stack("options", ui.Box.fixed(ROOM, y + 28.0))
+    for k in 0..all.len() {
+        let on = now == all[k]
+        let st = v.style(ui.Style { radius: 14.0, border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), bg: .Some(if on { s.tint() } else { s.surface() }), hover_bg: .Some(if on { s.tint() } else { s.over() }), pressed_bg: .Some(s.press()), animate: true })
+        let q = at(mut v, "o$k", spots[k].0, spots[k].1)
+        let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(spots[k].2, 28.0) })
+        words(mut v, shown_as(all[k]), 0.0, 0.0, spots[k].2, 28.0, 12.5, if on { s.accent() } else { s.ink() }, if on { FIRM } else { THIN }, .Center)
+        v.end(move b)
+        v.on_click(.Pick { ix: i, value: all[k].clone() })
+        v.describe(if on { 1u8 } else { 0u8 }, shown_as(all[k]))
+        v.end(move q)
+    }
+    v.end(move g)
+}
+
+priv fn shown_as(t: str) -> str { if t.is_empty() { "As it is" } else { first_large(t) } }
+
+priv fn colors(s: State, mut v: ui.View<Msg>, i: u64, now: str) {
+    let all = ["000000", "595959", "A6A6A6", "FFFFFF", "C5221F", "E8710A", "F5B301", "2E7D32", "0C8599", "1A73E8", "3B3FB8", "7C3AED", "C2255C"]
+    let g = v.open_stack("swatches", ui.Box.fixed(ROOM, 26.0))
+    for k in 0..all.len() {
+        let on = now.upper() == all[k]
+        let c = rgb(engine.Args.none().with("c", all[k]).color("c") & 0xffffffu32)
+        let st = v.style(ui.Style { bg: .Some(c), hover_bg: .Some(c), radius: 12.0, border_w: if on { 2.5 } else { 1.0 }, border: .Some(if on { s.accent() } else { s.hair() }), hover_border: .Some(s.ink()) })
+        let q = at(mut v, all[k], k.to_f32() * 30.5, 1.0)
+        let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(24.0, 24.0) })
+        v.end(move b)
+        v.on_click(.Pick { ix: i, value: all[k].clone() })
+        v.describe(if on { 1u8 } else { 0u8 }, "Color ${all[k]}")
+        v.end(move q)
+    }
+    v.end(move g)
+}

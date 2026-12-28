@@ -179,6 +179,20 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
             if every > 0u64 && done != s.prefs.mark && now > s.prefs.put_by + every * 60000000000u64 && now > s.prefs.busy + 2000000000u64 && s.e.active == 0u32 { put_by(mut s.e, s.no); s.prefs.put_by = now; s.prefs.mark = done }
         }
         if !s.page.part.is_empty() && s.page.stale { s.look_round(); r.invalidate(ui.app.MAIN) }
+        if !s.finder.id.is_empty() {
+            if s.finder.stale {
+                s.look_into()
+                for q in std.mem.take(mut s.finder.shots) { if !q.1.is_none() { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(q.1) } } }
+                r.invalidate(ui.app.MAIN)
+            } else if s.unshot() is .Some(path) {
+                // One at a time, so that the window keeps answering.
+                let id = ui.ImageId.none()
+                let (w0, h0) = (1.0f32, 1.0f32)
+                if small_picture(path) is .Some(p) { w0 = p.w.to_f32(); h0 = p.h.to_f32(); let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) } }
+                s.finder.shots.push((path, id, w0, h0))
+                r.invalidate(ui.app.MAIN)
+            }
+        }
         if s.page.part == "Print" && s.page.shot_of != .Some(s.page.sheet) {
             let n = s.page.sheet
             s.page.shot_of = .Some(n)
@@ -551,7 +565,7 @@ pub fn drag(mut s: State, x: f32, y: f32, free: bool) {
         if s.e.d.stories[s.e.active.to_u64()].kind is .Box && s.e.active != 0u32 {
             let _ = s.click_box(x, y, true, 1u32)
         } else { click(mut s, x, y, true, 1u32) }
-        if s.blocking && s.e.anchor != s.e.caret || s.e.has_block() { let t = s.sheet(s.page_at(x, y)); s.e.stretch_block((x - t.x) / s.k() - t.geo.left) }
+        if s.blocking && s.e.anchor != s.e.caret || s.e.has_block() && !s.e.has_cells() { let t = s.sheet(s.page_at(x, y)); s.e.stretch_block((x - t.x) / s.k() - t.geo.left) }
         return
     }
     if g.handle == TURN { s.turn_to(g, x, y); return }
@@ -663,9 +677,9 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
+        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
         ready: (0.0, 0.0, 0u64), scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
-        commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), plan: plan_of(all_commands()) }, page: Page.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
+        commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), plan: plan_of(all_commands()) }, page: Page.new(), finder: Finder.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
         skin: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), skin_from: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), skin_to: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), wishes: [], setup: Setup.new(), tally: Tally.new()
     }
 }
@@ -708,4 +722,13 @@ priv fn shape_lines(file: str, index: str, words: str) -> u8 needs { std.sys.Hos
     for line in text.split("\n") { for p in f.place(line) { out.push("${p.glyph}@${p.at}:${p.step},${p.dx},${p.dy} ") }; out.push("\n") }
     let _ = try std.sys.Stdio.write_out(std.bytes.of_str(out))
     0u8
+}
+
+/// A small copy of a picture file, unless it is too big to be read quickly.
+priv fn small_picture(path: str) -> Option<image.Image> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
+    if st.len > 12000000u64 { return .None }
+    let b = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
+    let p = image.decode(b.view_of(), image.Caps.default()) catch { _ => return .None }
+    .Some(small_of(move p, 260u32))
 }

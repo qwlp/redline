@@ -62,7 +62,7 @@ priv fn State.first_words(s: State) -> str {
 
 priv const READS: str = " docx docm dotx dotm doc odt ott fodt rtf html htm xhtml md markdown txt text tex mht mhtml "
 
-priv fn when(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+pub fn when(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
     let t = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
     let at = std.time.local(t.modified) catch { _ => std.time.utc(t.modified) }
     let now = std.sys.Clock.wall()
@@ -73,9 +73,9 @@ priv fn when(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
 
 priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false } }
 
-priv fn is_folder(path: str) -> bool needs { std.sys.Fs } { let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }; st.kind is .Dir }
+pub fn is_folder(path: str) -> bool needs { std.sys.Fs } { let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }; st.kind is .Dir }
 
-priv fn folder_of(path: str) -> str { let i = path.len(); while i > 1u64 && path.byte(i - 1u64) != '/' { i -= 1u64 }; if i > 1u64 { path[0u64..i - 1u64].clone() } else { "/" } }
+pub fn folder_of(path: str) -> str { let i = path.len(); while i > 1u64 && path.byte(i - 1u64) != '/' { i -= 1u64 }; if i > 1u64 { path[0u64..i - 1u64].clone() } else { "/" } }
 
 /// Reads what the page lists.
 pub fn State.look_round(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
@@ -173,7 +173,7 @@ priv fn heading(s: State, mut v: ui.View<Msg>, t: str) { let st = v.style(ui.Sty
 priv fn State.card_style(s: State, mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { radius: 9.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), hover_border: .Some(s.accent()), pressed_bg: .Some(s.press()) }) }
 
 /// A wide row: an icon, a name with a line under it, and something at the right.
-priv fn wide_row(s: State, mut v: ui.View<Msg>, i: u64, icon: str, name: str, under: str, right: str, card: bool, move msg: Msg) {
+pub fn wide_row(s: State, mut v: ui.View<Msg>, i: u64, icon: str, name: str, under: str, right: str, card: bool, move msg: Msg) {
     let st = if card { s.card_style(mut v) } else { s.press_style(mut v, false, 7.0) }
     let tall: f32 = if under.is_empty() { 36.0 } else { 52.0 }
     let g = v.open_stack_at("row", i, ui.Box { h: .Fixed { pt: tall }, style: st })

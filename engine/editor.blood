@@ -249,6 +249,7 @@ pub fn Editor.travel(mut e: Editor, m: Move, shift: bool) {
     if !extend && e.d.drawings.len() > 1u64 && e.cross_nested(to, m) { return }
     e.set_caret(to, extend)
     if vertical { e.goal = goal }
+    if extend && !e.block_mode { e.take_cells() }
     if e.block_mode { let x = if vertical { goal } else { e.caret_x() }; e.stretch_block(x) }
 }
 
@@ -368,6 +369,7 @@ pub fn Editor.click(mut e: Editor, page: u64, x: f32, y: f32, extend: bool, clic
         e.anchor = doc.Pos { para: to.para, at: 0u64 }
         e.caret = doc.Pos { para: to.para, at: e.d.paras[to.para].text.len() }
     }
+    if extend { e.take_cells() }
 }
 
 pub fn Editor.select_all(mut e: Editor) {

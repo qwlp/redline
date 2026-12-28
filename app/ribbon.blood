@@ -160,56 +160,8 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
         return
     }
     if s.hunting { palette(s, mut v); return }
-    if s.asking {
-        let f: view Form = s.form
-        s.dialog(mut v, "form", f.command.label, .Close) { mut v =>
-            v.key(.Enter, ui.Mods {}, .Submit)
-            let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
-            for i in 0..f.command.fields.len() {
-                let x: view engine.Field = f.command.fields[i]
-                v.col("field$i", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
-                    v.text("label", x.label, small)
-                    if x.kind.starts_with("c=") || x.kind == "b" {
-                        let options = if x.kind == "b" { "no/yes" } else { x.kind[2u64..x.kind.len()].clone() }
-                        let all = options.split("/")
-                        let at: u64 = 0u64
-                        // Four to a row keeps long lists inside the dialog.
-                        while at < all.len() {
-                            v.row_ix(at, ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
-                                for k in at..std.num.min(at + 4u64, all.len()) {
-                                    let st = s.tool_style(mut v, f.values[i].value == all[k])
-                                    v.button_styled("o$k", if all[k].is_empty() { "as is" } else { all[k].clone() }, st, .Pick { ix: i, value: all[k].clone() })
-                                }
-                            }
-                            at += 4u64
-                        }
-                    } else {
-                        let own = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, bg: .Some(s.chrome()), color: .Some(s.ink()), border_w: 1.0, border: .Some(s.hair()), font: ui.Font.sized(13.0, THIN) })
-                        v.text_field("value", "", f.values[i], .{ style: own }, { move e => .Change { ix: i, edit: move e } })
-                        if i == 0u64 && !f.hints.is_empty() {
-                            v.row("hints", ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
-                                for k in 0..std.num.min(f.hints.len(), 12u64) { let st = s.tool_style(mut v, f.values[0u64].value == f.hints[k]); v.button_styled("h$k", f.hints[k], st, .Pick { ix: 0u64, value: f.hints[k].clone() }) }
-                            }
-                        }
-                        if x.kind == "k" {
-                            v.row("swatches", ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
-                                for w in ["000000", "FFFFFF", "C00000", "FF0000", "FFC000", "FFFF00", "92D050", "00B050", "00B0F0", "0070C0", "002060", "7030A0"] {
-                                    let st = v.style(ui.Style { bg: .Some(rgb(engine.Args.none().with("c", w).color("c"))), radius: 3.0, border_w: 1.0, border: .Some(s.quiet()) })
-                                    v.button_box(w, " ", .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, st, .Pick { ix: i, value: w.clone() })
-                                    v.describe(0u8, "Color $w")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if !f.error.is_empty() { let bad = v.style(ui.Style { color: .Some(rgb(if s.dark { 0xff9a8au32 } else { 0xb3261eu32 })), font: ui.Font.sized(13.0, THIN) }); v.text("error", f.error, bad) }
-            v.row("buttons", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
-                s.answer(mut v, "ok", "OK", true, .Submit)
-                s.answer(mut v, "cancel", "Cancel", false, .Close)
-            }
-        }
-    }
+    if s.asking { ask_form(s, mut v) }
+    finder_box(s, mut v)
 }
 
 /// Other words people use for a command: its id, then the words.
@@ -325,7 +277,7 @@ priv fn State.follow(mut s: State) {
     if !m_quiet(s) && s.bar.drop.is_empty() { s.reveal() }
 }
 
-priv fn m_quiet(s: State) -> bool { s.leaving || s.asking || s.hunting || !s.page.part.is_empty() }
+priv fn m_quiet(s: State) -> bool { s.leaving || s.asking || s.hunting || !s.finder.id.is_empty() || !s.page.part.is_empty() }
 
 priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
     match move m {
@@ -342,7 +294,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Text { text } if !s.page.part.is_empty() => { let _ = text }
         .Text { text } if s.mode() is .Read => { let _ = text; s.status = "Reading. Esc goes back to editing" }
         .Go { para } => { s.e.open_story(0u32); s.e.set_caret(doc.Pos { para, at: 0u64 }, false); let (_, _, y, _) = s.caret_box(); s.scroll = std.num.clamp(s.scroll + y - 40.0, 0.0, s.max_scroll()); if s.panes.sideways { s.reveal() }; cmds.focus(pages_id()) }
-        .Text { text } => { s.touch.composing = ""; if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }; if s.e.held_shut() is .Some(why) { s.status = move why; return }; s.e.type_text(text); s.typed.push(text); s.reveal() }
+        .Text { text } => { s.touch.composing = ""; if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }; if s.e.held_shut() is .Some(why) { s.status = move why; return }; s.grid.quiet = true; s.e.type_text(text); s.typed.push(text); s.reveal() }
         .Key { key, .. } if !s.page.part.is_empty() => if key is .Escape { s.page.part = ""; s.going = false }
         .Key { key, mods } => { let was = m_quiet(s); if on_key(mut s, key, mods, host, mut cmds) && !was { s.follow() } }
         .Leave => s.leave(mut cmds)
@@ -355,11 +307,14 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Roll { dy } => { s.roll_beside(dy); if s.beside.sync { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()) } }
         .Replay => if s.replay_step() { cmds.after(std.time.millis(160i64), .Replay) }
         .Down { x, y, clicks, shift, block, low, .. } if !(s.hand.tool is .Text) => { let _ = (clicks, shift, block); s.use_pane(low); s.pressed = true; s.hand_down(x, y) }
+        .Drag { x, y, .. } if s.grid.pull is .Some(_) => s.pull_to(x, y)
+        .Up { .. } if s.grid.pull is .Some(_) => { s.pressed = false; s.pull_done() }
         .Drag { x, y, .. } if !(s.hand.tool is .Text) => s.hand_move(x, y)
         .Up { .. } if !(s.hand.tool is .Text) => { s.pressed = false; match s.hand_up() { .Err(m) => s.status = move m, .Ok(m) => if !m.is_empty() { s.status = move m } } }
         .Down { x, y, clicks, shift, block, low, follow } => {
             if !s.touch.menu.is_empty() { s.touch.menu = []; cmds.focus(pages_id()); return }
             s.use_pane(low)
+            if clicks == 1u32 && !shift && !block && !follow { if s.line_under(s.pieces(), x, y) is .Some(p) { s.grid.pull = .Some(p); s.pressed = true; return } }
             // Pressed on selected text, the button drags it; let go without moving, it is a click.
             if clicks == 1u32 && !shift && !block && !follow && s.on_selected(x, y) && s.e.chosen_object() is .None { s.touch.lift = .Some(Lift { x, y, anchor: s.e.anchor, caret: s.e.caret, moved: false }); s.pressed = true; return }
             s.blocking = block && clicks == 1u32
@@ -437,7 +392,19 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             cmds.focus(pages_id())
         }
         .Choose { ix } => choose(mut s, ix, host, mut cmds)
-        .Over { shape } => s.touch.shape = shape
+        .Over { shape } => { s.touch.shape = shape; if shape == ARROW { s.grid.hot = "" } }
+        .Beside { shape, table } => { s.touch.shape = shape; s.grid.near = table; s.grid.quiet = false; s.grid.hot = "" }
+        .Lit { shape, name } => { s.touch.shape = shape; s.grid.hot = move name }
+        .Grid { what } => {
+            if what == "more" { let c = s.caret_rect().1; s.open_menu(c.x, c.y + c.h); cmds.focus(pages_id()); return }
+            if s.grid_do(what) is .Some(id) { start_command(mut s, id, host, mut cmds) } else { cmds.focus(pages_id()) }
+        }
+        .Grip { table, page, rows, at, x, y, more } => { s.grip_down(table, page, rows, at, x, y, more); cmds.focus(pages_id()) }
+        .Tug { x, y, done } => { s.pull_to(x, y); if done { s.pull_done() } }
+        .Whole { table, .. } => {
+            if table.to_u64() < s.e.d.tables.len() { let (r, c) = (s.e.d.tables[table.to_u64()].rows.len(), s.e.d.tables[table.to_u64()].grid.len()); s.e.choose_cells(table, (0u64, 0u32), (r - 1u64, c.to_u32() - 1u32)) }
+            cmds.focus(pages_id())
+        }
         .Tune { which, to, held } => { s.tune(which, to, held); if !held { cmds.focus(pages_id()) } }
         .Retouch { what } => {
             if what == "more" { let p = s.chosen(view_ink(s)) ?? return; s.open_menu(p.x + p.w / 2.0, std.num.max(p.y, 50.0)); cmds.focus(pages_id()); return }
@@ -524,7 +491,10 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Pick { ix, value } => { s.form.values[ix].set(value); s.form.error = "" }
         .Hunt { edit } => { let _ = s.hunt.apply_change(edit); s.bar.on = .None; s.bar.first = 0u64 }
         .CloseReport => { s.report = ""; cmds.focus(pages_id()) }
-        .Close => { s.going = false; s.shut = false; s.asking = false; s.hunting = false; s.bar.on = .None; cmds.focus(pages_id()) }
+        .Close => { s.going = false; s.shut = false; s.asking = false; s.hunting = false; s.finder.id = ""; s.bar.on = .None; cmds.focus(pages_id()) }
+        .Into { path } => { s.finder.dir = move path; s.finder.stale = true; s.finder.note = ""; s.finder.seek = ui.TextField {} }
+        .Seek { edit } => { let _ = s.finder.seek.apply_change(edit); s.finder.note = "" }
+        .Found { path } => s.take_file(path, host, mut cmds)
         .Submit => {
             if s.hunting {
                 let found = s.found()
@@ -578,6 +548,39 @@ priv fn take_line(mut s: State, ix: u64, host: u64, mut cmds: ui.Cmds<Msg>) need
     cmds.focus(pages_id())
 }
 
+/// Gives a chosen file to the command that asked for one. Without a path it is the one typed, or the first found.
+priv fn State.take_file(mut s: State, path: str, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    let path = path.clone()
+    if path.is_empty() {
+        let typed = s.finder.seek.value.trim().replace("file://", "")
+        if typed.starts_with("/") || typed.starts_with("~/") { path = typed } else {
+            if typed.is_empty() { return }
+            let all = s.found_files()
+            if all.is_empty() { return }
+            let x = Leaf { folder: s.finder.leaves[all[0u64]].folder, name: "", path: s.finder.leaves[all[0u64]].path.clone(), when: "" }
+            if x.folder { s.finder.dir = x.path.clone(); s.finder.stale = true; s.finder.seek = ui.TextField {}; return }
+            path = x.path.clone()
+        }
+    }
+    let id = s.finder.id.clone()
+    s.wishes.push((if takes(id) == takes("insert.picture") { "pictures from" } else { "files from" }, folder_of(path)))
+    for c in s.commands {
+        if c.id != id || c.fields.len() < 2u64 { continue }
+        // The rest of what it asks.
+        let f = Form { command: c.clone(), values: [], error: "" }
+        for x in c.fields { f.values.push(ui.TextField { value: if x.name == "path" { path.clone() } else { x.value.clone() } }) }
+        s.form = move f
+        s.asking = true
+        s.finder.id = ""
+        cmds.focus(ui.key("root").child("form").child("center").child("middle").child("panel").child("buttons").child("ok"))
+        return
+    }
+    match s.perform(id, engine.Args.none().with("path", path), host) {
+        .Ok(m) => { s.finder.id = ""; s.status = move m; s.reveal(); cmds.focus(pages_id()) }
+        .Err(m) => s.finder.note = move m
+    }
+}
+
 /// Remembers a command for the palette.
 priv fn State.lately(mut s: State, id: str) {
     if !s.window || s.icon(id) == 0u32 { return }
@@ -623,6 +626,11 @@ priv fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) 
         if s.e.spell.books.is_empty() { s.status = "No spelling dictionary is installed. Install a Hunspell one, such as hunspell-en_us"; return }
         if !s.e.next_mistake() { s.status = "No spelling mistakes"; cmds.focus(pages_id()); return }
         s.reveal()
+    }
+    if !takes(id).is_empty() {
+        for c in s.commands { if c.id == id { s.find_file(id, c.label.clone()); break } }
+        cmds.focus(ui.key("root").child("finder").child("place").child("panel").child("top").child("text"))
+        return
     }
     // A second press stops the reading, with nothing to ask.
     let reading = id == "review.readAloud" && !s.prefs.get("reader").is_empty()
@@ -819,6 +827,8 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: 
             _ => s.bar.drop = ""
         }
     }
+    if key is .Escape && s.grid.pull is .Some(_) { s.grid.pull = .None; s.pressed = false; return true }
+    if key is .Escape && !s.grid.panel.is_empty() && s.e.in_table() { s.grid.panel = ""; return true }
     if key is .Escape && s.grab is .Some(g) {
         // Puts back what is being dragged.
         if g.handle >= CROP && s.retouch.cut is .Some(c) { s.retouch.cut = .Some(Cut { left: g.now.x, top: g.now.y, right: g.now.w, bottom: g.now.h, ..c }) }

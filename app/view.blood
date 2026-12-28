@@ -12,6 +12,11 @@ pub enum Msg {
     Retouch { what: str }
     Tune { which: u32, to: f32, held: bool }
     Up { copy: bool }
+    /// A table's bar, its grips and corner, and what is dragged by them.
+    Grid { what: str }
+    Grip { table: u32, page: u64, rows: bool, at: u64, x: f32, y: f32, more: bool }
+    Tug { x: f32, y: f32, done: bool }
+    Whole { table: u32, page: u64 }
     Wheel { dy: f32, zoom: bool, aside: bool, low: bool, x: f32, y: f32 }
     /// The zoom slider is dragged to a size, or let go.
     Zoom { to: f32, held: bool }
@@ -68,6 +73,12 @@ pub enum Msg {
     Choose { ix: u64 }
     /// The pointer came over the pages or left them.
     Over { shape: u32 }
+    Beside { shape: u32, table: u32 }
+    Lit { shape: u32, name: str }
+    /// Looking for a file: a folder, a file, or part of a name.
+    Into { path: str }
+    Found { path: str }
+    Seek { edit: ui.FieldChange }
     /// What an input method has put together so far.
     Compose { text: str }
     /// Tells the input method where the caret is once more.
@@ -124,6 +135,7 @@ pub struct State {
     /// An object being moved or resized with the mouse.
     pub grab: Option<Grab>
     pub retouch: Retouch
+    pub grid: Grid
     /// The latest picture of each file, for while a changed one is being made.
     pub looks: Map<u64, ui.ImageId>
     /// Work for the main loop, which has file access: a command and its file.
@@ -135,6 +147,7 @@ pub struct State {
     pub tab: str
     pub bar: Bar
     pub page: Page
+    pub finder: Finder
     /// Commands used last, newest first.
     pub recent_ids: str = ""
     /// The command waiting for its settings, if `asking`.
@@ -479,10 +492,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             let chosen: Option<paper.Spot> = .None
             let spots: Vec<paper.Spot> = []
             paint_pages(s, mut v, mut chosen, mut spots)
-            retouch_bar(s, mut v, chosen)
+            let tables = s.pieces()
+            let zones: Vec<Zone> = []
+            grips(s, mut v, tables, mut zones)
+            retouch_bar(s, mut v, chosen, mut zones)
+            grid_bar(s, mut v, tables, mut zones)
             menu_box(s, mut v)
             v.end(move g)
-            v.on_input() { move e => { let want = if e.kind is .Move { s.shape_at(chosen, spots, e.x, e.y) } else { 0u32 }; route(e, s.pressed, s.panes.low, s.touch.shape, want) } }
+            v.on_input() { move e => { if e.kind is .Move && !s.pressed { if !s.touch.menu.is_empty() { return if s.touch.shape != ARROW { .Send(.Over { shape: ARROW }) } else { .Take } }; if zone_at(zones, e.x, e.y) is .Some(q) { return if q.0 != s.touch.shape || q.1 != s.grid.hot { .Send(.Lit { shape: q.0, name: q.1.clone() }) } else { .Take } } }; let want = if e.kind is .Move { s.shape_at(chosen, spots, e.x, e.y, tables) } else { 0u32 }; if e.kind is .Move && !s.pressed { let near = table_near(tables, e.x, e.y); if near != s.grid.near || s.grid.quiet || !s.grid.hot.is_empty() { return .Send(.Beside { shape: want, table: near }) } }; route(e, s.pressed, s.panes.low, s.touch.shape, want) } }
             if s.panes.split && !s.panes.low { other_pane(s, mut v, area) }
             }
             if s.shows_beside() && !s.panes.focus { beside_pane(s, mut v) } else if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v) }
@@ -515,7 +532,8 @@ priv fn route(e: ui.InputEvent, pressed: bool, low: bool, shape: u32, want: u32)
         .Down { button: .Right, .. } => .Send(.Menu { x: e.x, y: e.y })
         // Moving without the button held changes nothing, so it must not cause a frame.
         .Move => if pressed { .Send(.Drag { x: e.x, y: e.y, shift: e.mods.shift }) } else if want != shape { .Send(.Over { shape: want }) } else { .Pass }
-        .Leave => .Send(.Over { shape: 0u32 })
+        // Nothing beyond the pages has a shape of its own.
+        .Leave => .Send(.Over { shape: ARROW })
         .Up { button: .Left } => .Send(.Up { copy: e.mods.ctrl || e.mods.cmd })
         .Cancel => .Send(.Up { copy: false })
         .Composing { text, .. } => .Send(.Compose { text: text.clone() })

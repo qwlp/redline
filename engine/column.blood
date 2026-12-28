@@ -3,7 +3,9 @@ namespace engine
 
 /// A block between two corners, and how far across they are on the page's text area.
 @derive(Copy)
-pub struct Block { pub from: doc.Pos, pub to: doc.Pos, pub ax: f32, pub bx: f32 }
+pub struct Block { pub from: doc.Pos, pub to: doc.Pos, pub ax: f32, pub bx: f32
+    /// Whole cells of a table, rather than pieces of lines.
+    pub cells: bool = false }
 
 /// A piece of one line in a block.
 @derive(Copy, Eq, Show)
@@ -50,7 +52,15 @@ pub fn Editor.stretch_block(mut e: Editor, x: f32) {
 /// Each line's piece of the block.
 pub fn Editor.block_text(e: Editor) -> str {
     let out = ""
-    for i in 0..e.strips.len() { if i > 0u64 { out.push("\n") }; let s = e.strips[i]; out.push(e.d.paras[s.para].text[s.from..s.to]) }
+    let cells = e.has_cells()
+    for i in 0..e.strips.len() {
+        let s = e.strips[i]
+        if i > 0u64 {
+            // Cells beside each other come apart by a tab.
+            let (p, q) = (e.d.paras[e.strips[i - 1u64].para].cell, e.d.paras[s.para].cell)
+            out.push(if cells && p != q && e.d.cells[p.to_u64()].row == e.d.cells[q.to_u64()].row { "\t" } else { "\n" })
+        }
+        out.push(e.d.paras[s.para].text[s.from..s.to]) }
     out
 }
 
@@ -76,7 +86,7 @@ priv fn Editor.each_strip(mut e: Editor, id: str, a: Args) -> Result<str, str> {
     while i > 0u64 {
         i -= 1u64
         let s = all[i]
-        if s.from == s.to { continue }
+        if s.from == s.to && !id.starts_with("para.") { continue }
         e.seal()
         e.anchor = doc.Pos { para: s.para, at: s.from }
         e.caret = doc.Pos { para: s.para, at: s.to }
@@ -110,7 +120,7 @@ pub fn Editor.drop_block(mut e: Editor) -> bool {
 pub fn Editor.run_block(mut e: Editor, id: str, a: Args) -> Option<Result<str, str>> {
     if !e.has_block() { return .None }
     if id == "text.delete" || id == "text.backspace" { let _ = e.drop_block(); return .Some(done()) }
-    if id.starts_with("format.") && id != "format.enclose" && id != "format.phonetic" || id == "review.language" || id == "edit.pasteFormat" { return .Some(e.each_strip(id, a)) }
+    if id.starts_with("format.") && id != "format.enclose" && id != "format.phonetic" || id == "review.language" || id == "edit.pasteFormat" || (id.starts_with("para.") && e.has_cells()) { return .Some(e.each_strip(id, a)) }
     .None
 }
 

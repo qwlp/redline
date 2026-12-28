@@ -62,6 +62,7 @@ pub fn Editor.run_more(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             let z = e.d.cell_range(first, y).1 - 1u64
             e.anchor = doc.Pos { para: e.d.cell_range(first, x).0, at: 0u64 }
             e.caret = doc.Pos { para: z, at: e.d.paras[z].text.len() }
+            e.take_cells()
         }
         "insert.header" | "insert.footer" => {
             let ix = e.head(id == "insert.footer")

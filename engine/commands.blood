@@ -150,6 +150,8 @@ view.numeral|View|Show|Digits||value:Digits look:c=western/eastern/context:weste
 file.encrypt|File|About|Password||password:Password (nothing takes it away):t:;again:The same once more:t:
 table.draw|||Draw a table||
 table.eraser|||Rub out lines||
+table.moveRow|||Move row||by:Places down, less than 0 for up:n:1
+table.moveColumn|||Move column||by:Places right, less than 0 for left:n:1
 table.borderPainter|||Paint borders||size:Width in points:n:0.5;color:Color:k:000000
 chart.type|Insert|Chart|Chart kind||kind:Kind:c=column/stacked column/bar/stacked bar/line/area/stacked area/pie/ring/dots:column
 chart.editData|Insert|Chart|Chart numbers||names:Names, with a semicolon between:t:;values:Numbers, such as Sales=1,2,3:t:

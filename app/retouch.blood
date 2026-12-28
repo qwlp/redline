@@ -73,7 +73,7 @@ pub fn State.part_at(s: State, p: paper.Spot, x: f32, y: f32) -> Option<u32> {
 }
 
 /// The mouse pointer's shape at a place on the pages.
-pub fn State.shape_at(s: State, chosen: Option<paper.Spot>, spots: Vec<paper.Spot>, x: f32, y: f32) -> u32 {
+pub fn State.shape_at(s: State, chosen: Option<paper.Spot>, spots: Vec<paper.Spot>, x: f32, y: f32, tables: Vec<Piece>) -> u32 {
     if !(s.hand.tool is .Text) { return CROSS }
     if chosen is .Some(p) {
         let inner = s.e.active != 0u32 && s.e.d.stories[s.e.active.to_u64()].kind is .Box
@@ -86,6 +86,7 @@ pub fn State.shape_at(s: State, chosen: Option<paper.Spot>, spots: Vec<paper.Spo
     }
     // Over a picture there is no text to point at.
     for p in spots { if x > p.x && x < p.x + p.w && y > p.y && y < p.y + p.h && s.e.d.objects[p.object.to_u64()].media != 0u32 { return ARROW } }
+    if s.line_under(tables, x, y) is .Some(p) { return if p.kind == 1u32 { ACROSS } else { ALONG } }
     BEAM
 }
 
@@ -349,11 +350,11 @@ priv fn edges(mut l: paper.Layer, r: layout.Rect, d: f32, c: u32) {
 }
 
 /// Inches with two places.
-priv fn inches(points: f32) -> str { let n = (points / 72.0 * 100.0 + 0.5).to_u64(); "${n / 100u64}.${n / 10u64 % 10u64}${n % 10u64}" }
+pub fn inches(points: f32) -> str { let n = (points / 72.0 * 100.0 + 0.5).to_u64(); "${n / 100u64}.${n / 10u64 % 10u64}${n % 10u64}" }
 
 /// What the bar beside an object offers: command, name (empty for only its icon), what it sets, and
 /// whether a thin line comes before it.
-priv struct Offer { pub id: str, pub icon: str, pub name: str, pub say: str, pub on: bool, pub gap: bool }
+pub struct Offer { pub id: str, pub icon: str, pub name: str, pub say: str, pub on: bool, pub gap: bool }
 
 priv fn State.bar_tools(s: State, p: paper.Spot) -> Vec<Offer> {
     let out: Vec<Offer> = []
@@ -421,10 +422,10 @@ pub fn State.retouch_do(mut s: State, what: str) -> Option<str> {
     .None
 }
 
-priv const BAR_H: f32 = 40.0
+pub const BAR_H: f32 = 40.0
 
 /// The bar beside the chosen object, with its panel, and the size or angle while one changes.
-pub fn retouch_bar(s: State, mut v: ui.View<Msg>, chosen: Option<paper.Spot>) {
+pub fn retouch_bar(s: State, mut v: ui.View<Msg>, chosen: Option<paper.Spot>, mut zones: Vec<Zone>) {
     let p = chosen ?? return
     if s.grab is .Some(g) { badge(s, mut v, g); return }
     if s.touch.lift is .Some(g) { if g.moved { return } }
@@ -435,55 +436,24 @@ pub fn retouch_bar(s: State, mut v: ui.View<Msg>, chosen: Option<paper.Spot>) {
     if box.y > s.view_h || box.y + box.h < 0.0 { return }
     let tools = s.bar_tools(p)
     let sizes: Vec<f32> = []
-    let across: f32 = 10.0
-    for t in tools {
-        let w = (if t.icon.is_empty() { 12.0 } else { 30.0 }) + (if t.name.is_empty() { 0.0 } else { wide(mut v, t.name, 12.5) + (if t.icon.is_empty() { 8.0 } else { 6.0 }) })
-        sizes.push(w)
-        across += w + 2.0 + (if t.gap { 9.0 } else { 0.0 })
-    }
+    let across = measure(mut v, tools, mut sizes)
     let x = std.num.clamp(box.x + (box.w - across) / 2.0, 6.0, std.num.max(s.view_w - across - 6.0, 6.0))
     // Above it, or below when there is no room, or over a picture taller than the window.
     let under = box.y + box.h + 42.0
     let y = if box.y >= BAR_H + 14.0 { box.y - BAR_H - 10.0 } else if under + BAR_H < s.view_h { under } else { 8.0 }
-    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 9.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2, fade_enter: true, enter_dy: 6.0 })
-    let g = at(mut v, "retouch", x, y)
-    let b = v.open_stack("bar", ui.Box { style: look, ..ui.Box.fixed(across, BAR_H) })
-    let cx: f32 = 6.0
-    for i in 0..tools.len() {
-        let t: view Offer = tools[i]
-        if t.gap { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(cx + 3.0, 9.0, 1.0, BAR_H - 18.0), fill: s.hair() }); cx += 9.0 }
-        cx += sizes[i] + 2.0
-    }
-    cx = 6.0
-    for i in 0..tools.len() {
-        let t: view Offer = tools[i]
-        if t.gap { cx += 9.0 }
-        let c = if t.on { s.accent() } else { s.ink() }
-        let st = s.press_style(mut v, t.on, 6.0)
-        let q = at(mut v, "tool$i", cx, 5.0)
-        let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(sizes[i], 30.0) })
-        if !t.icon.is_empty() { glyph(mut v, s.icon(t.icon), 5.0, 5.0, 20.0, c) }
-        if !t.name.is_empty() { words(mut v, t.name, if t.icon.is_empty() { 10.0 } else { 28.0 }, 0.0, sizes[i], 30.0, 12.5, c, THIN, .Left) }
-        v.end(move k)
-        v.on_click(.Retouch { what: t.id.clone() })
-        v.describe(if t.on { 1u8 } else { 0u8 }, t.say)
-        v.end(move q)
-        cx += sizes[i] + 2.0
-    }
-    v.end(move b)
-    v.on_input() { move e => match e.kind { .Down { .. } => .Take, _ => .Pass } }
-    v.end(move g)
-    if o.media != 0u32 && s.retouch.cut is .None && s.retouch.panel != 0u32 && s.retouch.object == p.object { panel(s, mut v, p, x, y) }
+    tool_row(s, mut v, mut zones, "retouch", tools, sizes, across, x, y, false)
+    if o.media != 0u32 && s.retouch.cut is .None && s.retouch.panel != 0u32 && s.retouch.object == p.object { panel(s, mut v, mut zones, p, x, y) }
 }
 
 priv const PANEL_W: f32 = 300.0
 
-priv fn panel(s: State, mut v: ui.View<Msg>, p: paper.Spot, x: f32, y: f32) {
+priv fn panel(s: State, mut v: ui.View<Msg>, mut zones: Vec<Zone>, p: paper.Spot, x: f32, y: f32) {
     let light = s.retouch.panel == 1u32
     let f = if s.retouch.trial is .Some(t) { t.1 } else { s.e.d.finishes[s.e.d.objects[p.object.to_u64()].finish.to_u64()] }
     let tall: f32 = if light { 178.0 } else { 80.0 }
     let top = if y + BAR_H + 6.0 + tall < s.view_h { y + BAR_H + 6.0 } else { std.num.max(y - tall - 6.0, 4.0) }
     let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 9.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2, fade_enter: true, enter_dy: 6.0 })
+    zones.push(Zone { x, y: std.num.min(y, top), w: PANEL_W, h: std.num.max(top + tall, y + BAR_H) - std.num.min(y, top), shape: ARROW })
     let g = at(mut v, "panel", x, top)
     let b = v.open_stack("box", ui.Box { style: look, ..ui.Box.fixed(PANEL_W, tall) })
     let choices: Vec<(str, str, bool)> = []

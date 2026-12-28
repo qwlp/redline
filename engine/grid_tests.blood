@@ -1,0 +1,105 @@
+namespace engine
+
+/// A table whose cells say their row and column.
+priv fn numbered(rows: u64, cols: u64) -> Editor {
+    let e = editor_with_table(rows, cols)
+    for r in 0..rows { for c in 0..cols { e.insert("r${r}c${c}"); if r + 1u64 < rows || c + 1u64 < cols { e.next_cell(false) } } }
+    e
+}
+
+priv fn grid_text(e: Editor) -> str {
+    let out = ""
+    let t: view doc.Table = e.d.tables[e.d.table_of(e.caret.para).to_u64()]
+    for r in 0..t.rows.len() {
+        for c in t.rows[r].cells { let (a, b) = e.d.cell_range(e.caret.para, c); for i in a..b { out.push(e.d.paras[i].text) }; out.push(",") }
+        out.push(";")
+    }
+    out
+}
+
+priv fn table_now(e: Editor) -> u32 { e.d.table_of(e.caret.para) }
+
+test "a chosen column is all that gets bold, aligned and emptied" {
+    let e = numbered(3u64, 3u64)
+    e.choose_cells(table_now(e), (0u64, 1u32), (2u64, 1u32))
+    assert e.has_cells()
+    assert e.selected_text() == "r0c1\nr1c1\nr2c1"
+    assert e.run("format.bold", Args.none()) is .Ok(_)
+    assert e.has_cells()
+    assert e.run("para.alignCenter", Args.none()) is .Ok(_)
+    let (a, b) = e.d.table_range(e.caret.para)
+    for i in a..b {
+        let mine = e.d.cells[e.d.paras[i].cell.to_u64()].col == 1u32
+        assert (e.d.resolve_at(i).align is .Center) == mine
+        let f = e.d.formats[e.d.paras[i].spans[0u64].format.to_u64()]
+        assert (f.bold is .On) == mine
+    }
+    e.erase(true, false)
+    assert grid_text(e) == "r0c0,,r0c2,;r1c0,,r1c2,;r2c0,,r2c2,;"
+    assert_sound(e)
+    assert_laid_out(e)
+}
+
+test "rows and columns move, and undo puts them back at once" {
+    let e = numbered(3u64, 3u64)
+    let was = grid_text(e)
+    e.choose_cells(table_now(e), (0u64, 0u32), (0u64, 2u32))
+    assert e.run("table.moveRow", Args.none().with("by", "2")) is .Ok(_)
+    assert grid_text(e) == "r1c0,r1c1,r1c2,;r2c0,r2c1,r2c2,;r0c0,r0c1,r0c2,;"
+    assert e.block().0 == 2u64
+    e.undo_once()
+    assert grid_text(e) == was
+    e.choose_cells(table_now(e), (0u64, 1u32), (2u64, 2u32))
+    assert e.run("table.moveColumn", Args.none().with("by", "-1")) is .Ok(_)
+    assert grid_text(e) == "r0c1,r0c2,r0c0,;r1c1,r1c2,r1c0,;r2c1,r2c2,r2c0,;"
+    assert_sound(e)
+    assert_laid_out(e)
+}
+
+test "deleting takes every chosen row or column in one step" {
+    let e = numbered(3u64, 3u64)
+    let was = grid_text(e)
+    e.choose_cells(table_now(e), (0u64, 0u32), (1u64, 2u32))
+    assert e.run("table.deleteRow", Args.none()) is .Ok(_)
+    assert grid_text(e) == "r2c0,r2c1,r2c2,;"
+    e.undo_once()
+    assert grid_text(e) == was
+    e.choose_cells(table_now(e), (0u64, 1u32), (2u64, 2u32))
+    assert e.run("table.deleteColumn", Args.none()) is .Ok(_)
+    assert grid_text(e) == "r0c0,;r1c0,;r2c0,;"
+    assert_sound(e)
+    assert_laid_out(e)
+}
+
+test "a dragged line gives to one column what it takes from the other" {
+    let e = numbered(2u64, 3u64)
+    let old = e.d.tables[table_now(e).to_u64()].grid.clone()
+    let at = e.caret
+    assert e.drag_column(table_now(e), 1u64, 300i32) is .Ok(_)
+    let now = e.d.tables[table_now(e).to_u64()].grid.clone()
+    assert now[0u64] == old[0u64] + 300i32 && now[1u64] == old[1u64] - 300i32 && now[2u64] == old[2u64]
+    assert e.caret == at
+    // However far it goes, no column vanishes.
+    assert e.drag_column(table_now(e), 1u64, 90000i32) is .Ok(_)
+    for g in e.d.tables[table_now(e).to_u64()].grid { assert g > 0i32 }
+    assert e.drag_row(table_now(e), 0u64, 1200i32) is .Ok(_)
+    assert_sound(e)
+    assert_laid_out(e)
+}
+
+test "a row or column goes in at any line, and lines taken off a cell don't show from its neighbours" {
+    let e = numbered(2u64, 2u64)
+    assert e.add_at(table_now(e), false, 1u64) is .Ok(_)
+    assert e.add_at(table_now(e), true, 2u64) is .Ok(_)
+    assert e.add_at(table_now(e), true, 0u64) is .Ok(_)
+    assert grid_text(e) == ",,,;r0c0,,r0c1,;r1c0,,r1c1,;,,,;"
+    e.choose_cells(table_now(e), (1u64, 1u32), (1u64, 1u32))
+    assert e.run("table.borders", Args.none().with("which", "none")) is .Ok(_)
+    let t = table_now(e)
+    assert e.d.cell_look(e.d.cell_at(t, 0u64, 1u32)).0.bottom.size == 0i32
+    assert e.d.cell_look(e.d.cell_at(t, 1u64, 0u32)).0.right.size == 0i32
+    assert e.d.cell_look(e.d.cell_at(t, 1u64, 2u32)).0.left.size == 0i32
+    assert e.d.cell_look(e.d.cell_at(t, 1u64, 0u32)).0.left.size > 0i32
+    assert_sound(e)
+    assert_laid_out(e)
+}

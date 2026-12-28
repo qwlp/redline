@@ -52,6 +52,8 @@ pub fn State.take_up(mut s: State, i: u64) {
     s.files = Map.new()
     s.grab = .None
     s.retouch.cut = .None
+    s.grid.pull = .None
+    s.grid.near = 0u32
     s.retouch.trial = .None
     s.retouch.made = .None
     s.retouch.small = .None

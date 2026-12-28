@@ -21,6 +21,8 @@ pub fn Editor.draft(e: Editor) -> Draft {
 pub fn Editor.adopt(mut e: Editor, move x: Draft, props: Option<doc.TableProps>) {
     let Draft { grid, rows, plans } = move x
     let para = e.caret.para
+    let (anchor, caret, count) = (e.anchor, e.caret, e.d.paras.len())
+    let was = (e.d.paras[anchor.para].text.clone(), e.d.paras[caret.para].text.clone())
     let (first, _) = e.d.table_range(para)
     let (row, col) = { let c: view doc.Cell = e.d.cells[e.d.paras[para].cell.to_u64()]; (c.row.to_u64(), c.col) }
     let patch = e.d.rebuild(para, move grid, move rows, move plans)
@@ -32,6 +34,8 @@ pub fn Editor.adopt(mut e: Editor, move x: Draft, props: Option<doc.TableProps>)
         e.d.tables[n].changed = true
     }
     e.did(move patch)
+    // What was selected stays so, unless the text went elsewhere.
+    if e.d.paras.len() == count && e.d.paras[anchor.para].text == was.0 && e.d.paras[caret.para].text == was.1 { e.set_caret(anchor, false); e.set_caret(caret, true); return }
     let to = e.d.cell_at(e.d.table_of(first), row, col)
     e.set_caret(doc.Pos { para: e.d.cell_range(first, to).0, at: 0u64 }, false)
 }
@@ -60,8 +64,6 @@ pub fn Editor.run_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         "table.insertRowBelow" => e.edit_table(.RowBelow)
         "table.insertColumnLeft" => e.edit_table(.ColumnLeft)
         "table.insertColumnRight" => e.edit_table(.ColumnRight)
-        "table.deleteRow" => e.edit_table(.DeleteRow)
-        "table.deleteColumn" => e.edit_table(.DeleteColumn)
         "table.deleteTable" => if e.in_nested() { e.delete_nested() } else { e.edit_table(.DeleteTable) }
         "table.selectCell" => { let (x, y) = e.d.cell_range(para, e.d.paras[para].cell); e.select_paras(x, y) }
         "table.selectRow" => {
@@ -70,8 +72,9 @@ pub fn Editor.run_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             let row = e.d.cells[e.d.paras[para].cell.to_u64()].row
             while y < end && e.d.cells[e.d.paras[y].cell.to_u64()].row == row { y += 1u64 }
             e.select_paras(x, y)
+            e.take_cells()
         }
-        "table.selectTable" => e.select_paras(first, end)
+        "table.selectTable" => { e.select_paras(first, end); e.take_cells() }
         "table.merge" => {
             if b.0 == b.1 && b.2 == e.d.cells[e.d.paras[para].cell.to_u64()].col && b.3 == b.2 { return .Err("Select the cells to merge") }
             let x = e.draft()
@@ -263,6 +266,19 @@ pub fn Editor.run_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
                 p.cell.resized = true
                 p.cell.raw = ""
             } }
+            // The cells around share those lines, and the heavier of two shows.
+            if id == "table.borders" && which != "inside" {
+                let out = if which == "none" { off } else { line }
+                for r in 0..x.plans.len() { for p in mut x.plans[r] {
+                    if inside(p.cell, r, b) { continue }
+                    let last = p.cell.col + p.cell.span - 1u32
+                    let over = p.cell.col <= b.3 && last >= b.2
+                    let level = r >= b.0 && r <= b.1
+                    let hit = true
+                    if over && r + 1u64 == b.0 { p.cell.props.bottom = out } else if over && r == b.1 + 1u64 { p.cell.props.top = out } else if level && last + 1u32 == b.2 { p.cell.props.right = out } else if level && p.cell.col == b.3 + 1u32 { p.cell.props.left = out } else { hit = false }
+                    if hit { p.cell.resized = true; p.cell.raw = "" }
+                } }
+            }
             e.adopt(move x, .None)
         }
         "table.align" => {

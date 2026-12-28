@@ -6,8 +6,14 @@ pub struct Clip { pub text: str, pub paras: Vec<doc.Para> }
 
 /// The selection's paragraphs. Tables only partly selected come as their text.
 pub fn Editor.copied(e: Editor) -> Vec<doc.Para> {
-    if e.has_block() { return e.block_paras() }
     let (a, b) = e.range()
+    if e.has_cells() {
+        let r = e.block()
+        // Cells that follow one another in the text are taken with their table.
+        if r.0 != r.1 && !(r.2 == 0u32 && r.3.to_u64() + 1u64 >= e.d.tables[e.d.table_of(a.para).to_u64()].grid.len()) { return e.block_paras() }
+        a.at = 0u64
+        b.at = e.d.paras[b.para].text.len()
+    } else if e.has_block() { return e.block_paras() }
     let out: Vec<doc.Para> = []
     for i in a.para..b.para + 1u64 {
         let p: view doc.Para = e.d.paras[i]

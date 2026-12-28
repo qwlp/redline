@@ -43,7 +43,7 @@ priv fn Editor.edge_near(e: Editor, page: u64, x: f32, y: f32) -> Option<Edge> {
 }
 
 /// Puts the caret in a table, so that the table commands work on it.
-priv fn Editor.enter_cell(mut e: Editor, table: u32, cell: u32) {
+pub fn Editor.enter_cell(mut e: Editor, table: u32, cell: u32) {
     let first: Option<u64> = .None
     for i in 0..e.d.paras.len() { let c = e.d.paras[i].cell; if c == 0u32 { continue }; if c == cell { e.set_caret(doc.Pos { para: i, at: 0u64 }, false); return }; if first is .None && e.d.cells[c.to_u64()].table == table { first = .Some(i) } }
     if first is .Some(i) { e.set_caret(doc.Pos { para: i, at: 0u64 }, false) }

@@ -85,6 +85,7 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>, mut chosen: Option<paper.Spot>
     }
     for i in 0..ink.front.len() { show_layer(s, mut v, ink, ink.front[i], 1000u64 + i) }
     let l = paper.Layer.new()
+    if s.window { s.grid_ink(mut l, s.pieces()) }
     if chosen is .Some(p) { s.retouch_frame(mut l, p) }
     if s.touch.lift is .Some(g) && g.moved {
         if g.pic is .Some(p) {
@@ -306,7 +307,9 @@ priv fn paint_story(s: State, mut v: paper.Ink, ix: u32, page: u64, ox: f32, top
 pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.Layout, page: u64, ox: f32, oy: f32, live: bool, b: Brush) {
     let k = b.k
     let (from, to) = s.lit()
-    let blocked = live && s.e.has_block()
+    // Whole cells are shown as such, over the page.
+    let whole = live && s.window && s.e.has_cells() && s.e.active == 0u32
+    let blocked = live && s.e.has_block() && !whole
     // A chosen picture has its frame, and blue would show behind it when it is turned or made smaller.
     let framed = if s.touch.lift is .Some(g) { g.pic is .Some(_) } else if s.e.chosen_object() is .Some(o) { s.e.d.objects[o.to_u64()].media != 0u32 || s.e.d.objects[o.to_u64()].drawing != 0u32 } else { false }
     let selecting = live && from != to && !framed
@@ -356,10 +359,10 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
             let over = if s.panes.split { std.f32.abs(s.panes.other - s.scroll) + s.view_h } else { 0.0 }
             if li >= q.shown || (!b.whole && (top + ln.height * k < -over || top > s.view_h + over)) { continue }
             if li == 0u32 && paras[para].shut && s.window { v.run("+", paper.PLAIN, 13.0 * k, ox + (ln.x - 14.0) * k, top + ln.base * k, 12.0 * k, 0x1a5fb4u32) }
-            if blocked { for st in s.e.strips { if st.para == para && st.from >= ln.from.to_u64() && st.to <= ln.to.to_u64() && st.to > st.from {
-                let (xa, xb) = (l.x_at(s.e.d, s.e.book, para, li.to_u64(), st.from), l.x_at(s.e.d, s.e.book, para, li.to_u64(), st.to))
+            if blocked { for st in s.e.strips { let (lo, hi) = (std.num.max(st.from, ln.from.to_u64()), std.num.min(st.to, ln.to.to_u64())); if st.para == para && hi > lo {
+                let (xa, xb) = (l.x_at(s.e.d, s.e.book, para, li.to_u64(), lo), l.x_at(s.e.d, s.e.book, para, li.to_u64(), hi))
                 v.shape(paper.Shape { x: ox + std.num.min(xa, xb) * k, y: top + ln.skip * k, w: std.f32.abs(xb - xa) * k, h: std.num.max(ln.height - ln.skip, 12.0) * k, fill: 0xb7d3fbu32 })
-            } } } else if selecting && para >= from.para && para <= to.para {
+            } } } else if selecting && !whole && para >= from.para && para <= to.para {
                 let a = if para == from.para { from.at } else { 0u64 }
                 let z = if para == to.para { to.at } else { std.u32.MAX.to_u64() }
                 if a <= ln.to.to_u64() && z >= ln.from.to_u64() && (z > ln.from.to_u64() || para < to.para) {

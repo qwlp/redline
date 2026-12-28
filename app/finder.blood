@@ -1,0 +1,199 @@
+/// Choosing a file by looking for it: folders at the left, and pictures as pictures.
+namespace app
+
+pub struct Finder {
+    /// The command that wants the file; empty while closed.
+    pub id: str = ""
+    pub title: str = ""
+    pub dir: str = ""
+    pub places: Vec<Leaf> = []
+    pub leaves: Vec<Leaf> = []
+    pub stale: bool = false
+    pub seek: ui.TextField
+    pub note: str = ""
+    /// Small copies of the pictures listed; one that can't be shown has none.
+    pub shots: Vec<(str, ui.ImageId, f32, f32)> = []
+}
+
+pub fn Finder.new() -> Finder { Finder { seek: ui.TextField {} } }
+
+priv const PICTURES: str = " png jpg jpeg gif bmp "
+
+/// The endings a command can read, or nothing if it doesn't start from a file.
+pub fn takes(id: str) -> str {
+    match id {
+        "insert.picture" | "picture.change" => PICTURES.clone()
+        "insert.textFromFile" => " docx docm dotx dotm doc odt ott fodt rtf html htm xhtml md markdown txt text tex mht mhtml "
+        "tools.templates" => " docx docm dotx dotm odt ott "
+        "insert.spreadsheet" => " csv xlsx xlsm ods tsv "
+        "insert.object" => " txt md csv xlsx ods docx odt rtf png jpg jpeg gif bmp "
+        "insert.model3d" => " stl obj glb "
+        "mailings.recipients" => " csv xlsx xlsm ods tsv txt "
+        _ => ""
+    }
+}
+
+pub fn State.find_file(mut s: State, id: str, title: str) {
+    s.finder.id = id.clone()
+    s.finder.title = title.clone()
+    s.finder.seek = ui.TextField {}
+    s.finder.note = ""
+    s.finder.stale = true
+    // Pictures and documents seldom share a folder.
+    s.finder.dir = s.prefs.get(if takes(id) == PICTURES { "pictures from" } else { "files from" })
+}
+
+/// Reads the folder: folders by name, then files with the latest first.
+pub fn State.look_into(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    s.finder.stale = false
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let pictures = takes(s.finder.id) == PICTURES
+    s.finder.places = []
+    for x in [("Pictures", "Pictures", "=picture"), ("Screenshots", "Pictures/Screenshots", "insert.screenshot"), ("Downloads", "Downloads", "=downloads"), ("Documents", "Documents", "=document"), ("Desktop", "Desktop", "=desktop")] {
+        let p = std.path.join(home, x.1)
+        if is_folder(p) { s.finder.places.push(Leaf { folder: true, name: x.0.clone(), path: move p, when: x.2.clone() }) }
+    }
+    if s.e.path.starts_with("/") { s.finder.places.push(Leaf { folder: true, name: "This document's", path: folder_of(s.e.path), when: "=folder" }) }
+    s.finder.places.push(Leaf { folder: true, name: "Home folder", path: home.clone(), when: "=home" })
+    if s.finder.dir.is_empty() || !is_folder(s.finder.dir) {
+        let first = std.path.join(home, if pictures { "Pictures" } else { "Documents" })
+        s.finder.dir = if is_folder(first) { first } else { home.clone() }
+    }
+    s.finder.leaves = []
+    let all = std.sys.Fs.list(s.finder.dir) catch { std.sys.IoError { .. } => { s.finder.note = "This folder can't be read"; return } }
+    let ends = takes(s.finder.id)
+    let files: Vec<(i64, Leaf)> = []
+    for x in all {
+        if x.name.starts_with(".") { continue }
+        let path = std.path.join(s.finder.dir, x.name)
+        let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }
+        if st.kind is .Dir { s.finder.leaves.push(Leaf { folder: true, name: x.name.clone(), path: move path, when: "" }) } else if ends.contains(" ${ending(x.name).lower()} ") {
+            files.push((st.modified.ns, Leaf { folder: false, name: x.name.clone(), path: path.clone(), when: when(path) ?? "" }))
+        }
+    }
+    s.finder.leaves.sort_by_key() { x => x.name.lower() }
+    files.sort_by_key() { x => 0i64 - x.0 }
+    for f in move files { s.finder.leaves.push(f.1) }
+}
+
+/// The next picture of the list that has no small copy yet.
+pub fn State.unshot(s: State) -> Option<str> {
+    if takes(s.finder.id) != PICTURES || s.finder.stale { return .None }
+    let n: u64 = 0u64
+    for x in s.found_files() {
+        if s.finder.leaves[x].folder { continue }
+        n += 1u64
+        if n > 120u64 { break }
+        let has = false
+        for q in s.finder.shots { if q.0 == s.finder.leaves[x].path { has = true } }
+        if !has { return .Some(s.finder.leaves[x].path.clone()) }
+    }
+    .None
+}
+
+/// What of the folder has the typed letters in its name.
+pub fn State.found_files(s: State) -> Vec<u64> {
+    let want = s.finder.seek.value.trim().lower()
+    let typed = want.starts_with("/") || want.starts_with("~")
+    let out: Vec<u64> = []
+    for i in 0..s.finder.leaves.len() { if want.is_empty() || typed || s.finder.leaves[i].name.lower().contains(want) { out.push(i) } }
+    out
+}
+
+priv const TALL: f32 = 124.0
+
+pub fn finder_box(s: State, mut v: ui.View<Msg>) {
+    if s.finder.id.is_empty() { return }
+    let (room, high) = (v.width(), v.height())
+    let (w, h) = (std.num.min(room - 24.0, 780.0), std.num.min(high - 40.0, 580.0))
+    let back = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.4 } else { 0.18 })), fade_enter: true, fade_exit: true })
+    let g = v.open_stack("finder", ui.Box { style: back, ..ui.Box.fill() })
+    v.rect("away", ui.Box.fill())
+    v.on_click(.Close)
+    v.decorative()
+    let look = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(s.surface()), radius: 14.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.3, fade_enter: true, enter_dy: 10.0, pad: ui.Insets.all(16.0) })
+    let q = at(mut v, "place", (room - w) / 2.0, (high - h) / 2.0)
+    let b = v.open_col("panel", ui.Box { style: look, gap: 12.0, ..ui.Box.fixed(w, h) })
+    v.describe_dialog()
+    v.key(.Escape, ui.Mods {}, .Close)
+    v.key(.Enter, ui.Mods {}, .Found { path: "" })
+    let top = v.open_row("top", ui.Box { h: .Fixed { pt: 34.0 }, gap: 10.0, align: .Center })
+    let big = v.style(ui.Style { font: ui.Font.sized(16.0, STRONG), color: .Some(s.ink()) })
+    v.text("title", s.finder.title, big)
+    let own = v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.ink()), bg: .Some(s.chrome()), border_w: 1.0, border: .Some(s.hair()), radius: 8.0, pad: ui.Insets.xy(11.0, 7.0) })
+    v.text_field("text", "Find by name, or paste a file's address", s.finder.seek, .{ style: own }, { move e => .Seek { edit: move e } })
+    s.icon_button(mut v, "shut", s.icon("=close"), 0.0, 3.0, 28.0, false, "Close", .Close)
+    v.end(move top)
+    let pictures = takes(s.finder.id) == PICTURES
+    v.row("both", ui.Box { gap: 14.0, ..ui.Box.fill() }) { mut v =>
+        v.col("places", ui.Box { w: .Fixed { pt: 158.0 }, h: .Fill, gap: 2.0 }) { mut v =>
+            for i in 0..s.finder.places.len() {
+                let x: view Leaf = s.finder.places[i]
+                let on = x.path == s.finder.dir
+                let st = s.press_style(mut v, on, 7.0)
+                let k = v.open_stack_ix(i, ui.Box { h: .Fixed { pt: 34.0 }, style: st })
+                glyph(mut v, s.icon(x.when), 9.0, 7.0, 20.0, if on { s.accent() } else { s.ink() })
+                words(mut v, x.name, 37.0, 0.0, 118.0, 34.0, 13.0, s.ink(), if on { FIRM } else { THIN }, .Left)
+                v.end(move k)
+                v.on_click(.Into { path: x.path.clone() })
+                v.describe(if on { 1u8 } else { 0u8 }, x.name)
+            }
+        }
+        v.col("right", ui.Box { gap: 8.0, ..ui.Box.fill() }) { mut v =>
+            v.row("where", ui.Box { h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center }) { mut v =>
+                let st = s.press_style(mut v, false, 6.0)
+                let k = v.open_stack("up", ui.Box { style: st, ..ui.Box.fixed(28.0, 28.0) })
+                glyph(mut v, s.icon("=parent"), 4.0, 4.0, 20.0, s.ink())
+                v.end(move k)
+                v.on_click(.Into { path: folder_of(s.finder.dir) })
+                v.describe(0u8, "The folder above")
+                let path = v.style(ui.Style { font: ui.Font.sized(13.0, FIRM), color: .Some(s.ink()) })
+                v.text("path", if s.finder.dir.len() > 1u64 { docx.leaf(s.finder.dir) } else { "/" }, path)
+            }
+            if !s.finder.note.is_empty() { let st = v.style(ui.Style { font: ui.Font.sized(13.0, FIRM), color: .Some(s.accent()) }); v.text("said", s.finder.note, st) }
+            let all = s.found_files()
+            let quiet = v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.quiet()) })
+            if all.is_empty() && !s.finder.stale { v.text("none", if s.finder.leaves.is_empty() { if pictures { "No pictures in this folder" } else { "Nothing here that can be used" } } else { "Nothing here has that name" }, quiet) }
+            v.scroll("list", ui.Box { h: .Fill, gap: if pictures { 8.0 } else { 1.0 } }) { mut v =>
+                let count = std.num.min(all.len(), 240u64)
+                if !pictures {
+                    for n in 0..count {
+                        let x: view Leaf = s.finder.leaves[all[n]]
+                        wide_row(s, mut v, n, if x.folder { "=folder" } else { "=document" }, x.name, "", x.when, false, if x.folder { Msg.Into { path: x.path.clone() } } else { Msg.Found { path: x.path.clone() } })
+                    }
+                } else {
+                    let space = w - 32.0 - 158.0 - 14.0 - 12.0
+                    let cols = std.num.max((space / 140.0).to_u64(), 1u64)
+                    let wide_tile = (space - (cols - 1u64).to_f32() * 8.0) / cols.to_f32()
+                    let n: u64 = 0u64
+                    while n < count {
+                        v.row_ix(n, ui.Box { h: .Fixed { pt: TALL }, gap: 8.0 }) { mut v => for k in n..std.num.min(n + cols, count) { tile(s, mut v, s.finder.leaves[all[k]], k, wide_tile) } }
+                        n += cols
+                    }
+                }
+                if all.len() > count { v.text("more", "${all.len() - count} more aren't shown. Type part of the name to find them", quiet) }
+            }
+        }
+    }
+    v.end(move b)
+    v.end(move q)
+    v.end(move g)
+}
+
+priv fn tile(s: State, mut v: ui.View<Msg>, x: Leaf, i: u64, w: f32) {
+    let st = v.style(ui.Style { radius: 9.0, bg: .Some(s.chrome()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), hover_border: .Some(s.accent()), pressed_bg: .Some(s.press()), animate: true })
+    let g = v.open_stack_at("tile", i, ui.Box { style: st, ..ui.Box.fixed(w, TALL) })
+    words(mut v, x.name, 8.0, TALL - 25.0, w - 16.0, 20.0, 11.5, s.ink(), THIN, .Center)
+    let shot: Option<(ui.ImageId, f32, f32)> = .None
+    for q in s.finder.shots { if q.0 == x.path && !q.1.is_none() { shot = .Some((q.1, q.2, q.3)) } }
+    if shot is .Some(q) {
+        let k = std.num.min(std.num.min((w - 14.0) / q.1, (TALL - 36.0) / q.2), 1.0)
+        let (pw, ph) = (q.1 * k, q.2 * k)
+        let p = at(mut v, "shot", (w - pw) / 2.0, 7.0 + (TALL - 36.0 - ph) / 2.0)
+        v.image("i", ui.Size { w: pw, h: ph }, q.0)
+        v.end(move p)
+    } else { glyph(mut v, s.icon(if x.folder { "=folder" } else { "=picture" }), w / 2.0 - 18.0, 30.0, 36.0, s.quiet()) }
+    v.end(move g)
+    v.on_click(if x.folder { .Into { path: x.path.clone() } } else { .Found { path: x.path.clone() } })
+    v.describe(0u8, x.name)
+}

@@ -1,0 +1,205 @@
+/// Rows, columns and cells as things to take hold of: choosing them, moving them, dragging their lines.
+namespace engine
+
+priv const GRID: str = " table.moveRow table.moveColumn table.deleteRow table.deleteColumn "
+pub fn is_grid(id: str) -> bool { GRID.contains(" $id ") }
+
+/// Whether whole cells are selected.
+pub fn Editor.has_cells(e: Editor) -> bool { match e.block { .Some(b) => b.cells && e.has_block(), .None => false } }
+
+/// A selection that reaches from one cell into another of the same table takes the cells between them whole.
+pub fn Editor.take_cells(mut e: Editor) {
+    let (a, b) = e.range()
+    let (x, y) = (e.d.paras[a.para].cell, e.d.paras[b.para].cell)
+    if x == 0u32 || y == 0u32 || x == y || e.d.table_of(a.para) != e.d.table_of(b.para) { return }
+    let r = e.block()
+    let (first, end) = e.d.table_range(a.para)
+    e.strips.clear()
+    for i in first..end {
+        let c: view doc.Cell = e.d.cells[e.d.paras[i].cell.to_u64()]
+        if inside(c, c.row.to_u64(), r) { e.strips.push(Strip { para: i, from: 0u64, to: e.d.paras[i].text.len() }) }
+    }
+    e.block = .Some(Block { from: e.anchor, to: e.caret, ax: 0.0, bx: 0.0, cells: true })
+}
+
+/// Selects cells of a table, from one row and column to another. The table is found by its number.
+pub fn Editor.choose_cells(mut e: Editor, table: u32, from: (u64, u32), to: (u64, u32)) {
+    e.seal()
+    let rows = e.d.tables[table.to_u64()].rows.len()
+    if rows == 0u64 { return }
+    let cell = e.d.cell_at(table, from.0, from.1)
+    if !e.in_table() || e.d.table_of(e.caret.para) != table { e.enter_cell(table, cell) }
+    if !e.in_table() || e.d.table_of(e.caret.para) != table { return }
+    let near = e.caret.para
+    let other = e.d.cell_at(table, to.0, to.1)
+    let a = e.d.cell_range(near, cell).0
+    let z = e.d.cell_range(near, other).1 - 1u64
+    e.set_caret(doc.Pos { para: a, at: 0u64 }, false)
+    e.set_caret(doc.Pos { para: z, at: e.d.paras[z].text.len() }, true)
+    e.take_cells()
+}
+
+/// A cell of the caret's table that starts at a row or a column and has text of its own.
+priv fn Editor.cell_from(e: Editor, row: Option<u64>, col: Option<u32>) -> Option<u32> {
+    let t: view doc.Table = e.d.tables[e.d.table_of(e.caret.para).to_u64()]
+    let best: Option<u32> = .None
+    let least: u32 = std.u32.MAX
+    for r in 0..t.rows.len() {
+        if row is .Some(want) && want != r { continue }
+        for ix in t.rows[r].cells {
+            let c: view doc.Cell = e.d.cells[ix.to_u64()]
+            if c.merge is .Continue || c.span >= least { continue }
+            if col is .Some(want) && want != c.col { continue }
+            best = .Some(ix)
+            least = c.span
+        }
+    }
+    best
+}
+
+priv fn Editor.stand_in(mut e: Editor, cell: u32) {
+    let p = e.d.cell_range(e.caret.para, cell).0
+    e.set_caret(doc.Pos { para: p, at: 0u64 }, false)
+}
+
+/// Adds a row or column at a line of the grid: 0 is before the first.
+pub fn Editor.add_at(mut e: Editor, table: u32, rows: bool, at: u64) -> Result<str, str> {
+    if e.locked("table.insertRowAbove") is .Some(why) { return .Err(why) }
+    e.choose_cells(table, (0u64, 0u32), (0u64, 0u32))
+    if !e.in_table() { return .Err("Put the caret in a table first") }
+    let n = if rows { e.d.tables[table.to_u64()].rows.len() } else { e.d.tables[table.to_u64()].grid.len() }
+    let last = at >= n
+    let ix = if last { n - 1u64 } else { at }
+    let c = if rows { e.cell_from(.Some(ix), .None) } else if last { Option.Some(e.d.cell_at(table, 0u64, ix.to_u32())) } else { e.cell_from(.None, .Some(ix.to_u32())) }
+    let c = c ?? return .Err("Merged cells are in the way there")
+    e.stand_in(c)
+    e.edit_table(if rows { if last { .RowBelow } else { .RowAbove } } else if last { .ColumnRight } else { .ColumnLeft })
+    done()
+}
+
+/// Moves the line at the left of a grid column (or after the last one) by some twips. The columns on
+/// either side share the change; at the table's own edges the table grows or shrinks.
+pub fn Editor.drag_column(mut e: Editor, table: u32, line: u64, by: i32) -> Result<str, str> {
+    if e.locked("table.columnWidth") is .Some(why) { return .Err(why) }
+    if !e.in_table() || e.d.table_of(e.caret.para) != table { e.choose_cells(table, (0u64, 0u32), (0u64, 0u32)) }
+    if !e.in_table() { return .Err("Put the caret in a table first") }
+    let x = e.draft()
+    let n = x.grid.len()
+    if line > n { return done() }
+    let p = e.d.tables[table.to_u64()].props
+    let back = e.d.tables[table.to_u64()].rtl
+    // The columns to the left and right on the page, which swap when the table runs from the right.
+    let left: Option<u64> = if line == 0u64 { .None } else { .Some(if back { n - line } else { line - 1u64 }) }
+    let right: Option<u64> = if line == n { .None } else { .Some(if back { n - 1u64 - line } else { line }) }
+    let d = by
+    if left is .Some(i) { d = std.num.max(d, std.num.min(240i32 - x.grid[i], 0i32)) }
+    if right is .Some(i) { d = std.num.min(d, std.num.max(x.grid[i] - 240i32, 0i32)) }
+    if d == 0i32 { return done() }
+    if left is .Some(i) { x.grid[i] += d }
+    if right is .Some(i) { x.grid[i] -= d }
+    for r in mut x.plans { for q in mut r { q.cell.resized = true } }
+    let props: Option<doc.TableProps> = if line == 0u64 && !(p.align is .Center | .Right) { .Some(doc.TableProps { indent: p.indent + d, ..p }) } else { .None }
+    e.adopt(move x, props)
+    done()
+}
+
+/// Makes a row at least so many twips tall.
+pub fn Editor.drag_row(mut e: Editor, table: u32, row: u64, tall: i32) -> Result<str, str> {
+    if e.locked("table.rowHeight") is .Some(why) { return .Err(why) }
+    if !e.in_table() || e.d.table_of(e.caret.para) != table { e.choose_cells(table, (row, 0u32), (row, 0u32)) }
+    if !e.in_table() { return .Err("Put the caret in a table first") }
+    let x = e.draft()
+    if row >= x.rows.len() { return done() }
+    x.rows[row].height = std.num.clamp(tall, 120i32, 31680i32)
+    x.rows[row].exact = false
+    x.rows[row].raw = docx.row_markup(x.rows[row])
+    e.adopt(move x, .None)
+    done()
+}
+
+/// The order of `n` things once those from `a` to `b` have moved by `by` places.
+priv fn moved_order(n: u64, a: u64, b: u64, by: i64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let held: Vec<u64> = []
+    for i in 0..n { if i >= a && i <= b { held.push(i) } else { out.push(i) } }
+    let to = std.num.clamp(a.to_i64() + by, 0i64, out.len().to_i64()).to_u64()
+    let all: Vec<u64> = []
+    for i in 0..out.len() + 1u64 {
+        if i == to { for h in held { all.push(h) } }
+        if i < out.len() { all.push(out[i]) }
+    }
+    all
+}
+
+pub fn Editor.run_grid(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    if !e.in_table() { return .Err("Put the caret in a table first") }
+    let b = e.block()
+    let t = e.d.table_of(e.caret.para)
+    let rows = e.d.tables[t.to_u64()].rows.len()
+    let cols = e.d.tables[t.to_u64()].grid.len()
+    let by = a.int("by", 1i32).to_i64()
+    match id {
+        "table.deleteRow" => {
+            if b.0 == 0u64 && b.1 + 1u64 >= rows { e.edit_table(.DeleteTable); return done() }
+            let steps: u64 = 0u64
+            for _ in b.0..b.1 + 1u64 {
+                let c = e.cell_from(.Some(b.0), .None) ?? break
+                e.stand_in(c)
+                e.edit_table(.DeleteRow)
+                steps += 1u64
+            }
+            if steps == 0u64 { return .Err("Every cell of that row is part of a merged one") }
+            e.join_steps(steps)
+        }
+        "table.deleteColumn" => {
+            if b.2 == 0u32 && b.3.to_u64() + 1u64 >= cols { e.edit_table(.DeleteTable); return done() }
+            let left = b.3 - b.2 + 1u32
+            let steps: u64 = 0u64
+            while left > 0u32 {
+                let c = e.cell_from(.None, .Some(b.2)) ?? break
+                let span = e.d.cells[c.to_u64()].span
+                e.stand_in(c)
+                e.edit_table(.DeleteColumn)
+                steps += 1u64
+                left -= std.num.min(span, left)
+            }
+            if steps == 0u64 { return .Err("Merged cells are in the way there") }
+            e.join_steps(steps)
+        }
+        "table.moveRow" => {
+            let order = moved_order(rows, b.0, b.1, by)
+            let to = std.num.clamp(b.0.to_i64() + by, 0i64, (rows - 1u64 - (b.1 - b.0)).to_i64()).to_u64()
+            if to == b.0 { return done() }
+            let x = e.draft()
+            for r in std.num.min(to, b.0)..std.num.max(to, b.0) + b.1 - b.0 + 1u64 { for p in x.plans[r] { if !(p.cell.merge is .None) { return .Err("Rows with cells merged down can't be moved") } } }
+            let out = Draft { grid: x.grid.clone(), rows: [], plans: [] }
+            for i in order { out.rows.push(x.rows[i].clone()); out.plans.push(x.plans[i].clone()) }
+            e.adopt(move out, .None)
+            e.choose_cells(e.d.table_of(e.caret.para), (to, 0u32), (to + b.1 - b.0, (cols - 1u64).to_u32()))
+        }
+        "table.moveColumn" => {
+            let order = moved_order(cols, b.2.to_u64(), b.3.to_u64(), by)
+            let wide = (b.3 - b.2).to_u64()
+            let to = std.num.clamp(b.2.to_i64() + by, 0i64, (cols - 1u64 - wide).to_i64()).to_u64()
+            if to == b.2.to_u64() { return done() }
+            let x = e.draft()
+            let grid: Vec<i32> = []
+            let place: Vec<u32> = []
+            for _ in 0..cols { place.push(0u32) }
+            for i in 0..order.len() { grid.push(x.grid[order[i]]); place[order[i]] = i.to_u32() }
+            for r in mut x.plans {
+                for p in mut r {
+                    if p.cell.span != 1u32 { return .Err("Columns with cells merged across can't be moved") }
+                    p.cell.col = place[p.cell.col.to_u64()]
+                    p.cell.resized = true
+                }
+                r.sort_by_key() { p => p.cell.col }
+            }
+            x.grid = move grid
+            e.adopt(move x, .None)
+            e.choose_cells(e.d.table_of(e.caret.para), (0u64, to.to_u32()), (rows - 1u64, (to + wide).to_u32()))
+        }
+        _ => return unknown(id)
+    }
+    done()
+}

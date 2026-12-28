@@ -49,7 +49,12 @@ pub enum Look { Large, Line, Bare, Box, Style, Whole }
 /// One button, placed in the row of groups.
 pub struct Knob { pub ix: u64, pub look: Look, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 
-pub struct Part { pub name: str, pub x: f32, pub w: f32, pub tools: Vec<Knob>, pub more: bool }
+pub struct Part { pub name: str, pub x: f32, pub w: f32, pub tools: Vec<Knob>, pub more: bool
+    /// How much of the group is folded away, as `fit_part` was told.
+    pub level: u32 = 0u32 }
+
+/// What `Bar.drop` says while a group's list is open.
+pub fn Part.key(p: Part) -> str { "group${p.level}:${p.name}" }
 
 /// Names cut down to fit; the full one is what screen readers say.
 priv fn short(id: str, label: str) -> str {
@@ -81,6 +86,26 @@ pub fn State.whole_group(s: State, name: str) -> Vec<u64> {
     []
 }
 
+/// What of a group its part of the bar doesn't show, with the full settings last.
+pub fn State.hidden_in(s: State, name: str, level: u32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let last: Vec<u64> = []
+    for g in s.bar.plan {
+        if g.tab != s.tab || g.name != name { continue }
+        let shown: Vec<u64> = []
+        let any = false
+        let tools = s.shown_in(g)
+        for t in tools { if t.1 { any = true } }
+        if level < 2u32 && name != "Styles" {
+            for t in tools { if level == 0u32 || !any || t.1 { shown.push(t.0) } }
+            if s.tab == "Home" { for r in ROWS { if r.0 == name { shown.clear(); for id in "${r.1} ${r.2}".split(" ") { if s.find_command(id) is .Some(i) { shown.push(i) } } } } }
+        }
+        for i in g.all { if shown.contains(i) { continue }; let id: view str = s.commands[i].id; if id == "format.fontDialog" || id == "para.dialog" || id.ends_with("etDefault") { last.push(i) } else { out.push(i) } }
+    }
+    out.append_move(move last)
+    out
+}
+
 priv fn far(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
 
 /// A name on one line or two, where that makes it narrower.
@@ -96,7 +121,7 @@ priv fn halves(t: str) -> (str, str) {
 priv fn State.fit_part(s: State, mut v: ui.View<Msg>, g: Group, squeeze: u32) -> Part {
     let name = g.name.clone()
     let shown = s.shown_in(g)
-    let p = Part { name: name.clone(), x: 0.0, w: 0.0, tools: [], more: g.all.len() > shown.len() }
+    let p = Part { name: name.clone(), x: 0.0, w: 0.0, tools: [], more: g.all.len() > shown.len(), level: std.num.min(squeeze, 2u32) }
     let title = wide(mut v, name, 11.0) + 30.0
     if squeeze >= 2u32 { p.w = std.num.max(title, 56.0); let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" => "para.alignLeft", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64].0 }); p.tools.push(Knob { ix: face, look: .Whole, x: 0.0, y: 0.0, w: p.w, h: DEEP }); return p }
     if s.tab == "Home" { for r in ROWS { if r.0 == name {
@@ -398,7 +423,7 @@ priv fn one_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: do
     if !(p.tools.len() == 1u64 && p.tools[0u64].look is .Whole) {
         if p.more {
             // The name opens everything the group has.
-            let open = s.bar.drop == "group:${p.name}"
+            let open = s.bar.drop == p.key()
             let st = s.press_style(mut v, open, 4.0)
             let w = wide(mut v, p.name, 11.0)
             let h = at(mut v, "more", (p.w - w - 24.0) / 2.0, DEEP + 0.5)
@@ -406,8 +431,8 @@ priv fn one_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: do
             words(mut v, p.name, 5.0, 0.0, w + 4.0, 15.0, 11.0, s.quiet(), THIN, .Left)
             glyph(mut v, s.icon("=down"), w + 9.0, 2.0, 11.0, s.quiet())
             v.end(move k)
-            v.on_click(.Drop { what: "group:${p.name}" })
-            v.describe(0u8, "All of ${p.name}")
+            v.on_click(.Drop { what: p.key() })
+            v.describe(0u8, "More of ${p.name}")
             v.end(move h)
         }
     }
@@ -420,7 +445,7 @@ priv fn one_tool(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, c: doc.CharPro
     let x: view engine.Command = s.commands[t.ix]
     let whole = t.look is .Whole
     let drops = whole || s.drops(t.ix)
-    let what = if whole { "group:${p.name}" } else { "do:${x.id}" }
+    let what = if whole { p.key() } else { "do:${x.id}" }
     let on = (!whole && is_on(x.id, c, q, s)) || (drops && s.bar.drop == what)
     let ink = if on { s.accent() } else { s.ink() }
     let st = if t.look is .Box { v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()) }) } else { s.press_style(mut v, on, 5.0) }
