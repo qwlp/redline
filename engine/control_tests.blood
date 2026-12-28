@@ -15,6 +15,21 @@ test "a field takes what is typed in place of its prompt, and keeps it in a file
     assert e.d.paras[0u64].text == "Name: Click or tap here to enter text."
 }
 
+test "typing goes on after a new field, Enter keeps one whole, and a locked one stays" {
+    let e = start("")
+    let _ = e.run("developer.plainText", Args.none())
+    e.insert(" end")
+    assert said(e) == "Click or tap here to enter text. end"
+    e.set_caret(doc.Pos { para: 0u64, at: 5u64 }, false)
+    e.insert("ab")
+    e.new_paragraph()
+    assert e.d.paras.len() == 1u64 && said(e) == "ab\u{b} end"
+    let _ = e.run("developer.properties", Args.none().with("noDelete", "yes"))
+    let _ = e.run("edit.selectAll", Args.none())
+    e.erase(true, false)
+    assert said(e) == "ab\u{b} end"
+}
+
 test "lists, dates and boxes take only what they allow" {
     let e = start("")
     let _ = e.run("developer.dropDown", Args.none().with("items", "Red; Green"))

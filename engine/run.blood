@@ -103,6 +103,8 @@ priv fn Editor.place(e: Editor, para: i32, at: i32) -> doc.Pos {
 /// Enter. An empty list item leaves the list, and a heading is followed by its next style.
 pub fn Editor.new_paragraph(mut e: Editor) {
     if e.locked("text.newParagraph") is .Some(_) { return }
+    // A field in a line stays in one paragraph.
+    if e.inside_held() { e.insert("\u{b}"); return }
     e.finish_word(false, 0u64)
     let p = e.caret.para
     let props = e.d.resolve_at(p)

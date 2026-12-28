@@ -166,7 +166,7 @@ pub fn Editor.insert(mut e: Editor, text: str) {
 }
 
 pub fn Editor.erase(mut e: Editor, forward: bool, word: bool) {
-    if e.locked("text.delete") is .Some(_) || e.held_shut() is .Some(_) { return }
+    if e.locked("text.delete") is .Some(_) || e.held_shut() is .Some(_) || e.holds_fast() { return }
     if !e.has_selection() {
         let m: Move = if forward { if word { .WordRight } else { .Right } } else { if word { .WordLeft } else { .Left } }
         let to = e.target(m)

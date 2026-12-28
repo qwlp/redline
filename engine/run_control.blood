@@ -59,6 +59,25 @@ pub fn Editor.held_shut(e: Editor) -> Option<str> {
     .None
 }
 
+/// Whether the caret is between the marks of a control in the line.
+pub fn Editor.inside_held(e: Editor) -> bool { if e.held() is .Some(h) { e.caret.at >= h.from && e.caret.at <= h.to } else { false } }
+
+/// Whether deleting the selection would take away a control that must stay.
+pub fn Editor.holds_fast(e: Editor) -> bool {
+    if e.design || !e.has_selection() { return false }
+    let (a, b) = e.range()
+    for i in a.para..b.para + 1u64 {
+        let from: u64 = 0u64
+        for s in e.d.paras[i].spans {
+            let end = s.end.to_u64()
+            let o = e.d.formats[s.format.to_u64()].object.to_u64()
+            if o != 0u64 && e.d.objects[o].kind is .Open && (i > a.para || from >= a.at) && (i < b.para || end <= b.at) && doc.is_control(e.d.objects[o].raw) && docx.control_of(e.d.objects[o].raw).no_delete { return true }
+            from = end
+        }
+    }
+    false
+}
+
 /// Before typing: a prompt in a control gives way to what is typed.
 pub fn Editor.leave_prompt(mut e: Editor) -> bool {
     let .Some(h) = e.held() else { return false }
@@ -380,7 +399,7 @@ priv fn Editor.add_control(mut e: Editor, kind: doc.ControlKind, title: str, tag
     p = splice(e.d, p, end, end, "\u{fffc}", g)
     p = splice(e.d, p, a.at, a.at, "\u{fffc}", f)
     e.put(a.para, 1u64, [move p])
-    e.set_caret(doc.Pos { para: a.para, at: end + 3u64 }, false)
+    e.set_caret(doc.Pos { para: a.para, at: end + 6u64 }, false)
     done()
 }
 
