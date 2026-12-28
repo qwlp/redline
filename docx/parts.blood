@@ -473,13 +473,18 @@ pub fn Package.settings(mut p: Package, d: doc.Document) fails { Error } {
     // These two must come after the first group and before the rest.
     let early = ["writeProtection", "view", "zoom", "removePersonalInformation", "removeDateAndTime", "doNotDisplayPageBoundaries", "displayBackgroundShape", "printPostScriptOverText", "printFractionalCharacterWidth", "printFormsData", "embedTrueTypeFonts", "embedSystemFonts", "saveSubsetFonts", "saveFormsData", "mirrorMargins", "alignBordersAndEdges", "bordersDoNotSurroundHeader", "bordersDoNotSurroundFooter", "gutterAtTop", "hideSpellingErrors", "hideGrammaticalErrors", "activeWritingStyle", "proofState", "formsDesign", "attachedTemplate", "linkStyles", "stylePaneFormatFilter", "stylePaneSortMethod", "documentType", "mailMerge", "revisionView", "trackRevisions", "doNotTrackMoves", "doNotTrackFormatting", "documentProtection", "autoFormatOverride", "styleLockTheme", "styleLockQFSet"]
     let done = false
+    let tracked = false
     for k in children(t)? {
-        if k.0 == "defaultTabStop" || k.0 == "evenAndOddHeaders" { continue }
+        if k.0 == "trackRevisions" || k.0 == "defaultTabStop" || k.0 == "evenAndOddHeaders" { continue }
         let first = false
-        for x in early { if x == k.0 { first = true } }
+        let seen = false
+        let after = false
+        for x in early { if x == k.0 { first = true; after = seen }; if x == "trackRevisions" { seen = true } }
+        if (after || !first) && !tracked { if d.track { out.push("<w:trackRevisions/>") }; tracked = true }
         if !first && !done { out.push(tabs); out.push(even); done = true }
         out.push(k.1)
     }
+    if !tracked && d.track { out.push("<w:trackRevisions/>") }
     if !done { out.push(tabs); out.push(even) }
     out.push("</w:settings>")
     p.put(part, std.bytes.of_str(out))?

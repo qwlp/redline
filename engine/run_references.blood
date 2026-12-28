@@ -31,7 +31,7 @@ pub fn Editor.field_value(e: Editor, code: str, para: u64) -> Option<str> {
     }
 }
 
-priv fn two(n: i64) -> str { if n < 10i64 { "0$n" } else { "$n" } }
+pub fn two(n: i64) -> str { if n < 10i64 { "0$n" } else { "$n" } }
 
 pub struct Count { pub words: u64, pub letters: u64, pub spaced: u64, pub paras: u64, pub lines: u64 }
 
@@ -232,6 +232,7 @@ priv fn Editor.jump(mut e: Editor, all: Vec<(doc.Pos, u64)>, back: bool, what: s
 }
 
 pub fn Editor.run_references(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    if id == "review.trackChanges" || id == "review.trackingOptions" || id == "review.markup" || id.contains("accept") || id.contains("reject") || id.contains("Change") { return e.run_track(id, a) }
     let base = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }
     match id {
         "references.toc" => {
@@ -355,7 +356,7 @@ pub fn Editor.run_references(mut e: Editor, id: str, a: Args) -> Result<str, str
             let style = e.d.usual_style("annotation text")
             let t = e.today
             let date = "${t.year}-${two(t.month)}-${two(t.day)}T${two(t.hour)}:${two(t.minute)}:00Z"
-            let ix = e.add_story(.Comment, [new_para(a.text("text"), style, 0u32)], if a.has("author") { a.text("author") } else { "Author" }, date)
+            let ix = e.add_story(.Comment, [new_para(a.text("text"), style, 0u32)], if a.has("author") { a.text("author") } else if e.author.is_empty() { "Author" } else { e.author.clone() }, date)
             let n = e.d.stories[ix.to_u64()].id
             e.set_caret(y, false)
             e.insert_object(doc.Object.plain(.Hidden, "<w:commentRangeEnd w:id=\"$n\"/><w:r><w:commentReference w:id=\"$n\"/></w:r>", ""), base)

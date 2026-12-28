@@ -95,7 +95,7 @@ insert.link|Insert|Links|Link|Ctrl+K|address:Address:t:https://;text:Text to sho
 insert.removeLink|Insert|Links|Remove link||
 insert.bookmark|Insert|Links|Bookmark||name:Name:t:
 insert.crossReference|Insert|Links|Cross-reference||name:Bookmark:t:;show:Show:c=text/page:text
-review.newComment|Insert|Comments|Comment|Ctrl+Alt+M|text:Comment:t:;author:Author:t:Author
+review.newComment|Insert|Comments|Comment|Ctrl+Alt+M|text:Comment:t:
 insert.editHeader|Insert|Header & footer|Header||
 insert.editFooter|Insert|Header & footer|Footer||
 insert.pageNumber|Insert|Header & footer|Page number||where:Where:c=footer/header/here:footer
@@ -135,6 +135,15 @@ review.wordCount|Review|Proofing|Word count|Ctrl+Shift+G|
 review.nextComment|Review|Comments|Next comment||
 review.previousComment|Review|Comments|Previous comment||
 review.deleteComment|Review|Comments|Delete comment||which:Which:c=this/all:this
+review.trackChanges|Review|Tracking|Track changes|Ctrl+Shift+E|
+review.markup|Review|Tracking|Show changes||show:Show:c=all/final/original:all
+review.trackingOptions|Review|Tracking|Your name||author:Name on changes and comments:t:
+review.accept|Review|Changes|Accept||
+review.reject|Review|Changes|Reject||
+review.acceptAll|Review|Changes|Accept all||
+review.rejectAll|Review|Changes|Reject all||
+review.nextChange|Review|Changes|Next change||
+review.previousChange|Review|Changes|Previous change||
 outline.promote|View|Outline|Promote|Alt+Shift+Left|
 outline.demote|View|Outline|Demote|Alt+Shift+Right|
 outline.demoteToBody|View|Outline|To body text||

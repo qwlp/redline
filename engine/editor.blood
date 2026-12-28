@@ -35,6 +35,8 @@ pub struct Editor {
     pub redo: Vec<Step>
     pub changed: bool
     pub path: str
+    /// Whose name goes on tracked changes and comments.
+    pub author: str
     pub query: Query
     pub today: Today
     /// Formatting picked up to put elsewhere.
@@ -52,7 +54,7 @@ pub fn Editor.new(move d: doc.Document, move book: font.Book, move faces: layout
     let zero = doc.Pos { para: 0u64, at: 0u64 }
     let e = Editor {
         d: move d, l: layout.Layout.empty(), book: move book, faces: move faces
-        anchor: zero, caret: zero, goal: -1.0, pending: .None, group: 0u64, undo: [], redo: [], changed: false, path: "", query: Query { text: "", case: false, word: false }, today: Today { year: 2000i64, month: 1i64, day: 1i64, hour: 0i64, minute: 0i64 }, brush: .None, last: .None
+        anchor: zero, caret: zero, goal: -1.0, pending: .None, group: 0u64, undo: [], redo: [], changed: false, path: "", author: "", query: Query { text: "", case: false, word: false }, today: Today { year: 2000i64, month: 1i64, day: 1i64, hour: 0i64, minute: 0i64 }, brush: .None, last: .None
         active: 0u32, aside: Aside { paras: [], l: layout.Layout.empty() }, story_l: [], body_caret: zero
     }
     e.relayout()
@@ -121,8 +123,16 @@ priv fn Editor.after_change(mut e: Editor, p: doc.Patch) {
 
 pub fn Editor.insert(mut e: Editor, text: str) {
     // Text typed beside a picture is text, not another picture.
-    let format = e.d.intern(doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] })
+    let c = e.fresh(doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] })
+    let format = e.d.intern(c)
     let (a, b) = e.range()
+    if e.d.track && a != b {
+        let end = e.strike(a, b)
+        e.set_caret(end, false)
+        e.insert(text)
+        e.join_steps(2u64)
+        return
+    }
     let (anchor, caret) = (e.anchor, e.caret)
     if crosses(e.d, a, b) {
         e.erase(true, false)
@@ -133,6 +143,7 @@ pub fn Editor.insert(mut e: Editor, text: str) {
     }
     if a != b { e.seal() }
     let (patch, end) = e.d.replace(a, b, text, format)
+    if c.ins != 0u32 { for i in a.para..end.para { e.d.paras[i].props.ins = c.ins; e.d.paras[i].props.del = 0u32 } }
     e.commit(move patch, anchor, caret, if text.contains("\n") { .Other } else { .Typing })
     e.set_caret(end, false)
 }
@@ -146,12 +157,14 @@ pub fn Editor.erase(mut e: Editor, forward: bool, word: bool) {
         let (a, b) = if forward { (caret, to) } else { (to, caret) }
         // Backspace and Delete stop at a cell's edge.
         if e.d.paras[a.para].cell != e.d.paras[b.para].cell { return }
+        if e.d.track { let end = e.strike(a, b); e.set_caret(if forward { end } else { a }, false); return }
         let (patch, end) = e.d.replace(a, b, "", 0u32)
         e.commit(move patch, caret, caret, if a.para == b.para { .Erasing } else { .Other })
         e.set_caret(end, false)
         return
     }
     let (a, b) = e.range()
+    if e.d.track { let _ = e.strike(a, b); e.set_caret(a, false); return }
     let (anchor, caret) = (e.anchor, e.caret)
     if crosses(e.d, a, b) {
         let patch = e.d.clear_across(a, b)

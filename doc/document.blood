@@ -80,7 +80,18 @@ pub struct Pos { pub para: u64, pub at: u64 }
 
 pub fn Pos.before(a: Pos, b: Pos) -> bool { a.para < b.para || (a.para == b.para && a.at < b.at) }
 
+/// Who made a tracked change and when, as the file writes it.
+pub struct Rev { pub author: str, pub date: str }
+
+/// Which side of tracked changes is shown.
+@derive(Copy, Eq, Show)
+pub enum Review { All, Final, Original }
+
 pub struct Document {
+    pub revs: Vec<Rev>
+    /// New changes are tracked.
+    pub track: bool
+    pub review: Review
     pub paras: Vec<Para>
     /// Interned run formatting; index 0 is the empty record.
     pub formats: Vec<CharProps>
@@ -134,6 +145,7 @@ pub fn Document.new() -> Document {
         sections: [Section {}]
         stories: [Story { kind: .Header, paras: [], part: "", root: "", changed: false, id: 0i32, author: "", date: "" }]
         lists: [List { id: 0i32, group: 0u32, levels: [], fresh: false }]
+        revs: [Rev { author: "", date: "" }], track: false, review: .All
         tabs: [[]]
         borders: [[Border {}, Border {}, Border {}, Border {}, Border {}]], settings_changed: false, defaults_changed: false
         media: [Media { part: "", bytes: [] }]
@@ -242,6 +254,7 @@ pub fn Document.para_style(d: Document, p: ParaProps) -> u32 {
 /// Run formatting: direct, then character style, then paragraph style, then defaults.
 pub fn Document.resolve_chars(d: Document, format: u32, p: ParaProps) -> CharProps {
     let direct = d.formats[format.to_u64()]
+    if (d.review is .Final && direct.del != 0u32) || (d.review is .Original && direct.ins != 0u32) { direct.hidden = .On }
     direct.over(d.style_chars(direct.style)).over(d.style_chars(d.para_style(p))).over(d.default_chars)
 }
 
@@ -316,4 +329,11 @@ pub fn Document.usual_style(mut d: Document, name: str) -> u32 {
     for w in name.split(" ") { if !w.is_empty() { id.push(w[0u64..1u64].upper()); id.push(w[1u64..w.len()]) } }
     d.styles.push(Style { id: move id, name: name.clone(), kind, based_on: if kind is .Paragraph { based } else { 0u32 }, next: if low.starts_with("heading") || low == "title" { based } else { 0u32 }, chars: c, paras: p, table: TableProps {}, raw: "", changed: true })
     (d.styles.len() - 1u64).to_u32()
+}
+
+/// Index of a change by this author at this time.
+pub fn Document.rev(mut d: Document, author: str, date: str) -> u32 {
+    for i in 1..d.revs.len() { if d.revs[i].author == author && d.revs[i].date == date { return i.to_u32() } }
+    d.revs.push(Rev { author: author.clone(), date: date.clone() })
+    (d.revs.len() - 1u64).to_u32()
 }

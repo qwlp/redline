@@ -236,7 +236,23 @@ pub fn children(raw: str) -> Vec<(str, str)> fails { Error } {
 }
 
 /// Formats already read, by their markup: most runs repeat a handful.
-pub struct Reader { pub d: doc.Document, pub cell: u32, pub z: zip.Archive, pub rels: Map<str, str>, pub theme: Theme, chars: Map<str, u32>, paras: Map<str, doc.ParaProps> }
+pub struct Reader { pub d: doc.Document, pub cell: u32, pub z: zip.Archive, pub rels: Map<str, str>, pub theme: Theme, chars: Map<str, u32>, paras: Map<str, doc.ParaProps>
+    /// The tracked changes around the run being read.
+    ins: u32, del: u32 }
+
+priv fn is_change(n: str) -> bool { n == "ins" || n == "del" || n == "moveTo" || n == "moveFrom" }
+
+/// Notes the change whose start tag is current.
+priv fn Reader.change(mut r: Reader, c: Cursor, name: str) {
+    let n = r.d.rev(c.attr("author") ?? "", c.attr("date") ?? "")
+    if name == "ins" || name == "moveTo" { r.ins = n } else { r.del = n }
+}
+
+priv fn Reader.changed(mut r: Reader, format: u32) -> u32 {
+    if r.ins == 0u32 && r.del == 0u32 { return format }
+    let base = r.d.formats[format.to_u64()]
+    r.d.intern(doc.CharProps { ins: r.ins, del: r.del, ..base })
+}
 
 priv fn Reader.chars_of(mut r: Reader, move raw: str) -> u32 fails { Error } {
     if r.chars.lookup(raw) is .Some(f) { return f }
@@ -297,6 +313,7 @@ priv fn Reader.paragraph(mut r: Reader, mut c: Cursor) fails { Error } {
         let name = c.name()
         if k is .EndTag {
             if name == "p" { break }
+            if is_change(name) { if name == "ins" || name == "moveTo" { r.ins = 0u32 } else { r.del = 0u32 }; continue }
             let raw = c.raw(c.from)
             r.object(mut b, .Close, move raw, "", 0u32)
             continue
@@ -310,10 +327,27 @@ priv fn Reader.paragraph(mut r: Reader, mut c: Cursor) fails { Error } {
                     // Kept apart, so the paragraph's own markup can be reused without it.
                     for e in children(raw)? { if e.0 == "sectPr" { ends = r.section(e.1)?; raw = raw.replace(e.1, "") } }
                 }
-                b.props = doc.ParaProps { section: ends, ..r.paras_of(move raw)? }
+                // A change to the paragraph's end is stored in its mark's formatting.
+                let (ins, del) = (0u32, 0u32)
+                if raw.contains("<w:ins ") || raw.contains("<w:del ") {
+                    for e in children(raw)? { if e.0 == "rPr" {
+                        let rest = e.1.clone()
+                        for q in children(e.1)? { if is_change(q.0) {
+                            let x = Cursor.open(std.bytes.of_str(q.1))
+                            let _ = x.next()?
+                            let n = r.d.rev(x.attr("author") ?? "", x.attr("date") ?? "")
+                            if q.0 == "ins" || q.0 == "moveTo" { ins = n } else { del = n }
+                            rest = rest.replace(q.1, "")
+                        } }
+                        raw = raw.replace(e.1, rest)
+                    } }
+                }
+                b.props = doc.ParaProps { section: ends, ins, del, ..r.paras_of(move raw)? }
             }
             "r" => if k is .StartTag { r.run(mut c, mut b)? }
-            "hyperlink" | "ins" | "smartTag" if k is .StartTag => { let raw = c.raw(c.from); r.object(mut b, .Open, move raw, "", 0u32) }
+            _ if is_change(name) => if k is .StartTag { r.change(c, name) }
+            "moveFromRangeStart" | "moveFromRangeEnd" | "moveToRangeStart" | "moveToRangeEnd" => { let _ = c.element()? }
+            "hyperlink" | "smartTag" if k is .StartTag => { let raw = c.raw(c.from); r.object(mut b, .Open, move raw, "", 0u32) }
             // Word writes these again itself.
             "proofErr" => { let _ = c.element()? }
             "oMath" | "oMathPara" => { let raw = c.element()?; r.object(mut b, .Inline, move raw, "Equation", 0u32) }
@@ -336,7 +370,7 @@ priv fn Reader.paragraph(mut r: Reader, mut c: Cursor) fails { Error } {
 }
 
 priv fn Reader.run(mut r: Reader, mut c: Cursor, mut b: Build) fails { Error } {
-    let format: u32 = 0u32
+    let format = r.changed(0u32)
     let rpr = ""
     while c.next()? {
         let k = c.kind()
@@ -345,8 +379,8 @@ priv fn Reader.run(mut r: Reader, mut c: Cursor, mut b: Build) fails { Error } {
         let name = c.name()
         let kind = c.attr("type")
         match name {
-            "rPr" => { rpr = c.element()?; format = r.chars_of(rpr.clone())? }
-            "t" => {
+            "rPr" => { rpr = c.element()?; let f = r.chars_of(rpr.clone())?; format = r.changed(f) }
+            "t" | "delText" => {
                 if k is .EmptyTag { continue }
                 let t = ""
                 while c.next()? {
@@ -473,6 +507,7 @@ priv fn read_settings(mut d: doc.Document, move data: Vec<u8>) fails { Error } {
         if !(c.kind() is .StartTag | .EmptyTag) { continue }
         match c.name() {
             "compatSetting" => if (c.attr("name") ?? "") == "compatibilityMode" { d.modern = int(c.attr("val")) >= 15i32 }
+            "trackRevisions" => d.track = tri(c) is .On
             "evenAndOddHeaders" => d.even_heads = tri(c) is .On
             "defaultTabStop" => d.tab_width = std.num.clamp(int(c.attr("val")), 20i32, 31680i32)
             _ => {}
@@ -505,7 +540,7 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
         let data = zipped.bytes_at(i, opts) catch { _ => [] }
         theme = read_theme(move data)?
     }
-    let r = Reader { d: doc.Document.new(), cell: 0u32, z: move zipped, rels: Map.new(), theme: move theme, chars: Map.new(), paras: Map.new() }
+    let r = Reader { d: doc.Document.new(), cell: 0u32, z: move zipped, rels: Map.new(), theme: move theme, chars: Map.new(), paras: Map.new(), ins: 0u32, del: 0u32 }
     r.rels = r.rels_of(MAIN)?
     if r.z.find("word/numbering.xml") is .Some(i) {
         let data = r.z.bytes_at(i, opts) catch { _ => fail .NotADocument { why: "its lists are damaged" } }

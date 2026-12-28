@@ -1,0 +1,193 @@
+/// Tracked changes: marking them while editing, and settling them.
+namespace engine
+
+/// The change new edits belong to, or 0 when not tracking.
+pub fn Editor.rev(mut e: Editor) -> u32 {
+    if !e.d.track { return 0u32 }
+    let t = e.today
+    let (author, date) = (if e.author.is_empty() { "Author" } else { e.author.clone() }, "${t.year}-${two(t.month)}-${two(t.day)}T${two(t.hour)}:${two(t.minute)}:00Z")
+    e.d.rev(author, date)
+}
+
+/// Formatting for something new put where `c` is.
+pub fn Editor.fresh(mut e: Editor, c: doc.CharProps) -> doc.CharProps { let r = e.rev(); doc.CharProps { ins: r, del: 0u32, ..c } }
+
+/// Whether these settings mark something this author put in, which can simply go.
+priv fn Editor.own(e: Editor, ins: u32) -> bool { ins != 0u32 && e.d.revs[ins.to_u64()].author == (if e.author.is_empty() { "Author" } else { e.author.clone() }) }
+
+/// Marks `[a, b)` as deleted. Returns where the text after it starts.
+pub fn Editor.strike(mut e: Editor, a: doc.Pos, b: doc.Pos) -> doc.Pos {
+    let rev = e.rev()
+    let made: Vec<doc.Para> = []
+    let end = b
+    // Set when the last paragraph's mark went, so the next one joins it.
+    let glue = false
+    for i in a.para..b.para + 1u64 {
+        let p = e.d.paras[i].clone()
+        let (f, t) = (if i == a.para { a.at } else { 0u64 }, if i == b.para { b.at } else { p.text.len() })
+        let q = p.cut(0u64, f)
+        if f == 0u64 { q.spans.clear() }
+        let at = f
+        let from: u64 = 0u64
+        for s in p.spans {
+            let z = std.num.min(s.end.to_u64(), t)
+            if z > at && z > from {
+                let c = e.d.formats[s.format.to_u64()]
+                if !e.own(c.ins) || c.del != 0u32 {
+                    let part = p.cut(at, z)
+                    let k = if c.del != 0u32 { s.format } else { e.d.intern(doc.CharProps { del: rev, ..c }) }
+                    for x in mut part.spans { x.format = k }
+                    doc.join(mut q, part)
+                }
+                at = z
+            }
+            from = s.end.to_u64()
+        }
+        let kept = q.text.len()
+        doc.join(mut q, p.cut(t, p.text.len()))
+        if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: p.format_at(0u64) }) }
+        q.props = p.props
+        if glue {
+            let n = made.len() - 1u64
+            let base = made[n].text.len()
+            doc.join(mut made[n], q)
+            made[n].props.section = p.props.section
+            made[n].props.ins = p.props.ins
+            made[n].props.del = p.props.del
+            if i == b.para { end = doc.Pos { para: a.para + n, at: base + kept } }
+        } else { made.push(move q); if i == b.para { end = doc.Pos { para: a.para + made.len() - 1u64, at: kept } } }
+        glue = false
+        if i < b.para {
+            let n = made.len() - 1u64
+            // Marks at the end of a cell can't go.
+            if e.d.paras[i + 1u64].cell == p.cell { if e.own(p.props.ins) { glue = true } else { made[n].props.del = rev } }
+        }
+    }
+    let (anchor, caret) = (e.anchor, e.caret)
+    for p in mut made { p.rev = e.d.stamp() }
+    let patch = e.d.swap(a.para, b.para - a.para + 1u64, move made)
+    e.commit(move patch, anchor, caret, .Other)
+    end
+}
+
+/// Accepts or rejects the changes in `[a, b)`. Returns how many pieces it settled.
+priv fn Editor.settle(mut e: Editor, a: doc.Pos, b: doc.Pos, accept: bool) -> u64 {
+    let made: Vec<doc.Para> = []
+    let count: u64 = 0u64
+    let glue = false
+    let whole = b.para + 1u64 == e.d.paras.len() && b.at == e.d.paras[b.para].text.len()
+    let last = b.para
+    for i in a.para..e.d.paras.len() {
+        if i > last { if !glue { break }; last = i }
+        let p = e.d.paras[i].clone()
+        let (f, t) = (if i == a.para { a.at } else { 0u64 }, if i > b.para { 0u64 } else if i == b.para { b.at } else { p.text.len() })
+        let q = p.cut(0u64, 0u64)
+        q.spans.clear()
+        let from: u64 = 0u64
+        for s in p.spans {
+            let z = s.end.to_u64()
+            let c = e.d.formats[s.format.to_u64()]
+            let (x, y) = (std.num.max(from, f), std.num.min(z, t))
+            let kept = if c.object == 0u32 && c.ins == 0u32 && c.del == 0u32 { false } else { c.ins != 0u32 || c.del != 0u32 }
+            if !kept || x >= y { doc.join(mut q, p.cut(from, z)) } else {
+                count += 1u64
+                doc.join(mut q, p.cut(from, x))
+                let gone = if accept { c.del != 0u32 } else { c.ins != 0u32 }
+                if !gone {
+                    let part = p.cut(x, y)
+                    let k = e.d.intern(doc.CharProps { ins: 0u32, del: 0u32, ..c })
+                    for w in mut part.spans { w.format = k }
+                    doc.join(mut q, part)
+                }
+                doc.join(mut q, p.cut(y, z))
+            }
+            from = z
+        }
+        if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: 0u32 }) }
+        q.props = p.props
+        let mark = (i < b.para || whole) && (p.props.ins != 0u32 || p.props.del != 0u32)
+        let gone = mark && (if accept { p.props.del != 0u32 } else { p.props.ins != 0u32 })
+        if mark { count += 1u64; q.props.ins = 0u32; q.props.del = 0u32 }
+        if glue {
+            let n = made.len() - 1u64
+            doc.join(mut made[n], q)
+            made[n].props = doc.ParaProps { section: q.props.section, ins: q.props.ins, del: q.props.del, ..made[n].props }
+        } else { made.push(move q) }
+        glue = gone && i + 1u64 < e.d.paras.len()
+        if glue { if e.d.paras[i + 1u64].cell != p.cell { glue = false } }
+    }
+    if count == 0u64 { return 0u64 }
+    let n = last - a.para + 1u64
+    e.put(a.para, n, move made)
+    let para = std.num.min(a.para, e.d.paras.len() - 1u64)
+    e.set_caret(doc.Pos { para, at: std.num.min(a.at, e.d.paras[para].text.len()) }, false)
+    count
+}
+
+/// Tracked changes in order: where each stretch by one author starts and ends.
+pub fn Editor.changes(e: Editor) -> Vec<(doc.Pos, doc.Pos, u32, bool)> {
+    let out: Vec<(doc.Pos, doc.Pos, u32, bool)> = []
+    for i in 0..e.d.paras.len() {
+        let from: u64 = 0u64
+        for s in e.d.paras[i].spans {
+            let c = e.d.formats[s.format.to_u64()]
+            let end = s.end.to_u64()
+            let (r, gone) = if c.del != 0u32 { (c.del, true) } else { (c.ins, false) }
+            if r != 0u32 && end > from {
+                let n = out.len()
+                let joins = n > 0u64 && out[n - 1u64].2 == r && out[n - 1u64].3 == gone && out[n - 1u64].1 == doc.Pos { para: i, at: from }
+                if joins { out[n - 1u64].1 = doc.Pos { para: i, at: end } } else { out.push((doc.Pos { para: i, at: from }, doc.Pos { para: i, at: end }, r, gone)) }
+            }
+            from = end
+        }
+        let p = e.d.paras[i].props
+        if (p.ins != 0u32 || p.del != 0u32) && i + 1u64 < e.d.paras.len() {
+            let at = doc.Pos { para: i, at: e.d.paras[i].text.len() }
+            let next = doc.Pos { para: i + 1u64, at: 0u64 }
+            let (r, gone) = if p.del != 0u32 { (p.del, true) } else { (p.ins, false) }
+            let n = out.len()
+            let joins = n > 0u64 && out[n - 1u64].2 == r && out[n - 1u64].3 == gone && out[n - 1u64].1 == at
+            if joins { out[n - 1u64].1 = next } else { out.push((at, next, r, gone)) }
+        }
+    }
+    out
+}
+
+pub fn Editor.run_track(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let start = doc.Pos { para: 0u64, at: 0u64 }
+    match id {
+        "review.trackChanges" => { e.d.track = !e.d.track; e.d.settings_changed = true; e.changed = true; return .Ok(if e.d.track { "Tracking changes" } else { "Not tracking changes" }) }
+        "review.trackingOptions" => { e.author = a.text("author").trim().clone(); return .Ok("New changes and comments are by ${if e.author.is_empty() { "Author" } else { e.author.clone() }}") }
+        "review.markup" => { e.d.review = match a.text("show") { "final" => .Final, "original" => .Original, _ => .All }; e.relayout() }
+        "review.acceptAll" | "review.rejectAll" => {
+            let n = e.d.paras.len() - 1u64
+            let end = doc.Pos { para: n, at: e.d.paras[n].text.len() }
+            let k = e.settle(start, end, id == "review.acceptAll")
+            if k == 0u64 { return .Err("There are no tracked changes") }
+        }
+        "review.accept" | "review.reject" => {
+            let (x, y) = e.range()
+            if x == y {
+                let hit = false
+                for c in e.changes() { if !hit && !x.before(c.0) && !c.1.before(x) { x = c.0; y = c.1; hit = true } }
+                if !hit { return .Err("There is no tracked change here") }
+            }
+            if e.settle(x, y, id == "review.accept") == 0u64 { return .Err("There are no tracked changes here") }
+        }
+        "review.nextChange" | "review.previousChange" => {
+            let all = e.changes()
+            if all.is_empty() { return .Err("There are no tracked changes") }
+            let back = id == "review.previousChange"
+            let (x, y) = e.range()
+            let pick = if back { all.len() - 1u64 } else { 0u64 }
+            let set = false
+            for i in 0..all.len() { if back { if all[i].0.before(x) { pick = i } } else if !set && !all[i].0.before(y) && all[i].0 != x { pick = i; set = true } }
+            e.anchor = all[pick].0
+            e.caret = all[pick].1
+            let r: view doc.Rev = e.d.revs[all[pick].2.to_u64()]
+            return .Ok("${if all[pick].3 { "Deleted" } else { "Inserted" }} by ${r.author}${if r.date.is_empty() { "" } else { " on ${r.date.split("T")[0u64]}" }}, change ${pick + 1u64} of ${all.len()}")
+        }
+        _ => return unknown(id)
+    }
+    done()
+}

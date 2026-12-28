@@ -1,0 +1,52 @@
+namespace engine
+
+priv fn start(text: str) -> Editor {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let e = Editor.new(doc.Document.blank(), move book, layout.Faces.new())
+    e.insert(text)
+    e
+}
+
+priv fn words(e: Editor) -> str { let n = e.d.paras.len() - 1u64; e.d.text_of(doc.Pos { para: 0u64, at: 0u64 }, doc.Pos { para: n, at: e.d.paras[n].text.len() }) }
+
+test "deleting while tracking keeps the text, except one's own" {
+    let e = start("one two")
+    let _ = e.run("review.trackChanges", Args.none())
+    e.erase(false, true)
+    assert words(e) == "one two"
+    e.travel(.DocEnd, false)
+    e.insert("ab")
+    e.erase(false, false)
+    assert words(e) == "one twoa"
+    let _ = e.run("review.acceptAll", Args.none())
+    assert words(e) == "one a"
+}
+
+priv fn change(mut e: Editor, p: u64, x: u64, q: u64, y: u64, put: str) {
+    e.anchor = doc.Pos { para: p, at: x }
+    e.caret = doc.Pos { para: q, at: y }
+    if put.is_empty() { if e.has_selection() { e.erase(false, false) } } else { e.insert(put) }
+}
+
+test "rejecting tracked edits restores the text; accepting them equals not tracking" (seed: u64, mut random: std.Tape) {
+    let text = "alpha beta\ngamma delta epsilon\n\nzeta\neta theta"
+    let a = start(text)
+    let b = start(text)
+    let c = start(text)
+    let _ = a.run("review.trackChanges", Args.none())
+    let _ = b.run("review.trackChanges", Args.none())
+    // One deletion then one insertion elsewhere, at places both copies agree on.
+    let p = random.pick(5u64)
+    let q = p + random.pick(5u64 - p)
+    let x = random.pick(c.d.paras[p].text.len() + 1u64)
+    let y = if q == p { x + random.pick(c.d.paras[p].text.len() - x + 1u64) } else { random.pick(c.d.paras[q].text.len() + 1u64) }
+    let put = ["", "new", "two\nlines"][random.pick(3u64)].clone()
+    change(mut a, p, x, q, y, put)
+    change(mut b, p, x, q, y, put)
+    change(mut c, p, x, q, y, put)
+    let _ = a.run("review.rejectAll", Args.none())
+    assert words(a) == text
+    let _ = b.run("review.acceptAll", Args.none())
+    assert words(b) == words(c)
+}

@@ -52,6 +52,9 @@ pub struct CharProps {
     pub raise: i32 = UNSET
     /// Emphasis: 0 inherits, 1 none, 2 dot, 3 comma, 4 circle, 5 dot below.
     pub emphasis: u32 = 0u32
+    /// Tracked insertion and deletion: indexes into `Document.revs`.
+    pub ins: u32 = 0u32
+    pub del: u32 = 0u32
     pub underline: Underline = .Inherit
     pub vert: Vert = .Inherit
     pub color: u32 = 0u32
@@ -90,6 +93,8 @@ pub fn CharProps.over(top: CharProps, base: CharProps) -> CharProps {
         shade: pick(top.shade, base.shade)
         raise: pick_tw(top.raise, base.raise)
         emphasis: pick(top.emphasis, base.emphasis)
+        ins: pick(top.ins, base.ins)
+        del: pick(top.del, base.del)
         underline: if top.underline is .Inherit { base.underline } else { top.underline }
         vert: if top.vert is .Inherit { base.vert } else { top.vert }
         color: pick(top.color, base.color)
@@ -123,6 +128,9 @@ pub struct ParaProps {
     pub num: u32 = 0u32
     pub level: u32 = 0u32
     pub shade: u32 = 0u32
+    /// The paragraph's end was put in or taken out while tracking; as in `CharProps`.
+    pub ins: u32 = 0u32
+    pub del: u32 = 0u32
     /// Index into `Document.borders`.
     pub borders: u32 = 0u32
     /// Index into `Document.tabs`.
@@ -153,6 +161,8 @@ pub fn ParaProps.over(top: ParaProps, base: ParaProps) -> ParaProps {
         num: pick(top.num, base.num)
         level: if top.num == 0u32 { base.level } else { top.level }
         shade: pick(top.shade, base.shade)
+        ins: pick(top.ins, base.ins)
+        del: pick(top.del, base.del)
         borders: pick(top.borders, base.borders)
         tabs: pick(top.tabs, base.tabs)
         outline: pick(top.outline, base.outline)

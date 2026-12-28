@@ -54,7 +54,7 @@ priv fn Editor.run_edit(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         "edit.pasteFormat" => {
             let .Some(b) = e.brush else { return .Err("Copy some formatting first") }
             let whole = !e.has_selection()
-            e.format(doc.CharProps { object: 0u32, kept: 0u32, ..b.0 })
+            e.format(doc.CharProps { object: 0u32, kept: 0u32, ins: 0u32, del: 0u32, ..b.0 })
             if whole { e.format_paras(doc.ParaProps { kept: 0u32, ..b.1 }) }
         }
         "edit.find" => { e.query = Query { text: a.text("text"), case: a.yes("case"), word: a.yes("word") }; return e.find_next(false) }
@@ -360,7 +360,7 @@ priv fn Editor.run_format(mut e: Editor, id: str, a: Args) -> Result<str, str> {
                 let (f, t) = (if i == x.para { x.at } else { 0u64 }, if i == y.para { y.at } else { p.text.len() })
                 let q = p.cut(0u64, f)
                 let mid = p.cut(f, t)
-                for s in mut mid.spans { let old = e.d.formats[s.format.to_u64()]; s.format = e.d.intern(doc.CharProps { object: old.object }) }
+                for s in mut mid.spans { let old = e.d.formats[s.format.to_u64()]; s.format = e.d.intern(doc.CharProps { object: old.object, ins: old.ins, del: old.del }) }
                 doc.join(mut q, mid)
                 doc.join(mut q, p.cut(t, p.text.len()))
                 // Whole paragraphs go back to Normal too.

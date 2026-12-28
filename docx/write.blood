@@ -190,7 +190,8 @@ priv fn source_theme(d: doc.Document) -> Theme fails { Error } {
     read_theme(move data)?
 }
 
-priv fn write_text(mut out: std.bytes.Bytes, text: str, rpr: str) {
+/// `gone` marks text a tracked change deleted.
+priv fn write_text(mut out: std.bytes.Bytes, text: str, rpr: str, gone: bool) {
     let part = std.bytes.Bytes.new()
     let start: u64 = 0u64
     out.push_str("<w:r>")
@@ -201,14 +202,20 @@ priv fn write_text(mut out: std.bytes.Bytes, text: str, rpr: str) {
         if i > start {
             part.clear()
             xml.escape_text(mut part, text[start..i])
-            out.push_str("<w:t xml:space=\"preserve\">")
+            out.push_str(if gone { "<w:delText xml:space=\"preserve\">" } else { "<w:t xml:space=\"preserve\">" })
             out.push_bytes(part.view_of())
-            out.push_str("</w:t>")
+            out.push_str(if gone { "</w:delText>" } else { "</w:t>" })
         }
         if i < text.len() { out.push_str(if b == 9u8 { "<w:tab/>" } else if b == 11u8 { "<w:br/>" } else if b == 14u8 { "<w:br w:type=\"column\"/>" } else { "<w:br w:type=\"page\"/>" }) }
         start = i + 1u64
     }
     out.push_str("</w:r>")
+}
+
+priv fn rev_attrs(d: doc.Document, r: u32, id: u64) -> str {
+    let x: view doc.Rev = d.revs[r.to_u64()]
+    let date = if x.date.is_empty() { "" } else { " w:date=\"${esc(x.date)}\"" }
+    "w:id=\"${100000u64 + id % 2000000000u64}\" w:author=\"${esc(x.author)}\"$date"
 }
 
 /// `<w:ins ...>` to `w:ins`.
@@ -229,11 +236,19 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
         }
     }
     out.push_str("<w:p>")
-    let ppr = m.paras.lookup(doc.ParaProps { section: 0u32, ..p.props }) ?? ""
+    let ppr = m.paras.lookup(doc.ParaProps { section: 0u32, ins: 0u32, del: 0u32, ..p.props }) ?? ""
     // The last section's setup stands at the end of the body instead.
     if p.props.section != 0u32 && i + 1u64 < d.paras.len() {
         let s = m.sections[p.props.section.to_u64()].clone()
         ppr = if ppr.is_empty() { "<w:pPr>$s</w:pPr>" } else { ppr.replace("</w:pPr>", "$s</w:pPr>") }
+    }
+    if p.props.ins != 0u32 || p.props.del != 0u32 {
+        let mark = ""
+        if p.props.ins != 0u32 { mark.push("<w:ins ${rev_attrs(d, p.props.ins, i)}/>") }
+        if p.props.del != 0u32 { mark.push("<w:del ${rev_attrs(d, p.props.del, i)}/>") }
+        // Before the section's setup and the record of old settings, which come last.
+        let at = (try ppr.find("<w:sectPr")).ok() ?? ((try ppr.find("<w:pPrChange")).ok() ?? ((try ppr.find("</w:pPr>")).ok() ?? 0u64))
+        if (try ppr.find("<w:rPr>")).ok() is .Some(q) { ppr = "${ppr[0u64..q + 7u64]}$mark${ppr[q + 7u64..ppr.len()]}" } else if ppr.is_empty() { ppr = "<w:pPr><w:rPr>$mark</w:rPr></w:pPr>" } else { ppr = "${ppr[0u64..at]}<w:rPr>$mark</w:rPr>${ppr[at..ppr.len()]}" }
     }
     out.push_str(ppr)
     let from: u64 = 0u64
@@ -242,8 +257,12 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
     for s in p.spans {
         let end = s.end.to_u64()
         if end == from { continue }
-        let o = d.formats[s.format.to_u64()].object.to_u64()
-        if o == 0u64 { write_text(mut out, p.text[from..end], m.chars[s.format.to_u64()]) } else {
+        let f = d.formats[s.format.to_u64()]
+        let o = f.object.to_u64()
+        let solid = o == 0u64 || !(d.objects[o].kind is .Open | .Close | .Block) && (d.objects[o].raw.is_empty() || d.objects[o].raw.starts_with("<w:r>"))
+        if solid && f.ins != 0u32 { out.push_str("<w:ins ${rev_attrs(d, f.ins, i * 1000u64 + from)}>") }
+        if solid && f.del != 0u32 { out.push_str("<w:del ${rev_attrs(d, f.del, i * 1000u64 + from + 500u64)}>") }
+        if o == 0u64 { write_text(mut out, p.text[from..end], m.chars[s.format.to_u64()], f.del != 0u32) } else {
             let rpr: view str = m.chars[s.format.to_u64()]
             match d.objects[o].kind {
                 .Open => { out.push_str(d.objects[o].raw); open.push(tag_name(d.objects[o].raw)) }
@@ -257,13 +276,15 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
                     let x: view doc.Object = d.objects[o]
                     if x.code == "footnoteRef" || x.code == "endnoteRef" { out.push_str("<w:r>$rpr<w:${x.code}/></w:r>") } else {
                         out.push_str("<w:r>$rpr<w:fldChar w:fldCharType=\"begin\"/></w:r><w:r>$rpr<w:instrText xml:space=\"preserve\"> ${esc(x.code)} </w:instrText></w:r><w:r>$rpr<w:fldChar w:fldCharType=\"separate\"/></w:r>")
-                        write_text(mut out, x.label, rpr)
+                        write_text(mut out, x.label, rpr, f.del != 0u32)
                         out.push_str("<w:r>$rpr<w:fldChar w:fldCharType=\"end\"/></w:r>")
                     }
                 }
                 _ => out.push_str(d.objects[o].raw)
             }
         }
+        if solid && f.del != 0u32 { out.push_str("</w:del>") }
+        if solid && f.ins != 0u32 { out.push_str("</w:ins>") }
         from = end
     }
     while open.try_pop() is .Some(t) { out.push_str("</$t>") }
@@ -280,7 +301,7 @@ priv fn markup(mut d: doc.Document, refs: Map<u32, str>) -> Markup fails { Error
     for p in d.paras { all.push(p.props) }
     for s in d.stories { for p in s.paras { all.push(p.props) } }
     for p in all {
-        let key = doc.ParaProps { section: 0u32, ..p }
+        let key = doc.ParaProps { section: 0u32, ins: 0u32, del: 0u32, ..p }
         if m.paras.lookup(key) is .None { let x = paras_xml(mut d, key)?; m.paras.insert(key, move x) }
     }
     for s in d.sections { m.sections.push(section_xml(d, s, refs)?) }

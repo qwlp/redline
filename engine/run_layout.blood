@@ -100,7 +100,8 @@ pub fn new_para(text: str, style: u32, format: u32) -> doc.Para {
 pub fn Editor.insert_object(mut e: Editor, move o: doc.Object, base: doc.CharProps) {
     e.d.objects.push(move o)
     let object = (e.d.objects.len() - 1u64).to_u32()
-    let f = e.d.intern(doc.CharProps { object, ..base })
+    let c = e.fresh(doc.CharProps { object, ..base })
+    let f = e.d.intern(c)
     let steps: u64 = 1u64
     if e.has_selection() { e.erase(true, false); steps = 2u64 }
     let at = e.caret
@@ -162,7 +163,8 @@ pub fn Editor.run_insert(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             if x.para != y.para { return .Err("A link has to stay inside one paragraph") }
             let shown = if a.has("text") { a.text("text") } else if x != y { e.d.text_of(x, y) } else { to.clone() }
             let style = e.d.usual_style("hyperlink")
-            let look = e.d.intern(doc.CharProps { style, ..base })
+            let c = e.fresh(doc.CharProps { style, ..base })
+            let look = e.d.intern(c)
             let open = if to.starts_with("#") { "<w:hyperlink w:anchor=\"${docx.esc(to[1u64..to.len()])}\">" } else { "<w:hyperlink r:id=\"wc-link:${docx.esc(to)}\">" }
             e.insert_object(doc.Object.plain(.Open, move open, to), base)
             let at = e.caret
