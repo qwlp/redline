@@ -579,7 +579,10 @@ priv fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) 
         if !s.e.next_mistake() { s.status = "No spelling mistakes"; cmds.focus(pages_id()); return }
         s.reveal()
     }
+    // A second press stops the reading, with nothing to ask.
+    let reading = id == "review.readAloud" && !s.prefs.get("reader").is_empty()
     for c in s.commands {
+        if reading { break }
         // Underline's styles are extra; plain use shouldn't stop to ask.
         if c.id != id || c.fields.is_empty() || id == "format.underline" || id == "format.changeCase" { continue }
         let f = Form { command: c.clone(), values: [], error: "" }
