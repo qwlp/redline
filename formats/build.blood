@@ -73,7 +73,7 @@ pub fn Build.table(mut b: Build, move rows: Vec<Vec<Vec<doc.Para>>>, header: boo
         list.push(move row)
     }
     b.cell = 0u32
-    b.d.tables.push(doc.Table { rows: move list, grid: move grid, style: 0u32, raw: "", props: doc.TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line, ..doc.TABLE_BASE } })
+    b.d.tables.push(doc.Table { rows: move list, grid: move grid, style: 0u32, raw: "", props: doc.TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line, ..doc.TABLE_BASE }, own: doc.TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line } })
 }
 
 /// The document, which always ends in an ordinary paragraph.
@@ -92,7 +92,7 @@ pub fn pieces(d: doc.Document, p: doc.Para) -> Vec<Piece> {
     for s in p.spans {
         let end = s.end.to_u64()
         if end > from {
-            let c = d.resolve_chars(s.format, p.props)
+            let c = d.resolve_text(s.format, p)
             out.push(Piece { text: p.text[from..end].clone(), look: c, object: c.object.to_u64() })
         }
         from = end

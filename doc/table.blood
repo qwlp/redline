@@ -85,6 +85,17 @@ pub struct Table {
     pub props: TableProps
     pub style: u32
     pub raw: str
+    /// What the table itself sets, for telling it from what its style does.
+    pub own: TableProps = TableProps {}
+    /// Which parts of its style show.
+    pub look: u32 = 0x4a0u32
+    /// Columns run from right to left.
+    pub rtl: bool = false
+    /// Description for people who can't see it.
+    pub title: str = ""
+    pub alt: str = ""
+    /// Its settings differ from `raw`.
+    pub changed: bool = false
 }
 
 pub const TABLE_BASE: TableProps = TableProps {
@@ -127,6 +138,7 @@ pub fn Document.cell_extent(d: Document, cell: u32) -> (i32, i32) {
     for i in 0..grid.len() {
         if i < c.col.to_u64() { x += grid[i] } else if i < (c.col + c.span).to_u64() { w += grid[i] }
     }
+    if d.tables[c.table.to_u64()].rtl { let all: i32 = 0i32; for g in grid { all += g }; x = all - x - w }
     (x, w)
 }
 
@@ -194,8 +206,10 @@ pub fn Document.rebuild(mut d: Document, para: u64, move grid: Vec<i32>, move ro
         }
         ri += 1u64
     }
-    let (props, style, raw) = (d.tables[old].props, d.tables[old].style, d.tables[old].raw.clone())
-    d.tables.push(Table { rows: move rows, grid: move grid, props, style, raw: move raw })
+    let t = d.tables[old].clone()
+    t.rows = move rows
+    t.grid = move grid
+    d.tables.push(move t)
     d.swap(a, b - a, move made)
 }
 
@@ -222,6 +236,7 @@ pub fn Document.new_table(mut d: Document, para: u64, rows: u64, cols: u64, widt
     d.tables.push(Table {
         rows: move list, grid: move grid, style: 0u32, raw: ""
         props: TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line, ..TABLE_BASE }
+        own: TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line }
     })
     // A table is always followed by an ordinary paragraph, so there is somewhere to type after it.
     if para + 1u64 >= d.paras.len() || d.paras[para + 1u64].cell != 0u32 {

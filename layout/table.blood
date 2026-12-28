@@ -22,8 +22,7 @@ pub fn Layout.table_x(l: Layout, d: doc.Document, table: u32, width: f32) -> f32
 
 /// A cell's padding: its own where set, else the table's.
 priv fn pads(d: doc.Document, cell: u32) -> doc.TableProps {
-    let c: view doc.Cell = d.cells[cell.to_u64()]
-    c.props.over(d.tables[c.table.to_u64()].props)
+    d.cell_look(cell).0
 }
 
 /// Width available to a paragraph's text.

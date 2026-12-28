@@ -250,6 +250,16 @@ outline.moveUp|View|Outline|Move section up||
 outline.moveDown|View|Outline|Move section down||
 para.moveUp|View|Outline|Move paragraph up|Alt+Shift+Up|
 para.moveDown|View|Outline|Move paragraph down|Alt+Shift+Down|
+table.quick|Insert|Tables|Ready-made table||kind:Table:c=calendar/schedule/list/invoice/matrix:calendar
+table.style|Table|Style|Table style||style:Style:c=Striped Table/Ruled Table/Boxed Table/Solid Table/Table Grid:Striped Table;accent:Accent colour, 1 to 6:n:1
+table.look|Table|Style|Parts of the style||headerRow:First row:b:yes;totalRow:Last row:b:no;firstColumn:First column:b:yes;lastColumn:Last column:b:no;bandedRows:Striped rows:b:yes;bandedColumns:Striped columns:b:no
+table.newStyle|Table|Style|New table style||name:Name:t:;lines:Lines:c=/all/rows/outside/none:;lineColor:Line colour:k:808080;size:Line width in points:n:0.5;headerFill:First row fill:k:;headerText:First row text:k:;headerBold:First row bold:b:yes;stripesFill:Stripes:k:;totalFill:Last row fill:k:
+table.modifyStyle|Table|Style|Change table style||style:Style, or blank for this table's:t:;lines:Lines:c=/all/rows/outside/none:;lineColor:Line colour:k:808080;size:Line width in points:n:0.5;headerFill:First row fill:k:;headerText:First row text:k:;stripesFill:Stripes:k:;totalFill:Last row fill:k:
+table.deleteStyle|Table|Style|Delete table style||style:Style, or blank for this table's:t:
+table.properties|Table|Size|Table properties||width:Width in points:n:;align:Align:c=/left/center/right:;indent:Indent from left:n:;padTop:Cell padding, top:n:;padBottom:Bottom:n:;padLeft:Left:n:;padRight:Right:n:;title:Title:t:;text:Description:t:
+table.altText|Table|Look|Description||title:Title:t:;text:Description:t:
+table.rtl|Table|Alignment|Right to left||
+table.deleteCells|Table|Rows and columns|Delete cells||then:Then:c=left/up/row/column:left
 table.insertRowAbove|Table|Rows and columns|Row above||
 table.insertRowBelow|Table|Rows and columns|Row below||
 table.insertColumnLeft|Table|Rows and columns|Column left||

@@ -102,7 +102,17 @@ pub fn Reader.table(mut r: Reader, raw: str) -> bool fails { Error } {
             "tblPr" => {
                 t.raw = k.1.clone()
                 let own = parse_table(k.1)?
-                for e in children(k.1)? { if e.0 == "tblStyle" { t.style = r.d.style_index(own_attr(e.1, "val")? ?? "") } }
+                for e in children(k.1)? {
+                    match e.0 {
+                        "tblStyle" => t.style = r.d.style_index(own_attr(e.1, "val")? ?? "")
+                        "tblLook" => t.look = look_of(e.1)?
+                        "bidiVisual" => t.rtl = flag(e.1)?
+                        "tblCaption" => t.title = own_attr(e.1, "val")? ?? ""
+                        "tblDescription" => t.alt = own_attr(e.1, "val")? ?? ""
+                        _ => {}
+                    }
+                }
+                t.own = own
                 t.props = own.over(r.d.style_table(t.style)).over(doc.TABLE_BASE)
             }
             "tblGrid" => for e in children(k.1)? { if e.0 == "gridCol" && t.grid.len() < 63u64 { t.grid.push(std.num.clamp(int(own_attr(e.1, "w")?), 0i32, 31680i32)) } }
@@ -192,17 +202,7 @@ priv fn Reader.last_is_block(r: Reader) -> bool {
 pub fn write_table(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, a: u64, b: u64) fails { Error } {
     let t: view doc.Table = d.tables[d.table_of(a).to_u64()]
     out.push_str("<w:tbl>")
-    if t.raw.is_empty() {
-        let p = t.props
-        out.push_str("<w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/>")
-        match p.align { .Center => out.push_str("<w:jc w:val=\"center\"/>"), .Right => out.push_str("<w:jc w:val=\"right\"/>"), _ => {} }
-        out.push_str("<w:tblBorders>")
-        for e in [("top", p.top), ("left", p.left), ("bottom", p.bottom), ("right", p.right), ("insideH", p.across), ("insideV", p.down)] {
-            let (name, line) = e
-            out.push_str("<w:$name w:val=\"${if line.size > 0i32 { "single" } else { "nil" }}\" w:sz=\"${line.size}\" w:space=\"0\" w:color=\"${hex(line.color)}\"/>")
-        }
-        out.push_str("</w:tblBorders><w:tblCellMar><w:top w:w=\"${p.pad_top}\" w:type=\"dxa\"/><w:left w:w=\"${p.pad_left}\" w:type=\"dxa\"/><w:bottom w:w=\"${p.pad_bottom}\" w:type=\"dxa\"/><w:right w:w=\"${p.pad_right}\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr>")
-    } else { out.push_str(t.raw) }
+    out.push_str(if t.raw.is_empty() || t.changed { table_props(d, t)? } else { t.raw.clone() })
     out.push_str("<w:tblGrid>")
     for g in t.grid { out.push_str("<w:gridCol w:w=\"$g\"/>") }
     out.push_str("</w:tblGrid>")
@@ -248,5 +248,112 @@ priv fn cell_props(d: doc.Document, ix: u32) -> str fails { Error } {
     }
     for k in kids { if !(k.0 == "cnfStyle" || k.0 == "tcW" || k.0 == "gridSpan" || k.0 == "vMerge") { out.push(k.1) } }
     out.push("</w:tcPr>")
+    out
+}
+
+/// `tblLook` as one number or, in newer files, an attribute for each part.
+priv fn look_of(raw: str) -> u32 fails { Error } {
+    if own_attr(raw, "val")? is .Some(v) { return ((try std.num.parse_u64_radix(v, 16u8)).ok() ?? 0x4a0u64).to_u32() & 0x7e0u32 }
+    let out: u32 = 0u32
+    for x in LOOKS { let v = own_attr(raw, x.0)? ?? "0"; if v == "1" || v == "true" || v == "on" { out |= x.1 } }
+    out
+}
+
+priv const LOOKS: [(str, u32); 6] = [("firstRow", 0x20u32), ("lastRow", 0x40u32), ("firstColumn", 0x80u32), ("lastColumn", 0x100u32), ("noHBand", 0x200u32), ("noVBand", 0x400u32)]
+
+priv const TABLE_ORDER: [str; 17] = ["tblStyle", "tblpPr", "tblOverlap", "bidiVisual", "tblStyleRowBandSize", "tblStyleColBandSize", "tblW", "jc", "tblCellSpacing", "tblInd", "tblBorders", "shd", "tblLayout", "tblCellMar", "tblLook", "tblCaption", "tblDescription"]
+
+pub fn lines_xml(p: doc.TableProps) -> str {
+    let out = ""
+    for e in [("top", p.top), ("left", p.left), ("bottom", p.bottom), ("right", p.right), ("insideH", p.across), ("insideV", p.down)] {
+        if e.1.size >= 0i32 { out.push("<w:${e.0} w:val=\"${if e.1.size > 0i32 { "single" } else { "nil" }}\" w:sz=\"${e.1.size}\" w:space=\"0\" w:color=\"${hex(e.1.color)}\"/>") }
+    }
+    out
+}
+
+pub fn gaps_xml(p: doc.TableProps) -> str {
+    let out = ""
+    for g in [("top", p.pad_top), ("left", p.pad_left), ("bottom", p.pad_bottom), ("right", p.pad_right)] { if g.1 != doc.UNSET { out.push("<w:${g.0} w:w=\"${g.1}\" w:type=\"dxa\"/>") } }
+    out
+}
+
+/// A table's settings, keeping whatever we don't set from its markup as read.
+priv fn table_props(d: doc.Document, t: doc.Table) -> str fails { Error } {
+    let kids = if t.raw.is_empty() { [] } else { children(t.raw)? }
+    let p = t.own
+    let out = "<w:tblPr>"
+    for name in TABLE_ORDER {
+        let ours: Option<str> = match name {
+            "tblStyle" => .Some(if t.style == 0u32 { "" } else { "<w:tblStyle w:val=\"${esc(d.styles[t.style.to_u64()].id)}\"/>" })
+            "bidiVisual" => .Some(if t.rtl { "<w:bidiVisual/>" } else { "" })
+            "tblW" => if t.raw.is_empty() { .Some("<w:tblW w:w=\"0\" w:type=\"auto\"/>") } else { .None }
+            "jc" => .Some(match p.align { .Center => "<w:jc w:val=\"center\"/>", .Right => "<w:jc w:val=\"right\"/>", .Left => "<w:jc w:val=\"left\"/>", _ => "" })
+            "tblInd" => if p.indent == doc.UNSET { .Some("") } else { .Some("<w:tblInd w:w=\"${p.indent}\" w:type=\"dxa\"/>") }
+            "tblBorders" => { let x = lines_xml(p); .Some(if x.is_empty() { "" } else { "<w:tblBorders>$x</w:tblBorders>" }) }
+            "tblCellMar" => { let x = gaps_xml(p); .Some(if x.is_empty() { "" } else { "<w:tblCellMar>$x</w:tblCellMar>" }) }
+            "tblLook" => { let v = ""; for x in LOOKS { v.push(" w:${x.0}=\"${if t.look & x.1 != 0u32 { "1" } else { "0" }}\"") }; .Some("<w:tblLook w:val=\"${hex4(t.look)}\"$v/>") }
+            "tblCaption" => .Some(if t.title.is_empty() { "" } else { "<w:tblCaption w:val=\"${esc(t.title)}\"/>" })
+            "tblDescription" => .Some(if t.alt.is_empty() { "" } else { "<w:tblDescription w:val=\"${esc(t.alt)}\"/>" })
+            _ => .None
+        }
+        if ours is .Some(x) { out.push(x) } else { for k in kids { if k.0 == name { out.push(k.1) } } }
+    }
+    out.push("</w:tblPr>")
+    out
+}
+
+priv fn hex4(v: u32) -> str { let digits = "0123456789ABCDEF"; let out = ""; for i in 0..4u32 { let n = ((v >> (12u32 - i * 4u32)) & 15u32).to_u64(); out.push(digits[n..n + 1u64]) }; out }
+
+/// The looks of a style's parts, from its markup.
+pub fn read_bands(mut d: doc.Document, theme: doc.Theme, raw: str) -> Vec<doc.Band> fails { Error } {
+    let out: Vec<doc.Band> = []
+    for e in children(raw)? {
+        if e.0 == "tcPr" { let b = band_of(mut d, theme, .Whole, "<x>${e.1}</x>")?; out.push(b) }
+        if e.0 != "tblStylePr" { continue }
+        let kind = own_attr(e.1, "type")? ?? ""
+        let names = doc.PART_NAMES
+        for i in 0..names.len { if names[i] == kind { let parts = doc.PARTS; let b = band_of(mut d, theme, parts[i], e.1)?; out.push(b) } }
+    }
+    out
+}
+
+priv fn band_of(mut d: doc.Document, theme: doc.Theme, part: doc.Part, raw: str) -> doc.Band fails { Error } {
+    let b = doc.Band { part, table: doc.TableProps {}, fill: 0u32, chars: doc.CharProps {}, paras: doc.ParaProps {} }
+    for k in children(raw)? {
+        match k.0 {
+            "rPr" => b.chars = parse_chars(k.1, mut d, theme)?
+            "pPr" => b.paras = parse_para(k.1, mut d)?
+            "tblPr" => b.table = b.table.over(parse_table(k.1)?)
+            "tcPr" => { b.table = parse_table(k.1)?.over(b.table); for q in children(k.1)? { if q.0 == "shd" { b.fill = color(own_attr(q.1, "fill")?) } } }
+            _ => {}
+        }
+    }
+    b
+}
+
+/// A table style's parts as markup, after its `rPr`.
+pub fn bands_xml(mut d: doc.Document, i: u64) -> str fails { Error } {
+    let p = d.styles[i].table
+    let out = "<w:tblPr>"
+    if p.indent != doc.UNSET { out.push("<w:tblInd w:w=\"${p.indent}\" w:type=\"dxa\"/>") }
+    let (lines, gaps) = (lines_xml(p), gaps_xml(p))
+    if !lines.is_empty() { out.push("<w:tblBorders>$lines</w:tblBorders>") }
+    if !gaps.is_empty() { out.push("<w:tblCellMar>$gaps</w:tblCellMar>") }
+    out.push("</w:tblPr>")
+    let names = doc.PART_NAMES
+    for k in 0..d.styles[i].bands.len() {
+        let b = d.styles[i].bands[k].clone()
+        let cell = "<w:tcPr>"
+        let edge = lines_xml(b.table)
+        if !edge.is_empty() { cell.push("<w:tcBorders>$edge</w:tcBorders>") }
+        if b.fill != 0u32 { cell.push("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"${hex(b.fill)}\"/>") }
+        cell.push("</w:tcPr>")
+        if b.part is .Whole { out.push(cell); continue }
+        let (ppr, rpr) = (paras_xml(mut d, b.paras)?, chars_xml(mut d, b.chars)?)
+        let n: u64 = 0u64
+        let parts = doc.PARTS
+        for j in 0..parts.len { if parts[j] == b.part { n = j } }
+        out.push("<w:tblStylePr w:type=\"${names[n]}\">$ppr$rpr$cell</w:tblStylePr>")
+    }
     out
 }

@@ -22,9 +22,10 @@ pub struct Panes {
     /// Reading: column width 0 to 2, and paper 0 white, 1 sepia, 2 inverse.
     pub column: u32
     pub tone: u32
+    pub table_lines: bool
 }
 
-pub fn Panes.new() -> Panes { Panes { across: 1u64, sideways: false, focus: false, ruler: false, grid: false, nav: false, split: false, low: false, other: 0.0, column: 1u32, tone: 0u32 } }
+pub fn Panes.new() -> Panes { Panes { across: 1u64, sideways: false, focus: false, ruler: false, grid: false, nav: false, split: false, low: false, other: 0.0, column: 1u32, tone: 0u32, table_lines: false } }
 
 pub fn State.bar(s: State) -> f32 { if s.panes.focus { 0.0 } else { BAR } }
 
@@ -96,6 +97,7 @@ pub fn State.view_command(mut s: State, id: str, a: engine.Args) -> Option<Resul
         "view.focus" => s.panes.focus = !s.panes.focus
         "view.ruler" => s.panes.ruler = !s.panes.ruler
         "view.gridlines" => s.panes.grid = !s.panes.grid
+        "table.viewGridlines" => s.panes.table_lines = !s.panes.table_lines
         "view.navigationPane" => s.panes.nav = !s.panes.nav
         "view.split" => { s.panes.split = !s.panes.split; s.panes.low = false; s.panes.other = s.scroll }
         "view.vertical" => { s.show_as(.Print) }

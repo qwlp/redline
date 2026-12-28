@@ -149,8 +149,8 @@ pub fn sizes(c: doc.CharProps) -> (f32, f32) {
     (full, if c.vert is .Super | .Sub { full * 0.65 } else { full })
 }
 
-priv fn ink_of(d: doc.Document, book: font.Book, faces: Faces, p: doc.ParaProps, format: u32) -> Ink {
-    let c = d.resolve_chars(format, p)
+priv fn ink_of(d: doc.Document, book: font.Book, faces: Faces, p: doc.Para, format: u32) -> Ink {
+    let c = d.resolve_text(format, p)
     let slot = faces.slot(c)
     let (full, size) = sizes(c)
     let f = book.faces[slot.to_u64()]
@@ -297,7 +297,7 @@ pub fn break_around(d: doc.Document, book: font.Book, faces: Faces, index: u64, 
     }
     let j = Job { p, inks: [], tabs: d.tabs[p.tabs.to_u64()].clone(), step: std.num.max(twips(d.tab_width), 1.0), right }
     for s in para.spans {
-        j.inks.push(ink_of(d, book, faces, para.props, s.format))
+        j.inks.push(ink_of(d, book, faces, para, s.format))
         let o = d.formats[s.format.to_u64()].object.to_u64()
         if o != 0u64 && d.objects[o].place != 0u32 { out.anchors = (out.anchors * 65537u64 + o + 1u64) % 0xffffffffffc5u64 }
     }
@@ -307,7 +307,7 @@ pub fn break_around(d: doc.Document, book: font.Book, faces: Faces, index: u64, 
         out.level = at.1.to_u32()
         let lv: view doc.Level = d.lists[at.0].levels[at.1]
         let last = para.spans[para.spans.len() - 1u64].format
-        let c = lv.chars.over(doc.CharProps { underline: .None, object: 0u32, ..d.resolve_chars(last, para.props) })
+        let c = lv.chars.over(doc.CharProps { underline: .None, object: 0u32, ..d.resolve_text(last, para) })
         let slot = faces.slot(c)
         let size = std.num.max(c.size, 2u32).to_f32() / 2.0
         let w = text_width(book, faces, slot, size, label)

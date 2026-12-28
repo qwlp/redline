@@ -14,7 +14,7 @@ pub fn Document.import(mut d: Document, from: Document) -> Vec<Para> {
         if s.name.is_empty() { continue }
         let at = d.style_named(s.name)
         if at == 0u32 {
-            d.styles.push(Style { id: s.id.clone(), name: s.name.clone(), kind: s.kind, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: s.table, raw: "", changed: true })
+            d.styles.push(Style { id: s.id.clone(), name: s.name.clone(), kind: s.kind, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: s.table, bands: [], raw: "", changed: true })
             at = (d.styles.len() - 1u64).to_u32()
             fresh.push(i)
         }
@@ -26,6 +26,9 @@ pub fn Document.import(mut d: Document, from: Document) -> Vec<Para> {
         let p = d.paras_from(from, from.styles[i].paras, mut m)
         d.styles[to].chars = c
         d.styles[to].paras = p
+        let bands: Vec<Band> = []
+        for b in from.styles[i].bands { let bc = d.chars_from(from, b.chars, mut m); let bp = d.paras_from(from, b.paras, mut m); bands.push(Band { chars: bc, paras: bp, ..b.clone() }) }
+        d.styles[to].bands = move bands
         d.styles[to].based_on = m.styles.lookup(from.styles[i].based_on) ?? 0u32
         d.styles[to].next = m.styles.lookup(from.styles[i].next) ?? 0u32
     }

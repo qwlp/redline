@@ -1,0 +1,37 @@
+namespace engine
+
+test "months start on the right weekday" {
+    assert weekday(2026i64, 12i64) == 1i64 && weekday(2024i64, 2i64) == 3i64 && weekday(2000i64, 1i64) == 5i64
+}
+
+test "a table style dresses its parts, survives a file, and undoes" {
+    let e = start("x")
+    e.insert_table(4u64, 3u64)
+    let plain = e.d.cell_look(e.d.paras[e.caret.para].cell).1
+    let _ = e.run("table.style", Args.none().with("style", "Striped Table"))
+    let _ = e.run("table.look", Args.none().with("totalRow", "yes"))
+    let d = again(mut e)
+    let t = (d.tables.len() - 1u64).to_u32()
+    let at = d.cell_at(t, 0u64, 1u32)
+    let (one, two) = (d.cell_look(d.cell_at(t, 1u64, 1u32)).1, d.cell_look(d.cell_at(t, 2u64, 1u32)).1)
+    assert d.cell_look(at).1 != 0u32 && d.cell_look(at).1 != one && one != two
+    assert d.dress(d.cell_at(t, 3u64, 1u32)).chars.bold is .On
+    e.undo_once()
+    e.undo_once()
+    assert e.d.cell_look(e.d.paras[e.caret.para].cell).1 == plain
+}
+
+test "deleting cells moves the rest up or left" {
+    let e = start("x")
+    e.insert_table(3u64, 2u64)
+    let at = e.caret.para
+    for i in 0..6u64 { e.set_caret(doc.Pos { para: at + i, at: 0u64 }, false); e.insert("$i") }
+    e.set_caret(doc.Pos { para: at, at: 0u64 }, false)
+    let _ = e.run("table.deleteCells", Args.none().with("then", "up"))
+    let t = { let x = ""; for i in at..at + 6u64 { x.push("${e.d.paras[i].text}|") }; x }
+    assert t == "2|1|4|3||5|"
+    let _ = e.run("table.deleteCells", Args.none().with("then", "left"))
+    assert e.d.tables[e.d.table_of(at).to_u64()].rows[0u64].cells.len() == 1u64
+    assert e.d.paras[at].text == "1"
+    assert_laid_out(e)
+}

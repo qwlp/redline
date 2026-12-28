@@ -34,6 +34,7 @@ view.readPageColor|View|Reading|Paper||color:Colour:c=white/sepia/dark:white
 view.readLayout|View|Reading|Layout||layout:Layout:c=columns/paper:columns
 view.ruler|View|Show|Ruler||
 view.gridlines|View|Show|Gridlines||
+table.viewGridlines|Table|Look|Show cell edges||
 view.navigationPane|View|Show|Headings pane||
 view.focus|View|Show|Only the pages|F11|
 view.vertical|View|Zoom|Pages one above another||

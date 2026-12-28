@@ -296,7 +296,7 @@ pub fn Editor.run_styles(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             let key = ""
             for w in name.split(" ") { key.push(w) }
             while e.d.style_index(key) != 0u32 { key.push("1") }
-            e.d.styles.push(doc.Style { id: move key, name: name.clone(), kind: .Paragraph, based_on: base, next: 0u32, chars, paras, table: doc.TableProps {}, raw: "", changed: true })
+            e.d.styles.push(doc.Style { id: move key, name: name.clone(), kind: .Paragraph, based_on: base, next: 0u32, chars, paras, table: doc.TableProps {}, bands: [], raw: "", changed: true })
             e.looked(move old)
             let r = e.set_style(name)
             e.join_steps(2u64)

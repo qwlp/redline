@@ -95,7 +95,7 @@ pub fn Editor.format_here(e: Editor) -> u32 {
 }
 
 pub fn Editor.chars_here(e: Editor) -> doc.CharProps {
-    e.d.resolve_chars(e.format_here(), e.d.paras[e.range().0.para].props)
+    e.d.resolve_text(e.format_here(), e.d.paras[e.range().0.para])
 }
 
 pub fn Editor.commit(mut e: Editor, move patch: doc.Patch, anchor: doc.Pos, caret: doc.Pos, kind: Kind) {

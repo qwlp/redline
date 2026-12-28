@@ -668,7 +668,7 @@ pub fn Layout.x_at(l: Layout, d: doc.Document, book: font.Book, para: u64, line:
 priv fn width_of(d: doc.Document, book: font.Book, para: u64, f: Frag, at: u64) -> f32 {
     let face: view font.Face = book.faces[f.face.to_u64()]
     let scale = f.size / face.units.to_f32()
-    let c = d.resolve_chars(f.format, d.paras[para].props)
+    let c = d.resolve_text(f.format, d.paras[para])
     // An object or a tab is one step wide, however its character measures.
     if c.object != 0u32 || c.hidden is .On || d.paras[para].text.byte(f.from.to_u64()) == 9u8 { return f.width * (at - f.from.to_u64()).to_f32() / (f.to - f.from).to_f32() }
     let x: f32 = 0.0

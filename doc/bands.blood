@@ -1,0 +1,211 @@
+/// The parts of a table a style dresses differently: its first row, every other row and so on.
+namespace doc
+
+/// In the order they apply, later ones on top.
+@derive(Copy, Eq, Show)
+pub enum Part { Whole, OddCols, EvenCols, OddRows, EvenRows, FirstCol, LastCol, FirstRow, LastRow, TopLeft, TopRight, BottomLeft, BottomRight }
+
+pub const PARTS: [Part; 13] = [.Whole, .OddCols, .EvenCols, .OddRows, .EvenRows, .FirstCol, .LastCol, .FirstRow, .LastRow, .TopLeft, .TopRight, .BottomLeft, .BottomRight]
+pub const PART_NAMES: [str; 13] = ["wholeTable", "band1Vert", "band2Vert", "band1Horz", "band2Horz", "firstCol", "lastCol", "firstRow", "lastRow", "nwCell", "neCell", "swCell", "seCell"]
+
+pub struct Band { pub part: Part, pub table: TableProps, pub fill: u32, pub chars: CharProps, pub paras: ParaProps }
+
+/// Bits of `Table.look`: which parts of its style a table uses.
+pub const LOOK_FIRST_ROW: u32 = 0x20u32
+pub const LOOK_LAST_ROW: u32 = 0x40u32
+pub const LOOK_FIRST_COL: u32 = 0x80u32
+pub const LOOK_LAST_COL: u32 = 0x100u32
+pub const LOOK_NO_ROWS: u32 = 0x200u32
+pub const LOOK_NO_COLS: u32 = 0x400u32
+
+/// What a style gives one cell.
+@derive(Copy)
+pub struct Dress { pub table: TableProps, pub fill: u32, pub chars: CharProps, pub paras: ParaProps }
+
+priv const UNDRESSED: Dress = Dress { table: TableProps {}, fill: 0u32, chars: CharProps {}, paras: ParaProps {} }
+
+/// The style's own look for a cell, borders already sorted into the cell's four sides.
+pub fn Document.dress(d: Document, cell: u32) -> Dress {
+    let c: view Cell = d.cells[cell.to_u64()]
+    let t: view Table = d.tables[c.table.to_u64()]
+    if t.style == 0u32 { return UNDRESSED }
+    // Parents first, so that a style's own parts go over theirs.
+    let chain: Vec<u64> = []
+    let at = t.style.to_u64()
+    let plain = true
+    for _ in 0..32 {
+        if at == 0u64 || at >= d.styles.len() { break }
+        chain.push(at)
+        if !d.styles[at].bands.is_empty() || !(d.styles[at].chars == CharProps {}) { plain = false }
+        at = d.styles[at].based_on.to_u64()
+    }
+    if plain { return UNDRESSED }
+    let out = UNDRESSED
+    for s in chain { out.chars = out.chars.over(d.styles[s].chars) }
+    let rows = t.rows.len().to_u32()
+    let cols = t.grid.len().to_u32()
+    let (top, bottom) = (c.row == 0u32 && t.look & LOOK_FIRST_ROW != 0u32, c.row + 1u32 == rows && t.look & LOOK_LAST_ROW != 0u32 && rows > 1u32)
+    let (left, right) = (c.col == 0u32 && t.look & LOOK_FIRST_COL != 0u32, c.col + c.span >= cols && t.look & LOOK_LAST_COL != 0u32)
+    // Stripes count from after a first row or column that has its own look.
+    let r = c.row + (if t.look & LOOK_FIRST_ROW != 0u32 { 1u32 } else { 0u32 })
+    let k = c.col + (if t.look & LOOK_FIRST_COL != 0u32 { 1u32 } else { 0u32 })
+    let stripes = t.look & LOOK_NO_ROWS == 0u32 && !top && !bottom
+    let columns = t.look & LOOK_NO_COLS == 0u32 && !left && !right
+    for p in PARTS {
+        let here = match p {
+            .Whole => true, .OddCols => columns && k % 2u32 == 0u32, .EvenCols => columns && k % 2u32 == 1u32
+            .OddRows => stripes && r % 2u32 == 0u32, .EvenRows => stripes && r % 2u32 == 1u32
+            .FirstCol => left, .LastCol => right, .FirstRow => top, .LastRow => bottom
+            .TopLeft => top && left, .TopRight => top && right, .BottomLeft => bottom && left, .BottomRight => bottom && right
+        }
+        if !here { continue }
+        for i in 0..chain.len() {
+            for b in d.styles[chain[chain.len() - 1u64 - i]].bands {
+                if b.part != p { continue }
+                // Lines round a part are its cells' outer ones; the others are its inner lines.
+                let (wide, tall) = (p is .OddRows | .EvenRows | .FirstRow | .LastRow | .Whole, p is .OddCols | .EvenCols | .FirstCol | .LastCol | .Whole)
+                let g = b.table
+                let own = TableProps {
+                    top: if tall && c.row > 0u32 { g.across } else { g.top }, bottom: if tall && c.row + 1u32 < rows { g.across } else { g.bottom }
+                    left: if wide && c.col > 0u32 { g.down } else { g.left }, right: if wide && c.col + c.span < cols { g.down } else { g.right }
+                    across: Border {}, down: Border {}, ..g
+                }
+                out.table = own.over(out.table)
+                if b.fill != 0u32 { out.fill = b.fill }
+                out.chars = b.chars.over(out.chars)
+                out.paras = b.paras.over(out.paras)
+            }
+        }
+    }
+    out
+}
+
+/// A cell's lines and padding: its own, then the table's own, then its style's.
+pub fn Document.cell_look(d: Document, cell: u32) -> (TableProps, u32) {
+    let c: view Cell = d.cells[cell.to_u64()]
+    let t: view Table = d.tables[c.table.to_u64()]
+    let first = t.rows.is_empty() || t.rows[c.row.to_u64()].cells[0u64] == cell
+    let last = t.rows.is_empty() || t.rows[c.row.to_u64()].cells[t.rows[c.row.to_u64()].cells.len() - 1u64] == cell
+    let g = d.dress(cell)
+    let own = edges(t.own, c.row == 0u32, c.row.to_u64() + 1u64 >= t.rows.len(), first, last)
+    let base = edges(t.props, c.row == 0u32, c.row.to_u64() + 1u64 >= t.rows.len(), first, last)
+    let out = c.props.over(own).over(g.table).over(base)
+    // Right to left, a cell's start is its right side.
+    if t.rtl { let l = out.left; out.left = out.right; out.right = l; let w = out.pad_left; out.pad_left = out.pad_right; out.pad_right = w }
+    (out, if c.fill != 0u32 { c.fill } else { g.fill })
+}
+
+priv fn edges(p: TableProps, top: bool, bottom: bool, left: bool, right: bool) -> TableProps {
+    TableProps { top: if top { p.top } else { p.across }, bottom: if bottom { p.bottom } else { p.across }, left: if left { p.left } else { p.down }, right: if right { p.right } else { p.down }, ..p }
+}
+
+/// Fields of `now` that differ from what they were, over those already set.
+pub fn TableProps.changes(now: TableProps, was: TableProps, own: TableProps) -> TableProps {
+    let out = own
+    if now.top != was.top { out.top = now.top }
+    if now.left != was.left { out.left = now.left }
+    if now.bottom != was.bottom { out.bottom = now.bottom }
+    if now.right != was.right { out.right = now.right }
+    if now.across != was.across { out.across = now.across }
+    if now.down != was.down { out.down = now.down }
+    if now.pad_top != was.pad_top { out.pad_top = now.pad_top }
+    if now.pad_left != was.pad_left { out.pad_left = now.pad_left }
+    if now.pad_bottom != was.pad_bottom { out.pad_bottom = now.pad_bottom }
+    if now.pad_right != was.pad_right { out.pad_right = now.pad_right }
+    if now.indent != was.indent { out.indent = now.indent }
+    if now.align != was.align { out.align = now.align }
+    out
+}
+
+/// Run formatting in place: a table's style comes between the paragraph's style and the defaults.
+pub fn Document.resolve_text(d: Document, format: u32, p: Para) -> CharProps {
+    if p.cell == 0u32 || d.tables[d.cells[p.cell.to_u64()].table.to_u64()].style == 0u32 { return d.resolve_chars(format, p.props) }
+    let direct = d.formats[format.to_u64()]
+    if (d.review is .Final && direct.del != 0u32) || (d.review is .Original && direct.ins != 0u32) { direct.hidden = .On }
+    direct.over(d.style_chars(direct.style)).over(d.style_chars(d.para_style(p.props))).over(d.dress(p.cell).chars).over(d.default_chars)
+}
+
+/// Works out again what tables get from their styles, after styles changed.
+pub fn Document.restyle_tables(mut d: Document) {
+    for i in 1..d.tables.len() {
+        let (own, style) = (d.tables[i].own, d.tables[i].style)
+        if style != 0u32 { let p = own.over(d.style_table(style)).over(TABLE_BASE); d.tables[i].props = p }
+    }
+}
+
+/// A ready-made table look in one accent colour, added to the styles once. 0 if unknown.
+pub fn Document.table_look(mut d: Document, name: str, accent: u32, theme: Theme) -> u32 {
+    let full = if accent == 0u32 { name.clone() } else { "$name $accent" }
+    let at = d.style_named(full)
+    if at != 0u32 { return at }
+    let ink = if accent == 0u32 { COLOR_SET | 0x404040u32 } else { COLOR_SET | (theme.colors[3u64 + std.num.clamp(accent, 1u32, 6u32).to_u64()] & 0xffffffu32) }
+    let pale = tint(ink, 0.8)
+    let thin = Border { size: 4i32, color: tint(ink, 0.45) }
+    let line = Border { size: 4i32, color: COLOR_AUTO }
+    let heavy = Border { size: 12i32, color: ink }
+    let white = CharProps { bold: .On, color: COLOR_SET | 0xffffffu32 }
+    let strong = CharProps { bold: .On }
+    let table = TableProps {}
+    let bands: Vec<Band> = []
+    let band = Band { part: .FirstRow, table: TableProps {}, fill: 0u32, chars: CharProps {}, paras: ParaProps {} }
+    match name {
+        "Table Grid" => table = TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line }
+        "Striped Table" => {
+            table = TableProps { top: thin, bottom: thin, left: thin, right: thin, across: thin }
+            bands.push(Band { fill: ink, chars: white, ..band.clone() })
+            bands.push(Band { part: .OddRows, fill: pale, ..band.clone() })
+            bands.push(Band { part: .LastRow, chars: strong, table: TableProps { top: heavy }, ..band.clone() })
+            bands.push(Band { part: .FirstCol, chars: strong, ..band.clone() })
+            bands.push(Band { part: .LastCol, chars: strong, ..band.clone() })
+            bands.push(Band { part: .OddCols, fill: pale, ..band.clone() })
+        }
+        "Ruled Table" => {
+            table = TableProps { top: heavy, bottom: heavy, across: thin }
+            bands.push(Band { chars: CharProps { bold: .On, color: ink }, table: TableProps { bottom: heavy }, ..band.clone() })
+            bands.push(Band { part: .LastRow, chars: strong, table: TableProps { top: heavy }, ..band.clone() })
+            bands.push(Band { part: .FirstCol, chars: strong, ..band.clone() })
+            bands.push(Band { part: .LastCol, chars: strong, ..band.clone() })
+            bands.push(Band { part: .OddRows, fill: pale, ..band.clone() })
+            bands.push(Band { part: .OddCols, fill: pale, ..band.clone() })
+        }
+        "Boxed Table" => {
+            table = TableProps { top: thin, left: thin, bottom: thin, right: thin, across: thin, down: thin }
+            bands.push(Band { fill: pale, chars: strong, table: TableProps { bottom: heavy }, ..band.clone() })
+            bands.push(Band { part: .LastRow, chars: strong, table: TableProps { top: heavy }, ..band.clone() })
+            bands.push(Band { part: .FirstCol, chars: strong, fill: pale, ..band.clone() })
+            bands.push(Band { part: .LastCol, chars: strong, fill: pale, ..band.clone() })
+        }
+        "Solid Table" => {
+            table = TableProps { across: Border { size: 8i32, color: COLOR_SET | 0xffffffu32 }, down: Border { size: 8i32, color: COLOR_SET | 0xffffffu32 } }
+            bands.push(Band { part: .Whole, fill: pale, ..band.clone() })
+            bands.push(Band { fill: ink, chars: white, ..band.clone() })
+            bands.push(Band { part: .LastRow, fill: ink, chars: white, ..band.clone() })
+            bands.push(Band { part: .FirstCol, fill: ink, chars: white, ..band.clone() })
+            bands.push(Band { part: .LastCol, fill: ink, chars: white, ..band.clone() })
+            bands.push(Band { part: .OddRows, fill: tint(ink, 0.6), ..band.clone() })
+            bands.push(Band { part: .OddCols, fill: tint(ink, 0.6), ..band.clone() })
+        }
+        _ => return 0u32
+    }
+    d.add_table_style(full, table, move bands)
+}
+
+pub fn Document.add_table_style(mut d: Document, name: str, table: TableProps, move bands: Vec<Band>) -> u32 {
+    let id = ""
+    for c in name.chars() { if (c >= 48u32 && c <= 57u32) || (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32) { id.push(name_char(c)) } }
+    if id.is_empty() { id = "Table" }
+    let base = id.clone()
+    let n: u64 = 1u64
+    while d.style_index(id) != 0u32 { n += 1u64; id = "$base$n" }
+    d.styles.push(Style { id: move id, name: name.clone(), kind: .Other, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps { after: 0i32, line: 240i32, rule: .Multiple }, table, bands: move bands, raw: "", changed: true })
+    (d.styles.len() - 1u64).to_u32()
+}
+
+priv fn name_char(c: u32) -> str { let all = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"; let i = (if c <= 57u32 { c - 48u32 } else if c <= 90u32 { c - 55u32 } else { c - 61u32 }).to_u64(); all[i..i + 1u64].clone() }
+
+/// A colour mixed with white; `by` 1 is white.
+pub fn tint(c: u32, by: f32) -> u32 {
+    let out = COLOR_SET
+    for shift in [16u32, 8u32, 0u32] { let v = ((c >> shift) & 255u32).to_f32(); out |= std.num.clamp(v + (255.0 - v) * by, 0.0, 255.0).to_u32() << shift }
+    out
+}

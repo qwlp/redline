@@ -47,7 +47,19 @@ priv fn Editor.retheme(mut e: Editor, move next: doc.Theme) {
         // Headings take the heading font even when they had none of their own.
         if heading[i] && (c.font == 0u32 && e.d.styles[i].id != "Normal") && !(next.major == next.minor) { c.font = major_to }
         if c != e.d.styles[i].chars { e.d.styles[i].chars = c; e.d.styles[i].changed = true }
+        if !(e.d.styles[i].kind is .Other) { continue }
+        let bands = e.d.styles[i].bands.clone()
+        for b in mut bands {
+            b.fill = doc.recolored(b.fill, was, next)
+            b.chars = swapped(b.chars, major, major_to, minor, minor_to, was, next)
+            b.table = relined(b.table, was, next)
+        }
+        e.d.styles[i].bands = move bands
+        let t = relined(e.d.styles[i].table, was, next)
+        e.d.styles[i].table = t
+        e.d.styles[i].changed = true
     }
+    e.d.restyle_tables()
     e.d.theme_now = next.clone()
     e.d.theme_changed = true
     e.looked(move old)
@@ -127,4 +139,18 @@ pub fn Editor.run_design(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         _ => return unknown(id)
     }
     done()
+}
+
+/// The document's theme, or the plain one if it has none.
+pub fn Editor.theme_here(e: Editor) -> doc.Theme { if e.d.theme_now.colors.len() < 12u64 { plain_theme() } else { e.d.theme_now.clone() } }
+
+priv fn relined(p: doc.TableProps, was: doc.Theme, next: doc.Theme) -> doc.TableProps {
+    let on = p
+    on.top.color = doc.recolored(p.top.color, was, next)
+    on.left.color = doc.recolored(p.left.color, was, next)
+    on.bottom.color = doc.recolored(p.bottom.color, was, next)
+    on.right.color = doc.recolored(p.right.color, was, next)
+    on.across.color = doc.recolored(p.across.color, was, next)
+    on.down.color = doc.recolored(p.down.color, was, next)
+    on
 }

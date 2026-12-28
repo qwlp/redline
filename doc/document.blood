@@ -32,6 +32,8 @@ pub struct Style {
     pub chars: CharProps
     pub paras: ParaProps
     pub table: TableProps
+    /// For a table's style: looks for parts of it.
+    pub bands: Vec<Band>
     /// As read, and whether it differs since.
     pub raw: str
     pub changed: bool
@@ -196,7 +198,7 @@ pub fn Document.new() -> Document {
         next_rev: 1u64
     }
     let _ = d.intern(CharProps {})
-    d.styles.push(Style { id: "", name: "", kind: .Other, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: TableProps {}, raw: "", changed: false })
+    d.styles.push(Style { id: "", name: "", kind: .Other, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: TableProps {}, bands: [], raw: "", changed: false })
     d
 }
 
@@ -206,7 +208,7 @@ pub fn Document.blank() -> Document {
     let face = d.font_index("Aptos")
     d.default_chars = CharProps { font: face, size: 24u32 }
     d.default_paras = ParaProps { after: 160i32, line: 278i32, rule: .Multiple, widow: .On }
-    d.styles.push(Style { id: "Normal", name: "Normal", kind: .Paragraph, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: TableProps {}, raw: "", changed: false })
+    d.styles.push(Style { id: "Normal", name: "Normal", kind: .Paragraph, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: TableProps {}, bands: [], raw: "", changed: false })
     d.push_para("", ParaProps {}, 0u32)
     d
 }
@@ -248,7 +250,7 @@ pub fn Document.push_para(mut d: Document, text: str, props: ParaProps, format: 
 /// Style chains deeper than this are cut, so a hostile file cannot loop.
 priv const MAX_STYLE_DEPTH: u64 = 32u64
 
-priv fn Document.style_chars(d: Document, style: u32) -> CharProps {
+pub fn Document.style_chars(d: Document, style: u32) -> CharProps {
     let out = CharProps {}
     let at = style.to_u64()
     for _ in 0..MAX_STYLE_DEPTH {
@@ -270,7 +272,7 @@ pub fn Document.resolve_at(d: Document, para: u64) -> ParaProps {
     let p: view Para = d.paras[para]
     let table = d.tables[d.cells[p.cell.to_u64()].table.to_u64()].style
     let s = d.style_paras(d.para_style(p.props))
-    p.props.over(d.list_paras(p.props)).over(s).over(d.list_paras(s)).over(d.style_paras(table)).over(d.default_paras)
+    p.props.over(d.list_paras(p.props)).over(s).over(d.list_paras(s)).over(if table == 0u32 { ParaProps {} } else { d.dress(p.cell).paras.over(d.style_paras(table)) }).over(d.default_paras)
 }
 
 priv fn Document.style_paras(d: Document, style: u32) -> ParaProps {
@@ -312,6 +314,7 @@ pub fn Document.wear(mut d: Document, move k: Look) -> Look {
     d.even_heads = even_heads
     d.page_color = page_color
     d.tab_width = tab_width
+    d.restyle_tables()
     old
 }
 
@@ -372,7 +375,7 @@ pub fn Document.usual_style(mut d: Document, name: str) -> u32 {
     }
     let id = ""
     for w in name.split(" ") { if !w.is_empty() { id.push(w[0u64..1u64].upper()); id.push(w[1u64..w.len()]) } }
-    d.styles.push(Style { id: move id, name: name.clone(), kind, based_on: if kind is .Paragraph { based } else { 0u32 }, next: if low.starts_with("heading") || low == "title" { based } else { 0u32 }, chars: c, paras: p, table: TableProps {}, raw: "", changed: true })
+    d.styles.push(Style { id: move id, name: name.clone(), kind, based_on: if kind is .Paragraph { based } else { 0u32 }, next: if low.starts_with("heading") || low == "title" { based } else { 0u32 }, chars: c, paras: p, table: TableProps {}, bands: [], raw: "", changed: true })
     (d.styles.len() - 1u64).to_u32()
 }
 

@@ -415,6 +415,7 @@ priv fn style_xml(mut d: doc.Document, i: u64) -> str fails { Error } {
     let (chars, paras) = (d.styles[i].chars, d.styles[i].paras)
     let rpr = chars_xml(mut d, chars)?
     let ppr = paras_xml(mut d, paras)?
+    let parts = if d.styles[i].kind is .Other { bands_xml(mut d, i)? } else { "" }
     let s: view doc.Style = d.styles[i]
     let kids = if s.raw.is_empty() { [] } else { children(s.raw)? }
     let kind = match s.kind { .Paragraph => "paragraph", .Character => "character", .Other => "table" }
@@ -426,7 +427,7 @@ priv fn style_xml(mut d: doc.Document, i: u64) -> str fails { Error } {
     out.push("<w:qFormat/>")
     out.push(ppr)
     out.push(rpr)
-    for k in kids { if k.0.starts_with("tbl") || k.0 == "trPr" || k.0 == "tcPr" { out.push(k.1) } }
+    out.push(parts)
     out.push("</w:style>")
     out
 }

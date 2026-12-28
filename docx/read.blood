@@ -461,7 +461,7 @@ priv fn read_styles(mut d: doc.Document, theme: doc.Theme, move data: Vec<u8>) f
                         _ => {}
                     }
                 }
-                d.styles.push(doc.Style { id: move id, name: move name, kind, based_on: 0u32, next: 0u32, chars: doc.CharProps {}, paras: doc.ParaProps {}, table: table_props, raw: move whole, changed: false })
+                d.styles.push(doc.Style { id: move id, name: move name, kind, based_on: 0u32, next: 0u32, chars: doc.CharProps {}, paras: doc.ParaProps {}, table: table_props, bands: [], raw: move whole, changed: false })
                 nexts.push(move next)
                 parents.push(move parent)
                 bodies.push((move chars, move paras))
@@ -475,6 +475,7 @@ priv fn read_styles(mut d: doc.Document, theme: doc.Theme, move data: Vec<u8>) f
         d.styles[i].based_on = d.style_index(parents[i])
         d.styles[i].next = d.style_index(nexts[i])
         if !bodies[i].0.is_empty() { let p = parse_chars(bodies[i].0, mut d, theme)?; d.styles[i].chars = p }
+        if d.styles[i].kind is .Other { let whole = d.styles[i].raw.clone(); let b = read_bands(mut d, theme, whole)?; d.styles[i].bands = move b }
         if !bodies[i].1.is_empty() { let p = parse_para(bodies[i].1, mut d)?; d.styles[i].paras = p }
     }
 }

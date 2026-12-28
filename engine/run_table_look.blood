@@ -1,0 +1,243 @@
+/// Table styles, properties and ready-made tables.
+namespace engine
+
+priv const LOOKING: str = " table.style table.look table.newStyle table.modifyStyle table.deleteStyle table.properties table.altText table.rtl table.deleteCells table.quick "
+
+pub fn is_table_look(id: str) -> bool { LOOKING.contains(" $id ") }
+
+/// Changes the caret's table's own record, leaving its cells as they are.
+priv fn Editor.with_table(mut e: Editor, move t: doc.Table) {
+    let x = e.draft()
+    let (own, style, look, rtl) = (t.own, t.style, t.look, t.rtl)
+    let (title, alt) = (t.title.clone(), t.alt.clone())
+    let caret = e.caret
+    e.adopt(move x, .None)
+    let n = e.d.table_of(e.caret.para).to_u64()
+    e.d.tables[n].own = own
+    e.d.tables[n].style = style
+    e.d.tables[n].look = look
+    e.d.tables[n].rtl = rtl
+    e.d.tables[n].title = move title
+    e.d.tables[n].alt = move alt
+    e.d.tables[n].changed = true
+    e.d.tables[n].props = own.over(e.d.style_table(style)).over(doc.TABLE_BASE)
+    e.set_caret(caret, false)
+    let (first, end) = e.d.table_range(caret.para)
+    for i in first..end { let r = e.d.stamp(); e.d.paras[i].rev = r }
+    e.l.full(e.d, e.book, e.faces)
+}
+
+/// The parts of a style the dialog can set, over what it had.
+priv fn parts(a: Args, move was: Vec<doc.Band>) -> Vec<doc.Band> {
+    let out = move was
+    for x in [("header", doc.Part.FirstRow), ("total", doc.Part.LastRow), ("first", doc.Part.FirstCol), ("stripes", doc.Part.OddRows)] {
+        let (fill, ink) = (a.color("${x.0}Fill"), a.color("${x.0}Text"))
+        let bold = a.has("${x.0}Bold")
+        if fill == 0u32 && ink == 0u32 && !bold { continue }
+        let at: Option<u64> = .None
+        for i in 0..out.len() { if out[i].part == x.1 { at = .Some(i) } }
+        let b = if at is .Some(i) { out[i].clone() } else { doc.Band { part: x.1, table: doc.TableProps {}, fill: 0u32, chars: doc.CharProps {}, paras: doc.ParaProps {} } }
+        if fill != 0u32 { b.fill = fill }
+        if ink != 0u32 { b.chars.color = ink }
+        if bold { b.chars.bold = if a.yes("${x.0}Bold") { .On } else { .Off } }
+        if at is .Some(i) { out[i] = move b } else { out.push(move b) }
+    }
+    out
+}
+
+priv fn lines(a: Args, was: doc.TableProps) -> doc.TableProps {
+    if !a.has("lines") { return was }
+    let line = side(eighths(a), a.color("lineColor"))
+    let off = doc.Border { size: 0i32 }
+    match a.text("lines") {
+        "all" => doc.TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line, ..was }
+        "rows" => doc.TableProps { top: line, left: off, bottom: line, right: off, across: line, down: off, ..was }
+        "outside" => doc.TableProps { top: line, left: line, bottom: line, right: line, across: off, down: off, ..was }
+        "none" => doc.TableProps { top: off, left: off, bottom: off, right: off, across: off, down: off, ..was }
+        _ => was
+    }
+}
+
+pub fn Editor.run_table_look(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    if id == "table.quick" { return e.quick_table(a.text("kind")) }
+    if !e.in_table() { return .Err("Put the caret in a table first") }
+    let t = e.d.tables[e.d.table_of(e.caret.para).to_u64()].clone()
+    match id {
+        "table.style" => {
+            let name = a.text("style")
+            let old = e.d.look()
+            let n = e.d.styles.len()
+            let s = e.d.style_named(name)
+            if s == 0u32 { s = e.d.table_look(name, std.num.clamp(a.int("accent", 1i32), 0i32, 6i32).to_u32(), e.theme_here()) } else if !(e.d.styles[s.to_u64()].kind is .Other) { return .Err("$name isn't a table style") }
+            if s == 0u32 { return .Err("There is no table style called $name") }
+            let made = e.d.styles.len() > n
+            if made { e.looked(move old) }
+            t.style = s
+            // The style decides the lines and shading from here on.
+            t.own = doc.TableProps { indent: t.own.indent, align: t.own.align }
+            e.with_table(move t)
+            if made { e.join_steps(2u64) }
+        }
+        "table.look" => {
+            for x in [("headerRow", doc.LOOK_FIRST_ROW, true), ("totalRow", doc.LOOK_LAST_ROW, true), ("firstColumn", doc.LOOK_FIRST_COL, true), ("lastColumn", doc.LOOK_LAST_COL, true), ("bandedRows", doc.LOOK_NO_ROWS, false), ("bandedColumns", doc.LOOK_NO_COLS, false)] {
+                if !a.has(x.0) { continue }
+                if a.yes(x.0) == x.2 { t.look = t.look | x.1 } else { t.look = t.look & ~x.1 }
+            }
+            e.with_table(move t)
+        }
+        "table.newStyle" => {
+            let name = a.text("name").trim().clone()
+            if name.is_empty() { return .Err("Type a name") }
+            if e.d.style_named(name) != 0u32 { return .Err("There is already a style called $name") }
+            let old = e.d.look()
+            let table = if t.style == 0u32 { t.own } else { e.d.style_table(t.style) }
+            let bands: Vec<doc.Band> = if t.style == 0u32 { [] } else { e.d.styles[t.style.to_u64()].bands.clone() }
+            let s = e.d.add_table_style(name, lines(a, table), parts(a, move bands))
+            e.looked(move old)
+            t.style = s
+            t.own = doc.TableProps { indent: t.own.indent, align: t.own.align }
+            e.with_table(move t)
+            e.join_steps(2u64)
+        }
+        "table.modifyStyle" | "table.deleteStyle" => {
+            let s = (if a.has("style") { e.d.style_named(a.text("style")) } else { t.style }).to_u64()
+            if s == 0u64 || !(e.d.styles[s].kind is .Other) { return .Err("This table has no style to change") }
+            let old = e.d.look()
+            if id == "table.modifyStyle" {
+                let (table, bands) = (e.d.styles[s].table, e.d.styles[s].bands.clone())
+                e.d.styles[s].table = lines(a, table)
+                e.d.styles[s].bands = parts(a, move bands)
+                e.d.styles[s].changed = true
+            } else {
+                // Its place in the list stays, empty, so that other styles keep theirs.
+                let name = e.d.styles[s].name.clone()
+                let grid = e.d.table_look("Table Grid", 0u32, e.theme_here())
+                if grid.to_u64() == s { return .Err("This style is what tables fall back to") }
+                e.d.styles[s].name = "$name (deleted)"
+                e.d.styles[s].bands.clear()
+                e.d.styles[s].table = doc.TableProps {}
+                e.d.styles[s].based_on = grid
+                e.d.styles[s].changed = true
+            }
+            e.d.restyle_tables()
+            e.looked(move old)
+        }
+        "table.altText" => { t.title = a.text("title"); t.alt = a.text("text"); e.with_table(move t) }
+        "table.rtl" => { t.rtl = if a.has("on") { a.yes("on") } else { !t.rtl }; e.with_table(move t) }
+        "table.properties" => {
+            let x = e.draft()
+            let steps: u64 = 1u64
+            if a.has("width") {
+                let w = a.twips("width", 0i32)
+                let total: i32 = 0i32
+                for g in x.grid { total += g }
+                if w < 200i32 * x.grid.len().to_i32() { return .Err("Each column needs at least 10 points") }
+                for g in mut x.grid { g = (g.to_i64() * w.to_i64() / std.num.max(total, 1i32).to_i64()).to_i32() }
+                for r in mut x.plans { for p in mut r { p.cell.resized = true } }
+                e.adopt(move x, .None)
+                steps = 2u64
+            }
+            let v = e.d.tables[e.d.table_of(e.caret.para).to_u64()].clone()
+            match a.text("align") { "left" => v.own.align = .Left, "center" => v.own.align = .Center, "right" => v.own.align = .Right, _ => {} }
+            v.own.indent = a.twips("indent", v.own.indent)
+            if a.has("padTop") { v.own.pad_top = std.num.max(a.twips("padTop", 0i32), 0i32) }
+            if a.has("padBottom") { v.own.pad_bottom = std.num.max(a.twips("padBottom", 0i32), 0i32) }
+            if a.has("padLeft") { v.own.pad_left = std.num.max(a.twips("padLeft", 0i32), 0i32) }
+            if a.has("padRight") { v.own.pad_right = std.num.max(a.twips("padRight", 0i32), 0i32) }
+            if a.has("title") { v.title = a.text("title") }
+            if a.has("text") { v.alt = a.text("text") }
+            e.with_table(move v)
+            e.join_steps(steps)
+        }
+        "table.deleteCells" => {
+            match a.text("then") { "row" => { e.edit_table(.DeleteRow); return done() }, "column" => { e.edit_table(.DeleteColumn); return done() }, _ => {} }
+            let b = e.block()
+            let x = e.draft()
+            for r in 0..x.plans.len() { for p in x.plans[r] { if !(p.cell.merge is .None) { return .Err("Split the cells merged down the rows first") } } }
+            let up = a.text("then") == "up"
+            if up {
+                // Text below moves up; the cells left over at the foot are empty.
+                let tall = b.1 - b.0 + 1u64
+                for r in b.0..x.plans.len() { for k in 0..x.plans[r].len() {
+                    let c = x.plans[r][k].cell.clone()
+                    if c.col < b.2 || c.col > b.3 { continue }
+                    let from: u32 = 0u32
+                    if r + tall < x.plans.len() { for p in x.plans[r + tall] { if p.cell.col == c.col { from = p.from } } }
+                    x.plans[r][k] = doc.Plan { from, cell: move c }
+                } }
+            } else {
+                let gone = true
+                for r in b.0..b.1 + 1u64 {
+                    let list: Vec<doc.Plan> = []
+                    let col: u32 = 0u32
+                    let taken = std.mem.take(mut x.plans[r])
+                    for p in move taken { if inside(p.cell, r, b) { continue }; p.cell.col = col; col += p.cell.span; p.cell.resized = true; list.push(move p) }
+                    if !list.is_empty() { gone = false }
+                    x.plans[r] = move list
+                }
+                if gone { e.edit_table(.DeleteRow); return done() }
+                for r in b.0..b.1 + 1u64 { if x.plans[r].is_empty() { return .Err("That would leave a row without cells. Delete the rows instead") } }
+            }
+            let n = e.d.paras[e.caret.para].cell
+            let _ = n
+            e.adopt(move x, .None)
+        }
+        _ => return unknown(id)
+    }
+    done()
+}
+
+/// Tables with something in them already.
+priv fn Editor.quick_table(mut e: Editor, kind: str) -> Result<str, str> {
+    if e.in_table() { return .Err("Put the caret outside the table first") }
+    let rows: Vec<str> = []
+    let style = "Striped Table"
+    match kind {
+        "calendar" => {
+            let t = e.today
+            let months: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+            let first = weekday(t.year, t.month)
+            let leap = (t.year % 4i64 == 0i64 && t.year % 100i64 != 0i64) || t.year % 400i64 == 0i64
+            let days: i64 = match t.month { 2i64 => if leap { 29i64 } else { 28i64 }, 4i64 | 6i64 | 9i64 | 11i64 => 30i64, _ => 31i64 }
+            e.insert("${months[(std.num.clamp(t.month, 1i64, 12i64) - 1i64).to_u64()]} ${t.year}")
+            e.new_paragraph()
+            rows.push("Mon|Tue|Wed|Thu|Fri|Sat|Sun")
+            let day = 1i64 - first
+            while day <= days {
+                let line = ""
+                for i in 0..7i64 { if i > 0i64 { line.push("|") }; if day >= 1i64 && day <= days { line.push("$day") }; day += 1i64 }
+                rows.push(move line)
+            }
+            style = "Boxed Table"
+        }
+        "schedule" => { rows.push("Time|Monday|Tuesday|Wednesday|Thursday|Friday"); for h in 9..17 { rows.push("$h:00|||||") } }
+        "list" => { rows.push("Item|Needed"); for _ in 0..6 { rows.push("|") }; style = "Ruled Table" }
+        "invoice" => { rows.push("Item|Quantity|Price|Total"); for _ in 0..4 { rows.push("|||") }; rows.push("Total|||") }
+        "matrix" => { rows.push("|A|B|C|D"); for x in ["A", "B", "C", "D"] { rows.push("$x||||") }; style = "Boxed Table" }
+        _ => return .Err("There is no ready-made table called $kind")
+    }
+    let cols = rows[0u64].split("|").len()
+    let steps = e.undo.len()
+    e.insert_table(rows.len(), cols)
+    let at = e.caret.para
+    let made: Vec<doc.Para> = []
+    let i = at
+    for r in rows { for c in r.split("|") { let p = e.d.paras[i].clone(); p.text = c.clone(); p.spans = [doc.Span { end: c.len().to_u32(), format: 0u32 }]; made.push(move p); i += 1u64 } }
+    e.put(at, made.len(), move made)
+    e.set_caret(doc.Pos { para: at, at: 0u64 }, false)
+    let r = e.run_table_look("table.style", Args.none().with("style", style))
+    if kind == "invoice" { let _ = e.run_table_look("table.look", Args.none().with("totalRow", "yes")) }
+    e.set_caret(doc.Pos { para: at, at: 0u64 }, false)
+    if e.undo.len() > steps { e.join_steps(e.undo.len() - steps) }
+    r
+}
+
+/// Weekday of the first of a month, Monday being 0.
+priv fn weekday(year: i64, month: i64) -> i64 {
+    // January and February count as the end of the year before.
+    let y = if month < 3i64 { year - 1i64 } else { year }
+    let m = if month < 3i64 { month + 12i64 } else { month }
+    let sunday = (y + y / 4i64 - y / 100i64 + y / 400i64 + (13i64 * (m + 1i64)) / 5i64 + 1i64) % 7i64
+    // That counts from Saturday.
+    (sunday + 5i64) % 7i64
+}

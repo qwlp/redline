@@ -4,9 +4,9 @@ namespace engine
 
 /// Rebuilds the caret's table after `change` has edited its rows, cells and grid. Returns the new
 /// table's first paragraph.
-priv struct Draft { grid: Vec<i32>, rows: Vec<doc.Row>, plans: Vec<Vec<doc.Plan>> }
+pub struct Draft { pub grid: Vec<i32>, pub rows: Vec<doc.Row>, pub plans: Vec<Vec<doc.Plan>> }
 
-priv fn Editor.draft(e: Editor) -> Draft {
+pub fn Editor.draft(e: Editor) -> Draft {
     let t: view doc.Table = e.d.tables[e.d.table_of(e.caret.para).to_u64()]
     let out = Draft { grid: t.grid.clone(), rows: t.rows.clone(), plans: [] }
     for r in t.rows {
@@ -18,7 +18,7 @@ priv fn Editor.draft(e: Editor) -> Draft {
 }
 
 /// Puts a draft in place, with table-wide settings changed by `props`.
-priv fn Editor.adopt(mut e: Editor, move x: Draft, props: Option<doc.TableProps>) {
+pub fn Editor.adopt(mut e: Editor, move x: Draft, props: Option<doc.TableProps>) {
     let Draft { grid, rows, plans } = move x
     let para = e.caret.para
     let (first, _) = e.d.table_range(para)
@@ -26,9 +26,10 @@ priv fn Editor.adopt(mut e: Editor, move x: Draft, props: Option<doc.TableProps>
     let patch = e.d.rebuild(para, move grid, move rows, move plans)
     if props is .Some(p) {
         let n = e.d.tables.len() - 1u64
+        let now = p.changes(e.d.tables[n].props, e.d.tables[n].own)
+        e.d.tables[n].own = now
         e.d.tables[n].props = p
-        // The old markup would say otherwise; the new one names every border.
-        e.d.tables[n].raw = ""
+        e.d.tables[n].changed = true
     }
     e.did(move patch)
     let to = e.d.cell_at(e.d.table_of(first), row, col)
@@ -36,7 +37,7 @@ priv fn Editor.adopt(mut e: Editor, move x: Draft, props: Option<doc.TableProps>
 }
 
 /// Rows and grid columns the selection covers, last ones included.
-priv fn Editor.block(e: Editor) -> (u64, u64, u32, u32) {
+pub fn Editor.block(e: Editor) -> (u64, u64, u32, u32) {
     let (a, b) = e.range()
     let x: view doc.Cell = e.d.cells[e.d.paras[a.para].cell.to_u64()]
     let y: view doc.Cell = e.d.cells[e.d.paras[b.para].cell.to_u64()]
@@ -44,7 +45,7 @@ priv fn Editor.block(e: Editor) -> (u64, u64, u32, u32) {
     (x.row.to_u64(), y.row.to_u64(), std.num.min(x.col, y.col), std.num.max(x.col + x.span, y.col + y.span) - 1u32)
 }
 
-priv fn inside(c: doc.Cell, r: u64, b: (u64, u64, u32, u32)) -> bool { r >= b.0 && r <= b.1 && c.col >= b.2 && c.col <= b.3 }
+pub fn inside(c: doc.Cell, r: u64, b: (u64, u64, u32, u32)) -> bool { r >= b.0 && r <= b.1 && c.col >= b.2 && c.col <= b.3 }
 
 pub fn Editor.run_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
     if id == "table.fromText" { return e.table_from_text(a.text("separator")) }
@@ -195,7 +196,9 @@ pub fn Editor.run_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
                     }
                     rows.push(move row)
                 }
-                e.d.tables.push(doc.Table { rows: move rows, grid: old.grid.clone(), props: old.props, style: old.style, raw: old.raw.clone() })
+                let half_of = old.clone()
+                half_of.rows = move rows
+                e.d.tables.push(move half_of)
                 if half == 0u64 { made.push(new_para("", 0u32, 0u32)) }
             }
             e.put(first, end - first, move made)

@@ -297,20 +297,31 @@ priv fn paint_row(s: State, mut v: paper.Ink, r: layout.RowBox, ox: f32, oy: f32
     // All shading goes under all lines.
     for ix in cells {
         let (x, w) = d.cell_extent(ix)
-        let fill = d.cells[ix.to_u64()].fill
+        let fill = d.cell_look(ix).1
         if fill & doc.COLOR_SET != 0u32 { v.shape(paper.Shape { x: left + layout.twips(x) * k, y: top, w: layout.twips(w) * k, h: h, fill: (fill) }) }
     }
-    let p = t.props
     let last_row = r.row.to_u64() + 1u64 == t.rows.len()
     for i in 0..cells.len() {
         let c: view doc.Cell = d.cells[cells[i].to_u64()]
         let (x, w) = d.cell_extent(cells[i])
         let xa = left + layout.twips(x) * k
         let wide = layout.twips(w) * k
-        if !(c.merge is .Continue) { paint_edge(mut v, c.props.top.over(if r.row == 0u32 { p.top } else { p.across }), xa, top, wide, false, k) }
-        if last_row || !d.covered(r.table, r.row.to_u64() + 1u64, c.col) { paint_edge(mut v, c.props.bottom.over(if last_row { p.bottom } else { p.across }), xa, top + h, wide, false, k) }
-        paint_edge(mut v, c.props.left.over(if i == 0u64 { p.left } else { p.down }), xa, top, h, true, k)
-        paint_edge(mut v, c.props.right.over(if i + 1u64 == cells.len() { p.right } else { p.down }), xa + wide, top, h, true, k)
+        let e = d.cell_look(cells[i]).0
+        // Where two cells meet, the heavier line wins.
+        if r.row > 0u32 { let q = d.cell_look(d.cell_at(r.table, r.row.to_u64() - 1u64, c.col)).0.bottom; if q.size > e.top.size { e.top = q } }
+        if !last_row { let q = d.cell_look(d.cell_at(r.table, r.row.to_u64() + 1u64, c.col)).0.top; if q.size > e.bottom.size { e.bottom = q } }
+        let beside: (Option<u64>, Option<u64>) = (if i > 0u64 { .Some(i - 1u64) } else { .None }, if i + 1u64 < cells.len() { .Some(i + 1u64) } else { .None })
+        let (before, after) = if t.rtl { (beside.1, beside.0) } else { beside }
+        if before is .Some(j) { let q = d.cell_look(cells[j]).0.right; if q.size > e.left.size { e.left = q } }
+        if after is .Some(j) { let q = d.cell_look(cells[j]).0.left; if q.size > e.right.size { e.right = q } }
+        if s.panes.table_lines && s.window {
+            // Cells without lines get faint ones that never print.
+            for q in [(e.top, xa, top, wide, false), (e.bottom, xa, top + h, wide, false), (e.left, xa, top, h, true), (e.right, xa + wide, top, h, true)] { if q.0.size <= 0i32 { paint_edge(mut v, doc.Border { size: 1i32, color: doc.COLOR_SET | 0xa9c4ebu32 }, q.1, q.2, q.3, q.4, k) } }
+        }
+        if !(c.merge is .Continue) { paint_edge(mut v, e.top, xa, top, wide, false, k) }
+        if last_row || !d.covered(r.table, r.row.to_u64() + 1u64, c.col) { paint_edge(mut v, e.bottom, xa, top + h, wide, false, k) }
+        paint_edge(mut v, e.left, xa, top, h, true, k)
+        paint_edge(mut v, e.right, xa + wide, top, h, true, k)
     }
 }
 
@@ -360,7 +371,7 @@ priv fn author_color(d: doc.Document, rev: u32) -> u32 {
 
 priv fn paint_label(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, ox: f32, base: f32, b: Brush) {
     let f = q.label_at
-    let c = s.e.d.resolve_chars(f.format, p.props)
+    let c = s.e.d.resolve_text(f.format, p)
     let plain = doc.CharProps { spacing: doc.UNSET, caps: .Off, small_caps: .Off }
     let ink = ink_color(if f.leader != 0u32 { f.leader } else { c.color }, b.faint)
     // A bullet may come from a spare font.
@@ -380,7 +391,7 @@ priv fn paint_label(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, ox
 priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi: u32, ox: f32, base: f32, b: Brush) {
     let f = q.frags[fi.to_u64()]
     let k = b.k
-    let c = s.e.d.resolve_chars(f.format, p.props)
+    let c = s.e.d.resolve_text(f.format, p)
     if c.hidden is .On { return }
     let size = f.size * k
     let x = ox + f.x * k
