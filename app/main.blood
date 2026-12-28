@@ -140,6 +140,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     for i in 0..files.len() { if !files[i].is_empty() { r.font((SLOT_BASE + i.to_u32()).to_u8(), files[i]) } }
     let spec = ui.app.WindowSpec { theme: .Light, capacity: 512u64, ..ui.app.WindowSpec.standard(1200.0, 800.0) }
     let first = true
+    let shoot_at: u64 = 0u64
     let known = move found
     let everything = all_text(s.e.d)
     for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, everything) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
@@ -230,7 +231,10 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             s.pics.insert(p.key(), id)
             r.invalidate(ui.app.MAIN)
         }
-        if s.want is .Some(_) {
+        // A picture of the screen waits until this window's own dialog is off it.
+        let waits = if s.want is .Some(q) { q.0 == "insert.screenshot" && (shoot_at == 0u64 || now < shoot_at) } else { false }
+        if waits { if shoot_at == 0u64 { shoot_at = now + 400000000u64 }; r.set_idle_wait_ms(20u64); r.invalidate(ui.app.MAIN) } else { shoot_at = 0u64 }
+        if s.want is .Some(_) && !waits {
             let .Some(w) = std.mem.replace(mut s.want, .None) else { continue }
             if is_pen(w.0) {
                 let given = std.mem.replace(mut s.given, engine.Args.none())

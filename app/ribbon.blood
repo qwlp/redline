@@ -295,7 +295,9 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
         ui.kit.dialog(mut v, "hunt", true, "Search commands", s.theme(), .Close) { mut v =>
             ui.kit.field(mut v, "text", "What do you want to do?", f, s.theme(), { move e => .Hunt { edit: move e } })
             v.key(.Enter, ui.Mods {}, .Submit)
-            for i in s.matches(f.value) { row_button(s, mut v, s.commands[i]) }
+            let found = s.matches(f.value)
+            for i in found { row_button(s, mut v, s.commands[i]) }
+            if found.is_empty() && !f.value.trim().is_empty() { v.text("none", "Nothing has that name. Try another word", v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })) }
         }
         return
     }
@@ -356,22 +358,46 @@ priv fn row_button(s: State, mut v: ui.View<Msg>, x: engine.Command) {
     v.button_styled(x.id, if x.key.is_empty() { x.label.clone() } else { "${x.label}   ${x.key}" }, st, .Do { id: x.id.clone() })
 }
 
-/// The commands whose names hold every word typed, best first.
+/// Other words people use for a command: its id, then the words.
+priv const ALSO: [(str, str); 40] = [
+    ("file.exportPdf", "pdf save as"), ("file.print", "printer paper"), ("file.share", "mail send share"), ("file.encrypt", "password lock protect"),
+    ("review.restrict", "protect read only lock"), ("insert.onlinePicture", "online internet image photo"), ("insert.picture", "image photo jpg png"), ("insert.screenshot", "screen capture snip"),
+    ("format.strikethrough", "strike through cross out"), ("format.superscript", "raise power"), ("format.subscript", "lower"), ("format.highlight", "marker pen"),
+    ("format.color", "font text colour"), ("format.font", "typeface family"), ("format.size", "font text size"), ("format.clear", "remove formatting plain"),
+    ("format.changeCase", "uppercase lowercase capitals"), ("edit.replace", "find and substitute change"), ("edit.find", "search look"), ("edit.goto", "jump page"),
+    ("para.lineSpacing", "double space single"), ("para.bullets", "bulleted list points"), ("para.numbering", "numbered list"), ("para.alignCenter", "centre middle"),
+    ("references.toc", "table of contents index headings"), ("references.citation", "cite reference source"), ("references.footnote", "note bottom"), ("insert.equation", "math maths formula"),
+    ("insert.symbol", "special character emoji sign"), ("insert.link", "hyperlink url web address"), ("insert.textBox", "text box frame"), ("insert.pageNumber", "numbers footer"),
+    ("layout.orientation", "landscape portrait turn"), ("layout.size", "paper a4 letter"), ("layout.margins", "border space edge"), ("layout.break", "section page column"),
+    ("review.wordCount", "count characters statistics"), ("review.spelling", "spell check grammar"), ("review.trackChanges", "revisions redline"), ("review.readAloud", "speak voice listen speech"),
+]
+
+/// The commands whose names hold every word typed, best first; then those known by other words.
 pub fn State.matches(s: State, text: str) -> Vec<u64> {
     let out: Vec<u64> = []
     let want = text.trim().lower()
     if want.is_empty() { return out }
-    for pass in 0..3u32 {
+    let words: Vec<str> = []
+    for w in want.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    for pass in 0..4u32 {
         for i in 0..s.commands.len() {
             if out.len() >= 9u64 { return out }
             let x: view engine.Command = s.commands[i]
-            if x.id.starts_with("caret.") || x.id == "text.insert" || x.id == "select.range" { continue }
+            if x.id.starts_with("caret.") || x.id == "text.insert" || x.id == "select.range" || out.contains(i) { continue }
             let label = x.label.lower()
             // The whole name first, then names that begin so.
             let rank = if label == want { 0u32 } else if label.starts_with(want) { 1u32 } else { 2u32 }
+            if pass == rank && rank < 2u32 { out.push(i); continue }
+            if pass < 2u32 { continue }
+            let names = "$label ${x.group.lower()}"
+            if pass == 3u32 {
+                names.push(" ${x.tab.lower()} ${x.id.lower()}")
+                for a in ALSO { if a.0 == x.id { names.push(" ${a.1}") } }
+                for f in x.fields { names.push(" ${f.label.lower()}") }
+            }
             let all = true
-            for w in want.split(" ") { if !label.contains(w) && !x.group.lower().contains(w) { all = false } }
-            if pass == rank && (all || rank < 2u32) { out.push(i) }
+            for w in words { if !names.contains(w) { all = false } }
+            if all { out.push(i) }
         }
     }
     out
