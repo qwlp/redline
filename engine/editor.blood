@@ -49,6 +49,8 @@ pub struct Editor {
     /// How often Go back was used in a row.
     pub back: u64
     pub spell: Spell
+    /// Equations are written in LaTeX.
+    pub tex: bool = false
     pub habits: proof.Habits
     /// Commands kept for a macro, while recording one.
     pub recording: Option<Vec<str>>

@@ -48,6 +48,9 @@ priv fn run_commands(args: Vec<str>) -> u8 needs { std.sys.Host } {
         }
     }
     e.open_story(0u32)
+    let hopeless: Vec<u32> = []
+    let text = all_text(e.d)
+    let _ = cover(mut e.book, mut e.faces, mut known, mut hopeless, text)
     if save_as(mut e, args[2u64]) is .Some(m) { std.sys.Stdio.eprintln(m); return 1u8 }
     std.sys.Stdio.eprintln("Saved ${args[2u64]}.${left_out(args[2u64])}")
     0u8

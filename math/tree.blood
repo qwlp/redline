@@ -1,0 +1,113 @@
+/// Equations: what they are made of, and ways to write them in a line.
+namespace math
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// Things side by side.
+    Row
+    /// Letters, digits and signs; `flat` ones stand upright.
+    Run
+    /// [top, bottom]; `text` is "", "line", "skewed" or "none" for no bar.
+    Frac
+    /// [base, over], [base, under] and [base, under, over].
+    Sup
+    Sub
+    SubSup
+    /// The same, before the base.
+    Pre
+    /// [degree, inside].
+    Root
+    /// [from, to, what]; `text` is the sign and `flat` puts the limits above and below it.
+    Big
+    /// Parts between `open` and `close` with `text` between them.
+    Fence
+    /// [name, what].
+    Func
+    /// [base]; `text` is the mark.
+    Accent
+    /// [base]; a line below when `flat`, else above.
+    Bar
+    /// [base]; `text` is a brace or arrow, below when `flat`.
+    Brace
+    /// [base, limit].
+    Low
+    Upp
+    /// `cols` in each row.
+    Grid
+    /// One under another, meeting at each `&`.
+    Lines
+}
+
+@derive(Eq, Show)
+pub struct Node { pub kind: Kind, pub text: str, pub open: str, pub close: str, pub flat: bool, pub cols: u32, pub kids: Vec<Node> }
+
+/// An equation: on a line of its own, where it stands there (0 centre, 1 left, 2 right), and its number.
+pub struct Sum { pub node: Node, pub display: bool, pub side: u32, pub number: str }
+
+pub fn node(kind: Kind, text: str, move kids: Vec<Node>) -> Node { Node { kind, text: text.clone(), open: "", close: "", flat: false, cols: 0u32, kids: move kids } }
+pub fn row(move kids: Vec<Node>) -> Node { node(.Row, "", move kids) }
+pub fn run(t: str, flat: bool) -> Node { Node { kind: .Run, text: t.clone(), open: "", close: "", flat, cols: 0u32, kids: [] } }
+pub fn fence(open: str, close: str, move kids: Vec<Node>) -> Node { Node { kind: .Fence, text: "|", open: open.clone(), close: close.clone(), flat: false, cols: 0u32, kids: move kids } }
+/// Where something is still to be written.
+pub fn empty() -> Node { row([]) }
+
+pub fn Node.is_empty(n: Node) -> bool { n.kind is .Row && n.kids.is_empty() || n.kind is .Run && n.text.is_empty() }
+
+/// Rows within rows opened up, runs that can be one joined, and a row of one thing replaced by it
+/// except where a part of something is wanted.
+pub fn Node.tidy(move n: Node) -> Node {
+    let Node { kind, text, open, close, flat, cols, kids } = move n
+    let out: Vec<Node> = []
+    for k in move kids {
+        let k = k.tidy()
+        if kind is .Row {
+            if k.kind is .Row { let Node { kids: inner, .. } = move k; for q in move inner { add(mut out, move q) } } else { add(mut out, move k) }
+        } else { out.push(if k.kind is .Row { move k } else { row([move k]) }) }
+    }
+    Node { kind, text: move text, open: move open, close: move close, flat, cols, kids: move out }
+}
+
+priv fn add(mut out: Vec<Node>, move k: Node) {
+    if k.kind is .Run && k.text.is_empty() { return }
+    let n = out.len()
+    if n > 0u64 && k.kind is .Run && out[n - 1u64].kind is .Run && out[n - 1u64].flat == k.flat { out[n - 1u64].text.push(k.text); return }
+    out.push(move k)
+}
+
+/// All the text in it, to find fonts for.
+pub fn Node.letters(n: Node, mut out: str) {
+    out.push(n.text)
+    out.push(n.open)
+    out.push(n.close)
+    for k in n.kids { k.letters(mut out) }
+}
+
+/// Names and what they stand for; those in LaTeX only come after the bar.
+priv const NAMES: str = "alpha α beta β gamma γ delta δ epsilon ϵ varepsilon ε zeta ζ eta η theta θ vartheta ϑ iota ι kappa κ lambda λ mu μ nu ν xi ξ omicron ο pi π varpi ϖ rho ρ varrho ϱ sigma σ varsigma ς tau τ upsilon υ phi ϕ varphi φ chi χ psi ψ omega ω Gamma Γ Delta Δ Theta Θ Lambda Λ Xi Ξ Pi Π Sigma Σ Upsilon Υ Phi Φ Psi Ψ Omega Ω times × div ÷ pm ± mp ∓ cdot ⋅ ast ∗ star ⋆ circ ∘ bullet ∙ oplus ⊕ ominus ⊖ otimes ⊗ odot ⊙ le ≤ leq ≤ ge ≥ geq ≥ ne ≠ neq ≠ equiv ≡ approx ≈ cong ≅ sim ∼ simeq ≃ propto ∝ ll ≪ gg ≫ prec ≺ succ ≻ subset ⊂ supset ⊃ subseteq ⊆ supseteq ⊇ in ∈ ni ∋ notin ∉ cup ∪ cap ∩ setminus ∖ emptyset ∅ varnothing ∅ forall ∀ exists ∃ nexists ∄ neg ¬ wedge ∧ land ∧ vee ∨ lor ∨ to → rightarrow → leftarrow ← gets ← uparrow ↑ downarrow ↓ leftrightarrow ↔ Rightarrow ⇒ Leftarrow ⇐ Leftrightarrow ⇔ implies ⇒ iff ⇔ mapsto ↦ infty ∞ partial ∂ nabla ∇ hbar ℏ ell ℓ Re ℜ Im ℑ aleph ℵ beth ℶ angle ∠ perp ⊥ parallel ∥ mid ∣ vdash ⊢ models ⊨ therefore ∴ because ∵ ldots … dots … cdots ⋯ vdots ⋮ ddots ⋱ prime ′ degree ° dagger † top ⊤ bot ⊥ square □ triangle △ diamond ⋄ asymp ≍ doteq ≐ langle ⟨ rangle ⟩ lceil ⌈ rceil ⌉ lfloor ⌊ rfloor ⌋ sum ∑ prod ∏ coprod ∐ int ∫ iint ∬ iiint ∭ oint ∮ bigcup ⋃ bigcap ⋂ bigoplus ⨁ bigotimes ⨂ bigvee ⋁ bigwedge ⋀"
+
+pub fn named(name: str) -> Option<str> {
+    let t = NAMES.split(" ")
+    for i in 0..t.len() / 2u64 { if t[i * 2u64] == name { return .Some(t[i * 2u64 + 1u64].clone()) } }
+    .None
+}
+
+pub fn name_of(sign: str) -> Option<str> {
+    let t = NAMES.split(" ")
+    for i in 0..t.len() / 2u64 { if t[i * 2u64 + 1u64] == sign { return .Some(t[i * 2u64].clone()) } }
+    .None
+}
+
+pub const BIG: str = "∑∏∐∫∬∭∮⋃⋂⨁⨂⋁⋀"
+pub fn is_big(t: str) -> bool { !t.is_empty() && BIG.contains(t) }
+/// Integrals keep their limits beside them.
+pub fn is_integral(t: str) -> bool { "∫∬∭∮".contains(t) }
+
+pub const FUNCS: str = " sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh coth log ln lg exp det dim ker gcd arg deg hom Pr lim max min sup inf liminf limsup mod "
+pub fn is_func(t: str) -> bool { !t.is_empty() && FUNCS.contains(" $t ") }
+/// These have what they tend to below them.
+pub fn is_limit(t: str) -> bool { " lim max min sup inf liminf limsup det gcd Pr ".contains(" $t ") }
+
+/// Marks over a letter: the sign in the file and its name.
+pub const MARKS: [(str, str); 10] = [("\u{302}", "hat"), ("\u{303}", "tilde"), ("\u{307}", "dot"), ("\u{308}", "ddot"), ("\u{20d7}", "vec"), ("\u{30c}", "check"), ("\u{301}", "acute"), ("\u{300}", "grave"), ("\u{306}", "breve"), ("\u{304}", "bar")]
+
+pub fn sign(u: u32) -> str { std.text.from_scalar(u) }

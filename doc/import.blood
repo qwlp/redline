@@ -84,8 +84,12 @@ priv fn Document.paras_from(mut d: Document, from: Document, p: ParaProps, mut m
 
 /// Pictures come with their bytes. What refers to other parts of its file comes as its label.
 priv fn Document.object_from(mut d: Document, from: Document, o: Object) -> u32 {
-    let n = Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: 0u32, story: 0u32, w: o.w, h: o.h, place: 0u32, drawing: 0u32, finish: 0u32, alt: o.alt.clone(), name: o.name.clone() }
-    if o.media != 0u32 && !from.media[o.media.to_u64()].bytes.is_empty() {
+    let n = Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: 0u32, story: 0u32, w: o.w, h: o.h, place: 0u32, drawing: 0u32, finish: 0u32, alt: o.alt.clone(), name: o.name.clone(), sum: o.sum }
+    if o.sum != 0u32 {
+        let s: view math.Sum = from.sums[o.sum.to_u64()]
+        d.sums.push(math.Sum { node: s.node.clone(), display: s.display, side: s.side, number: s.number.clone() })
+        n.sum = (d.sums.len() - 1u64).to_u32()
+    } else if o.media != 0u32 && !from.media[o.media.to_u64()].bytes.is_empty() {
         let x: view Media = from.media[o.media.to_u64()]
         let k = d.media.len()
         d.media.push(Media { part: "word/media/import$k.${x.part.split(".")[x.part.split(".").len() - 1u64]}", bytes: x.bytes.clone() })

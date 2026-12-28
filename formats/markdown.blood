@@ -199,7 +199,7 @@ priv fn marked(d: doc.Document, p: doc.Para, heading: bool) -> str {
     for x in pieces(d, p) {
         if x.object != 0u64 {
             let o: view doc.Object = d.objects[x.object]
-            if o.kind is .Open && o.raw.starts_with("<w:hyperlink") { link = o.label.clone(); out.push("[") } else if o.kind is .Close && !link.is_empty() { out.push("]($link)"); link = "" } else { out.push(guard(object_text(d, x.object))) }
+            if o.sum != 0u32 { out.push("$${o.code}$") } else if o.kind is .Open && o.raw.starts_with("<w:hyperlink") { link = o.label.clone(); out.push("[") } else if o.kind is .Close && !link.is_empty() { out.push("]($link)"); link = "" } else { out.push(guard(object_text(d, x.object))) }
             continue
         }
         if x.look.hidden is .On { continue }

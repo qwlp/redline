@@ -1,0 +1,128 @@
+/// Equations written in a line.
+namespace math
+
+pub fn Node.line(n: Node, tex: bool) -> str { let out = ""; if tex { n.tex(mut out) } else { n.plain(mut out) }; out.trim().clone() }
+
+/// Whether it can stand after `^` without brackets.
+priv fn single(n: Node) -> bool {
+    if n.kind is .Row { return n.kids.len() == 1u64 && single(n.kids[0u64]) }
+    if !(n.kind is .Run) || n.flat || n.text.is_empty() { return false }
+    let digits = true
+    let count: u32 = 0u32
+    for c in n.text.chars() { let u: u32 = c; count += 1u32; if u < 0x30u32 || u > 0x39u32 { digits = false } }
+    digits || (count == 1u32 && (sticks(n) || n.text == "′"))
+}
+
+priv fn part_to(mut out: str, n: Node) { if single(n) { n.plain(mut out) } else { out.push("("); n.plain(mut out); out.push(")") } }
+
+/// A base that could be taken for something else is put in marks that don't show.
+priv fn base_to(mut out: str, n: Node) {
+    let safe = single(n) || (n.kind is .Row && n.kids.len() == 1u64 && (n.kids[0u64].kind is .Fence || n.kids[0u64].kind is .Run && n.kids[0u64].flat && is_func(n.kids[0u64].text)))
+    if safe { n.plain(mut out) } else { out.push("〖"); n.plain(mut out); out.push("〗") }
+}
+
+priv fn Node.plain(n: Node, mut out: str) {
+    match n.kind {
+        .Row => for k in n.kids { k.plain(mut out) }
+        .Run => {
+            if n.flat { if is_func(n.text) { if ends_letter(out) { out.push(" ") }; out.push(n.text) } else { out.push("\"${n.text.replace("\"", "”")}\"") }; return }
+            // Letters that spell a known name are kept apart.
+            let w = ""
+            for c in n.text.chars() {
+                let t = sign(c)
+                if letter(t) { w.push(t); if is_func(w) { out.push(" ") } } else { w = "" }
+                if t == "\\" || t == "\"" { continue }
+                out.push(t)
+            }
+        }
+        .Frac => { part_to(mut out, n.kids[0u64]); out.push(match n.text { "none" => "¦", "line" => "∕", "skewed" => "⁄", _ => "/" }); part_to(mut out, n.kids[1u64]); out.push(" ") }
+        .Sup => { base_to(mut out, n.kids[0u64]); out.push("^"); part_to(mut out, n.kids[1u64]); out.push(" ") }
+        .Sub => { base_to(mut out, n.kids[0u64]); out.push("_"); part_to(mut out, n.kids[1u64]); out.push(" ") }
+        .SubSup => { base_to(mut out, n.kids[0u64]); out.push("_"); part_to(mut out, n.kids[1u64]); out.push("^"); part_to(mut out, n.kids[2u64]); out.push(" ") }
+        .Pre => { out.push("(_"); part_to(mut out, n.kids[1u64]); out.push("^"); part_to(mut out, n.kids[2u64]); out.push(")"); base_to(mut out, n.kids[0u64]) }
+        .Root => { out.push("√("); if !n.kids[0u64].is_empty() { n.kids[0u64].plain(mut out); out.push("&") }; n.kids[1u64].plain(mut out); out.push(")") }
+        .Big => {
+            out.push(n.text)
+            if !n.kids[0u64].is_empty() { out.push("_"); part_to(mut out, n.kids[0u64]) }
+            if !n.kids[1u64].is_empty() { out.push("^"); part_to(mut out, n.kids[1u64]) }
+            out.push("▒〖")
+            n.kids[2u64].plain(mut out)
+            out.push("〗")
+        }
+        .Fence => {
+            out.push(if n.open.is_empty() { "├" } else { n.open.clone() })
+            for i in 0..n.kids.len() { if i > 0u64 { out.push("│") }; n.kids[i].plain(mut out) }
+            out.push(if n.close.is_empty() { "┤" } else { n.close.clone() })
+        }
+        .Func => { if ends_letter(out) { out.push(" ") }; n.kids[0u64].plain(mut out); out.push("\u{2061}〖"); n.kids[1u64].plain(mut out); out.push("〗") }
+        .Accent => { if single(n.kids[0u64]) { n.kids[0u64].plain(mut out) } else { out.push("("); n.kids[0u64].plain(mut out); out.push(")") }; out.push(n.text) }
+        .Bar => { out.push(if n.flat { "▁" } else { "¯" }); part_to(mut out, n.kids[0u64]) }
+        .Brace => { out.push(if n.flat { "⏟" } else { "⏞" }); part_to(mut out, n.kids[0u64]) }
+        .Low => { base_to(mut out, n.kids[0u64]); out.push("┬"); part_to(mut out, n.kids[1u64]) }
+        .Upp => { base_to(mut out, n.kids[0u64]); out.push("┴"); part_to(mut out, n.kids[1u64]) }
+        .Grid | .Lines => {
+            out.push(if n.kind is .Grid { "■(" } else { "█(" })
+            for i in 0..n.kids.len() {
+                if i > 0u64 { out.push(if n.kind is .Grid && i.to_u32() % std.num.max(n.cols, 1u32) != 0u32 { "&" } else { "@" }) }
+                n.kids[i].plain(mut out)
+            }
+            out.push(")")
+        }
+    }
+}
+
+priv fn braces(mut out: str, n: Node) { out.push("{"); n.tex(mut out); out.push("}") }
+
+priv fn tex_sign(t: str) -> str { match t { "" => ".", "{" => "\\{", "}" => "\\}", "‖" => "\\|", _ => if name_of(t) is .Some(x) { "\\$x" } else { t.clone() } } }
+
+priv fn Node.tex(n: Node, mut out: str) {
+    match n.kind {
+        .Row => for k in n.kids { k.tex(mut out) }
+        .Run => {
+            if n.flat { if is_func(n.text) { out.push("\\${n.text} ") } else { out.push("\\text{${n.text.replace("}", "")}}") }; return }
+            for c in n.text.chars() {
+                let t = sign(c)
+                if name_of(t) is .Some(x) { out.push("\\$x ") } else { out.push(match t { "−" => "-", "∗" => "*", "{" => "\\{", "}" => "\\}", "#" => "\\#", "%" => "\\%", "$" => "\\$", "_" => "\\_", "\u{2003}" => "\\quad ", _ => t }) }
+            }
+        }
+        .Frac => { out.push("\\frac"); braces(mut out, n.kids[0u64]); braces(mut out, n.kids[1u64]) }
+        .Sup => { braces(mut out, n.kids[0u64]); out.push("^"); braces(mut out, n.kids[1u64]) }
+        .Sub => { braces(mut out, n.kids[0u64]); out.push("_"); braces(mut out, n.kids[1u64]) }
+        .SubSup => { braces(mut out, n.kids[0u64]); out.push("_"); braces(mut out, n.kids[1u64]); out.push("^"); braces(mut out, n.kids[2u64]) }
+        .Pre => { out.push("{}_"); braces(mut out, n.kids[1u64]); out.push("^"); braces(mut out, n.kids[2u64]); braces(mut out, n.kids[0u64]) }
+        .Root => { out.push("\\sqrt"); if !n.kids[0u64].is_empty() { out.push("["); n.kids[0u64].tex(mut out); out.push("]") }; braces(mut out, n.kids[1u64]) }
+        .Big => {
+            out.push(tex_sign(n.text))
+            if n.flat != !is_integral(n.text) { out.push(if n.flat { "\\limits" } else { "\\nolimits" }) }
+            if !n.kids[0u64].is_empty() { out.push("_"); braces(mut out, n.kids[0u64]) }
+            if !n.kids[1u64].is_empty() { out.push("^"); braces(mut out, n.kids[1u64]) }
+            braces(mut out, n.kids[2u64])
+        }
+        .Fence => {
+            out.push("\\left${tex_sign(n.open)} ")
+            for i in 0..n.kids.len() { if i > 0u64 { out.push("\\middle| ") }; n.kids[i].tex(mut out) }
+            out.push("\\right${tex_sign(n.close)} ")
+        }
+        .Func => { n.kids[0u64].tex(mut out); braces(mut out, n.kids[1u64]) }
+        .Accent => { let name = "hat"; for m in MARKS { if m.0 == n.text { name = m.1.clone() } }; out.push("\\$name"); braces(mut out, n.kids[0u64]) }
+        .Bar => { out.push(if n.flat { "\\underline" } else { "\\overline" }); braces(mut out, n.kids[0u64]) }
+        .Brace => { out.push(if n.flat { "\\underbrace" } else { "\\overbrace" }); braces(mut out, n.kids[0u64]) }
+        .Low | .Upp => {
+            if n.kind is .Low && n.kids[0u64].kids.len() == 1u64 && is_limit(n.kids[0u64].kids[0u64].text) { n.kids[0u64].tex(mut out); out.push("_"); braces(mut out, n.kids[1u64]); return }
+            out.push(if n.kind is .Low { "\\underset" } else { "\\overset" })
+            braces(mut out, n.kids[1u64])
+            braces(mut out, n.kids[0u64])
+        }
+        .Grid | .Lines => {
+            let what = if n.kind is .Grid { "matrix" } else { "aligned" }
+            out.push("\\begin{$what}")
+            for i in 0..n.kids.len() {
+                if i > 0u64 { out.push(if n.kind is .Grid && i.to_u32() % std.num.max(n.cols, 1u32) != 0u32 { "&" } else { "\\\\ " }) }
+                if n.kind is .Lines { let t = ""; n.kids[i].tex(mut t); out.push(t.replace("\\&", "&")) } else { n.kids[i].tex(mut out) }
+            }
+            out.push("\\end{$what}")
+        }
+    }
+}
+
+priv fn ends_letter(t: str) -> bool { if t.is_empty() { return false }; let b = t.byte(t.len() - 1u64) | 32u8; b >= 'a' && b <= 'z' }

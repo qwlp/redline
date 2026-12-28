@@ -1,0 +1,458 @@
+/// Laying equations out. Everything is measured from the start of the baseline, y going down.
+namespace math
+
+pub struct Piece { pub text: str, pub face: u32, pub size: f32, pub x: f32, pub y: f32, pub w: f32 }
+
+pub struct Shape { pub w: f32, pub up: f32, pub down: f32, pub pieces: Vec<Piece>
+    /// Filled pieces: bars, roots and brackets.
+    pub strokes: Vec<Vec<paper.Pt>> }
+
+/// Where letters come from: the equation's face and its slanted one.
+@derive(Copy)
+pub struct Pens { pub face: u32, pub slant: u32 }
+
+priv fn nothing() -> Shape { Shape { w: 0.0, up: 0.0, down: 0.0, pieces: [], strokes: [] } }
+
+priv fn Shape.put(mut s: Shape, move o: Shape, x: f32, y: f32) {
+    s.up = std.num.max(s.up, o.up - y)
+    s.down = std.num.max(s.down, o.down + y)
+    let Shape { pieces, strokes, .. } = move o
+    for p in move pieces { p.x += x; p.y += y; s.pieces.push(move p) }
+    for q in move strokes { for t in mut q { t.x += x; t.y += y }; s.strokes.push(move q) }
+}
+
+priv fn Shape.bar(mut s: Shape, x: f32, y: f32, w: f32, h: f32) { s.strokes.push([paper.Pt { x, y }, paper.Pt { x: x + w, y }, paper.Pt { x: x + w, y: y + h }, paper.Pt { x, y: y + h }]) }
+
+/// The slanted mathematical letter for a plain one.
+priv fn slanted(u: u32) -> u32 {
+    if u == 0x68u32 { return 0x210eu32 }
+    if u >= 0x41u32 && u <= 0x5au32 { return 0x1d434u32 + u - 0x41u32 }
+    if u >= 0x61u32 && u <= 0x7au32 { return 0x1d44eu32 + u - 0x61u32 }
+    if u >= 0x391u32 && u <= 0x3a9u32 { return u }
+    if u >= 0x3b1u32 && u <= 0x3c9u32 { return 0x1d6fcu32 + u - 0x3b1u32 }
+    u
+}
+
+/// Every character an equation may be drawn with.
+pub fn Node.drawn(n: Node) -> str {
+    let t = ""
+    n.letters(mut t)
+    let out = t.clone()
+    for c in t.chars() { let u = slanted(c); out.push(sign(u)) }
+    out
+}
+
+/// How high and deep a character reaches, in parts of its size.
+priv fn reach(u: u32) -> (f32, f32) {
+    if u >= 0x41u32 && u <= 0x5au32 || u >= 0x30u32 && u <= 0x39u32 || u >= 0x391u32 && u <= 0x3a9u32 { return (0.68, 0.01) }
+    if u >= 0x61u32 && u <= 0x7au32 {
+        let up: f32 = if u == 'b' || u == 'd' || u == 'f' || u == 'h' || u == 'k' || u == 'l' { 0.71 } else if u == 'i' || u == 'j' || u == 't' { 0.65 } else { 0.47 }
+        return (up, if u == 'g' || u == 'j' || u == 'p' || u == 'q' || u == 'y' || u == 'f' { 0.22 } else { 0.01 })
+    }
+    if u >= 0x3b1u32 && u <= 0x3c9u32 {
+        let up: f32 = if u == 0x3b2u32 || u == 0x3b4u32 || u == 0x3b6u32 || u == 0x3b8u32 || u == 0x3bbu32 || u == 0x3beu32 { 0.72 } else { 0.47 }
+        return (up, if u == 0x3b2u32 || u == 0x3b3u32 || u == 0x3b6u32 || u == 0x3b7u32 || u == 0x3bcu32 || u == 0x3beu32 || u == 0x3c1u32 || u == 0x3c6u32 || u == 0x3c7u32 || u == 0x3c8u32 { 0.22 } else { 0.01 })
+    }
+    if u == 0x2cu32 || u == 0x3bu32 { return (0.1, 0.16) }
+    if u == 0x2eu32 || u == 0x2026u32 { return (0.1, 0.0) }
+    if "=−+<>≤≥≈≡∼±×÷⋅→←".contains(sign(u)) { return (0.55, 0.05) }
+    (0.72, 0.18)
+}
+
+/// The space round a sign: 1 for an operation, 2 for a relation, 3 for a comma, 0 for others.
+priv fn class_of(t: str) -> u32 {
+    if "+−±∓×÷⋅∗⋆∘∙⊕⊖⊗⊙∪∩∖∧∨".contains(t) { 1u32 } else if "=<>≤≥≠≡≈≅∼≃∝≪≫≺≻⊂⊃⊆⊇∈∋∉→←↔⇒⇐⇔↦⊢⊨∥∣≍≐∴∵:".contains(t) { 2u32 } else if t == "," || t == ";" { 3u32 } else { 0u32 }
+}
+
+
+/// The height of the line fractions and signs centre on.
+priv const AXIS: f32 = 0.27
+priv const THIN: f32 = 0.055
+
+pub fn shape(n: Node, size: f32, display: bool, book: font.Book, faces: layout.Faces, pens: Pens) -> Shape { lay(n, size, size, display, book, faces, pens) }
+
+priv fn one_letter(u: u32, flat: bool, size: f32, book: font.Book, faces: layout.Faces, pens: Pens) -> (str, u32, f32) {
+    let v = if flat { u } else { slanted(u) }
+    let face = faces.having(book, pens.face, v)
+    // Without mathematical letters in any font, the slanted face's own do.
+    if v != u && book.faces[face.to_u64()].glyph(v) == 0u32 { v = u; face = faces.having(book, pens.slant, u) }
+    let f: view font.Face = book.faces[face.to_u64()]
+    (sign(v), face, f.advance(v).to_f32() * size / f.units.to_f32())
+}
+
+/// `top` is the size of the whole equation: small print goes down to half of it and no further.
+priv fn lay(n: Node, size: f32, top: f32, display: bool, book: font.Book, faces: layout.Faces, pens: Pens) -> Shape {
+    let s = nothing()
+    let small = std.num.max(size * 0.72, top * 0.5)
+    let rule = std.num.max(size * THIN, 0.4)
+    match n.kind {
+        .Row => {
+            if n.kids.is_empty() {
+                // Room for something still to be written.
+                let (w, h) = (size * 0.5, size * 0.6)
+                let t = rule * 0.6
+                s.bar(t, 0.0 - h, w, t); s.bar(t, 0.0 - t, w, t); s.bar(t, 0.0 - h, t, h); s.bar(w, 0.0 - h, t, h)
+                s.w = w + t * 2.0; s.up = h
+                return move s
+            }
+            // Signs take room only between other things, and none in small print.
+            let before: u32 = 1u32
+            for i in 0..n.kids.len() {
+                let k: view Node = n.kids[i]
+                if k.kind is .Run && !k.flat {
+                    for c in k.text.chars() {
+                        let u: u32 = c
+                        let t = sign(u)
+                        if t == "&" { before = 2u32; continue }
+                        let kind = class_of(t)
+                        if kind == 1u32 && before != 0u32 { kind = 4u32 }
+                        let room: f32 = if size < top { 0.0 } else { match kind { 1u32 => size * 0.22, 2u32 => size * 0.28, _ => 0.0 } }
+                        let (text, face, w) = one_letter(u, false, size, book, faces, pens)
+                        let (up, down) = reach(u)
+                        s.pieces.push(Piece { text: move text, face, size, x: s.w + room, y: 0.0, w })
+                        s.w += room * 2.0 + w + (if kind == 3u32 { size * 0.17 } else { 0.0 })
+                        s.up = std.num.max(s.up, up * size)
+                        s.down = std.num.max(s.down, down * size)
+                        before = if kind == 4u32 { 1u32 } else { kind }
+                    }
+                } else {
+                    let o = lay(k, size, top, display, book, faces, pens)
+                    let w = o.w
+                    // A thin space round what has a sign or a name before it.
+                    let gap = if (k.kind is .Func | .Big) && before == 0u32 && i > 0u64 { size * 0.17 } else { 0.0 }
+                    let x = s.w + gap
+                    s.put(move o, x, 0.0)
+                    s.w = x + w
+                    before = 0u32
+                }
+            }
+            return move s
+        }
+        .Run => {
+            for c in n.text.chars() {
+                let u: u32 = c
+                let (text, face, w) = one_letter(u, n.flat, size, book, faces, pens)
+                let (up, down) = reach(u)
+                s.pieces.push(Piece { text: move text, face, size, x: s.w, y: 0.0, w })
+                s.w += w
+                s.up = std.num.max(s.up, up * size)
+                s.down = std.num.max(s.down, down * size)
+            }
+        }
+        .Frac => {
+            let part = if display && size >= top { size } else { small }
+            let a = lay(n.kids[0u64], part, top, false, book, faces, pens)
+            let b = lay(n.kids[1u64], part, top, false, book, faces, pens)
+            if n.text == "line" || n.text == "skewed" {
+                let lift = if n.text == "skewed" { size * 0.25 } else { 0.0 }
+                let h = std.num.max(a.up + lift, b.up) + size * 0.1
+                let d = std.num.max(b.down + lift, a.down) + size * 0.05
+                let lean = (h + d) * 0.35
+                let (aw, bw) = (a.w, b.w)
+                s.put(move a, 0.0, 0.0 - lift)
+                let t = rule
+                s.strokes.push([paper.Pt { x: aw + lean, y: 0.0 - h }, paper.Pt { x: aw + lean + t, y: 0.0 - h }, paper.Pt { x: aw + t, y: d }, paper.Pt { x: aw, y: d }])
+                s.put(move b, aw + lean + t, lift)
+                s.w = aw + lean + t + bw
+                s.up = std.num.max(s.up, h); s.down = std.num.max(s.down, d)
+                return move s
+            }
+            let pad = size * 0.08
+            let w = std.num.max(a.w, b.w) + pad * 2.0
+            let axis = AXIS * size
+            let gap = if display { size * 0.16 } else { size * 0.1 }
+            let (ay, by) = (0.0 - axis - gap - a.down, 0.0 - axis + gap + b.up)
+            let (ax, bx) = ((w - a.w) / 2.0, (w - b.w) / 2.0)
+            s.put(move a, ax, ay)
+            s.put(move b, bx, by)
+            if n.text != "none" { s.bar(0.0, 0.0 - axis - rule / 2.0, w, rule) }
+            s.w = w + size * 0.06
+        }
+        .Sup | .Sub | .SubSup | .Pre => {
+            let base = lay(n.kids[0u64], size, top, display, book, faces, pens)
+            let (bw, up, down) = (base.w, base.up, base.down)
+            let (sub, sup): (Option<u64>, Option<u64>) = match n.kind { .Sup => (.None, .Some(1u64)), .Sub => (.Some(1u64), .None), _ => (.Some(1u64), .Some(2u64)) }
+            let over = if sup is .Some(i) { lay(n.kids[i], small, top, false, book, faces, pens) } else { nothing() }
+            let under = if sub is .Some(i) { lay(n.kids[i], small, top, false, book, faces, pens) } else { nothing() }
+            let hy = std.num.max(size * 0.36 + over.down, up - small * 0.4)
+            let ly = std.num.max(size * 0.18, down + small * 0.12)
+            if sub is .Some(_) { ly = std.num.max(ly, under.up - size * 0.36) }
+            // Never one into the other.
+            if sub is .Some(_) && sup is .Some(_) { let clash = (over.down - hy) + size * 0.12 - (ly - under.up); if clash > 0.0 { ly += clash } }
+            let (ow, uw) = (over.w, under.w)
+            if n.kind is .Pre {
+                let w = std.num.max(ow, uw)
+                s.put(move over, w - ow, 0.0 - hy)
+                s.put(move under, w - uw, ly)
+                s.put(move base, w + size * 0.03, 0.0)
+                s.w = w + bw + size * 0.03
+            } else {
+                s.put(move base, 0.0, 0.0)
+                let lean = if sup is .Some(_) && n.kids[0u64].kids.len() == 1u64 && n.kids[0u64].kids[0u64].kind is .Run && !n.kids[0u64].kids[0u64].flat { size * 0.05 } else { 0.0 }
+                s.put(move over, bw + lean, 0.0 - hy)
+                s.put(move under, bw, ly)
+                s.w = bw + std.num.max(ow + lean, uw) + size * 0.05
+            }
+        }
+        .Root => {
+            let o = lay(n.kids[1u64], size, top, display, book, faces, pens)
+            let gap = size * 0.12
+            let (h, d) = (std.num.max(o.up, size * 0.5) + gap, std.num.max(o.down, size * 0.05))
+            let tall = h + d
+            let hook = size * 0.5
+            let start: f32 = 0.0
+            if !n.kids[0u64].is_empty() {
+                let g = lay(n.kids[0u64], std.num.max(size * 0.55, top * 0.45), top, false, book, faces, pens)
+                let gw = g.w
+                start = std.num.max(gw - hook * 0.45, 0.0)
+                s.put(move g, start + hook * 0.45 - gw, d - tall * 0.5 - size * 0.08)
+            }
+            let t = rule
+            // A short tick, the thick stroke down and the thin one up to the bar.
+            let y0 = d - tall * 0.42
+            s.strokes.push([
+                paper.Pt { x: start, y: y0 + t }, paper.Pt { x: start + hook * 0.28, y: y0 - t }, paper.Pt { x: start + hook * 0.55, y: d - t * 2.4 }
+                paper.Pt { x: start + hook - t * 0.4, y: 0.0 - h }, paper.Pt { x: start + hook + t * 0.6, y: 0.0 - h }, paper.Pt { x: start + hook * 0.6, y: d }, paper.Pt { x: start + hook * 0.44, y: d }
+                paper.Pt { x: start + hook * 0.18, y: y0 + t * 0.9 }, paper.Pt { x: start + t * 0.4, y: y0 + t * 1.6 }
+            ])
+            let w = o.w
+            s.bar(start + hook - t * 0.4, 0.0 - h, w + size * 0.17 + t * 0.4, t)
+            s.put(move o, start + hook + size * 0.09, 0.0)
+            s.w = start + hook + w + size * 0.21
+            s.up = std.num.max(s.up, h + t); s.down = std.num.max(s.down, d)
+        }
+        .Big => {
+            let integral = is_integral(n.text)
+            let z = if display && size >= top { size * (if integral { 1.9 } else { 1.5 }) } else { size * 1.15 }
+            let sign = nothing()
+            for c in n.text.chars() { let (t, face, w) = one_letter(c, true, z, book, faces, pens); sign.pieces.push(Piece { text: move t, face, size: z, x: sign.w, y: 0.0, w }); sign.w += w }
+            // The sign's middle goes on the axis.
+            let (up, down) = (z * 0.75, z * 0.25)
+            sign.up = up; sign.down = down
+            let shift = (up - down) / 2.0 - AXIS * size
+            let sw = sign.w
+            let from = if n.kids[0u64].is_empty() { nothing() } else { lay(n.kids[0u64], small, top, false, book, faces, pens) }
+            let to = if n.kids[1u64].is_empty() { nothing() } else { lay(n.kids[1u64], small, top, false, book, faces, pens) }
+            let x: f32 = 0.0
+            if n.flat && display {
+                let w = std.num.max(sw, std.num.max(from.w, to.w))
+                let (fy, ty) = (down + shift + size * 0.12 + from.up, up - shift + size * 0.12 + to.down)
+                let (fx, tx) = ((w - from.w) / 2.0, (w - to.w) / 2.0)
+                s.put(move sign, (w - sw) / 2.0, shift)
+                s.put(move from, fx, fy)
+                s.put(move to, tx, 0.0 - ty)
+                x = w
+            } else {
+                let (fw, tw) = (from.w, to.w)
+                let (fy, ty) = (down + shift, up - shift - small * 0.35)
+                s.put(move sign, 0.0, shift)
+                let back = if integral { size * 0.12 } else { 0.0 }
+                s.put(move from, sw - back, fy)
+                s.put(move to, sw, 0.0 - ty)
+                x = sw + std.num.max(fw - back, tw)
+            }
+            x += size * 0.14
+            if !n.kids[2u64].is_empty() { let o = lay(n.kids[2u64], size, top, display, book, faces, pens); let w = o.w; s.put(move o, x, 0.0); x += w }
+            s.w = x
+        }
+        .Fence => {
+            let parts: Vec<Shape> = []
+            let (up, down): (f32, f32) = (size * 0.7, size * 0.18)
+            for k in n.kids { let o = lay(k, size, top, display, book, faces, pens); up = std.num.max(up, o.up + size * 0.04); down = std.num.max(down, o.down + size * 0.04); parts.push(move o) }
+            // Brackets reach as far up as down from the axis.
+            let half = std.num.max(up - AXIS * size, down + AXIS * size)
+            let (hi, lo) = (half + AXIS * size, half - AXIS * size)
+            let x = s.edge(n.open, 0.0, hi, lo, size, rule)
+            for o in move parts {
+                if s.pieces.len() + s.strokes.len() > 0u64 && x > 0.0 && s.w > 0.0 { x = s.edge("|", x + size * 0.08, hi, lo, size, rule) + size * 0.08 }
+                let w = o.w
+                s.put(move o, x, 0.0)
+                x += w
+                s.w = x
+            }
+            x = s.edge(n.close, x, hi, lo, size, rule)
+            s.w = x
+            s.up = std.num.max(s.up, hi); s.down = std.num.max(s.down, lo)
+        }
+        .Func => {
+            let a = lay(n.kids[0u64], size, top, display, book, faces, pens)
+            let b = lay(n.kids[1u64], size, top, display, book, faces, pens)
+            let bracket = n.kids[1u64].kids.len() > 0u64 && n.kids[1u64].kids[0u64].kind is .Fence
+            let x = a.w + (if bracket { size * 0.04 } else { size * 0.17 })
+            let w = b.w
+            s.put(move a, 0.0, 0.0)
+            s.put(move b, x, 0.0)
+            s.w = x + w
+        }
+        .Accent => {
+            let o = lay(n.kids[0u64], size, top, display, book, faces, pens)
+            let (w, up) = (o.w, o.up)
+            s.put(move o, 0.0, 0.0)
+            s.w = w
+            let mid = w / 2.0 + size * 0.05
+            let y = 0.0 - up - size * 0.08
+            let t = rule
+            let half = std.num.min(w * 0.45, size * 0.28)
+            let pts: Vec<(f32, f32)> = match n.text {
+                "\u{302}" => [(0.0 - half, 0.0), (0.0, 0.0 - size * 0.16), (half, 0.0), (half - t, 0.0), (0.0, 0.0 - size * 0.16 + t * 1.3), (t - half, 0.0)]
+                "\u{30c}" => [(0.0 - half, 0.0 - size * 0.16), (0.0, 0.0), (half, 0.0 - size * 0.16), (half - t, 0.0 - size * 0.16), (0.0, 0.0 - t * 1.3), (t - half, 0.0 - size * 0.16)]
+                "\u{301}" => [(0.0, 0.0), (size * 0.12, 0.0 - size * 0.17), (size * 0.2, 0.0 - size * 0.15), (t * 0.8, 0.0)]
+                "\u{300}" => [(0.0, 0.0), (0.0 - size * 0.12, 0.0 - size * 0.17), (0.0 - size * 0.2, 0.0 - size * 0.15), (0.0 - t * 0.8, 0.0)]
+                "\u{304}" => [(0.0 - half, 0.0 - t), (half, 0.0 - t), (half, 0.0), (0.0 - half, 0.0)]
+                "\u{20d7}" => { let e = std.num.max(half, size * 0.2); let q = size * 0.05; [(0.0 - e, 0.0 - q - t / 2.0), (e - q * 1.5, 0.0 - q - t / 2.0), (e - q * 2.2, 0.0 - q * 2.4), (e, 0.0 - q), (e - q * 2.2, q * 0.4), (e - q * 1.5, t / 2.0 - q), (0.0 - e, t / 2.0 - q)] }
+                _ => []
+            }
+            if !pts.is_empty() { let q: Vec<paper.Pt> = []; for p in pts { q.push(paper.Pt { x: mid + p.0, y: y + p.1 }) }; s.strokes.push(move q) }
+            if n.text == "\u{307}" { s.strokes.push(dot(mid, y - size * 0.05, size * 0.05)) }
+            if n.text == "\u{308}" { s.strokes.push(dot(mid - size * 0.11, y - size * 0.05, size * 0.05)); s.strokes.push(dot(mid + size * 0.11, y - size * 0.05, size * 0.05)) }
+            if n.text == "\u{303}" || n.text == "\u{306}" {
+                // A wave, or a cup.
+                let q: Vec<paper.Pt> = []
+                let wave = n.text == "\u{303}"
+                for back in [false, true] { for i in 0..13u32 {
+                    let k = (if back { 12u32 - i } else { i }).to_f32() / 12.0
+                    let bend = if wave { std.f32.sin(k * 6.2831853) * size * 0.045 } else { 0.0 - std.f32.sin(k * 3.14159265) * size * 0.13 }
+                    q.push(paper.Pt { x: mid - half + half * 2.0 * k, y: y - (if wave { size * 0.06 } else { size * 0.14 }) - bend + (if back { t } else { 0.0 }) })
+                } }
+                s.strokes.push(move q)
+            }
+            s.up = up + size * 0.28
+        }
+        .Bar => {
+            let o = lay(n.kids[0u64], size, top, display, book, faces, pens)
+            let (w, up, down) = (o.w, o.up, o.down)
+            s.put(move o, 0.0, 0.0)
+            let gap = size * 0.1
+            if n.flat { s.bar(0.0, down + gap, w, rule); s.down = down + gap + rule * 2.0 } else { s.bar(0.0, 0.0 - up - gap - rule, w, rule); s.up = up + gap + rule * 2.0 }
+            s.w = w
+        }
+        .Brace => {
+            let o = lay(n.kids[0u64], size, top, display, book, faces, pens)
+            let (w, up, down) = (std.num.max(o.w, size * 0.6), o.up, o.down)
+            s.put(move o, 0.0, 0.0)
+            s.w = w
+            let h = size * 0.24
+            let q: Vec<paper.Pt> = []
+            for p in brace(w, h, rule) { q.push(if n.flat { paper.Pt { x: p.0, y: down + size * 0.08 + p.1 } } else { paper.Pt { x: p.0, y: 0.0 - up - size * 0.08 - p.1 } }) }
+            s.strokes.push(move q)
+            if n.flat { s.down = down + size * 0.08 + h } else { s.up = up + size * 0.08 + h }
+        }
+        .Low | .Upp => {
+            let o = lay(n.kids[0u64], size, top, display, book, faces, pens)
+            let l = lay(n.kids[1u64], small, top, false, book, faces, pens)
+            let w = std.num.max(o.w, l.w)
+            let (ox, lx) = ((w - o.w) / 2.0, (w - l.w) / 2.0)
+            let y = if n.kind is .Low { o.down + size * 0.12 + l.up } else { 0.0 - o.up - size * 0.12 - l.down }
+            s.put(move o, ox, 0.0)
+            s.put(move l, lx, y)
+            s.w = w
+        }
+        .Grid | .Lines => {
+            let cols: u64 = if n.kind is .Grid { std.num.max(n.cols, 1u32).to_u64() } else { 1u64 }
+            let cells: Vec<Shape> = []
+            let widths: Vec<f32> = []
+            for _ in 0..cols { widths.push(0.0) }
+            // For lines, how far each one's first `&` is from its start.
+            let marks: Vec<f32> = []
+            let most: f32 = 0.0
+            for i in 0..n.kids.len() {
+                let o = lay(n.kids[i], size, top, display && n.kind is .Lines, book, faces, pens)
+                if n.kind is .Lines { let m = mark_at(n.kids[i], size, top, display, book, faces, pens); marks.push(m); most = std.num.max(most, m) }
+                widths[i % cols] = std.num.max(widths[i % cols], o.w)
+                cells.push(move o)
+            }
+            if n.kind is .Lines { for i in 0..cells.len() { widths[0u64] = std.num.max(widths[0u64], cells[i].w + (if most > 0.0 { most - marks[i] } else { 0.0 })) } }
+            let gap = if n.kind is .Grid { size * 0.8 } else { 0.0 }
+            let y: f32 = 0.0
+            let i: u64 = 0u64
+            let body = nothing()
+            let rows: Vec<(f32, f32)> = []
+            while i < cells.len() {
+                let (up, down): (f32, f32) = (size * 0.65, size * 0.15)
+                for k in i..std.num.min(i + cols, cells.len()) { up = std.num.max(up, cells[k].up); down = std.num.max(down, cells[k].down) }
+                rows.push((up, down))
+                i += cols
+            }
+            let tall: f32 = 0.0
+            for r in rows { tall += r.0 + r.1 + size * 0.22 }
+            tall -= size * 0.22
+            y = 0.0 - tall / 2.0 - AXIS * size
+            let k: u64 = 0u64
+            let x: f32 = 0.0
+            for o in move cells {
+                let (r, c) = (rows[k / cols], k % cols)
+                if c == 0u64 { x = 0.0; if k > 0u64 { let last = rows[k / cols - 1u64]; y += last.0 + last.1 + size * 0.22 } }
+                let lead = if n.kind is .Lines { if most > 0.0 { most - marks[k] } else if n.flat { (widths[0u64] - o.w) / 2.0 } else { 0.0 } } else { (widths[c] - o.w) / 2.0 }
+                body.put(move o, x + lead, y + r.0)
+                x += widths[c] + gap
+                k += 1u64
+            }
+            let w: f32 = 0.0
+            for q in widths { w += q + gap }
+            s.put(move body, 0.0, 0.0)
+            s.w = w - gap
+            s.up = std.num.max(s.up, tall / 2.0 + AXIS * size); s.down = std.num.max(s.down, tall / 2.0 - AXIS * size)
+        }
+    }
+    move s
+}
+
+/// How wide a line is up to its first `&`, or 0 without one.
+priv fn mark_at(n: Node, size: f32, top: f32, display: bool, book: font.Book, faces: layout.Faces, pens: Pens) -> f32 {
+    let before: Vec<Node> = []
+    for k in n.kids {
+        if k.kind is .Run && !k.flat { if (try k.text.find("&")).ok() is .Some(at) {
+            before.push(run(k.text[0u64..at].clone(), false))
+            let r = row(move before)
+            return if r.kids.len() == 1u64 && r.kids[0u64].text.is_empty() { 0.0 } else { lay(r, size, top, display, book, faces, pens).w }
+        } }
+        before.push(k.clone())
+    }
+    0.0
+}
+
+priv fn dot(x: f32, y: f32, r: f32) -> Vec<paper.Pt> { let q: Vec<paper.Pt> = []; for i in 0..12u32 { let a = i.to_f32() * 0.5235988; q.push(paper.Pt { x: x + r * std.f32.cos(a), y: y + r * std.f32.sin(a) }) }; q }
+
+/// A brace lying down, its point at `h`.
+priv fn brace(w: f32, h: f32, t: f32) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    let r = std.num.min(w / 4.0, h)
+    let m = h / 2.0
+    let half: Vec<(f32, f32)> = []
+    for i in 0..7u32 { let a = i.to_f32() / 6.0 * 1.5707963; half.push((r - r * std.f32.cos(a), m * std.f32.sin(a))) }
+    for i in 0..7u32 { let a = i.to_f32() / 6.0 * 1.5707963; half.push((w / 2.0 - r + r * std.f32.sin(a), h - m * std.f32.cos(a))) }
+    let n = half.len()
+    for p in half { out.push(p) }
+    for i in 0..n { let p = half[n - 1u64 - i]; out.push((w - p.0, p.1)) }
+    for i in 0..n { let p = half[i]; out.push((w - p.0 - (if i < 3u64 { t } else { 0.0 }), p.1 - (if i >= 3u64 { t } else { 0.0 }))) }
+    for i in 0..n { let p = half[n - 1u64 - i]; let j = n - 1u64 - i; out.push((p.0 + (if j < 3u64 { t } else { 0.0 }), p.1 - (if j >= 3u64 { t } else { 0.0 }))) }
+    out
+}
+
+/// Draws a bracket at `x`, from `hi` above the baseline to `lo` below it. Returns where it ends.
+priv fn Shape.edge(mut s: Shape, sign: str, x: f32, hi: f32, lo: f32, size: f32, t: f32) -> f32 {
+    if sign.is_empty() { return x }
+    let tall = hi + lo
+    let w = match sign { "(" | ")" => size * 0.2 + tall * 0.05, "{" | "}" => size * 0.24 + tall * 0.03, "|" => t, "‖" => t * 4.0, "⟨" | "⟩" => size * 0.16 + tall * 0.06, _ => size * 0.24 }
+    let pad = size * 0.06
+    let q: Vec<(f32, f32)> = []
+    match sign {
+        "(" | ")" => {
+            let thick = t * 1.5
+            for i in 0..17u32 { let a = i.to_f32() / 16.0 * 3.14159265; q.push((w - w * std.f32.sin(a), tall / 2.0 - tall / 2.0 * std.f32.cos(a))) }
+            for i in 0..17u32 { let a = (16u32 - i).to_f32() / 16.0 * 3.14159265; q.push((w - (w - thick) * std.f32.sin(a), tall / 2.0 - tall / 2.0 * std.f32.cos(a))) }
+        }
+        "{" | "}" => for p in brace(tall, w, t * 1.3) { q.push((w - p.1, p.0)) }
+        "[" | "]" => q = [(0.0, 0.0), (w, 0.0), (w, t), (t, t), (t, tall - t), (w, tall - t), (w, tall), (0.0, tall)]
+        "⌈" | "⌉" => q = [(0.0, 0.0), (w, 0.0), (w, t), (t, t), (t, tall), (0.0, tall)]
+        "⌊" | "⌋" => q = [(0.0, 0.0), (t, 0.0), (t, tall - t), (w, tall - t), (w, tall), (0.0, tall)]
+        "⟨" | "⟩" => q = [(w - t, 0.0), (w, 0.0), (t, tall / 2.0), (w, tall), (w - t, tall), (0.0, tall / 2.0)]
+        "‖" => { s.bar(x + pad + t * 3.0, 0.0 - hi, t, tall); q = [(0.0, 0.0), (t, 0.0), (t, tall), (0.0, tall)] }
+        _ => q = [(0.0, 0.0), (t, 0.0), (t, tall), (0.0, tall)]
+    }
+    let flip = ")}]⟩⌉⌋".contains(sign)
+    let out: Vec<paper.Pt> = []
+    for p in q { out.push(paper.Pt { x: x + pad + (if flip { w - p.0 } else { p.0 }), y: p.1 - hi }) }
+    s.strokes.push(move out)
+    x + pad * 2.0 + w
+}

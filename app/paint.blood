@@ -466,6 +466,19 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
             }
             .Inline | .Block => {
                 if o.place != 0u32 { return }
+                if o.sum != 0u32 {
+                    let g: view math.Sum = s.e.d.sums[o.sum.to_u64()]
+                    let alone = layout.alone(p)
+                    let pens = layout.pens(s.e.faces, c)
+                    let q = math.shape(g.node, size, g.display && alone, s.e.book, s.e.faces, pens)
+                    if s.window { v.spots.push(paper.Spot { object: c.object, x, y: base - q.up, w, h: q.up + q.down, page: b.page, floats: false }) }
+                    if g.display && alone && !g.number.is_empty() {
+                        let nw = layout.text_width(s.e.book, s.e.faces, pens.face, size, g.number)
+                        v.run(g.number, pens.face, size, x + w - nw, base, nw, ink)
+                        paint_sum(mut v, q, x + match g.side { 1u32 => 0.0, 2u32 => std.num.max(w - q.w - nw * 1.5, 0.0), _ => (w - q.w) / 2.0 }, base, ink)
+                    } else { paint_sum(mut v, q, x, base, ink) }
+                    return
+                }
                 let h = if o.h > 0.0 { o.h * k } else { size * 1.3 }
                 paint_object(s, mut v, c.object, x, if o.h > 0.0 { base - h } else { base - size }, w, h, b)
             }
@@ -609,4 +622,16 @@ priv fn paint_counts(s: State, mut v: paper.Ink, page: u64, t: Sheet, sec: doc.S
             y += ln.height
         }
     }
+}
+
+/// Draws an equation from the start of its baseline.
+priv fn paint_sum(mut v: paper.Ink, q: math.Shape, x: f32, base: f32, ink: u32) {
+    if !q.strokes.is_empty() {
+        let p = paper.Path.new(ink, paper.NO_INK, 0.0)
+        let (x0, y0, x1, y1): (f32, f32, f32, f32) = (1.0e9, 1.0e9, -1.0e9, -1.0e9)
+        for t in q.strokes { for z in t { x0 = std.num.min(x0, z.x); x1 = std.num.max(x1, z.x); y0 = std.num.min(y0, z.y); y1 = std.num.max(y1, z.y) } }
+        for t in q.strokes { let piece: Vec<paper.Pt> = []; for z in t { piece.push(paper.Pt { x: z.x - x0, y: z.y - y0 }) }; p.pieces.push(move piece) }
+        v.art(paper.Art { x: x + x0, y: base + y0, w: x1 - x0, h: y1 - y0, paths: [move p] })
+    }
+    for t in q.pieces { v.run(t.text, t.face, t.size, x + t.x, base + t.y, t.w, ink) }
 }

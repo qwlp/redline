@@ -1,0 +1,59 @@
+namespace math
+
+priv fn some(mut r: std.Tape, deep: u32) -> Node {
+    let words = ["x", "y", "2", "13", "α", "n", "a+b", "x=1"]
+    if deep == 0u32 { return run(words[r.pick(8u64)], false) }
+    let d = deep - 1u32
+    match r.pick(14u64) {
+        0u64 => node(.Frac, "", [some(mut r, d), some(mut r, d)])
+        1u64 => node(.Sup, "", [some(mut r, d), some(mut r, d)])
+        2u64 => node(.Sub, "", [some(mut r, d), some(mut r, d)])
+        3u64 => node(.SubSup, "", [some(mut r, d), some(mut r, d), some(mut r, d)])
+        4u64 => node(.Root, "", [if r.pick(2u64) == 0u64 { empty() } else { some(mut r, 0u32) }, some(mut r, d)])
+        5u64 => { let n = node(.Big, "∑", [some(mut r, d), some(mut r, d), some(mut r, d)]); n.flat = true; move n }
+        6u64 => fence("(", ")", [some(mut r, d), some(mut r, d)])
+        7u64 => fence("{", "", [some(mut r, d)])
+        8u64 => node(.Func, "", [run("sin", true), some(mut r, d)])
+        9u64 => { let n = node(.Grid, "", [some(mut r, d), some(mut r, d), some(mut r, d), some(mut r, d)]); n.cols = 2u32; move n }
+        10u64 => node(.Accent, "\u{302}", [run("x", false)])
+        11u64 => node(.Bar, "", [some(mut r, d)])
+        12u64 => run("if so", true)
+        _ => row([some(mut r, d), run("+", false), some(mut r, d)])
+    }
+}
+
+/// A base in marks that don't show is the same as the base.
+test "an equation written in LaTeX, plainly or in a file reads back the same" (seed: u64, mut random: std.Tape) {
+    let n = row([some(mut random, 3u32)]).tidy()
+    let tex = n.line(true)
+    assert "${read(tex, true)} $tex" == "$n $tex"
+    let s = docx.read_math(docx.math_xml(Sum { node: n.clone(), display: true, side: 1u32, number: "(3)" }))?
+    assert s.node == n && s.display && s.side == 1u32 && s.number == "(3)"
+    let plain = n.line(false)
+    assert read(plain, false).line(false) == plain
+}
+
+test "the usual ways of writing give the shapes meant" {
+    assert read("a/b", false) == read("\\frac{a}{b}", true)
+    assert read("(a+b)/(c-d)", false) == read("\\frac{a+b}{c-d}", true)
+    assert read("x^2+y_1", false) == read("x^2+y_1", true)
+    assert read("√(b^2-4ac)", false) == read("\\sqrt{b^2-4ac}", true)
+    assert read("∑_(i=1)^n▒i", false) == read("\\sum_{i=1}^n i", true)
+    assert read("■(a&b@c&d)", false) == read("\\begin{matrix}a&b\\\\c&d\\end{matrix}", true)
+    assert read("sin x", false) == read("\\sin x", true)
+}
+
+test "any text is read without trapping" (seed: u64, mut random: std.Tape) {
+    let bits = ["\\", "{", "}", "(", ")", "_", "^", "/", "&", "@", "■(", "√", "∑", "▒", "\\frac", "\\left", "\\right", "\\begin{matrix}", "\\end", "x", "1", " ", "|", "〖", "sin", "\"", "┬", "\u{302}", "'"]
+    let t = ""
+    for _ in 0..random.pick(40u64) { t.push(bits[random.pick(29u64)]) }
+    let a = read(t, random.pick(2u64) == 0u64)
+    let _ = a.line(true)
+    let _ = a.line(false)
+}
+
+test "a sum's subject keeps its scripts and what it is over" {
+    let n = read("∑_(i=1)^n▒x_i/2+1", false)
+    assert n == row([read("∑_(i=1)^n▒〖x_i/2〗", false), run("+1", false)]).tidy()
+    assert read("{}_{1}^{2}X", true).kids.is_empty() == false && read("{}_{1}^{2}X", true).kids[0u64].kind is .Pre
+}

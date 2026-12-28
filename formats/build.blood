@@ -162,7 +162,7 @@ pub fn read_text(bytes: [u8]) -> doc.Document {
 }
 
 /// What an object says in plain text.
-pub fn object_text(d: doc.Document, o: u64) -> str { if d.objects[o].kind is .Field { d.objects[o].label.clone() } else { "" } }
+pub fn object_text(d: doc.Document, o: u64) -> str { if d.objects[o].kind is .Field || d.objects[o].sum != 0u32 { d.objects[o].label.clone() } else { "" } }
 
 pub fn write_text(d: doc.Document, labels: Vec<str>) -> str {
     let out = ""

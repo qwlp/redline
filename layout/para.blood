@@ -160,6 +160,11 @@ pub fn sizes(c: doc.CharProps) -> (f32, f32) {
     (full, if c.vert is .Super | .Sub { full * 0.65 } else { full })
 }
 
+/// Whether an object has its paragraph to itself.
+pub fn alone(p: doc.Para) -> bool { p.text == "\u{fffc}" }
+
+pub fn pens(faces: Faces, c: doc.CharProps) -> math.Pens { math.Pens { face: faces.slot(doc.CharProps { bold: .Off, italic: .Off, ..c }), slant: faces.slot(doc.CharProps { bold: .Off, italic: .On, ..c }) } }
+
 priv fn ink_of(d: doc.Document, book: font.Book, faces: Faces, p: doc.Para, format: u32) -> Ink {
     let c = d.resolve_text(format, p)
     let slot = faces.slot(c)
@@ -182,7 +187,14 @@ priv fn ink_of(d: doc.Document, book: font.Book, faces: Faces, p: doc.Para, form
         }
         k.note = o.kind is .Note
         k.block = o.kind is .Inline | .Block
-        if o.place != 0u32 { k.object = 0.0; k.block = false } else if o.kind is .Inline && o.h > 0.0 {
+        if o.sum != 0u32 {
+            let g: view math.Sum = d.sums[o.sum.to_u64()]
+            let s = math.shape(g.node, size, g.display && alone(p), book, faces, pens(faces, c))
+            // A mathematical font's own height is far more than its letters need.
+            k.object = s.w
+            k.ascent = std.num.max(s.up + size * 0.06, size * 0.9)
+            k.height = k.ascent + std.num.max(s.down + size * 0.06, size * 0.3)
+        } else if o.place != 0u32 { k.object = 0.0; k.block = false } else if o.kind is .Inline && o.h > 0.0 {
             // A picture stands on the baseline.
             k.height = std.num.max(k.height, o.h + k.height - k.ascent)
             k.ascent = std.num.max(k.ascent, o.h)
@@ -311,6 +323,14 @@ pub fn break_around(d: doc.Document, book: font.Book, faces: Faces, index: u64, 
         j.inks.push(ink_of(d, book, faces, para, s.format))
         let o = d.formats[s.format.to_u64()].object.to_u64()
         if o != 0u64 && d.objects[o].place != 0u32 { out.anchors = (out.anchors * 65537u64 + o + 1u64) % 0xffffffffffc5u64 }
+    }
+    if alone(para) {
+        let o = d.objects[d.formats[para.spans[0u64].format.to_u64()].object.to_u64()].sum
+        if o != 0u32 && d.sums[o.to_u64()].display {
+            j.p.align = match d.sums[o.to_u64()].side { 1u32 => .Left, 2u32 => .Right, _ => .Center }
+            // With a number it takes the whole line.
+            if !d.sums[o.to_u64()].number.is_empty() { j.inks[0u64].object = std.num.max(j.inks[0u64].object, width - left - right - first) }
+        }
     }
     if d.level_of(p) is .Some(at) {
         out.list = p.num

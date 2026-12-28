@@ -1,0 +1,173 @@
+/// Equations in the file: Office Math markup in, and out.
+namespace docx
+
+priv const M: str = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+
+priv fn val_in(raw: str, tag: str) -> Option<str> {
+    let p = part_of(raw, tag)
+    if p.is_empty() { .None } else { .Some(head_attr(p, "m:val")) }
+}
+
+priv fn yes_in(raw: str, tag: str) -> bool { match val_in(raw, tag) { .Some(v) => v != "0" && v != "off" && v != "false", .None => false } }
+
+/// The equation in an `m:oMath` or `m:oMathPara`.
+pub fn read_math(raw: str) -> math.Sum fails { Error } {
+    let s = math.Sum { node: math.empty(), display: raw.starts_with("<m:oMathPara"), side: 0u32, number: "" }
+    let rows: Vec<math.Node> = []
+    if s.display {
+        let pr = child(raw, "oMathParaPr")?
+        s.side = match val_in(pr, "m:jc") ?? "" { "left" => 1u32, "right" => 2u32, _ => 0u32 }
+        for e in children(raw)? { if e.0 == "oMath" { rows.push(math_row(e.1, 0u32)?) } }
+    } else { rows.push(math_row(raw, 0u32)?) }
+    let n = if rows.len() == 1u64 { math.row(move rows) } else { math.node(.Lines, "", move rows) }.tidy()
+    // A numbered equation is a list of one line, spread out, with the number after a #.
+    if raw.contains("<m:maxDist") && n.kids.len() == 1u64 && n.kids[0u64].kind is .Lines && n.kids[0u64].kids.len() == 1u64 {
+        let line = n.kids[0u64].kids[0u64].clone()
+        let k = line.kids.len()
+        if k > 0u64 && line.kids[k - 1u64].kind is .Run { if (try line.kids[k - 1u64].text.find("#")).ok() is .Some(at) {
+            let t = line.kids[k - 1u64].text.clone()
+            s.number = t[at + 1u64..t.len()].clone()
+            line.kids[k - 1u64].text = t[0u64..at].clone()
+            n = move line
+        } else if k > 1u64 && line.kids[k - 1u64].flat && line.kids[k - 2u64].text.ends_with("#") {
+            s.number = line.kids[k - 1u64].text.clone()
+            line.kids.truncate(k - 1u64)
+            let t = line.kids[k - 2u64].text.clone()
+            line.kids[k - 2u64].text = t[0u64..t.len() - 1u64].clone()
+            n = move line
+        } }
+    }
+    s.node = math.row([move n]).tidy()
+    move s
+}
+
+priv fn math_part(raw: str, name: str, deep: u32) -> math.Node fails { Error } { let p = child(raw, name)?; if p.is_empty() { math.empty() } else { math_row(p, deep)? } }
+
+priv fn math_row(raw: str, deep: u32) -> math.Node fails { Error } {
+    if deep > 60u32 { return math.empty() }
+    let out: Vec<math.Node> = []
+    let d = deep + 1u32
+    for e in children(raw)? {
+        let r: view str = e.1
+        let pr = "${e.0}Pr"
+        let p = child(r, pr)?
+        match e.0 {
+            "r" => {
+                let t = ""
+                for k in children(r)? { if k.0 == "t" { t.push(math_text(k.1)) } }
+                let flat = val_in(r, "m:sty") is .Some("p") && has_letter(t) || yes_in(r, "m:nor")
+                out.push(math.run(t, flat))
+            }
+            "f" => {
+                let n = math.node(.Frac, match val_in(p, "m:type") ?? "" { "lin" => "line", "skw" => "skewed", "noBar" => "none", _ => "" }, [math_part(r, "num", d)?, math_part(r, "den", d)?])
+                out.push(move n)
+            }
+            "sSup" => out.push(math.node(.Sup, "", [math_part(r, "e", d)?, math_part(r, "sup", d)?]))
+            "sSub" => out.push(math.node(.Sub, "", [math_part(r, "e", d)?, math_part(r, "sub", d)?]))
+            "sSubSup" => out.push(math.node(.SubSup, "", [math_part(r, "e", d)?, math_part(r, "sub", d)?, math_part(r, "sup", d)?]))
+            "sPre" => out.push(math.node(.Pre, "", [math_part(r, "e", d)?, math_part(r, "sub", d)?, math_part(r, "sup", d)?]))
+            "rad" => { let deg = if yes_in(p, "m:degHide") { math.empty() } else { math_part(r, "deg", d)? }; out.push(math.node(.Root, "", [move deg, math_part(r, "e", d)?])) }
+            "nary" => {
+                let sign = val_in(p, "m:chr") ?? "∫"
+                let n = math.node(.Big, sign, [math_part(r, "sub", d)?, math_part(r, "sup", d)?, math_part(r, "e", d)?])
+                n.flat = match val_in(p, "m:limLoc") { .Some(v) => v == "undOvr", .None => !math.is_integral(sign) }
+                out.push(move n)
+            }
+            "d" => {
+                let parts: Vec<math.Node> = []
+                for k in children(r)? { if k.0 == "e" { parts.push(math_row(k.1, d)?) } }
+                out.push(math.fence(val_in(p, "m:begChr") ?? "(", val_in(p, "m:endChr") ?? ")", move parts))
+            }
+            "func" => out.push(math.node(.Func, "", [math_part(r, "fName", d)?, math_part(r, "e", d)?]))
+            "acc" => out.push(math.node(.Accent, val_in(p, "m:chr") ?? "\u{302}", [math_part(r, "e", d)?]))
+            "bar" => { let n = math.node(.Bar, "", [math_part(r, "e", d)?]); n.flat = (val_in(p, "m:pos") ?? "bot") != "top"; out.push(move n) }
+            "groupChr" => { let n = math.node(.Brace, val_in(p, "m:chr") ?? "⏟", [math_part(r, "e", d)?]); n.flat = (val_in(p, "m:pos") ?? "bot") != "top"; out.push(move n) }
+            "limLow" => out.push(math.node(.Low, "", [math_part(r, "e", d)?, math_part(r, "lim", d)?]))
+            "limUpp" => out.push(math.node(.Upp, "", [math_part(r, "e", d)?, math_part(r, "lim", d)?]))
+            "m" => {
+                let cells: Vec<math.Node> = []
+                let cols: u32 = 0u32
+                for k in children(r)? { if k.0 == "mr" { let c: u32 = 0u32; for q in children(k.1)? { if q.0 == "e" { cells.push(math_row(q.1, d)?); c += 1u32 } }; cols = std.num.max(cols, c) } }
+                let n = math.node(.Grid, "", move cells)
+                n.cols = std.num.max(cols, 1u32)
+                out.push(move n)
+            }
+            "eqArr" => { let lines: Vec<math.Node> = []; for k in children(r)? { if k.0 == "e" { lines.push(math_row(k.1, d)?) } }; out.push(math.node(.Lines, "", move lines)) }
+            // What only groups is opened up.
+            "box" | "borderBox" | "phant" => out.push(math_part(r, "e", d)?)
+            "ins" | "sdt" | "sdtContent" | "smartTag" | "oMath" => out.push(math_row(r, d)?)
+            _ => {}
+        }
+    }
+    math.row(move out)
+}
+
+priv fn has_letter(t: str) -> bool { for c in t.chars() { let u: u32 = c; if (u | 32u32) >= 'a' && (u | 32u32) <= 'z' { return true } }; false }
+
+/// Text with its spaces.
+priv fn math_text(raw: str) -> str {
+    let a = (try raw.find(">")).ok() ?? return ""
+    let b = a + 1u64
+    while b < raw.len() && raw.byte(b) != 60u8 { b += 1u64 }
+    if a + 1u64 >= b { return "" }
+    xml.decode(std.bytes.of_str(raw[a + 1u64..b]))
+}
+
+pub fn math_xml(s: math.Sum) -> str {
+    let out = ""
+    if !s.number.is_empty() {
+        out.push("<m:eqArr><m:eqArrPr><m:maxDist m:val=\"1\"/></m:eqArrPr><m:e>")
+        write_math(mut out, s.node)
+        run_to(mut out, "#", false)
+        run_to(mut out, s.number, true)
+        out.push("</m:e></m:eqArr>")
+    } else { write_math(mut out, s.node) }
+    if !s.display { return "<m:oMath xmlns:m=\"$M\">$out</m:oMath>" }
+    "<m:oMathPara xmlns:m=\"$M\"><m:oMathParaPr><m:jc m:val=\"${match s.side { 1u32 => "left", 2u32 => "right", _ => "center" }}\"/></m:oMathParaPr><m:oMath>$out</m:oMath></m:oMathPara>"
+}
+
+priv fn run_to(mut out: str, t: str, flat: bool) {
+    out.push("<m:r>${if flat { "<m:rPr><m:sty m:val=\"p\"/></m:rPr>" } else { "" }}<w:rPr><w:rFonts w:ascii=\"Cambria Math\" w:hAnsi=\"Cambria Math\"/></w:rPr><m:t xml:space=\"preserve\">${esc(t)}</m:t></m:r>")
+}
+
+priv fn part_xml(mut out: str, name: str, n: math.Node) { out.push("<m:$name>"); write_math(mut out, n); out.push("</m:$name>") }
+
+priv fn write_math(mut out: str, n: math.Node) {
+    match n.kind {
+        .Row => for k in n.kids { write_math(mut out, k) }
+        .Run => if !n.text.is_empty() { run_to(mut out, n.text, n.flat) }
+        .Frac => {
+            let t = match n.text { "line" => "lin", "skewed" => "skw", "none" => "noBar", _ => "bar" }
+            out.push("<m:f><m:fPr><m:type m:val=\"$t\"/></m:fPr>")
+            part_xml(mut out, "num", n.kids[0u64])
+            part_xml(mut out, "den", n.kids[1u64])
+            out.push("</m:f>")
+        }
+        .Sup => { out.push("<m:sSup>"); part_xml(mut out, "e", n.kids[0u64]); part_xml(mut out, "sup", n.kids[1u64]); out.push("</m:sSup>") }
+        .Sub => { out.push("<m:sSub>"); part_xml(mut out, "e", n.kids[0u64]); part_xml(mut out, "sub", n.kids[1u64]); out.push("</m:sSub>") }
+        .SubSup => { out.push("<m:sSubSup>"); part_xml(mut out, "e", n.kids[0u64]); part_xml(mut out, "sub", n.kids[1u64]); part_xml(mut out, "sup", n.kids[2u64]); out.push("</m:sSubSup>") }
+        .Pre => { out.push("<m:sPre>"); part_xml(mut out, "sub", n.kids[1u64]); part_xml(mut out, "sup", n.kids[2u64]); part_xml(mut out, "e", n.kids[0u64]); out.push("</m:sPre>") }
+        .Root => { out.push("<m:rad>${if n.kids[0u64].is_empty() { "<m:radPr><m:degHide m:val=\"1\"/></m:radPr>" } else { "" }}"); part_xml(mut out, "deg", n.kids[0u64]); part_xml(mut out, "e", n.kids[1u64]); out.push("</m:rad>") }
+        .Big => {
+            out.push("<m:nary><m:naryPr><m:chr m:val=\"${esc(n.text)}\"/><m:limLoc m:val=\"${if n.flat { "undOvr" } else { "subSup" }}\"/>${if n.kids[0u64].is_empty() { "<m:subHide m:val=\"1\"/>" } else { "" }}${if n.kids[1u64].is_empty() { "<m:supHide m:val=\"1\"/>" } else { "" }}</m:naryPr>")
+            part_xml(mut out, "sub", n.kids[0u64])
+            part_xml(mut out, "sup", n.kids[1u64])
+            part_xml(mut out, "e", n.kids[2u64])
+            out.push("</m:nary>")
+        }
+        .Fence => { out.push("<m:d><m:dPr><m:begChr m:val=\"${esc(n.open)}\"/><m:endChr m:val=\"${esc(n.close)}\"/></m:dPr>"); for k in n.kids { part_xml(mut out, "e", k) }; out.push("</m:d>") }
+        .Func => { out.push("<m:func>"); part_xml(mut out, "fName", n.kids[0u64]); part_xml(mut out, "e", n.kids[1u64]); out.push("</m:func>") }
+        .Accent => { out.push("<m:acc><m:accPr><m:chr m:val=\"${esc(n.text)}\"/></m:accPr>"); part_xml(mut out, "e", n.kids[0u64]); out.push("</m:acc>") }
+        .Bar => { out.push("<m:bar><m:barPr><m:pos m:val=\"${if n.flat { "bot" } else { "top" }}\"/></m:barPr>"); part_xml(mut out, "e", n.kids[0u64]); out.push("</m:bar>") }
+        .Brace => { let p = if n.flat { "bot" } else { "top" }; out.push("<m:groupChr><m:groupChrPr><m:chr m:val=\"${esc(n.text)}\"/><m:pos m:val=\"$p\"/><m:vertJc m:val=\"${if n.flat { "top" } else { "bot" }}\"/></m:groupChrPr>"); part_xml(mut out, "e", n.kids[0u64]); out.push("</m:groupChr>") }
+        .Low => { out.push("<m:limLow>"); part_xml(mut out, "e", n.kids[0u64]); part_xml(mut out, "lim", n.kids[1u64]); out.push("</m:limLow>") }
+        .Upp => { out.push("<m:limUpp>"); part_xml(mut out, "e", n.kids[0u64]); part_xml(mut out, "lim", n.kids[1u64]); out.push("</m:limUpp>") }
+        .Grid => {
+            let cols = std.num.max(n.cols, 1u32).to_u64()
+            out.push("<m:m><m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val=\"$cols\"/><m:mcJc m:val=\"center\"/></m:mcPr></m:mc></m:mcs></m:mPr>")
+            for i in 0..n.kids.len() { if i % cols == 0u64 { out.push("<m:mr>") }; part_xml(mut out, "e", n.kids[i]); if i % cols == cols - 1u64 || i + 1u64 == n.kids.len() { out.push("</m:mr>") } }
+            out.push("</m:m>")
+        }
+        .Lines => { out.push("<m:eqArr>"); for k in n.kids { part_xml(mut out, "e", k) }; out.push("</m:eqArr>") }
+    }
+}

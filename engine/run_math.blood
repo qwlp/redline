@@ -1,0 +1,158 @@
+/// Commands about equations.
+namespace engine
+
+priv const MATH: str = " insert.equation equation.inputFormat equation.convert equation.normalText equation.insertSymbol equation.insertStructure equation.display equation.justify equation.number equation.structure "
+pub fn is_math(id: str) -> bool { MATH.contains(" $id ") }
+
+/// Well-known ones to start from, in LaTeX.
+priv const READY: [(str, str); 8] = [
+    ("quadratic formula", "x=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}"), ("right triangle", "a^2+b^2=c^2"), ("area of a circle", "A=\\pi r^2")
+    ("binomial theorem", "(x+a)^n=\\sum_{k=0}^n\\binom{n}{k}x^ka^{n-k}"), ("exponential series", "e^x=\\sum_{n=0}^{\\infty}\\frac{x^n}{n!}")
+    ("wave series", "f(x)=a_0+\\sum_{n=1}^{\\infty}\\left(a_n\\cos\\frac{n\\pi x}{L}+b_n\\sin\\frac{n\\pi x}{L}\\right)")
+    ("derivative", "f'(x)=\\lim_{h\\to 0}\\frac{f(x+h)-f(x)}{h}"), ("bell curve", "\\int_{-\\infty}^{\\infty}e^{-x^2}{dx}=\\sqrt{\\pi}")
+]
+
+priv fn part_named(t: str) -> Option<math.Node> {
+    let w = match t {
+        "fraction" => "\\frac{}{}", "superscript" => "{}^{}", "subscript" => "{}_{}", "both scripts" => "{}_{}^{}", "root" => "\\sqrt{}", "root with degree" => "\\sqrt[]{}"
+        "integral" => "\\int_{}^{}{}", "sum" => "\\sum_{}^{}{}", "product" => "\\prod_{}^{}{}", "brackets" => "\\left(\\right)", "square brackets" => "\\left[\\right]", "braces" => "\\left\\{\\right\\}", "bars" => "\\left|\\right|"
+        "cases" => "\\begin{cases}\\\\ \\end{cases}", "function" => "\\sin{}", "hat" => "\\hat{}", "arrow" => "\\vec{}", "bar" => "\\overline{}", "limit" => "\\lim_{}{}", "logarithm" => "\\log_{}{}"
+        "over arrow" => "\\overset{}{\\rightarrow}", "matrix" => "\\begin{matrix}&\\\\ &\\end{matrix}", "matrix in brackets" => "\\begin{pmatrix}&\\\\ &\\end{pmatrix}", _ => return .None
+    }
+    // Two things have no way of writing them empty.
+    match t {
+        "superscript" => return .Some(math.node(.Sup, "", [math.empty(), math.empty()]))
+        "subscript" => return .Some(math.node(.Sub, "", [math.empty(), math.empty()]))
+        "both scripts" => return .Some(math.node(.SubSup, "", [math.empty(), math.empty(), math.empty()]))
+        "integral" | "sum" | "product" => { let n = math.node(.Big, if t == "integral" { "∫" } else if t == "sum" { "∑" } else { "∏" }, [math.empty(), math.empty(), math.empty()]); n.flat = t != "integral"; return .Some(move n) }
+        "cases" => return .Some(math.fence("{", "", [math.node(.Lines, "", [math.empty(), math.empty()])]))
+        "matrix" | "matrix in brackets" => { let n = math.node(.Grid, "", [math.empty(), math.empty(), math.empty(), math.empty()]); n.cols = 2u32; return .Some(if t == "matrix" { move n } else { math.fence("(", ")", [move n]) }) }
+        "root with degree" => return .Some(math.node(.Root, "", [math.run("3", false), math.empty()]))
+        _ => {}
+    }
+    .Some(math.read(w, true))
+}
+
+/// The equation at the caret.
+pub fn Editor.sum_here(e: Editor) -> Option<(doc.Pos, u32)> {
+    if e.object_here() is .Some(at) { if e.d.objects[at.1.to_u64()].sum != 0u32 { return .Some(at) } }
+    .None
+}
+
+/// The equation at the caret as it is written in a line.
+pub fn Editor.sum_line(e: Editor) -> str {
+    if e.sum_here() is .Some(at) { e.d.sums[e.d.objects[at.1.to_u64()].sum.to_u64()].node.line(e.tex) } else { "" }
+}
+
+priv fn same(s: math.Sum) -> math.Sum { math.Sum { node: s.node.clone(), display: s.display, side: s.side, number: s.number.clone() } }
+
+/// Puts an equation in place of the one at the caret, or in the text.
+priv fn Editor.set_sum(mut e: Editor, move s: math.Sum) {
+    s.node = math.row([move s.node]).tidy()
+    let o = doc.Object.plain(.Inline, docx.math_xml(s), s.node.line(false))
+    let flat = s.node.line(true)
+    o.code = move flat
+    e.d.sums.push(move s)
+    o.sum = (e.d.sums.len() - 1u64).to_u32()
+    if e.sum_here() is .Some(at) {
+        let c = e.d.formats[e.d.paras[at.0.para].spans[0u64].format.to_u64()]
+        let _ = c
+        e.anchor = at.0
+        e.caret = doc.Pos { para: at.0.para, at: at.0.at + 3u64 }
+    }
+    let font = e.d.font_index("Cambria Math")
+    let base = e.d.formats[e.format_here().to_u64()]
+    let plain = doc.CharProps { object: 0u32, ..base }
+    if e.has_selection() { plain = doc.CharProps { font: 0u32, ..plain } }
+    e.insert_object(move o, doc.CharProps { font, ..plain })
+    e.pending = .Some(e.d.intern(plain))
+}
+
+pub fn Editor.run_math(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let here = e.sum_here()
+    let old = match here { .Some(at) => same(e.d.sums[e.d.objects[at.1.to_u64()].sum.to_u64()]), .None => math.Sum { node: math.empty(), display: true, side: 0u32, number: "" } }
+    match id {
+        "equation.inputFormat" => { e.tex = a.text("as").lower() == "latex"; return .Ok(if e.tex { "Equations are written in LaTeX" } else { "Equations are written in plain Unicode" }) }
+        "insert.equation" => {
+            let tex = if a.has("as") { a.text("as").lower() == "latex" } else { e.tex }
+            let text = a.text("text").trim().clone()
+            for r in READY { if r.0 == a.text("ready") { text = r.1.clone(); tex = true } }
+            if text.is_empty() { return .Err("Write the equation, such as x=(-b±√(b^2-4ac))/2a") }
+            old.node = math.read(text, tex)
+            if a.has("display") { old.display = a.yes("display") } else if here is .None { old.display = e.d.paras[e.caret.para].text.is_empty() }
+        }
+        "equation.insertSymbol" | "equation.insertStructure" => {
+            let what = a.text("name").trim().clone()
+            let n = if id == "equation.insertSymbol" {
+                if what.is_empty() { return .Err("Type a symbol or its name, such as alpha") }
+                math.run(math.named(what) ?? what, false)
+            } else { match part_named(what) { .Some(n) => move n, .None => return .Err("There is no structure called $what") } }
+            // An empty place is filled before anything is added at the end.
+            if !fill_first(mut old.node, n) { old.node = math.row([old.node.clone(), move n]) }
+            if here is .None { old.display = e.d.paras[e.caret.para].text.is_empty() }
+        }
+        _ => {
+            if here is .None { return .Err("Put the caret at an equation first") }
+            match id {
+                "equation.convert" => {
+                    match a.text("to") {
+                        "in a line" => old.node = math.run(old.node.line(e.tex), false)
+                        _ => { let t = ""; for k in old.node.kids { if k.kind is .Run { t.push(k.text) } else { return .Err("It is built up already") } }; if old.node.kind is .Run { t = old.node.text.clone() }; old.node = math.read(t, e.tex) }
+                    }
+                }
+                "equation.normalText" => { let all = !upright(old.node); set_upright(mut old.node, all) }
+                "equation.display" => old.display = if a.has("on") { a.yes("on") } else { !old.display }
+                "equation.justify" => { old.side = match a.text("side") { "left" => 1u32, "right" => 2u32, _ => 0u32 }; old.display = true }
+                "equation.number" => { old.number = a.text("number").trim().clone(); old.display = true }
+                _ => if !change_part(mut old.node, a.text("do")) { return .Err("Nothing in this equation can have that done to it") }
+            }
+        }
+    }
+    let shown = old.display
+    e.set_sum(move old)
+    if shown && e.d.paras[e.caret.para].text.len() > 3u64 { return .Ok("It stands in the line of text until it has a paragraph to itself") }
+    done()
+}
+
+priv fn fill_first(mut n: math.Node, what: math.Node) -> bool {
+    for k in mut n.kids {
+        if k.is_empty() { k = math.row([what.clone()]); return true }
+        if fill_first(mut k, what) { return true }
+    }
+    false
+}
+
+priv fn upright(n: math.Node) -> bool { if n.kind is .Run && !n.flat { return false }; for k in n.kids { if !upright(k) { return false } }; true }
+priv fn set_upright(mut n: math.Node, on: bool) { if n.kind is .Run && !math.is_func(n.text) { n.flat = on }; for k in mut n.kids { set_upright(mut k, on) } }
+
+/// Changes the first part that can be changed this way.
+priv fn change_part(mut n: math.Node, what: str) -> bool {
+    let cols = std.num.max(n.cols, 1u32).to_u64()
+    let grid = n.kind is .Grid
+    let hit = true
+    match what {
+        "add row" if grid => for _ in 0..cols { n.kids.push(math.empty()) }
+        "add row" if n.kind is .Lines => n.kids.push(math.empty())
+        "remove row" if (grid && n.kids.len() > cols) || (n.kind is .Lines && n.kids.len() > 1u64) => n.kids.truncate(n.kids.len() - (if grid { cols } else { 1u64 }))
+        "add column" if grid => {
+            let out: Vec<math.Node> = []
+            for i in 0..n.kids.len() { out.push(n.kids[i].clone()); if i % cols == cols - 1u64 { out.push(math.empty()) } }
+            n.kids = move out
+            n.cols += 1u32
+        }
+        "remove column" if grid && cols > 1u64 => {
+            let out: Vec<math.Node> = []
+            for i in 0..n.kids.len() { if i % cols != cols - 1u64 { out.push(n.kids[i].clone()) } }
+            n.kids = move out
+            n.cols -= 1u32
+        }
+        "show or hide fraction bar" if n.kind is .Frac => n.text = if n.text == "none" { "" } else { "none" }
+        "slanted fraction" if n.kind is .Frac => n.text = if n.text == "skewed" { "" } else { "skewed" }
+        "limits beside or below" if n.kind is .Big => n.flat = !n.flat
+        "remove brackets" if n.kind is .Fence => { let kids = std.mem.take(mut n.kids); n = math.row(move kids) }
+        _ => hit = false
+    }
+    if hit { return true }
+    for k in mut n.kids { if change_part(mut k, what) { return true } }
+    false
+}

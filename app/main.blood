@@ -72,6 +72,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     let everything = all_text(s.e.d)
     for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, everything) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
     s.e.relayout()
+    let sums = s.e.d.sums.len()
     loop {
         let host = r.window_handle(ui.app.MAIN)
         if r.window(ui.app.MAIN) is .Some(info) {
@@ -99,6 +100,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             s.e.relayout()
             r.invalidate(ui.app.MAIN)
         }
+        while sums < s.e.d.sums.len() { s.typed.push(s.e.d.sums[sums].node.drawn()); sums += 1u64 }
         // Characters no loaded font has: find one that does, then lay out again.
         if !s.typed.is_empty() {
             let t = std.mem.take(mut s.typed)
@@ -175,6 +177,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                         for x in cover(mut next, mut faces, mut known, mut s.hopeless, all_text(d)) { extra.push(x.clone()) }
                         for x in extra { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
                         s.e = engine.Editor.new(move d, move next, move faces)
+                        sums = s.e.d.sums.len()
                         s.e.path = if w.0 == "file.open" { w.1.clone() } else { "" }
                         s.e.changed = w.0 == "file.copy"
                         s.adopt_prefs()
@@ -377,11 +380,12 @@ priv fn click(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) {
     }
 }
 
-priv fn all_text(d: doc.Document) -> str {
+pub fn all_text(d: doc.Document) -> str {
     let out = ""
     for p in d.paras { if !p.text.is_ascii() { out.push(p.text) } }
     for s in d.stories { for p in s.paras { if !p.text.is_ascii() { out.push(p.text) } } }
     for l in d.lists { for v in l.levels { out.push(v.text) } }
+    for i in 1..d.sums.len() { out.push(d.sums[i].node.drawn()) }
     out
 }
 

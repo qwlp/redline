@@ -35,7 +35,7 @@ pub fn Editor.leave_box(mut e: Editor) {
 }
 
 /// A copy of an object to change. Text is not copied: both share it until one is given its own.
-pub fn copy(o: doc.Object) -> doc.Object { doc.Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: o.media, story: o.story, w: o.w, h: o.h, place: o.place, drawing: o.drawing, finish: o.finish, alt: o.alt.clone(), name: o.name.clone() } }
+pub fn copy(o: doc.Object) -> doc.Object { doc.Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: o.media, story: o.story, w: o.w, h: o.h, place: o.place, drawing: o.drawing, finish: o.finish, alt: o.alt.clone(), name: o.name.clone(), sum: o.sum } }
 
 /// Puts a changed object where the old one was and keeps it chosen.
 pub fn Editor.change_object(mut e: Editor, at: doc.Pos, move o: doc.Object) {

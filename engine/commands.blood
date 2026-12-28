@@ -108,6 +108,16 @@ layout.differentOddEven|Insert|Header & footer|Different odd and even||
 layout.linkToPrevious|Insert|Header & footer|Link to previous||
 insert.dateTime|Insert|Text|Date and time||update:Keep up to date:b:no
 insert.field|Insert|Text|Field||code:Field code:t:PAGE
+insert.equation|Insert|Equations|Equation|Alt+=|text:Equation:t:;as:Written in:c=unicode/latex:unicode;display:On a line of its own:c=yes/no:yes;ready:Or start from:c=/quadratic formula/right triangle/area of a circle/binomial theorem/exponential series/wave series/derivative/bell curve:
+equation.insertStructure|Insert|Equations|Add to equation||name:Structure:c=fraction/superscript/subscript/both scripts/root/root with degree/integral/sum/product/brackets/square brackets/braces/bars/cases/function/hat/arrow/bar/limit/logarithm/over arrow/matrix/matrix in brackets:fraction
+equation.insertSymbol|Insert|Equations|Equation symbol||name:Symbol or its name:t:alpha
+equation.structure|Insert|Equations|Change equation||do:Do:c=add row/remove row/add column/remove column/show or hide fraction bar/slanted fraction/limits beside or below/remove brackets:add row
+equation.convert|Insert|Equations|Convert equation||to:To:c=in a line/built up:in a line
+equation.normalText|Insert|Equations|Upright letters||
+equation.display|Insert|Equations|Equation in or out of the line||
+equation.justify|Insert|Equations|Place equation||side:Side:c=centre/left/right:centre
+equation.number|Insert|Equations|Number equation||number:Number (blank for none):t:(1)
+equation.inputFormat|Insert|Equations|Equation writing||as:Write in:c=unicode/latex:unicode
 insert.symbol|Insert|Text|Symbol||text:Symbol:t:©
 layout.margins|Layout|Page setup|Margins||top:Top:n:72;bottom:Bottom:n:72;left:Left:n:72;right:Right:n:72
 layout.orientation|Layout|Page setup|Orientation||

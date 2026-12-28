@@ -1,0 +1,428 @@
+/// Reading equations written in a line, in the plain Unicode way or in LaTeX.
+namespace math
+
+struct Reader { all: Vec<str>, at: u64, tex: bool, depth: u32 }
+
+const DEEP: u32 = 40u32
+
+/// Never fails: what can't be understood stays as it was written.
+pub fn read(t: str, tex: bool) -> Node {
+    let r = Reader { all: [], at: 0u64, tex, depth: 0u32 }
+    for c in t.chars() { let u: u32 = c; if u >= 32u32 { r.all.push(sign(u)) } }
+    let out: Vec<Node> = []
+    while r.at < r.all.len() {
+        out.push(r.expr(""))
+        // A closing sign with nothing to close.
+        if r.at < r.all.len() { out.push(run(r.all[r.at], false)); r.at += 1u64 }
+    }
+    row(move out).tidy()
+}
+
+priv fn Reader.now(r: Reader) -> str { if r.at < r.all.len() { r.all[r.at].clone() } else { "" } }
+priv fn Reader.next(r: Reader) -> str { if r.at + 1u64 < r.all.len() { r.all[r.at + 1u64].clone() } else { "" } }
+
+priv fn letter(t: str) -> bool { t.len() == 1u64 && ((t.byte(0u64) >= 'a' && t.byte(0u64) <= 'z') || (t.byte(0u64) >= 'A' && t.byte(0u64) <= 'Z')) }
+priv fn digit(t: str) -> bool { t.len() == 1u64 && t.byte(0u64) >= '0' && t.byte(0u64) <= '9' }
+
+/// The name after a backslash, without moving past it.
+priv fn Reader.name(r: Reader) -> str {
+    let i = r.at + 1u64
+    let out = ""
+    while i < r.all.len() && letter(r.all[i]) { out.push(r.all[i]); i += 1u64 }
+    if out.is_empty() && i < r.all.len() { out = r.all[i].clone() }
+    out
+}
+
+priv fn Reader.skip_name(mut r: Reader) {
+    let n = r.name().len()
+    let k: u64 = 0u64
+    r.at += 1u64
+    while k < n && r.at < r.all.len() { k += r.all[r.at].len(); r.at += 1u64 }
+    // The space that ends a name is part of it.
+    if r.now() == " " { r.at += 1u64 }
+}
+
+priv fn Reader.spaces(mut r: Reader) { while r.now() == " " { r.at += 1u64 } }
+
+/// Everything up to a sign in `stop`, a cell or line end, or a closing brace or bracket.
+priv fn Reader.expr(mut r: Reader, stop: str) -> Node {
+    let out: Vec<Node> = []
+    if r.depth >= DEEP { while r.at < r.all.len() { out.push(run(r.all[r.at], false)); r.at += 1u64 }; return row(move out) }
+    r.depth += 1u32
+    while r.at < r.all.len() {
+        let c = r.now()
+        if !stop.is_empty() && stop.contains(c) { break }
+        if c == "&" || (!r.tex && (c == "@" || c == ")" || c == "]" || c == "}" || c == "〗" || c == "┤")) || (r.tex && c == "}") { break }
+        if r.tex && c == "\\" { let n = r.name(); if n == "\\" || n == "end" || n == "right" || n == "middle" { break } }
+        if c == " " { r.at += 1u64; continue }
+        if !r.tex && (c == "/" || c == "¦" || c == "∕" || c == "⁄") && !out.is_empty() {
+            r.at += 1u64
+            let bar = match c { "¦" => "none", "∕" => "line", "⁄" => "skewed", _ => "" }
+            // What was just read goes over the line, as far back as the last sign.
+            let top: Vec<Node> = []
+            while out.len() > 0u64 && sticks(out[out.len() - 1u64]) { if out.try_pop() is .Some(x) { top.push(move x) } }
+            top.reverse()
+            let below = r.factors()
+            if top.is_empty() { out.push(run("/", false)); out.push(move below) } else { out.push(node(.Frac, bar, [bare(row(move top)), bare(move below)])) }
+            continue
+        }
+        out.push(r.item())
+    }
+    r.depth -= 1u32
+    row(move out)
+}
+
+/// Whether something belongs to the factor beside it, as letters do and signs don't.
+priv fn sticks(n: Node) -> bool {
+    if !(n.kind is .Run) { return !(n.kind is .Big) }
+    for c in n.text.chars() { let u: u32 = c; if !(u >= 0x30u32 && u <= 0x39u32 || u >= 0x41u32 && u <= 0x5au32 || u >= 0x61u32 && u <= 0x7au32 || u >= 0x370u32 && u < 0x400u32 || u == 0x2eu32 || u == 0x221eu32 || u == 0x2202u32) { return n.flat } }
+    true
+}
+
+/// Round brackets that only group go away.
+priv fn bare(move n: Node) -> Node {
+    if n.kind is .Row && n.kids.len() == 1u64 { let k = n.kids[0u64].clone(); return bare(move k) }
+    if n.kind is .Fence && n.open == "(" && n.close == ")" && n.kids.len() == 1u64 { return n.kids[0u64].clone() }
+    move n
+}
+
+priv fn Reader.factors(mut r: Reader) -> Node {
+    let out: Vec<Node> = []
+    while r.at < r.all.len() {
+        let was = r.at
+        let c = r.now()
+        if c == " " || c == "/" || c == "&" || c == "@" || c == ")" || c == "]" || c == "}" || c == "〗" || c == "┤" || c == "|" { break }
+        let one = r.item()
+        let good = sticks(one)
+        if !good && !out.is_empty() { r.at = was; break }
+        out.push(move one)
+        // A lone sign, as in 1/-x, goes with what follows it.
+        if !good { continue }
+        if r.now() == " " { break }
+    }
+    row(move out)
+}
+
+/// An atom with whatever is raised or lowered at it.
+priv fn Reader.item(mut r: Reader) -> Node {
+    let base = r.atom()
+    let (under, over): (Option<Node>, Option<Node>) = (.None, .None)
+    let forced: Option<bool> = .None
+    loop {
+        let was = r.at
+        if r.tex { r.spaces() }
+        let c = r.now()
+        if r.tex && c == "\\" && (r.name() == "limits" || r.name() == "nolimits") { forced = .Some(r.name() == "limits"); r.skip_name(); continue }
+        if c == "_" && under is .None { r.at += 1u64; under = .Some(r.part()) }
+        else if c == "^" && over is .None { r.at += 1u64; over = .Some(r.part()) }
+        else if (c == "'" || c == "′") && over is .None { let t = ""; while r.now() == "'" || r.now() == "′" { t.push("′"); r.at += 1u64 }; over = .Some(run(t, false)) }
+        else if c == "┬" { r.at += 1u64; let p = r.part(); base = node(.Low, "", [move base, move p]) }
+        else if c == "┴" { r.at += 1u64; let p = r.part(); base = node(.Upp, "", [move base, move p]) }
+        else {
+            let mark: Option<str> = .None
+            for m in MARKS { if !c.is_empty() && m.0 == c { mark = .Some(m.0.clone()) } }
+            if mark is .Some(m) { r.at += 1u64; base = node(.Accent, m, [bare(move base)]); continue }
+            r.at = was
+            break
+        }
+    }
+    if base.kind is .Run && is_big(base.text) {
+        let sums = !is_integral(base.text)
+        let sign = base.text.clone()
+        r.spaces()
+        // In the plain way the sign's subject follows ▒; otherwise it is the next factor.
+        let what = if r.now() == "▒" { r.at += 1u64; r.subject() } else if r.at >= r.all.len() || "&@)]}〗┤│|+-=,".contains(r.now()) || r.tex && r.now() == "\\" && ends_big(r.name()) { empty() } else { r.item() }
+        let n = node(.Big, sign, [part_or(move under), part_or(move over), move what])
+        n.flat = match forced { .Some(f) => f, _ => sums }
+        return move n
+    }
+    if base.kind is .Run && base.flat && is_func(base.text) {
+        let name = move base
+        let limit = is_limit(name.text)
+        if limit && under is .Some(_) { name = node(.Low, "", [move name, part_or(move under)]); under = .None }
+        let head = scripts(move name, move under, move over)
+        let gap = r.now() == " "
+        r.spaces()
+        if r.now() == "\u{2061}" { r.at += 1u64; r.spaces() }
+        let done = r.at >= r.all.len() || "&@)]}〗┤│|+-=,/".contains(r.now()) || r.tex && r.now() == "\\" && ends_big(r.name())
+        let what = if done { empty() } else if r.now() == "▒" { r.at += 1u64; r.subject() } else if r.now() == "〖" { r.part() } else { r.item() }
+        let _ = gap
+        return node(.Func, "", [move head, move what])
+    }
+    // Scripts with nothing before them belong to what comes after.
+    if r.tex && base.is_empty() && !(under is .None && over is .None) && (letter(r.now()) || digit(r.now())) { let after = r.atom(); return node(.Pre, "", [move after, part_or(move under), part_or(move over)]) }
+    scripts(move base, move under, move over)
+}
+
+/// What a large sign or a function is of: a group, or one factor with its scripts and what it is over.
+priv fn Reader.subject(mut r: Reader) -> Node {
+    r.spaces()
+    if r.now() == "〖" { return r.part() }
+    if r.at >= r.all.len() || "&@)]}〗┤│".contains(r.now()) { return empty() }
+    let a = r.item()
+    if !r.tex && r.now() == "/" { r.at += 1u64; let b = r.factors(); return node(.Frac, "", [bare(move a), bare(move b)]) }
+    bare(move a)
+}
+
+priv fn ends_big(n: str) -> bool { n == "right" || n == "end" || n == "\\" || n == "le" || n == "ge" || n == "leq" || n == "geq" || n == "ne" || n == "neq" || n == "to" || n == "approx" || n == "equiv" || n == "pm" || n == "times" || n == "cdot" || n == "quad" || n == "," || n == ";" }
+
+priv fn part_or(move p: Option<Node>) -> Node { match move p { .Some(x) => move x, .None => empty() } }
+
+priv fn scripts(move base: Node, move under: Option<Node>, move over: Option<Node>) -> Node {
+    match (move under, move over) {
+        (.Some(u), .Some(o)) => node(.SubSup, "", [move base, move u, move o])
+        (.Some(u), .None) => node(.Sub, "", [move base, move u])
+        (.None, .Some(o)) => node(.Sup, "", [move base, move o])
+        (.None, .None) => move base
+    }
+}
+
+/// What follows `^`, `_` and the like: a group without its brackets, or one thing.
+priv fn Reader.part(mut r: Reader) -> Node {
+    r.spaces()
+    if r.at >= r.all.len() { return empty() }
+    if r.tex {
+        if r.now() == "{" { return r.group() }
+        return r.atom()
+    }
+    let c = r.now()
+    if c == "-" || c == "+" || c == "−" || c == "±" { r.at += 1u64; let rest = r.part(); return row([run(c, false), move rest]) }
+    if digit(c) { return r.atom() }
+    if c == "&" || c == "@" || c == ")" || c == "]" || c == "}" || c == "〗" || c == "┤" { return empty() }
+    let a = r.atom()
+    // x^2n takes only the 2, but x^ab takes both letters, as far as the letters go.
+    let out: Vec<Node> = [move a]
+    while out[out.len() - 1u64].kind is .Run && sticks(out[out.len() - 1u64]) && !out[out.len() - 1u64].flat && letter(r.now()) { out.push(r.atom()) }
+    bare(row(move out))
+}
+
+/// `{…}` in LaTeX.
+priv fn Reader.group(mut r: Reader) -> Node {
+    r.at += 1u64
+    let n = r.expr("")
+    if r.now() == "}" { r.at += 1u64 }
+    move n
+}
+
+/// A LaTeX argument.
+priv fn Reader.arg(mut r: Reader) -> Node { r.spaces(); if r.now() == "{" { r.group() } else if r.at < r.all.len() && r.now() != "}" { r.atom() } else { empty() } }
+
+/// The plain text in `{…}`.
+priv fn Reader.words(mut r: Reader) -> str {
+    r.spaces()
+    let out = ""
+    if r.now() != "{" { return out }
+    r.at += 1u64
+    while r.at < r.all.len() && r.now() != "}" { out.push(r.all[r.at]); r.at += 1u64 }
+    r.at += 1u64
+    out
+}
+
+priv fn closer(t: str) -> str { match t { "(" => ")", "[" => "]", "{" => "}", "⟨" => "⟩", "⌈" => "⌉", "⌊" => "⌋", "〖" => "〗", _ => t.clone() } }
+
+/// Cells between `&` and lines between `@` or `\\`, up to what ends them.
+priv fn Reader.cells(mut r: Reader) -> (Vec<Node>, u32) {
+    let rows: Vec<Vec<Node>> = [[]]
+    let most: u64 = 1u64
+    loop {
+        let n = rows.len() - 1u64
+        rows[n].push(r.expr(""))
+        most = std.num.max(most, rows[n].len())
+        if r.now() == "&" { r.at += 1u64 }
+        else if !r.tex && r.now() == "@" { r.at += 1u64; rows.push([]) }
+        else if r.tex && r.now() == "\\" && r.name() == "\\" { r.at += 2u64; r.spaces(); if r.now() == "\\" && r.name() == "end" { break }; rows.push([]) }
+        else { break }
+        if rows.len() > 200u64 { break }
+    }
+    let out: Vec<Node> = []
+    for q in move rows { let n = q.len(); for x in move q { out.push(move x) }; for _ in n..most { out.push(empty()) } }
+    (move out, most.to_u32())
+}
+
+/// Cells of one line are one line with `&` between them.
+priv fn as_lines(move cells: Vec<Node>, cols: u32) -> Node {
+    let out: Vec<Node> = []
+    let line: Vec<Node> = []
+    let i: u32 = 0u32
+    for c in move cells {
+        if i % cols != 0u32 && !(c.is_empty()) { line.push(run("&", false)) }
+        line.push(move c)
+        i += 1u32
+        if i % cols == 0u32 { out.push(row(std.mem.take(mut line))) }
+    }
+    node(.Lines, "", move out)
+}
+
+priv fn grid(move cells: Vec<Node>, cols: u32) -> Node { let n = node(.Grid, "", move cells); n.cols = cols; move n }
+
+priv fn Reader.atom(mut r: Reader) -> Node {
+    let c = r.now()
+    r.depth += 1u32
+    if r.depth >= DEEP { r.depth -= 1u32; r.at += 1u64; return run(c, false) }
+    let n = r.atom_in(c)
+    r.depth -= 1u32
+    move n
+}
+
+priv fn Reader.atom_in(mut r: Reader, c: str) -> Node {
+    if digit(c) || (c == "." && digit(r.next())) {
+        let t = ""
+        while digit(r.now()) || ((r.now() == "." || r.now() == ",") && digit(r.next())) { t.push(r.all[r.at]); r.at += 1u64 }
+        return run(t, false)
+    }
+    if c == "\\" { return r.escaped() }
+    if r.tex && c == "{" { return r.group() }
+    if !r.tex && letter(c) {
+        // Known names stand upright without a backslash.
+        let i = r.at
+        let w = ""
+        while i < r.all.len() && letter(r.all[i]) { w.push(r.all[i]); i += 1u64 }
+        if is_func(w) { r.at = i; return run(w, true) }
+    }
+    if c == "\"" && !r.tex {
+        r.at += 1u64
+        let t = ""
+        while r.at < r.all.len() && r.now() != "\"" { t.push(r.all[r.at]); r.at += 1u64 }
+        r.at += 1u64
+        return run(t, true)
+    }
+    if c == "√" || c == "∛" || c == "∜" {
+        r.at += 1u64
+        if c != "√" { let p = r.part(); return node(.Root, "", [run(if c == "∛" { "3" } else { "4" }, false), move p]) }
+        if r.now() == "(" {
+            r.at += 1u64
+            let a = r.expr("&")
+            if r.now() == "&" { r.at += 1u64; let b = r.expr(""); if r.now() == ")" { r.at += 1u64 }; return node(.Root, "", [move a, move b]) }
+            if r.now() == ")" { r.at += 1u64 }
+            return node(.Root, "", [empty(), move a])
+        }
+        let p = r.part()
+        return node(.Root, "", [empty(), move p])
+    }
+    if (c == "■" || c == "█") && r.next() == "(" {
+        r.at += 2u64
+        let (cells, cols) = r.cells()
+        if r.now() == ")" { r.at += 1u64 }
+        return if c == "■" { grid(move cells, cols) } else { as_lines(move cells, cols) }
+    }
+    if c == "¯" || c == "▁" { r.at += 1u64; let p = r.part(); let n = node(.Bar, "", [move p]); n.flat = c == "▁"; return move n }
+    if c == "⏞" || c == "⏟" { r.at += 1u64; let p = r.part(); let n = node(.Brace, c, [move p]); n.flat = c == "⏟"; return move n }
+    // Scripts before what they belong to: (_1^2)X.
+    if c == "(" && !r.tex && (r.next() == "_" || r.next() == "^") {
+        r.at += 1u64
+        let (u, o): (Node, Node) = (empty(), empty())
+        for _ in 0..2u32 { if r.now() == "_" { r.at += 1u64; u = r.part() } else if r.now() == "^" { r.at += 1u64; o = r.part() } }
+        r.spaces()
+        if r.now() == ")" { r.at += 1u64 }
+        let base = r.atom()
+        return node(.Pre, "", [move base, move u, move o])
+    }
+    if c == "〖" { r.at += 1u64; let n = r.expr(""); if r.now() == "〗" { r.at += 1u64 }; return move n }
+    if "([{⟨⌈⌊├".contains(c) && !(r.tex && c != "⟨" && c != "⌈" && c != "⌊" ) { return r.fenced(c) }
+    if c == "|" && !r.tex {
+        // Only if it is closed further on.
+        let was = r.at
+        r.at += 1u64
+        let inner = r.expr("|")
+        if r.now() == "|" && !inner.kids.is_empty() { r.at += 1u64; return fence("|", "|", [move inner]) }
+        r.at = was
+    }
+    if c == "-" { r.at += 1u64; return run("−", false) }
+    if c == "*" { r.at += 1u64; return run("∗", false) }
+    r.at += 1u64
+    run(c, false)
+}
+
+priv fn Reader.fenced(mut r: Reader, open: str) -> Node {
+    r.at += 1u64
+    let parts: Vec<Node> = []
+    loop {
+        parts.push(r.expr("│"))
+        if r.now() == "│" { r.at += 1u64 } else { break }
+    }
+    let got = r.now()
+    let close = ""
+    if !got.is_empty() && ")]}⟩⌉⌋┤".contains(got) { r.at += 1u64; close = if got == "┤" { "" } else { got.clone() } }
+    fence(if open == "├" { "" } else { open.clone() }, close, move parts)
+}
+
+/// `\name` in either way of writing.
+priv fn Reader.escaped(mut r: Reader) -> Node {
+    let n = r.name()
+    if n.is_empty() { r.at += 1u64; return run("\\", false) }
+    r.skip_name()
+    if named(n) is .Some(t) { return run(t, false) }
+    if is_func(n) { return run(n, true) }
+    for m in MARKS { if m.1 == n { let p = if r.tex { r.arg() } else { r.part() }; return node(.Accent, m.0, [move p]) } }
+    match n {
+        "frac" | "dfrac" | "tfrac" | "cfrac" => { let a = r.arg(); let b = r.arg(); node(.Frac, "", [move a, move b]) }
+        "binom" => { let a = r.arg(); let b = r.arg(); fence("(", ")", [node(.Frac, "none", [move a, move b])]) }
+        "sqrt" => {
+            r.spaces()
+            let deg = empty()
+            if r.now() == "[" { r.at += 1u64; deg = r.expr("]"); if r.now() == "]" { r.at += 1u64 } }
+            let p = r.arg()
+            node(.Root, "", [move deg, move p])
+        }
+        "overline" | "underline" => { let p = r.arg(); let x = node(.Bar, "", [move p]); x.flat = n == "underline"; move x }
+        "widehat" => { let p = r.arg(); node(.Accent, "\u{302}", [move p]) }
+        "widetilde" => { let p = r.arg(); node(.Accent, "\u{303}", [move p]) }
+        "overbrace" | "underbrace" => {
+            let p = r.arg()
+            let below = n == "underbrace"
+            let x = node(.Brace, if below { "⏟" } else { "⏞" }, [move p])
+            x.flat = below
+            r.spaces()
+            if r.now() == (if below { "_" } else { "^" }) { r.at += 1u64; let l = r.part(); return node(if below { .Low } else { .Upp }, "", [move x, move l]) }
+            move x
+        }
+        "overset" | "stackrel" => { let a = r.arg(); let b = r.arg(); node(.Upp, "", [move b, move a]) }
+        "underset" => { let a = r.arg(); let b = r.arg(); node(.Low, "", [move b, move a]) }
+        "text" | "mathrm" | "operatorname" | "textrm" | "mbox" => run(r.words(), true)
+        "left" => {
+            r.spaces()
+            let open = r.side()
+            let parts: Vec<Node> = [r.expr("")]
+            while r.now() == "\\" && r.name() == "middle" { r.skip_name(); let _ = r.side(); parts.push(r.expr("")) }
+            let close = ""
+            if r.now() == "\\" && r.name() == "right" { r.skip_name(); close = r.side() }
+            fence(open, close, move parts)
+        }
+        "begin" => {
+            let what = r.words()
+            if what == "array" { let _ = r.words() }
+            r.spaces()
+            let (cells, cols) = r.cells()
+            if r.now() == "\\" && r.name() == "end" { r.skip_name(); let _ = r.words() }
+            match what {
+                "pmatrix" => fence("(", ")", [grid(move cells, cols)])
+                "bmatrix" => fence("[", "]", [grid(move cells, cols)])
+                "Bmatrix" => fence("{", "}", [grid(move cells, cols)])
+                "vmatrix" => fence("|", "|", [grid(move cells, cols)])
+                "Vmatrix" => fence("‖", "‖", [grid(move cells, cols)])
+                "cases" => {
+                    // Room between a value and when it holds.
+                    let i: u32 = 0u32
+                    for c in mut cells { if cols > 1u32 && i % cols == 0u32 { c = row([c.clone(), run("\u{2003}", false)]) }; i += 1u32 }
+                    fence("{", "", [as_lines(move cells, cols)])
+                }
+                "matrix" | "array" => grid(move cells, cols)
+                _ => as_lines(move cells, cols)
+            }
+        }
+        "," | ":" | ";" | "!" | " " => empty()
+        "quad" | "qquad" => run("\u{2003}", false)
+        "{" | "}" | "#" | "%" | "&" | "_" | "$" => run(n, false)
+        "|" => run("‖", false)
+        "limits" | "nolimits" | "displaystyle" | "textstyle" => empty()
+        _ => run("\\$n", true)
+    }
+}
+
+/// The sign after `\left` or `\right`.
+priv fn Reader.side(mut r: Reader) -> str {
+    let c = r.now()
+    if c == "\\" { let n = r.name(); r.skip_name(); return if n == "|" { "‖" } else if n == "{" || n == "}" { n } else { named(n) ?? "" } }
+    r.at += 1u64
+    if c == "." { "" } else { c }
+}

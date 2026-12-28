@@ -356,7 +356,19 @@ priv fn Reader.paragraph(mut r: Reader, mut c: Cursor) fails { Error } {
             "hyperlink" | "smartTag" if k is .StartTag => { let raw = c.raw(c.from); r.object(mut b, .Open, move raw, "", 0u32) }
             // Word writes these again itself.
             "proofErr" => { let _ = c.element()? }
-            "oMath" | "oMathPara" => { let raw = c.element()?; r.object(mut b, .Inline, move raw, "Equation", 0u32) }
+            "oMath" | "oMathPara" => {
+                let raw = c.element()?
+                let s = read_math(raw)?
+                let o = doc.Object.plain(.Inline, "", s.node.line(false))
+                o.code = s.node.line(true)
+                r.d.sums.push(move s)
+                o.sum = (r.d.sums.len() - 1u64).to_u32()
+                let font = r.d.font_index("Cambria Math")
+                let size = std.num.parse_f64(head_attr(part_of(raw, "w:sz"), "w:val")) catch { std.Malformed { .. } => 0.0 }
+                let f = r.d.intern(doc.CharProps { font, size: std.num.clamp(size, 0.0, 3276.0).to_u32(), ..doc.CharProps {} })
+                o.raw = move raw
+                r.place(mut b, move o, f)
+            }
             "fldSimple" if known_field(c.attr("instr") ?? "") => {
                 let code = c.attr("instr") ?? ""
                 let raw = c.element()?
