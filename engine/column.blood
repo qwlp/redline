@@ -74,13 +74,11 @@ pub fn Editor.block_paras(e: Editor) -> Vec<doc.Para> {
 priv fn Editor.each_strip(mut e: Editor, id: str, a: Args) -> Result<str, str> {
     let .Some(b) = e.block else { return done() }
     let all = e.strips.clone()
+    let shared = e.shared_look()
     let said = done()
     let steps: u64 = 0u64
     // They all do what the first one does, so bold is not turned on here and off there.
-    e.anchor = doc.Pos { para: all[0u64].para, at: all[0u64].from }
-    e.caret = doc.Pos { para: all[0u64].para, at: all[0u64].to }
-    for s in all { if s.to > s.from { e.anchor = doc.Pos { para: s.para, at: s.from }; e.caret = doc.Pos { para: s.para, at: s.to }; break } }
-    let lead = e.chars_here()
+    let lead = shared
     e.block = .None
     let i = all.len()
     while i > 0u64 {

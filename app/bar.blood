@@ -295,7 +295,7 @@ pub fn ribbon(s: State, mut v: ui.View<Msg>) {
             let card = v.style(ui.Style { bg: .Some(s.surface()), radius: 8.0, border_w: 1.0, border: .Some(s.hair()), clip_children: true })
             let g = v.open_stack("holder", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, top: 2.0, right: 8.0, bottom: 6.0 } })
             let b = v.open_stack("card", ui.Box { h: .Fill, style: card })
-            let c = s.e.chars_here()
+            let c = s.e.shared_look(3000u64)
             let p = s.e.d.resolve_at(s.e.caret.para)
             // Another tab's commands fade in and rise a little.
             let fresh = v.style(ui.Style { fade_enter: true, enter_dy: 7.0 })

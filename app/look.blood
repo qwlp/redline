@@ -69,7 +69,7 @@ pub fn at(mut v: ui.View<Msg>, key: str, x: f32, y: f32) -> ui.Group {
 
 /// How something pressed looks: clear until pointed at, tinted while on.
 pub fn State.press_style(s: State, mut v: ui.View<Msg>, on: bool, radius: f32) -> ui.StyleId {
-    v.style(ui.Style { radius, bg: if on { .Some(s.tint()) } else { .None }, hover_bg: .Some(if on { s.tint() } else { s.over() }), pressed_bg: .Some(s.press()), animate: true })
+    v.style(ui.Style { radius, bg: if on { .Some(s.tint()) } else { .None }, hover_bg: .Some(if on { s.tint() } else { s.over() }), pressed_bg: .Some(s.press()) })
 }
 
 /// A button that is only an icon.

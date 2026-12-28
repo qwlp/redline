@@ -392,6 +392,9 @@ priv fn pull_badge(s: State, mut v: ui.View<Msg>, g: Tug) {
 
 /// The bar beside the table with the caret.
 pub fn grid_bar(s: State, mut v: ui.View<Msg>, all: Vec<Piece>, mut zones: Vec<Zone>) {
+    // Text chosen from outside the table is no work on the table.
+    let ends = s.e.range()
+    if s.e.d.paras[ends.0.para].cell == 0u32 || s.e.d.paras[ends.1.para].cell == 0u32 { return }
     if !s.e.in_table() || s.grid.quiet || s.grid.pull is .Some(_) || s.pressed || s.grab is .Some(_) || !s.touch.menu.is_empty() || !(s.hand.tool is .Text) { return }
     if s.mode() is .Read || s.e.chosen_object() is .Some(_) || s.e.locked("table.borders") is .Some(_) { return }
     if s.touch.lift is .Some(g) { if g.moved { return } }

@@ -110,13 +110,50 @@ pub fn Editor.format_here(e: Editor) -> u32 {
     if e.pending is .Some(f) { return f }
     let (a, b) = e.range()
     // Replacing a selection takes the formatting of its first character.
-    if a.para == b.para && a.at < b.at { return e.d.paras[a.para].format_at(a.at + 1u64) }
+    if a.before(b) && a.at < e.d.paras[a.para].text.len() { return e.d.paras[a.para].format_at(a.at + 1u64) }
     e.d.paras[a.para].format_at(a.at)
 }
 
 pub fn Editor.chars_here(e: Editor) -> doc.CharProps {
     if e.lead is .Some(c) { return c }
     e.d.resolve_text(e.format_here(), e.d.paras[e.range().0.para])
+}
+
+/// How the selected text looks, with only what all of it has: bold is on if every letter is. Looks at
+/// no more than `most` runs of text.
+pub fn Editor.shared_look(e: Editor, most: u64 = 1000000u64) -> doc.CharProps {
+    if e.lead is .Some(c) { return c }
+    let c = e.chars_here()
+    if !e.has_selection() { return c }
+    let parts: Vec<(u64, u64, u64)> = []
+    if e.has_block() { for s in e.strips { if s.to > s.from { parts.push((s.para, s.from, s.to)) } } } else {
+        let (a, b) = e.range()
+        for i in a.para..b.para + 1u64 { parts.push((i, if i == a.para { a.at } else { 0u64 }, if i == b.para { b.at } else { e.d.paras[i].text.len() })) }
+    }
+    let first = true
+    let seen = 0u64
+    for q in parts {
+        let p: view doc.Para = e.d.paras[q.0]
+        let from = 0u64
+        for s in p.spans {
+            let to = s.end.to_u64()
+            if std.num.max(from, q.1) < std.num.min(to, q.2) {
+                let r = e.d.resolve_text(s.format, p)
+                if first { c = r; first = false } else {
+                    if !(r.bold is .On) { c.bold = .Off }
+                    if !(r.italic is .On) { c.italic = .Off }
+                    if !(r.strike is .On) { c.strike = .Off }
+                    if !(r.double_strike is .On) { c.double_strike = .Off }
+                    if r.underline != c.underline { c.underline = .None }
+                    if r.vert != c.vert { c.vert = .Base }
+                }
+                seen += 1u64
+                if seen >= most { return c }
+            }
+            from = to
+        }
+    }
+    c
 }
 
 pub fn Editor.commit(mut e: Editor, move patch: doc.Patch, anchor: doc.Pos, caret: doc.Pos, kind: Kind) {

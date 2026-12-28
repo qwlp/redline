@@ -24,6 +24,10 @@ pub struct Beside {
     pub open: f32 = 0.0
     pub pace: f32 = 0.0
     pub shut: bool = false
+    /// The document it showed was closed, and the pane goes after it.
+    pub ghost: bool = false
+    /// How far down its document can go.
+    pub most: f32 = 0.0
     /// The size of the pages in front before and after, and what was made to fit: whose, from, to.
     pub sizes: (f32, f32)
     pub back: Vec<(u32, f32, f32)>
@@ -187,7 +191,7 @@ pub fn State.pick_tab(mut s: State, no: u32) {
 
 priv fn State.beside_ix(s: State) -> Option<u64> { if s.beside.on { s.at_no(s.beside.no) } else { .None } }
 
-pub fn State.shows_beside(s: State) -> bool { s.beside_ix() is .Some(_) }
+pub fn State.shows_beside(s: State) -> bool { s.beside.on && s.beside.ghost || s.beside_ix() is .Some(_) }
 
 /// How much of `w` the list at the right and the second pane take from the pages.
 pub fn State.side_width(s: State, w: f32) -> f32 {
@@ -233,6 +237,7 @@ priv fn fitting(l: layout.Layout, w: f32) -> f32 {
 /// Shows a document in the pane at one side.
 pub fn State.put_beside(mut s: State, no: u32, left: bool) {
     if s.others.is_empty() { s.status = "Open a second document to show two side by side"; return }
+    if s.beside.ghost { s.settle_open() }
     let fresh = !s.shows_beside()
     if no == s.no {
         if fresh { s.beside.no = s.neighbor(false) }
@@ -279,13 +284,14 @@ pub fn State.settle_open(mut s: State) {
         s.size_to(s.beside.sizes.0)
         if s.beside_ix() is .Some(i) { s.others[i].zoom = s.size_before(s.others[i].no, s.others[i].zoom) }
         s.beside.shut = false
+        s.beside.ghost = false
         s.beside.on = false
     } else { s.beside.open = 1.0; s.size_to(s.beside.sizes.1) }
 }
 
 /// Opens or closes the second pane further. The pages in front change size along with it.
 pub fn State.move_open(mut s: State, ms: f32) -> bool {
-    if !s.shows_beside() || s.beside.fit { return false }
+    if !s.beside.on || s.beside.fit { return false }
     let to: f32 = if s.beside.shut { 0.0 } else { 1.0 }
     if s.beside.open == to { return false }
     let (left, pace) = spring(to - s.beside.open, s.beside.pace, 0.026, ms)
@@ -409,7 +415,9 @@ pub fn State.as_beside(mut s: State, work: |mut State| -> ()) {
 /// Draws the second pane's pages again.
 pub fn State.ink_beside(mut s: State) {
     let got: Option<paper.Ink> = .None
-    s.as_beside() { mut t => got = .Some(view_ink(t)) }
+    let most: f32 = 0.0
+    s.as_beside() { mut t => { got = .Some(view_ink(t)); most = t.max_scroll() } }
+    s.beside.most = most
     if move got is .Some(k) { s.beside.ink = move k }
     if s.beside_ix() is .Some(i) { s.beside.drawn = s.beside_look(i) }
 }
@@ -491,14 +499,14 @@ priv fn State.after_this(s: State) -> Option<u64> {
 
 /// Takes an open document off the desk, whatever is in it.
 priv fn State.drop_doc(mut s: State, no: u32) -> bool {
+    let two = s.beside_ix() is .Some(_)
     if no == s.no {
         let Some(i) = s.after_this() else { return false }
-        s.settle_open()
-        s.take_up(i)
-        if s.beside.on { let z = s.size_before(s.no, s.zoom); s.size_to(z) }
-        s.beside.on = false
+        if two { s.settle_open() }
+        if two && s.beside.on { s.go_beside() } else { s.take_up(i) }
     }
-    if no == s.beside.no && s.beside.on { s.settle_open(); let z = s.size_before(s.no, s.zoom); s.size_to(z); s.beside.on = false }
+    // Its pane slides away with it.
+    if s.beside.on && s.beside.no == no { s.close_beside(); s.beside.ghost = s.beside.on }
     if s.at_no(no) is .Some(i) { let _ = s.others.remove(i) catch { _ => return false } }
     s.settle_row()
     true
@@ -557,7 +565,7 @@ pub fn State.desk_command(mut s: State, id: str, a: engine.Args) -> Result<str, 
             return .Err(t)
         }
         "view.sideBySide" => {
-            if s.shows_beside() { if s.beside.shut { s.beside.shut = false } else { s.close_beside() }; return .Ok("") }
+            if s.shows_beside() { if s.beside.ghost { return .Ok("") }; if s.beside.shut { s.beside.shut = false } else { s.close_beside() }; return .Ok("") }
             if s.others.is_empty() { return .Err("Open a second document to show two side by side") }
             let to = s.neighbor(false)
             s.put_beside(to, false)

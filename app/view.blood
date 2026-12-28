@@ -30,6 +30,8 @@ pub enum Msg {
     /// A press in the second pane, and the line between the panes.
     GoBeside { x: f32, y: f32, clicks: u32, shift: bool }
     Seam { what: u32, x: f32 }
+    /// A scrollbar: which one, whether pressed, moved or let go, and where along it.
+    Rail { which: u32, what: u32, at: f32 }
     Tab { name: str }
     /// Opens the list under a button, or closes it; and what is done in it.
     Drop { what: str }
@@ -204,6 +206,7 @@ pub struct State {
     pub others: Vec<Shelved>
     pub beside: Beside
     pub row: Strip
+    pub rail: Rail = Rail {}
     pub no: u32
     pub count: u32
     /// A file with a password that is being opened.
@@ -507,6 +510,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             grips(s, mut v, tables, mut zones)
             retouch_bar(s, mut v, chosen, mut zones)
             grid_bar(s, mut v, tables, mut zones)
+            rail_box(s, mut v, 1u32, mut zones)
+            rail_box(s, mut v, 2u32, mut zones)
             front_marks(s, mut v)
             menu_box(s, mut v)
             v.end(move g)

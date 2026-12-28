@@ -77,7 +77,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(room - ZOOM_W - 12.0, 9.0, 1.0, FOOT - 18.0), fill: s.hair() })
     }
     let all: Vec<Item> = []
-    all.push(Item { id: "edit.goto", icon: "=document", text: match s.mode() { .Web => "Web page", .Draft => "Draft", .Outline => "Outline", _ => "Page ${s.caret_box().0 + 1u64} of ${s.page_count()}" }, say: "Go to a page", on: false })
+    all.push(Item { id: "edit.goto", icon: "=document", text: match s.mode() { .Web => "Web page", .Draft => "Draft", .Outline => "Outline", _ => "Page ${std.num.min(s.page_under(s.view_h / 2.0) + 1u64, s.page_count())} of ${s.page_count()}" }, say: "Go to a page", on: false })
     if s.tally.words > 0u64 { all.push(Item { id: "review.wordCount", icon: "", text: if s.tally.part > 0u64 { "${thousands(s.tally.part)} of ${thousands(s.tally.words)} words" } else { "${thousands(s.tally.words)} ${if s.tally.words == 1u64 { "word" } else { "words" }}" }, say: "Count words, characters and lines", on: s.tally.part > 0u64 }) }
     if s.e.d.track { all.push(Item { id: "review.trackChanges", icon: "review.trackChanges", text: "Tracking changes", say: "Stop tracking changes", on: true }) }
     if s.e.spell.on && !s.e.spell.books.is_empty() && s.e.active == 0u32 {

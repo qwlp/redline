@@ -1,0 +1,85 @@
+/// Scrollbars: at the right of the pages, below them when they are wider than the window, and at the
+/// second pane. They lie over the pages and take no room.
+namespace app
+
+pub struct Rail { pub held: u32 = 0u32, pub grab: f32 = 0.0 }
+
+priv const THICK: f32 = 14.0
+priv const EDGE: f32 = 3.0
+
+/// How long a bar is, where its handle is and how long that is. 1 is the one at the right, 2 the one
+/// below, 3 the second pane's.
+priv fn State.rail(s: State, which: u32) -> Option<(f32, f32, f32)> {
+    let (long, seen, at, most) = match which {
+        1u32 => (s.view_h - 2.0 * EDGE, s.view_h, s.scroll, if s.panes.sideways { 0.0 } else { s.max_scroll() })
+        2u32 => (s.view_w - 2.0 * EDGE - THICK, s.view_w, if s.panes.sideways { s.scroll } else { s.pan }, if s.panes.sideways { s.max_scroll() } else { s.max_pan() })
+        _ => { let i = s.at_no(s.beside.no) ?? return .None; (s.beside.h - 2.0 * EDGE, s.beside.h, s.others[i].scroll, s.beside.most) }
+    }
+    if most < 2.0 || long < 60.0 { return .None }
+    let len = std.num.clamp(long * seen / (most + seen), 40.0, long * 0.9)
+    .Some((long, (long - len) * std.num.clamp(at / most, 0.0, 1.0), len))
+}
+
+/// Follows the mouse on a bar: 0 pressed, 1 moved, 2 let go.
+pub fn State.slide(mut s: State, which: u32, what: u32, at: f32) {
+    if what == 2u32 { s.rail.held = 0u32; return }
+    let Some(r) = s.rail(which) else { s.rail.held = 0u32; return }
+    let on_it = at >= r.1 && at <= r.1 + r.2
+    if what == 0u32 {
+        s.rail.held = which
+        s.rail.grab = if on_it { at - r.1 } else { r.2 / 2.0 }
+        s.turn = .None
+        if on_it { return }
+    }
+    if s.rail.held != which { return }
+    let part = std.num.clamp((at - s.rail.grab) / std.num.max(r.0 - r.2, 1.0), 0.0, 1.0)
+    if which == 3u32 {
+        s.beside.glide = 0.0
+        if s.at_no(s.beside.no) is .Some(i) { s.others[i].scroll = part * s.beside.most }
+        return
+    }
+    s.hold()
+    if which == 2u32 && !s.panes.sideways { s.pan = part * s.max_pan(); return }
+    let to = part * s.max_scroll()
+    // A press beside the handle goes there softly, a pull at once.
+    if what == 0u32 { s.roll_to(to - s.scroll) } else { s.scroll = to }
+}
+
+pub fn rail_box(s: State, mut v: ui.View<Msg>, which: u32, mut zones: Vec<Zone>) {
+    let r = s.rail(which) ?? return
+    let flat = which == 2u32
+    let (w, h) = if which == 3u32 { (s.beside.w, s.beside.h) } else { (s.view_w, s.view_h) }
+    let (x, y) = if flat { (EDGE, h - THICK) } else { (w - THICK, EDGE) }
+    let (bw, bh) = if flat { (r.0, THICK) } else { (THICK, r.0) }
+    if which != 3u32 { zones.push(Zone { x, y, w: bw, h: bh, shape: ARROW, hot: "rail $which" }) }
+    let held = s.rail.held == which
+    let hot = held || s.grid.hot == "rail $which"
+    let g = at(mut v, "rail $which", x, y)
+    let b = v.open_stack("b", ui.Box.fixed(bw, bh))
+    let thick: f32 = if hot { 8.0 } else { 5.0 }
+    let side = (THICK - thick) / 2.0 + 1.0
+    // It has to show on white pages and on the dark around them.
+    let ink = ui.Color.srgb(128u8, 128u8, 134u8, if held { 0.95 } else if hot { 0.85 } else { 0.6 })
+    let _ = v.paint_rect(ui.PaintRect { at: if flat { ui.Rect.new(r.1, side, r.2, thick) } else { ui.Rect.new(side, r.1, thick, r.2) }, fill: ink, radius: thick / 2.0 })
+    v.end(move b)
+    v.on_input() { move e => {
+        let at = if flat { e.x } else { e.y }
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(.Rail { which, what: 0u32, at })
+            .Move if held => .Send(.Rail { which, what: 1u32, at })
+            .Up { .. } | .Cancel if held => .Send(.Rail { which, what: 2u32, at })
+            _ => .Pass
+        }
+    } }
+    v.end(move g)
+    if held && which == 1u32 {
+        let t = "Page ${std.num.min(s.page_under(s.view_h / 2.0) + 1u64, s.page_count())} of ${s.page_count()}"
+        let tw = wide(mut v, t, 12.5) + 24.0
+        let c = at(mut v, "page told", x - tw - 8.0, std.num.clamp(EDGE + r.1 + r.2 / 2.0 - 15.0, 4.0, std.num.max(h - 34.0, 4.0)))
+        let look = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair()), radius: 8.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.25, fade_enter: true, fade_exit: true })
+        let k = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(tw, 30.0) })
+        words(mut v, t, 0.0, 0.0, tw, 30.0, 12.5, s.ink(), FIRM, .Center)
+        v.end(move k)
+        v.end(move c)
+    }
+}

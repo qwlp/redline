@@ -311,8 +311,11 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         }
         .TabHaul { no, x, y, far, grab, end } => { s.bar.tip = false; s.haul(no, x, y, far, grab, end); if end != 0u32 { cmds.focus(pages_id()) } }
         .Seam { what, x } => s.seam(what, x)
+        .Rail { which, what, at } => s.slide(which, what, at)
         .GoBeside { x, y, clicks, shift } => {
             s.go_beside()
+            // No clicks: it was the right button.
+            if clicks == 0u32 { handle(mut s, .Menu { x, y }, mut cmds, host); return }
             handle(mut s, .Down { x, y, clicks, shift, block: false, low: s.panes.low, follow: false }, mut cmds, host)
             // The rest of this press belongs to the pane it began in.
             s.pressed = false

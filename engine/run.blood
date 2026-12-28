@@ -330,7 +330,7 @@ pub fn Editor.replace_all(mut e: Editor, with: str) -> Result<str, str> {
 pub fn flip(t: doc.Tri) -> doc.Tri { if t is .On { .Off } else { .On } }
 
 priv fn Editor.run_format(mut e: Editor, id: str, a: Args) -> Result<str, str> {
-    let c = e.chars_here()
+    let c = e.shared_look()
     match id {
         "format.font" => {
             let name = a.text("name").trim().clone()

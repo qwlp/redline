@@ -2,7 +2,9 @@
 namespace app
 
 /// One line of the menu; no command makes a line between two parts.
-pub struct Choice { pub label: str, pub key: str, pub id: str, pub args: engine.Args }
+pub struct Choice { pub label: str, pub key: str, pub id: str, pub args: engine.Args
+    /// How it is shown: a line of its own, a large button, or a small one with only its icon.
+    pub kind: u32 = 0u32 }
 
 /// Selected text the mouse went down on: where, the selection then, and whether it has moved.
 @derive(Copy)
@@ -26,9 +28,12 @@ pub struct Touch {
 
 pub fn Touch.new() -> Touch { Touch { menu: [], at: (0.0, 0.0), on: .None, word: .None, lift: .None, shape: 0u32, composing: "", told: (-1.0, -1.0, -1.0), pull: (0.0, 0.0), pulling: false } }
 
-priv const ROW: f32 = 25.0
-priv const LINE: f32 = 7.0
-priv const WIDE: f32 = 250.0
+priv const ROW: f32 = 30.0
+priv const LINE: f32 = 11.0
+priv const WIDE: f32 = 272.0
+priv const BIG_KEY: f32 = 52.0
+priv const SMALL_KEY: f32 = 36.0
+priv const MENU_RIM: f32 = 6.0
 
 /// The place in the main text under the mouse.
 priv fn State.under(s: State, x: f32, y: f32) -> Option<doc.Pos> {
@@ -96,6 +101,8 @@ priv fn State.key_of(s: State, id: str) -> str { for c in s.commands { if c.id =
 
 priv fn State.offer(mut s: State, label: str, id: str) { let key = s.key_of(id); s.touch.menu.push(Choice { label: label.clone(), key: move key, id: id.clone(), args: engine.Args.none() }) }
 
+priv fn State.offer_as(mut s: State, kind: u32, label: str, id: str) { s.touch.menu.push(Choice { label: label.clone(), key: "", id: id.clone(), args: engine.Args.none(), kind }) }
+
 priv fn State.part(mut s: State) { let n = s.touch.menu.len(); if n > 0u64 { if !s.touch.menu[n - 1u64].id.is_empty() { s.touch.menu.push(Choice { label: "", key: "", id: "", args: engine.Args.none() }) } } }
 
 /// Opens the menu for whatever is at the caret or selected.
@@ -125,9 +132,16 @@ pub fn State.open_menu(mut s: State, x: f32, y: f32) {
         }
     }
     if s.e.link_here() is .Some(l) { s.offer("Open link", "insert.openLink"); if !shut && !l.label.is_empty() { s.offer("Remove link", "insert.removeLink") }; s.part() }
-    if !shut { s.offer("Cut", "edit.cut") }
-    s.offer("Copy", "edit.copy")
-    if !shut { s.offer("Paste", "edit.paste"); s.offer("Paste text only", "edit.pasteText") }
+    let some = s.e.has_selection()
+    if some && !shut { s.offer_as(1u32, "Cut", "edit.cut") }
+    if some { s.offer_as(1u32, "Copy", "edit.copy") }
+    if !shut { s.offer_as(1u32, "Paste", "edit.paste"); s.offer_as(1u32, "Text only", "edit.pasteText") }
+    if !some { s.offer_as(1u32, "Select all", "select.all") }
+    if !shut && object is .None { for x in [("Bold", "format.bold"), ("Italic", "format.italic"), ("Underline", "format.underline"), ("Strike through", "format.strikethrough"), ("Bullets", "para.bullets"), ("Numbering", "para.numbering"), ("Clear formatting", "format.clear")] { s.offer_as(2u32, x.0, x.1) } }
+    if !shut && object is .None && s.e.in_table() {
+        s.part()
+        for x in [("Row above", "table.insertRowAbove"), ("Row below", "table.insertRowBelow"), ("Column left", "table.insertColumnLeft"), ("Column right", "table.insertColumnRight"), ("Delete row", "table.deleteRow"), ("Delete column", "table.deleteColumn")] { s.offer_as(3u32, x.0, x.1) }
+    }
     s.part()
     if shut { let n = s.touch.menu.len(); if s.touch.menu[n - 1u64].id.is_empty() { let _ = s.touch.menu.try_pop() } } else if object is .Some(o) {
         let q: view doc.Object = s.e.d.objects[o.to_u64()]
@@ -139,12 +153,6 @@ pub fn State.open_menu(mut s: State, x: f32, y: f32) {
         s.offer("Description...", "object.altText")
     } else {
         if s.e.in_table() {
-            s.offer("Row above", "table.insertRowAbove")
-            s.offer("Row below", "table.insertRowBelow")
-            s.offer("Column left", "table.insertColumnLeft")
-            s.offer("Column right", "table.insertColumnRight")
-            s.offer("Delete row", "table.deleteRow")
-            s.offer("Delete column", "table.deleteColumn")
             if s.e.has_selection() { s.offer("Merge cells", "table.merge") }
             s.offer("Cell shading...", "table.shading")
             s.offer("Table properties...", "table.properties")
@@ -153,12 +161,11 @@ pub fn State.open_menu(mut s: State, x: f32, y: f32) {
         s.offer("Font...", "format.font")
         s.offer("Paragraph...", "para.dialog")
         s.part()
-        if s.e.has_selection() { s.offer("Link...", "insert.link"); s.offer("Search the web", "references.researcher") } else { s.offer("Select all", "select.all") }
         s.offer("Other words", "review.thesaurus")
+        if s.e.has_selection() { s.offer("Search the web", "references.researcher"); s.offer("Link...", "insert.link") }
         s.offer("Comment...", "review.newComment")
     }
-    let tall: f32 = 8.0
-    for c in s.touch.menu { tall += if c.id.is_empty() { LINE } else { ROW } }
+    let tall = menu_places(s.touch.menu).1
     s.touch.at = (std.num.max(std.num.min(x, s.view_w - WIDE - 4.0), 2.0), if y + tall > s.view_h { std.num.max(std.num.min(y - tall, s.view_h - tall), 2.0) } else { y })
 }
 
@@ -174,27 +181,66 @@ pub fn State.menu_step(mut s: State, down: bool) {
     s.touch.on = .Some(i)
 }
 
+/// Where each line and button of the menu is, and how tall it all is.
+priv fn menu_places(all: Vec<Choice>) -> (Vec<ui.Rect>, f32) {
+    let out: Vec<ui.Rect> = []
+    let y = MENU_RIM
+    let i = 0u64
+    while i < all.len() {
+        let kind = all[i].kind
+        if all[i].id.is_empty() { out.push(ui.Rect.new(0.0, y, WIDE, LINE)); y += LINE; i += 1u64; continue }
+        if kind == 0u32 { out.push(ui.Rect.new(MENU_RIM, y, WIDE - 2.0 * MENU_RIM, ROW)); y += ROW; i += 1u64; continue }
+        // Buttons of a kind stand side by side and share the width.
+        let n = i
+        while n < all.len() && all[n].kind == kind { n += 1u64 }
+        let each = (WIDE - 2.0 * MENU_RIM) / (n - i).to_f32()
+        let h = if kind == 1u32 { BIG_KEY } else { SMALL_KEY }
+        for j in 0..n - i { out.push(ui.Rect.new(MENU_RIM + j.to_f32() * each + 1.0, y, each - 2.0, h - 2.0)) }
+        y += h
+        i = n
+    }
+    (move out, y + MENU_RIM)
+}
+
+/// Whether what a button of the menu gives is there already.
+priv fn is_so(id: str, c: doc.CharProps) -> bool { match id { "format.bold" => c.bold is .On, "format.italic" => c.italic is .On, "format.underline" => !(c.underline is .Inherit | .None), "format.strikethrough" => c.strike is .On, _ => false } }
+
 pub fn menu_box(s: State, mut v: ui.View<Msg>) {
     if s.touch.menu.is_empty() { return }
-    let hold = v.style(ui.Style { pad: ui.Insets { left: s.touch.at.0, top: s.touch.at.1, right: 0.0, bottom: 0.0 } })
-    let paper = v.style(ui.Style { bg: .Some(s.surface()), radius: 6.0, border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets.xy(4.0, 4.0), shadow_blur: 16.0, shadow_dy: 5.0, shadow_alpha: 0.2, fade_enter: true, fade_exit: true, enter_dy: -5.0 })
-    let line = v.style(ui.Style { bg: .Some(s.hair()) })
-    let plain = v.style(ui.Style { color: .Some(s.ink()), font: ui.Font.sized(12.5, THIN) })
-    let faint = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
-    v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: hold }) { mut v =>
-        v.col("list", ui.Box { w: .Fixed { pt: WIDE }, style: paper }) { mut v =>
-            for i in 0..s.touch.menu.len() {
-                let c: view Choice = s.touch.menu[i]
-                if c.id.is_empty() { v.col("gap$i", ui.Box { h: .Fixed { pt: LINE }, justify: .Center }) { mut v => v.col("line", ui.Box { h: .Fixed { pt: 1.0 }, style: line }) { mut _v => } }; continue }
-                let st = s.tool_style(mut v, s.touch.on == .Some(i))
-                v.row("row$i", ui.Box { h: .Fixed { pt: ROW }, align: .Center, justify: .SpaceBetween, style: st }) { mut v =>
-                    v.text("name", c.label, plain)
-                    if !c.key.is_empty() { v.text("key", c.key, faint) }
-                }
-                v.on_click(.Choose { ix: i })
-            }
+    let (places, tall) = menu_places(s.touch.menu)
+    let look = s.e.shared_look(3000u64)
+    let paper = v.style(ui.Style { bg: .Some(s.surface()), radius: 12.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.35, fade_enter: true, fade_exit: true, enter_dy: 5.0, overlay: true })
+    let g = at(mut v, "menu", s.touch.at.0, s.touch.at.1)
+    let b = v.open_stack("list", ui.Box { style: paper, ..ui.Box.fixed(WIDE, tall) })
+    for i in 0..places.len() { if s.touch.menu[i].id.is_empty() { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(MENU_RIM + 6.0, places[i].y + LINE / 2.0, WIDE - 2.0 * MENU_RIM - 12.0, 1.0), fill: s.hair() }) } }
+    for i in 0..places.len() {
+        let c: view Choice = s.touch.menu[i]
+        if c.id.is_empty() { continue }
+        let r = places[i]
+        let so = c.kind == 2u32 && is_so(c.id, look)
+        let on = s.touch.on == .Some(i)
+        let ink = if so { s.accent() } else if c.id.starts_with("table.delete") { rgb(readable(0xd93025u32, s.skin.surface, 4.5)) } else { s.ink() }
+        let st = v.style(ui.Style { radius: 7.0, bg: if so { .Some(s.tint()) } else if on { .Some(s.over()) } else { .None }, hover_bg: .Some(if so { s.tint() } else { s.over() }), pressed_bg: .Some(s.press()) })
+        let q = at(mut v, "at $i", r.x, r.y)
+        let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(r.w, r.h) })
+        let icon = if c.id == "review.spelling" { 0u32 } else { s.icon(c.id) }
+        if c.kind == 1u32 {
+            glyph(mut v, icon, (r.w - 20.0) / 2.0, 7.0, 20.0, ink)
+            words(mut v, c.label, 0.0, 30.0, r.w, 16.0, 11.0, s.quiet(), THIN, .Center)
+        } else if c.kind > 1u32 { glyph(mut v, icon, (r.w - 18.0) / 2.0, (r.h - 18.0) / 2.0, 18.0, ink) } else {
+            // A better spelling stands out and needs no icon.
+            let fix = c.id == "review.spelling" && c.args.text("action") == "change"
+            glyph(mut v, icon, 9.0, 6.5, 17.0, s.quiet())
+            words(mut v, c.label, if c.id == "review.spelling" { 12.0 } else { 36.0 }, 0.0, r.w - 40.0, r.h, 13.0, ink, if fix { FIRM } else { THIN }, .Left)
+            if !c.key.is_empty() { words(mut v, c.key, r.w - 130.0, 0.0, 120.0, r.h, 11.5, s.quiet(), THIN, .Right) }
         }
+        v.end(move k)
+        v.on_click(.Choose { ix: i })
+        v.describe(if so { 1u8 } else { 0u8 }, c.label)
+        v.end(move q)
     }
+    v.end(move b)
+    v.end(move g)
 }
 
 /// Shows what an input method has put together so far, at the caret.

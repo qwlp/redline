@@ -93,3 +93,25 @@ test "rows of a spreadsheet become a table, and one undo takes it away" {
     for p in e.d.paras { assert p.cell == 0u32 }
     assert e.d.paras[0u64].text == "before"
 }
+
+priv fn is_bold(e: Editor, para: u64, at: u64) -> bool { e.d.resolve_text(e.d.paras[para].format_at(at), e.d.paras[para]).bold is .On }
+
+test "bold goes off again for a selection over several paragraphs, however it begins" {
+    let e = start("")
+    e.type_text("option one\ntwo\n\nthree")
+    e.set_caret(doc.Pos { para: 0u64, at: 2u64 }, false)
+    e.set_caret(doc.Pos { para: 3u64, at: 3u64 }, true)
+    for id in ["format.bold", "format.bold", "format.bold"] { assert e.run(id, Args.none()) is .Ok(_) }
+    assert is_bold(e, 0u64, 5u64) && is_bold(e, 1u64, 2u64) && is_bold(e, 3u64, 2u64) && !is_bold(e, 0u64, 1u64)
+    assert e.shared_look().bold is .On
+    assert e.run("format.bold", Args.none()) is .Ok(_)
+    assert !is_bold(e, 0u64, 5u64) && !is_bold(e, 1u64, 2u64) && !is_bold(e, 3u64, 2u64)
+    // With only a part of it bold, all of it becomes bold first.
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    e.set_caret(doc.Pos { para: 0u64, at: 6u64 }, true)
+    assert e.run("format.bold", Args.none()) is .Ok(_)
+    e.set_caret(doc.Pos { para: 1u64, at: 3u64 }, true)
+    assert !(e.shared_look().bold is .On)
+    assert e.run("format.bold", Args.none()) is .Ok(_)
+    assert is_bold(e, 0u64, 9u64) && is_bold(e, 1u64, 2u64)
+}
