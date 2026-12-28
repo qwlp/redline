@@ -3,7 +3,7 @@ namespace app
 
 /// What the pointer does on the pages when it isn't editing text.
 @derive(Copy, Eq, Show)
-pub enum Tool { Text, Ink, Erase, Lasso }
+pub enum Tool { Text, Ink, Erase, Lasso, Lines, Wipe, Border }
 
 pub struct Hand {
     pub tool: Tool
@@ -18,7 +18,7 @@ pub struct Hand {
 
 pub fn Hand.new() -> Hand { Hand { tool: .Text, pen: engine.Pen { color: 0x111111u32, width: 1.5, alpha: 1.0 }, page: 0u64, line: [], hide: false, until: .None } }
 
-priv const PENS: str = " draw.select draw.lasso draw.eraser draw.pen draw.pencil draw.highlighter draw.addPen draw.replay review.hideInk "
+priv const PENS: str = " draw.select draw.lasso draw.eraser draw.pen draw.pencil draw.highlighter draw.addPen draw.replay review.hideInk table.draw table.eraser table.borderPainter "
 pub fn is_pen(id: str) -> bool { PENS.contains(" $id ") }
 
 /// Whether an object is ink that isn't to be seen just now.
@@ -30,7 +30,11 @@ pub fn State.unseen(s: State, ix: u32) -> bool {
 pub fn State.pen_command(mut s: State, id: str, a: engine.Args) -> Result<str, str> needs { std.sys.Fs, std.sys.Env } {
     let ink = id == "draw.pen" || id == "draw.pencil" || id == "draw.highlighter"
     if (ink || id == "draw.eraser" || id == "draw.lasso") && !(s.mode() is .Print) { s.show_as(.Print) }
+    if id.starts_with("table.") && !(s.mode() is .Print) { s.show_as(.Print) }
     match id {
+        "table.draw" => { s.hand.tool = .Lines; return .Ok("Drag a box to start a table, then lines inside it. Esc stops") }
+        "table.eraser" => { s.hand.tool = .Wipe; return .Ok("Click the lines to take away. Esc stops") }
+        "table.borderPainter" => { s.hand.tool = .Border; s.hand.pen = engine.Pen { color: a.color("color") & 0xffffffu32, width: std.num.clamp(a.num("size", 1.0), 0.0, 6.0).to_f32(), alpha: 1.0 }; return .Ok("Click the lines to paint. Esc stops") }
         "draw.select" => { s.hand.tool = .Text; return .Ok("") }
         "draw.lasso" => { s.hand.tool = .Lasso; return .Ok("Draw a loop round some ink. Esc stops") }
         "draw.eraser" => { s.hand.tool = .Erase; return .Ok("Drag over ink to rub it out. Esc stops") }
@@ -114,6 +118,11 @@ pub fn State.hand_move(mut s: State, x: f32, y: f32) {
 pub fn State.hand_up(mut s: State) -> Result<str, str> {
     let line = std.mem.take(mut s.hand.line)
     if line.is_empty() { return .Ok("") }
+    if s.hand.tool is .Lines | .Wipe | .Border {
+        let (a, b) = (line[0u64], line[line.len() - 1u64])
+        let args = engine.Args.none().with("page", "${s.hand.page + 1u64}").with("x", "${a.0}").with("y", "${a.1}").with("x2", "${b.0}").with("y2", "${b.1}").with("size", "${s.hand.pen.width}").with("color", hex6(s.hand.pen.color))
+        return s.e.run(match s.hand.tool { .Lines => "table.draw", .Wipe => "table.eraser", _ => "table.borderPainter" }, args)
+    }
     if s.e.locked("insert.shape") is .Some(why) { return .Err(why) }
     match s.hand.tool { .Ink => s.e.add_stroke(s.hand.page, line, s.hand.pen), .Lasso => { let r = s.e.lasso(s.hand.page, line); if r is .Ok(_) { s.hand.tool = .Text }; r }, _ => .Ok("") }
 }
@@ -123,6 +132,13 @@ pub fn State.fresh_ink(s: State, mut l: paper.Layer) {
     if s.hand.line.is_empty() { return }
     let t = s.sheet(s.hand.page)
     let k = s.k()
+    if s.hand.tool is .Lines {
+        let (a, b) = (s.hand.line[0u64], s.hand.line[s.hand.line.len() - 1u64])
+        let (x, y, w, h) = (t.x + std.num.min(a.0, b.0) * k, t.y + std.num.min(a.1, b.1) * k, std.f32.abs(a.0 - b.0) * k, std.f32.abs(a.1 - b.1) * k)
+        for q in [(x, y, w, 1.0f32), (x, y + h, w, 1.0f32), (x, y, 1.0f32, h), (x + w, y, 1.0f32, h)] { l.ops.push(.Shape(paper.Shape { x: q.0, y: q.1, w: std.num.max(q.2, 1.0), h: std.num.max(q.3, 1.0), fill: 0x1a5fb4u32 })) }
+        return
+    }
+    if s.hand.tool is .Wipe | .Border { return }
     let lasso = s.hand.tool is .Lasso
     let w = if lasso { 1.5 } else { std.num.max(s.hand.pen.width * k, 1.0) }
     let color = if lasso { 0x1a5fb4u32 } else { let c = s.hand.pen.color; doc.mix(0xffffffu32, c, s.hand.pen.alpha) }

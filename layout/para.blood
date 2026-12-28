@@ -40,6 +40,8 @@ pub struct Line {
 
 pub struct Lines {
     pub rev: u64
+    /// The table cell it was in: another one may be placed otherwise though the text is the same.
+    pub cell: u32
     pub width: f32
     pub lines: Vec<Line>
     pub frags: Vec<Frag>
@@ -311,6 +313,7 @@ pub fn break_around(d: doc.Document, book: font.Book, faces: Faces, index: u64, 
     let first = set_or(p.first)
     let none = Frag { from: 0u32, to: 0u32, x: 0.0, width: 0.0, format: 0u32, face: 0u32, size: 0.0, leader: 0u32 }
     let out = Lines {
+        cell: d.paras[index].cell,
         rev: para.rev, width, lines: [], frags: [], height: 0.0
         before: set_or(p.before), after: set_or(p.after)
         keep_next: p.keep_next is .On, keep_lines: p.keep_lines is .On

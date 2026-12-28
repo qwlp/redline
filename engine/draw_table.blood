@@ -1,0 +1,247 @@
+/// Tables changed by pointing at the page: drawing boxes and lines, rubbing lines out, painting borders.
+namespace engine
+
+priv const DRAWN: str = " table.draw table.eraser table.borderPainter "
+pub fn is_drawn_table(id: str) -> bool { DRAWN.contains(" $id ") }
+
+/// An edge of a cell: the cell's column and row, and the side, 0 left, 1 right, 2 top, 3 bottom.
+@derive(Copy)
+priv struct Edge { table: u32, row: u64, cell: u32, side: u32 }
+
+/// Where a cell starts and ends across, in points from the table's left edge.
+priv fn Editor.cell_reach(e: Editor, t: u32, c: doc.Cell) -> (f32, f32) {
+    let (x, a, b): (i32, i32, i32) = (0i32, 0i32, 0i32)
+    let g: view Vec<i32> = e.d.tables[t.to_u64()].grid
+    for i in 0..g.len() { if i == c.col.to_u64() { a = x }; x += g[i]; if i + 1u64 == (c.col + c.span).to_u64() { b = x } }
+    (layout.twips(a), layout.twips(b))
+}
+
+/// The row under a point on a page, in points from the page's corner, and the point from the text area's.
+priv fn Editor.row_under(e: Editor, page: u64, x: f32, y: f32, near: f32) -> Option<(layout.RowBox, f32, f32)> {
+    if e.active != 0u32 || page >= e.l.pages.len() { return .None }
+    let p: view layout.Page = e.l.pages[page]
+    let g = e.l.geos[p.geo.to_u64()]
+    let (px, py) = (x - g.left, y - p.top)
+    for r in p.rows {
+        let wide: i32 = 0i32
+        for w in e.d.tables[r.table.to_u64()].grid { wide += w }
+        if py >= r.y - near && py <= r.y + r.height + near && px >= r.x - near && px <= r.x + layout.twips(wide) + near { return .Some((r, px, py)) }
+    }
+    .None
+}
+
+priv fn Editor.edge_near(e: Editor, page: u64, x: f32, y: f32) -> Option<Edge> {
+    let (r, px, py) = e.row_under(page, x, y, 5.0) ?? return .None
+    let id = layout.cell_under(e.d, r.table, r.row, px - r.x)
+    let c: view doc.Cell = e.d.cells[id.to_u64()]
+    let (a, b) = e.cell_reach(r.table, c)
+    let best: (f32, u32) = (6.0, 9u32)
+    let all: [(f32, u32); 4] = [(std.f32.abs(px - r.x - a), 0u32), (std.f32.abs(px - r.x - b), 1u32), (std.f32.abs(py - r.y), 2u32), (std.f32.abs(py - r.y - r.height), 3u32)]
+    for q in all { if q.0 < best.0 { best = q } }
+    if best.1 == 9u32 { return .None }
+    .Some(Edge { table: r.table, row: r.row.to_u64(), cell: id, side: best.1 })
+}
+
+/// Puts the caret in a table, so that the table commands work on it.
+priv fn Editor.enter_cell(mut e: Editor, table: u32, cell: u32) {
+    let first: Option<u64> = .None
+    for i in 0..e.d.paras.len() { let c = e.d.paras[i].cell; if c == 0u32 { continue }; if c == cell { e.set_caret(doc.Pos { para: i, at: 0u64 }, false); return }; if first is .None && e.d.cells[c.to_u64()].table == table { first = .Some(i) } }
+    if first is .Some(i) { e.set_caret(doc.Pos { para: i, at: 0u64 }, false) }
+}
+
+/// The cell across an edge, if there is one.
+priv fn Editor.across(e: Editor, g: Edge) -> Option<u32> {
+    let c: view doc.Cell = e.d.cells[g.cell.to_u64()]
+    let n = e.d.tables[g.table.to_u64()].rows.len()
+    let columns = e.d.tables[g.table.to_u64()].grid.len().to_u32()
+    let other = match g.side {
+        0u32 => { if c.col == 0u32 { return .None }; e.d.cell_at(g.table, g.row, c.col - 1u32) }
+        1u32 => { if c.col + c.span >= columns { return .None }; e.d.cell_at(g.table, g.row, c.col + c.span) }
+        2u32 => { if g.row == 0u64 { return .None }; e.d.cell_at(g.table, g.row - 1u64, c.col) }
+        _ => { if g.row + 1u64 >= n { return .None }; e.d.cell_at(g.table, g.row + 1u64, c.col) }
+    }
+    if other == g.cell { .None } else { .Some(other) }
+}
+
+/// Sets the border along an edge, on both cells that share it.
+priv fn Editor.set_edge(mut e: Editor, g: Edge, line: doc.Border) {
+    let other = e.across(g)
+    e.enter_cell(g.table, g.cell)
+    let x = e.draft()
+    for r in mut x.plans { for p in mut r {
+        let mine = p.from == g.cell
+        let next = match other { .Some(o) => p.from == o, .None => false }
+        if !mine && !next { continue }
+        let side = if mine { g.side } else { g.side ^ 1u32 }
+        match side { 0u32 => p.cell.props.left = line, 1u32 => p.cell.props.right = line, 2u32 => p.cell.props.top = line, _ => p.cell.props.bottom = line }
+        p.cell.resized = true
+        p.cell.raw = ""
+    } }
+    e.adopt(move x, .None)
+}
+
+/// Cuts the cells of some rows in two, `at` points from the table's left edge.
+priv fn Editor.cut_down(mut e: Editor, table: u32, move rows: Vec<u64>, at: f32) -> Result<str, str> {
+    let x = e.draft()
+    let want = std.f32.round(at * 20.0).to_i32()
+    // An edge other rows already have is used again.
+    let (edge, col, cut): (i32, u64, Option<u64>) = (0i32, 0u64, .None)
+    for i in 0..x.grid.len() {
+        if i > 0u64 && std.num.max(edge - want, want - edge) < 80i32 { cut = .Some(i) }
+        if edge <= want { col = i }
+        edge += x.grid[i]
+    }
+    if cut is .None {
+        if x.grid.len() >= 63u64 { return .Err("A table has at most 63 columns") }
+        let from: i32 = 0i32
+        for i in 0..col { from += x.grid[i] }
+        let left = want - from
+        if left < 80i32 || x.grid[col] - left < 80i32 { return .Err("That is too close to the edge") }
+        let right = x.grid[col] - left
+        x.grid[col] = left
+        x.grid.insert(col + 1u64, right) catch { _ => return .Err("The cell couldn't be split") }
+        for r in mut x.plans { for p in mut r { if p.cell.col.to_u64() > col { p.cell.col += 1u32 } else if (p.cell.col + p.cell.span).to_u64() > col { p.cell.span += 1u32 }; p.cell.resized = true } }
+        cut = .Some(col + 1u64)
+    }
+    let k = (cut ?? 0u64).to_u32()
+    // A cell that covers several rows is cut in all of them.
+    loop {
+        let more: Vec<u64> = []
+        for r in 0..x.plans.len() { for p in x.plans[r] {
+            if p.cell.merge is .None || p.cell.col >= k || p.cell.col + p.cell.span <= k || !rows.contains(r) { continue }
+            if p.cell.merge is .Continue && r > 0u64 && !rows.contains(r - 1u64) { more.push(r - 1u64) }
+            if r + 1u64 < x.plans.len() && !rows.contains(r + 1u64) { for q in x.plans[r + 1u64] { if q.cell.col == p.cell.col && q.cell.merge is .Continue { more.push(r + 1u64) } } }
+        } }
+        if more.is_empty() { break }
+        for m in more { if !rows.contains(m) { rows.push(m) } }
+    }
+    let any = false
+    for r in 0..x.plans.len() {
+        if !rows.contains(r) { continue }
+        let taken = std.mem.take(mut x.plans[r])
+        let list: Vec<doc.Plan> = []
+        for p in move taken {
+            if p.cell.col >= k || p.cell.col + p.cell.span <= k { list.push(move p); continue }
+            any = true
+            let q = p.cell.clone()
+            q.span = p.cell.col + p.cell.span - k
+            q.col = k
+            q.hidden = ""
+            q.resized = true
+            let a = p.cell.clone()
+            a.span = k - a.col
+            a.resized = true
+            list.push(doc.Plan { from: p.from, cell: move a })
+            list.push(doc.Plan { from: 0u32, cell: move q })
+        }
+        x.plans[r] = move list
+    }
+    if !any { return .Err("There is a line there already") }
+    e.adopt(move x, .None)
+    let _ = table
+    done()
+}
+
+/// Cuts the cells between two places across a row into an upper and a lower one.
+priv fn Editor.cut_across(mut e: Editor, b: layout.RowBox, from: f32, to: f32, down: f32) -> Result<str, str> {
+    if b.height - down < 6.0 || down < 6.0 { return .Err("That is too close to the edge") }
+    let x = e.draft()
+    let r = b.row.to_u64()
+    let upper: Vec<doc.Plan> = []
+    let lower: Vec<doc.Plan> = []
+    let hits: u64 = 0u64
+    let taken = std.mem.take(mut x.plans[r])
+    for p in move taken {
+        let (l, w) = e.cell_reach(b.table, p.cell)
+        let cut = p.cell.merge is .None && std.num.min(w, to) - std.num.max(l, from) > (w - l) * 0.4
+        let (a, z) = (p.cell.clone(), p.cell.clone())
+        z.hidden = ""
+        a.resized = true
+        z.resized = true
+        if cut { hits += 1u64 } else { if a.merge is .None { a.merge = .Start }; z.merge = .Continue }
+        upper.push(doc.Plan { from: p.from, cell: move a })
+        lower.push(doc.Plan { from: if cut { 0u32 } else { p.from }, cell: move z })
+    }
+    if hits == 0u64 { return .Err("Draw the line across a cell") }
+    x.plans[r] = move upper
+    let rows: Vec<doc.Row> = []
+    let plans: Vec<Vec<doc.Plan>> = []
+    let n = x.plans.len()
+    let old = std.mem.take(mut x.plans)
+    let i: u64 = 0u64
+    for q in move old {
+        let row = x.rows[i].clone()
+        plans.push(move q)
+        if i == r {
+            row.height = (down * 20.0).to_i32()
+            row.exact = false
+            row.raw = row_markup(row)
+            let below = row.clone()
+            below.height = ((b.height - down) * 20.0).to_i32()
+            below.raw = row_markup(below)
+            row.trail = ""
+            rows.push(move row)
+            rows.push(move below)
+            plans.push(std.mem.take(mut lower))
+        } else { rows.push(move row) }
+        i += 1u64
+    }
+    let _ = n
+    e.adopt(Draft { grid: x.grid.clone(), rows: move rows, plans: move plans }, .None)
+    done()
+}
+
+pub fn Editor.run_drawn_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    if e.active != 0u32 || !(e.l.mode is .Print) { return .Err("Tables are drawn on the document's own pages, in the print layout") }
+    let page = std.num.max(a.int("page", 1i32), 1i32).to_i64().to_u64() - 1u64
+    if page >= e.l.pages.len() { return .Err("There is no such page") }
+    let (x, y) = (std.num.clamp(a.num("x", 0.0), -1584.0, 3168.0).to_f32(), std.num.clamp(a.num("y", 0.0), -1584.0, 3168.0).to_f32())
+    if id != "table.draw" {
+        let g = e.edge_near(page, x, y) ?? return .Err("Point at a line of a table")
+        if id == "table.borderPainter" { e.set_edge(g, side(eighths(a), a.color("color"))); return done() }
+        let other = e.across(g)
+        let .Some(o) = other else { e.set_edge(g, doc.Border { size: 0i32 }); return done() }
+        let (p, q) = (e.d.cells[g.cell.to_u64()].clone(), e.d.cells[o.to_u64()].clone())
+        // Only cells that line up can become one. Otherwise the line itself goes.
+        let fits = if g.side < 2u32 { p.row == q.row && p.merge is .None && q.merge is .None } else { p.col == q.col && p.span == q.span }
+        if !fits { e.set_edge(g, doc.Border { size: 0i32 }); return .Ok("Those cells don't line up, so only the line is gone") }
+        let (up, low) = if q.row < p.row || (q.row == p.row && q.col < p.col) { (o, g.cell) } else { (g.cell, o) }
+        e.enter_cell(g.table, up)
+        let from = e.caret
+        e.enter_cell(g.table, low)
+        // A cell that covers several rows is chosen by its last one.
+        e.anchor = from
+        return e.run_table("table.merge", Args.none())
+    }
+    let (x2, y2) = (std.num.clamp(a.num("x2", 0.0), -1584.0, 3168.0).to_f32(), std.num.clamp(a.num("y2", 0.0), -1584.0, 3168.0).to_f32())
+    let (l, r, t, b) = (std.num.min(x, x2), std.num.max(x, x2), std.num.min(y, y2), std.num.max(y, y2))
+    let upright = b - t > r - l
+    if e.row_under(page, (l + r) / 2.0, (t + b) / 2.0, 0.0) is .Some(hit) {
+        if std.num.max(r - l, b - t) < 8.0 { return .Err("Draw a longer line") }
+        e.enter_cell(hit.0.table, 0u32)
+        if !upright { let g = e.l.geos[e.l.pages[page].geo.to_u64()]; return e.cut_across(hit.0, l - g.left - hit.0.x, r - g.left - hit.0.x, hit.2 - hit.0.y) }
+        let top = e.l.pages[page].top
+        let rows: Vec<u64> = []
+        for q in e.l.pages[page].rows { if q.table == hit.0.table && std.num.min(q.y + q.height, b - top) - std.num.max(q.y, t - top) > q.height * 0.4 { rows.push(q.row.to_u64()) } }
+        if rows.is_empty() { rows.push(hit.0.row.to_u64()) }
+        return e.cut_down(hit.0.table, move rows, hit.1 - hit.0.x)
+    }
+    if r - l < 20.0 || b - t < 10.0 { return .Err("Drag a box to start a table, then lines inside it") }
+    let g = e.l.geos[e.l.pages[page].geo.to_u64()]
+    let at = e.l.hit(e.d, e.book, page, l - g.left, t - e.l.pages[page].top)
+    e.set_caret(at, false)
+    if e.in_table() { return .Err("Start the box outside the table") }
+    let n = e.undo.len()
+    e.insert_table(1u64, 1u64)
+    let d = e.draft()
+    d.grid[0u64] = std.f32.round((r - l) * 20.0).to_i32()
+    d.rows[0u64].height = std.f32.round((b - t) * 20.0).to_i32()
+    d.rows[0u64].raw = row_markup(d.rows[0u64])
+    d.plans[0u64][0u64].cell.resized = true
+    let p = e.d.tables[e.d.table_of(e.caret.para).to_u64()].props
+    p.indent = std.f32.round((l - g.left) * 20.0).to_i32()
+    if p.indent < 100i32 && p.indent > -100i32 { p.indent = 0i32 }
+    e.adopt(move d, .Some(p))
+    if e.undo.len() > n { e.join_steps(e.undo.len() - n) }
+    done()
+}

@@ -51,6 +51,9 @@ draw.highlighter|Draw|Tools|Marker||color:Colour:k:FFE600;width:Width:n:12
 draw.addPen|Draw|Tools|Keep a pen||name:Name:t:;color:Colour:k:1A5FB4;width:Width:n:2;kind:Kind:c=pen/highlighter:pen
 draw.replay|Draw|Look|Replay ink||
 review.hideInk|Draw|Look|Hide ink||
+table.draw|Insert|Tables|Draw a table||
+table.eraser|Table|Style|Rub out lines||
+table.borderPainter|Table|Style|Paint borders||size:Width in points:n:1;color:Colour:k:000000
 edit.pasteMerge|Home|Clipboard|Paste to fit here||
 edit.pasteSpecial|Home|Clipboard|Paste as||keep:Keep:c=everything/stress only/words only:everything
 edit.formatPainter|Home|Clipboard|Look brush||keep:Go on until Esc:b:no

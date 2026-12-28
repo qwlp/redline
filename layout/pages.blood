@@ -355,7 +355,7 @@ priv fn Layout.flow_from(mut l: Layout, d: doc.Document, book: font.Book, faces:
 
 /// Whether swapping one for the other leaves every other line where it was.
 priv fn Lines.same_shape(a: Lines, b: Lines) -> bool {
-    if a.lines.len() != b.lines.len() || a.before != b.before || a.after != b.after || a.keep_next != b.keep_next
+    if a.cell != b.cell || a.lines.len() != b.lines.len() || a.before != b.before || a.after != b.after || a.keep_next != b.keep_next
         || a.keep_lines != b.keep_lines || a.page_break != b.page_break || a.widow != b.widow
         || a.contextual != b.contextual || a.style != b.style || a.anchors != b.anchors { return false }
     for i in 0..a.lines.len() { if a.lines[i].height != b.lines[i].height || a.lines[i].cut != b.lines[i].cut || a.lines[i].notes != b.lines[i].notes { return false } }
