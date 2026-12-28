@@ -701,3 +701,19 @@ priv fn run_words(raw: str) -> str {
     }
     out
 }
+
+/// The text at the current token, decoded; nothing if it is a tag.
+pub fn Cursor.text(c: Cursor) -> str {
+    let .Some(t) = c.token else { return "" }
+    match t.kind {
+        .Text => xml.decode(std.bytes.of_str(c.raw(c.from)))
+        .Cdata => t.content(c.s.buffer()).to_vec().to_str() catch { std.Malformed { .. } => "" }
+        _ => ""
+    }
+}
+
+/// An attribute by its whole name, such as `draw:name`.
+pub fn Cursor.exact(c: Cursor, name: str) -> Option<str> {
+    if c.token is .Some(t) { if t.attr_qualified(c.s.buffer(), name) is .Some(a) { return .Some(a.value(c.s.buffer())) } }
+    .None
+}

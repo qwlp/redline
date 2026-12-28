@@ -45,3 +45,42 @@ test "damaged files are read as far as they go, never trapped" (seed: u64, mut r
         assert !x.paras.is_empty() && x.paras[x.paras.len() - 1u64].cell == 0u32
     }
 }
+
+test "a document comes back from OpenDocument as it was" {
+    let d = read_markdown(std.bytes.of_str("# Top\n\nSome **bold** and [a link](https://example.org/?a=1&b=2) with  room.\n\n1. one\n2. two\n   - in\n3. three\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nend"))
+    let was: Vec<str> = []
+    for p in d.paras { was.push(p.text.clone()) }
+    let lists: Vec<u32> = []
+    for i in 0..d.paras.len() { lists.push(match d.level_of(d.resolve_at(i)) { .Some(x) => x.1.to_u32() + 1u32, .None => 0u32 }) }
+    let bytes = write_odt(move d)
+    let back = match read_odt(bytes.view_of()) { .Ok(x) => x, .Err(_) => doc.Document.blank() }
+    assert back.paras.len() == was.len()
+    for i in 0..was.len() { assert back.paras[i].text == was[i] }
+    for i in 0..was.len() { assert (match back.level_of(back.resolve_at(i)) { .Some(x) => x.1.to_u32() + 1u32, .None => 0u32 }) == lists[i] }
+    assert back.resolve_at(0u64).outline == 1u32
+    // The first and last items of the outer list still count together.
+    let nums: Vec<u32> = []
+    for i in 0..was.len() { if lists[i] == 1u32 { nums.push(back.paras[i].props.num) } }
+    assert nums.len() == 3u64 && nums[0u64] == nums[2u64]
+    assert read_odt(std.bytes.of_str("PK nonsense")) is .Err(_)
+    assert read_odt(bytes[0u64..bytes.len() / 2u64]) is .Err(_)
+}
+
+test "columns in the middle of a page come back from OpenDocument" {
+    let d = read_markdown(std.bytes.of_str("one\n\ntwo\n\nthree\n\nfour"))
+    let wide = doc.Section { columns: 2u32, gap: 400i32, changed: true }
+    let a = d.add_section(wide)
+    let b = d.add_section(doc.Section { begins: .Continuous, changed: true })
+    let c = d.add_section(doc.Section { begins: .Continuous, columns: 3u32, changed: true })
+    d.paras[0u64].props.section = a
+    d.paras[1u64].props.section = b
+    d.paras[3u64].props.section = c
+    let back = match read_odt(write_odt(move d).view_of()) { .Ok(x) => x, .Err(_) => doc.Document.blank() }
+    let want = [2u32, 1u32, 3u32, 3u32]
+    for i in 0..4u64 {
+        let s = back.section_at(i)
+        assert s.columns == want[i]
+        assert (s.begins is .Continuous) == (i > 0u64)
+    }
+    assert back.section_at(0u64).gap == 400i32
+}

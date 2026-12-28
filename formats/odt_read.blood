@@ -1,0 +1,921 @@
+/// Reads OpenDocument text files.
+namespace formats
+
+/// A style as read, with what its parents set already in it when it is an automatic one.
+priv struct Look { family: str, parent: str, chars: doc.CharProps, paras: doc.ParaProps, list: str, master: str
+    /// Our own style, for the ones with a name, and other settings by their names.
+    style: u32, bits: Map<str, str> }
+
+priv struct Page { layout: str, head: str, heads: [u32; 6] }
+
+/// Columns the text is in, and whether they began in the middle of a page.
+@derive(Copy)
+priv struct Flow { columns: u32, gap: i32, rule: bool, within: bool }
+
+priv struct Odt { nest: u32, b: Build, faces: Map<str, str>, flow: Flow, z: zip.Archive, looks: Map<str, Look>, lists: Map<str, u32>, pages: Map<str, Page>, setups: Map<str, doc.Section>
+    /// The list around the text being read, its level, and whether an item just began.
+    list: u32, level: u32, item: bool
+    /// Tables around it, notes and frames made while reading, and the page in force.
+    deep: u32, cell: bool, master: str, break_after: bool, flat: bool
+    /// Room for text, in twips.
+    lost: bool
+    /// Boxes by name, and which box's text goes on in which.
+    boxes: Map<str, u32>, used: Map<str, u32>, by_id: Map<str, u32>, chains: Vec<(u32, str)> }
+
+/// A length in twips; `UNSET` if it isn't one.
+priv fn length(v: str) -> i32 {
+    let i = v.len()
+    while i > 0u64 && !((v.byte(i - 1u64) >= '0' && v.byte(i - 1u64) <= '9') || v.byte(i - 1u64) == '.') { i -= 1u64 }
+    let n = std.num.parse_f64(v[0u64..i]) catch { std.Malformed { .. } => return doc.UNSET }
+    let k = match v[i..v.len()] { "cm" => 566.929134, "mm" => 56.6929134, "in" => 1440.0, "pt" => 20.0, "pc" => 240.0, "px" => 15.0, _ => return doc.UNSET }
+    let t = std.num.clamp(n * k, -100000.0, 100000.0)
+    (if t < 0.0 { t - 0.5 } else { t + 0.5 }).to_i32()
+}
+
+priv fn percent(v: str) -> Option<f64> { if !v.ends_with("%") { return .None }; (try std.num.parse_f64(v[0u64..v.len() - 1u64])).ok() }
+
+priv fn css_border(v: str) -> doc.Border {
+    if v == "none" || v == "hidden" { return doc.Border { size: 0i32 } }
+    let out = doc.Border { size: 4i32, color: doc.COLOR_SET }
+    for p in v.split(" ") {
+        if p.starts_with("#") { out.color = css_color(p) } else if length(p) != doc.UNSET { out.size = std.num.clamp(length(p) * 8i32 / 20i32, 1i32, 96i32) }
+    }
+    out
+}
+
+priv fn Odt.chars_at(mut r: Odt, c: docx.Cursor, mut p: doc.CharProps) {
+    let face = c.exact("fo:font-family") ?? ""
+    if face.is_empty() { if c.exact("style:font-name") is .Some(n) { face = r.faces.lookup(n) ?? n.clone() } }
+    if !face.is_empty() { p.font = r.b.d.font_index(face.split(",")[0u64].replace("'", "").replace("\"", "").trim()) }
+    if c.exact("fo:font-size") is .Some(v) {
+        if percent(v) is .Some(n) { if p.size != 0u32 { p.size = std.num.clamp(p.size.to_f64() * n / 100.0, 2.0, 3276.0).to_u32() } } else { let t = length(v); if t != doc.UNSET && t > 0i32 { p.size = std.num.clamp((t + 5i32) / 10i32, 2i32, 3276i32).to_u32() } }
+    }
+    if c.exact("fo:font-weight") is .Some(v) { p.bold = if v == "bold" || v == "600" || v == "700" || v == "800" || v == "900" { .On } else { .Off } }
+    if c.exact("fo:font-style") is .Some(v) { p.italic = if v == "normal" { .Off } else { .On } }
+    if c.exact("fo:color") is .Some(v) { p.color = css_color(v) }
+    if (c.exact("style:use-window-font-color") ?? "") == "true" { p.color = doc.COLOR_AUTO }
+    if c.exact("fo:background-color") is .Some(v) { p.shade = if v == "transparent" { 0u32 } else { css_color(v) } }
+    if c.exact("style:text-underline-style") is .Some(v) {
+        p.underline = match v { "none" => .None, "dotted" => .Dotted, "dash" | "long-dash" | "dot-dash" | "dot-dot-dash" => .Dash, "wave" => .Wave, _ => .Single }
+        if !(p.underline is .None) {
+            if (c.exact("style:text-underline-type") ?? "") == "double" { p.underline = .Double }
+            let w = c.exact("style:text-underline-width") ?? ""
+            if (w == "bold" || w == "thick") && p.underline is .Single { p.underline = .Thick }
+            if (c.exact("style:text-underline-mode") ?? "") == "skip-white-space" { p.underline = .Words }
+            p.underline_color = css_color(c.exact("style:text-underline-color") ?? "")
+        }
+    }
+    if c.exact("style:text-line-through-style") is .Some(v) {
+        let twice = (c.exact("style:text-line-through-type") ?? "") == "double"
+        p.strike = if v == "none" || twice { .Off } else { .On }
+        p.double_strike = if v != "none" && twice { .On } else { .Off }
+    }
+    if c.exact("fo:text-transform") is .Some(v) { p.caps = if v == "uppercase" { .On } else { .Off } }
+    if c.exact("fo:font-variant") is .Some(v) { p.small_caps = if v == "small-caps" { .On } else { .Off } }
+    if c.exact("text:display") is .Some(v) { p.hidden = if v == "none" { .On } else { .Off } }
+    if c.exact("style:text-outline") is .Some(v) { p.outline = if v == "true" { .On } else { .Off } }
+    if c.exact("fo:text-shadow") is .Some(v) { p.shadow = if v == "none" { .Off } else { .On } }
+    if c.exact("style:font-relief") is .Some(v) { p.emboss = if v == "embossed" { .On } else { .Off }; p.engrave = if v == "engraved" { .On } else { .Off } }
+    if c.exact("style:text-position") is .Some(v) {
+        let part = v.split(" ")[0u64].clone()
+        p.vert = if part == "super" { .Super } else if part == "sub" { .Sub } else { .Base }
+        if percent(part) is .Some(n) {
+            // A raised letter that is also smaller is a superscript.
+            let small = v.contains(" ") && !v.ends_with(" 100%")
+            if small && n != 0.0 { p.vert = if n > 0.0 { .Super } else { .Sub } } else if n != 0.0 { p.raise = (n * (if p.size == 0u32 { 24.0 } else { p.size.to_f64() }) / 100.0).to_i32() }
+        }
+    }
+    if c.exact("fo:letter-spacing") is .Some(v) { p.spacing = if v == "normal" { 0i32 } else { length(v) } }
+    if c.exact("style:text-scale") is .Some(v) { if percent(v) is .Some(n) { p.stretch = std.num.clamp(n, 1.0, 600.0).to_u32() } }
+    if c.exact("fo:language") is .Some(v) { let q = c.exact("fo:country") ?? ""; if v != "zxx" && v != "none" && !q.is_empty() && q != "none" { p.lang = doc.lang_code("$v-$q") } }
+}
+
+priv fn Odt.paras_at(mut r: Odt, c: docx.Cursor, mut p: doc.ParaProps) {
+    if c.exact("fo:text-align") is .Some(v) { p.align = match v { "center" => .Center, "end" | "right" => .Right, "justify" => .Justify, _ => .Left } }
+    let all = c.exact("fo:margin") ?? ""
+    for i in 0..4u64 {
+        let v = c.exact(["fo:margin-left", "fo:margin-right", "fo:margin-top", "fo:margin-bottom"][i]) ?? all.clone()
+        let n = length(v)
+        if n == doc.UNSET { continue }
+        match i { 0u64 => p.left = n, 1u64 => p.right = n, 2u64 => p.before = std.num.max(n, 0i32), _ => p.after = std.num.max(n, 0i32) }
+    }
+    if c.exact("fo:text-indent") is .Some(v) { p.first = length(v) }
+    if c.exact("fo:line-height") is .Some(v) {
+        if percent(v) is .Some(n) { p.rule = .Multiple; p.line = std.num.clamp(n * 2.4 + 0.5, 1.0, 31680.0).to_i32() } else if length(v) != doc.UNSET { p.rule = .Exact; p.line = length(v) } else { p.rule = .Multiple; p.line = 240i32 }
+    }
+    if c.exact("style:line-height-at-least") is .Some(v) { if length(v) != doc.UNSET && length(v) > 0i32 { p.rule = .AtLeast; p.line = length(v) } }
+    if c.exact("fo:keep-with-next") is .Some(v) { p.keep_next = if v == "always" { .On } else { .Off } }
+    if c.exact("fo:keep-together") is .Some(v) { p.keep_lines = if v == "always" { .On } else { .Off } }
+    if c.exact("fo:break-before") is .Some(v) { p.page_break = if v == "page" { .On } else { .Off } }
+    if c.exact("fo:widows") is .Some(v) { p.widow = if v == "0" || v == "1" { .Off } else { .On } }
+    if c.exact("style:contextual-spacing") is .Some(v) { p.contextual = if v == "true" { .On } else { .Off } }
+    if c.exact("fo:background-color") is .Some(v) { p.shade = css_color(v) }
+    if c.exact("style:writing-mode") is .Some(v) { p.rtl = if v.starts_with("rl") { .On } else { .Off } }
+    let e = doc.Border {}
+    let b: [doc.Border; 5] = [e, e, e, e, e]
+    let any = false
+    let whole = c.exact("fo:border") ?? ""
+    for i in 0..4u64 {
+        let v = c.exact(["fo:border-top", "fo:border-left", "fo:border-bottom", "fo:border-right"][i]) ?? whole.clone()
+        if v.is_empty() || v == "none" { continue }
+        b[i] = css_border(v)
+        any = true
+    }
+    if any { p.borders = r.b.d.intern_borders(b) }
+}
+
+/// Reads one `style:style` or `style:default-style`; the cursor is on its start tag.
+priv fn Odt.style(mut r: Odt, mut c: docx.Cursor, named: bool) fails { docx.Error } {
+    let name = c.exact("style:name") ?? ""
+    let family = c.exact("style:family") ?? ""
+    let usual = c.name() == "default-style"
+    let parent = c.exact("style:parent-style-name") ?? ""
+    let x = Look { family: family.clone(), parent: parent.clone(), chars: doc.CharProps {}, paras: doc.ParaProps {}, list: c.exact("style:list-style-name") ?? "", master: c.exact("style:master-page-name") ?? "", style: 0u32, bits: Map.new() }
+    let shown = c.exact("style:display-name") ?? name.replace("_20_", " ")
+    let level = std.num.parse_u64(c.exact("style:default-outline-level") ?? "") ?? 0u64
+    // An automatic style takes what its automatic parent had; a named parent stays a parent.
+    if !named && !parent.is_empty() { if r.looks.lookup("$family|$parent") is .Some(up) { if up.style == 0u32 { x.chars = up.chars; x.paras = up.paras } else { x.style = up.style }; if x.list.is_empty() { x.list = up.list.clone() } } }
+    if c.kind() is .StartTag {
+        while c.next()? {
+            if c.kind() is .EndTag { if c.name() == "style" || c.name() == "default-style" { break }; continue }
+            if !(c.kind() is .StartTag | .EmptyTag) { continue }
+            match c.name() {
+                "text-properties" => r.chars_at(c, mut x.chars)
+                "paragraph-properties" => { r.paras_at(c, mut x.paras) }
+                "tab-stops" => if c.kind() is .StartTag {
+                    let tabs: Vec<doc.Tab> = []
+                    let left = if x.paras.left == doc.UNSET { 0i32 } else { x.paras.left }
+                    while c.next()? {
+                        if c.name() == "tab-stops" { break }
+                        if c.name() != "tab-stop" || !(c.kind() is .StartTag | .EmptyTag) { continue }
+                        let at = length(c.exact("style:position") ?? "")
+                        if at == doc.UNSET { continue }
+                        let lead = c.exact("style:leader-style") ?? "none"
+                        tabs.push(doc.Tab { at: at + left, kind: match c.exact("style:type") ?? "" { "center" => .Center, "right" => .Right, "char" => .Decimal, _ => .Left }, leader: if lead == "none" { 0u32 } else if lead == "dotted" { 1u32 } else if lead == "dash" { 2u32 } else { 3u32 } })
+                    }
+                    if !tabs.is_empty() { x.paras.tabs = r.b.d.intern_tabs(move tabs) }
+                }
+                "column-sep" => x.bits.insert("style:column-sep", "on")
+                "table-properties" | "table-column-properties" | "table-row-properties" | "table-cell-properties" | "graphic-properties" | "columns" => {
+                    for k in BITS { if c.exact(k) is .Some(v) { x.bits.insert(k.clone(), v) } }
+                }
+                _ => {}
+            }
+        }
+    }
+    if usual {
+        if family == "paragraph" { r.b.d.default_chars = x.chars.over(r.b.d.default_chars); r.b.d.default_paras = x.paras.over(doc.ParaProps { before: 0i32, after: 0i32, line: 240i32, rule: .Multiple, widow: .Off }) }
+        return
+    }
+    if named && (family == "paragraph" || family == "text") {
+        let low = shown.lower()
+        let own = if low == "standard" || low == "default paragraph style" { "Normal" } else if low.starts_with("heading ") { "heading ${shown[8u64..shown.len()]}" } else { shown.clone() }
+        if level > 0u64 && level < 10u64 { x.paras.outline = level.to_u32() }
+        let up = r.looks.lookup("$family|$parent")
+        let based = match up { .Some(u) => u.style, .None => 0u32 }
+        let id = own.replace(" ", "")
+        x.style = r.b.d.styles.len().to_u32()
+        r.b.d.styles.push(doc.Style { id: move id, name: move own, kind: if family == "text" { .Character } else { .Paragraph }, based_on: based, next: 0u32, chars: x.chars, paras: x.paras, table: doc.TableProps {}, bands: [], raw: "", changed: true })
+    }
+    r.looks.insert("$family|$name", move x)
+}
+
+priv const BITS: [str; 45] = ["style:width", "table:align", "fo:margin-left", "fo:margin-right", "fo:margin-top", "fo:margin-bottom", "style:column-width", "style:row-height", "style:min-row-height", "fo:border", "fo:border-top", "fo:border-left", "fo:border-bottom", "fo:border-right", "fo:padding", "fo:padding-top", "fo:padding-left", "fo:padding-bottom", "fo:padding-right", "fo:background-color", "style:vertical-align", "style:writing-mode", "style:wrap", "style:run-through", "style:horizontal-pos", "style:horizontal-rel", "style:vertical-pos", "style:vertical-rel", "draw:fill", "draw:fill-color", "draw:opacity", "draw:stroke", "svg:stroke-width", "svg:stroke-color", "draw:textarea-vertical-align", "fo:column-count", "fo:column-gap", "fo:keep-together", "table:border-model", "fo:break-before", "fo:min-height", "fo:page-width", "fo:page-height", "style:num-format", "style:margin"]
+
+priv fn Odt.list_style(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
+    let name = c.exact("style:name") ?? ""
+    let k = r.b.d.new_list(.Decimal, "")
+    let at: u64 = 0u64
+    if c.kind() is .StartTag {
+        while c.next()? {
+            if c.kind() is .EndTag { if c.name() == "list-style" || c.name() == "outline-style" { break }; continue }
+            if !(c.kind() is .StartTag | .EmptyTag) { continue }
+            let tag = c.name()
+            if tag == "list-level-style-number" || tag == "list-level-style-bullet" || tag == "list-level-style-image" {
+                at = std.num.clamp(std.num.parse_u64(c.exact("text:level") ?? "") ?? 1u64, 1u64, 9u64) - 1u64
+                if (std.num.parse_u64(c.exact("text:level") ?? "") ?? 1u64) > 9u64 { let _ = c.element()?; continue }
+                let v = doc.Level { format: .Bullet, text: "\u{2022}", start: 1i32, suffix: .Tab, paras: doc.ParaProps {}, chars: doc.CharProps {}, style: "" }
+                if tag == "list-level-style-bullet" { let m = c.exact("text:bullet-char") ?? ""; if !m.is_empty() { v.text = move m } } else if tag == "list-level-style-number" {
+                    let f = c.exact("style:num-format") ?? ""
+                    v.format = match f { "I" => .UpperRoman, "i" => .LowerRoman, "A" => .UpperLetter, "a" => .LowerLetter, "" => .None, _ => .Decimal }
+                    let depth = std.num.clamp(std.num.parse_u64(c.exact("text:display-levels") ?? "") ?? 1u64, 1u64, at + 1u64)
+                    let t = c.exact("style:num-prefix") ?? ""
+                    if !f.is_empty() { for i in 0..depth { if i > 0u64 { t.push(".") }; t.push("%${at + 2u64 - depth + i}") } }
+                    t.push(c.exact("style:num-suffix") ?? "")
+                    v.text = move t
+                    v.start = (std.num.parse_u64(c.exact("text:start-value") ?? "") ?? 1u64).to_i64().to_i32()
+                }
+                r.b.d.lists[k.to_u64()].levels[at] = move v
+            } else if tag == "list-level-properties" {
+                // The older way: room before the label, and at least so much for it.
+                let (a, b) = (length(c.exact("text:space-before") ?? ""), length(c.exact("text:min-label-width") ?? ""))
+                if a != doc.UNSET || b != doc.UNSET {
+                    let (a, b) = (if a == doc.UNSET { 0i32 } else { a }, if b == doc.UNSET { 0i32 } else { b })
+                    r.b.d.lists[k.to_u64()].levels[at].paras = doc.ParaProps { left: a + b, first: 0i32 - b }
+                }
+            } else if tag == "list-level-label-alignment" {
+                let (a, b) = (length(c.exact("fo:margin-left") ?? ""), length(c.exact("fo:text-indent") ?? ""))
+                r.b.d.lists[k.to_u64()].levels[at].paras = doc.ParaProps { left: a, first: b }
+                r.b.d.lists[k.to_u64()].levels[at].suffix = match c.exact("text:label-followed-by") ?? "" { "space" => .Space, "nothing" => .Nothing, _ => .Tab }
+            } else if tag == "text-properties" { let x = doc.CharProps {}; r.chars_at(c, mut x); r.b.d.lists[k.to_u64()].levels[at].chars = x }
+        }
+    }
+    r.lists.insert(move name, k)
+}
+
+priv fn Odt.page_layout(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
+    let name = c.exact("style:name") ?? ""
+    let s = doc.Section { changed: true, header: 0i32, footer: 0i32 }
+    let part: u32 = 0u32
+    let (head, foot): (i32, i32) = (0i32, 0i32)
+    if c.kind() is .StartTag { while c.next()? {
+        if c.kind() is .EndTag { if c.name() == "page-layout" { break }; continue }
+        if !(c.kind() is .StartTag | .EmptyTag) { continue }
+        match c.name() {
+            "page-layout-properties" => {
+                let get = c.exact("fo:page-width") ?? ""
+                if length(get) != doc.UNSET { s.width = std.num.clamp(length(get), 720i32, 31680i32) }
+                let get = c.exact("fo:page-height") ?? ""
+                if length(get) != doc.UNSET { s.height = std.num.clamp(length(get), 720i32, 31680i32) }
+                let all = c.exact("fo:margin") ?? ""
+                for i in 0..4u64 {
+                    let n = length(c.exact(["fo:margin-left", "fo:margin-right", "fo:margin-top", "fo:margin-bottom"][i]) ?? all.clone())
+                    if n == doc.UNSET { continue }
+                    let n = std.num.clamp(n, 0i32, 15840i32)
+                    match i { 0u64 => s.left = n, 1u64 => s.right = n, 2u64 => s.top = n, _ => s.bottom = n }
+                }
+                s.numbers = match c.exact("style:num-format") ?? "" { "I" => .UpperRoman, "i" => .LowerRoman, "A" => .UpperLetter, "a" => .LowerLetter, _ => .Decimal }
+                if r.b.d.page_color == 0u32 { r.b.d.page_color = css_color(c.exact("fo:background-color") ?? "") }
+            }
+            "columns" => if part == 0u32 {
+                s.columns = std.num.clamp(std.num.parse_u64(c.exact("fo:column-count") ?? "") ?? 1u64, 1u64, 45u64).to_u32()
+                let gap = length(c.exact("fo:column-gap") ?? "")
+                if gap != doc.UNSET { s.gap = gap }
+            }
+            "column-sep" => s.rule = true
+            "header-style" => part = 1u32
+            "footer-style" => part = 2u32
+            "header-footer-properties" => {
+                let h = length(c.exact("fo:min-height") ?? c.exact("svg:height") ?? "")
+                let gap = length(c.exact(if part == 1u32 { "fo:margin-bottom" } else { "fo:margin-top" }) ?? "")
+                let (h, gap) = (if h == doc.UNSET { 0i32 } else { h }, if gap == doc.UNSET { 0i32 } else { gap })
+                // Room that gives way to a tall header already has the gap in it.
+                let sum = if (c.exact("style:dynamic-spacing") ?? "") == "true" { std.num.max(h, gap) } else { h + gap }
+                if part == 1u32 { head = sum } else { foot = sum }
+            }
+            _ => {}
+        }
+    } }
+    // Here a margin ends where the header begins; for us it ends where the text does.
+    if head > 0i32 { s.header = s.top; s.top = std.num.min(s.top + head, s.height / 2i32 - 360i32) }
+    if foot > 0i32 { s.footer = s.bottom; s.bottom = std.num.min(s.bottom + foot, s.height / 2i32 - 360i32) }
+    if s.left + s.right + 720i32 > s.width { s.left = s.width / 8i32; s.right = s.width / 8i32 }
+    r.setups.insert(move name, s)
+}
+
+/// Text kept apart from the body, read by `f`, as a story.
+priv fn Odt.story(mut r: Odt, mut c: docx.Cursor, kind: doc.StoryKind, end: str) -> u32 fails { docx.Error } {
+    let paras = std.mem.take(mut r.b.d.paras)
+    let (text, spans, props, cell) = (std.mem.take(mut r.b.text), std.mem.take(mut r.b.spans), r.b.props, r.b.cell)
+    let (list, level, item, deep, inside, master, after) = (r.list, r.level, r.item, r.deep, r.cell, r.master.clone(), r.break_after)
+    r.b.props = doc.ParaProps {}
+    r.b.cell = 0u32
+    r.list = 0u32; r.level = 0u32; r.item = false; r.deep = 0u32; r.cell = false; r.break_after = false
+    if c.kind() is .StartTag { r.blocks(mut c, end)? }
+    if r.b.d.paras.is_empty() || r.b.d.paras[r.b.d.paras.len() - 1u64].cell != 0u32 { r.b.finish() }
+    let made = std.mem.replace(mut r.b.d.paras, move paras)
+    r.b.text = move text; r.b.spans = move spans; r.b.props = props; r.b.cell = cell
+    r.list = list; r.level = level; r.item = item; r.deep = deep; r.cell = inside; r.master = move master; r.break_after = after
+    let id: i32 = 0i32
+    for s in r.b.d.stories { if s.kind == kind { id = std.num.max(id, s.id) } }
+    r.b.d.stories.push(doc.Story { kind, paras: move made, part: "", root: "", changed: true, id: id + 1i32, author: "", date: "", width: 0.0, parent: 0u32, settled: false })
+    (r.b.d.stories.len() - 1u64).to_u32()
+}
+
+priv fn Odt.masters(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
+    while c.next()? {
+        if c.kind() is .EndTag { if c.name() == "master-styles" { break }; continue }
+        if c.name() != "master-page" || !(c.kind() is .StartTag | .EmptyTag) { continue }
+        let name = c.exact("style:name") ?? ""
+        let p = Page { layout: c.exact("style:page-layout-name") ?? "", head: "", heads: [0u32, 0u32, 0u32, 0u32, 0u32, 0u32] }
+        if c.kind() is .StartTag { while c.next()? {
+            if c.kind() is .EndTag { if c.name() == "master-page" { break }; continue }
+            if !(c.kind() is .StartTag | .EmptyTag) { continue }
+            let tag = c.name()
+            let slot: u64 = match tag { "header" => 0u64, "header-first" => 1u64, "header-left" => 2u64, "footer" => 3u64, "footer-first" => 4u64, "footer-left" => 5u64, _ => 9u64 }
+            if slot == 9u64 || (c.exact("style:display") ?? "") == "false" { let _ = c.element()?; continue }
+            p.heads[slot] = r.story(mut c, if slot < 3u64 { .Header } else { .Footer }, tag)?
+        } }
+        r.pages.insert(move name, move p)
+    }
+}
+
+/// Reads a part's styles. `named`: they may be chosen by name.
+priv fn Odt.styles(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
+    let named = false
+    while c.next()? {
+        if !(c.kind() is .StartTag | .EmptyTag) { continue }
+        match c.name() {
+            "styles" => named = true
+            "automatic-styles" => named = false
+            "font-face" => { let f = c.exact("svg:font-family") ?? ""; if !f.is_empty() { r.faces.insert(c.exact("style:name") ?? "", f) } }
+            "style" | "default-style" => r.style(mut c, named)?
+            "list-style" | "outline-style" => r.list_style(mut c)?
+            "page-layout" => r.page_layout(mut c)?
+            "master-styles" => if c.kind() is .StartTag { r.masters(mut c)? }
+            "body" => return
+            _ => {}
+        }
+    }
+}
+
+priv fn Odt.look(r: Odt, family: str, name: str) -> (doc.CharProps, doc.ParaProps, u32) {
+    match r.looks.lookup("$family|$name") { .Some(x) => (if x.style != 0u32 && x.parent.is_empty() { x.chars } else { x.chars }, x.paras, x.style), .None => (doc.CharProps {}, doc.ParaProps {}, 0u32) }
+}
+
+/// What a style adds itself: all of an automatic one, nothing of a named one, which is only pointed at.
+priv fn Odt.own(r: Odt, family: str, name: str) -> (doc.CharProps, doc.ParaProps, u32) {
+    let (c, p, s) = r.look(family, name)
+    if s != 0u32 {
+        let x: view doc.Style = r.b.d.styles[s.to_u64()]
+        if x.chars == c && x.paras == p { return (doc.CharProps {}, doc.ParaProps {}, s) }
+    }
+    (c, p, s)
+}
+
+priv fn Odt.bit(r: Odt, family: str, name: str, key: str) -> str {
+    let at = name.clone()
+    for _ in 0..12u32 {
+        let .Some(x) = r.looks.lookup("$family|$at") else { return "" }
+        if x.bits.lookup(key) is .Some(v) { return v.clone() }
+        if x.parent.is_empty() { return "" }
+        let up = x.parent.clone()
+        at = move up
+    }
+    ""
+}
+
+/// Ends the section here, if there is anything in it.
+priv fn Odt.cut(mut r: Odt) {
+    let n = r.b.d.paras.len()
+    if n == 0u64 { return }
+    // A section can't end in a table.
+    if r.b.d.paras[n - 1u64].cell != 0u32 { r.b.finish(); n += 1u64 }
+    if r.b.d.paras[n - 1u64].props.section != 0u32 { return }
+    let s = r.section(r.master)
+    r.b.d.paras[n - 1u64].props.section = r.b.d.add_section(s)
+}
+
+/// The page a paragraph asks for starts a new section.
+priv fn Odt.turn_page(mut r: Odt, to: str) {
+    if to == r.master || r.cell || r.deep > 0u32 { return }
+    r.cut()
+    r.flow.within = false
+    r.master = to.clone()
+}
+
+/// A part of the text with its own columns.
+priv fn Odt.part(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
+    let name = c.exact("text:style-name") ?? ""
+    let n = std.num.parse_u64(r.bit("section", name, "fo:column-count")) ?? 1u64
+    if n < 2u64 || r.cell || r.deep > 0u32 { r.blocks(mut c, "section")?; return }
+    let before = r.flow
+    let begun = r.b.d.paras.len() > 0u64
+    r.cut()
+    let gap = length(r.bit("section", name, "fo:column-gap"))
+    r.flow = Flow { columns: std.num.min(n, 45u64).to_u32(), gap: if gap == doc.UNSET { 0i32 } else { gap }, rule: !r.bit("section", name, "style:column-sep").is_empty(), within: begun }
+    r.blocks(mut c, "section")?
+    r.cut()
+    r.flow = Flow { within: true, ..before }
+}
+
+priv fn Odt.section(r: Odt, master: str) -> doc.Section {
+    let p = r.pages.lookup(if r.pages.lookup(master) is .Some(_) { master } else { "Standard" })
+    let s = match p {
+        .Some(x) => {
+            let s = r.setups.lookup(x.layout) ?? doc.Section { changed: true }
+            s.heads = x.heads
+            s.title = x.heads[1u64] != 0u32 || x.heads[4u64] != 0u32
+            s
+        }
+        .None => doc.Section { changed: true }
+    }
+    if r.flow.columns > 0u32 { s.columns = r.flow.columns; s.gap = r.flow.gap; s.rule = r.flow.rule }
+    if r.flow.within { s.begins = .Continuous }
+    s
+}
+
+/// Reads blocks up to the end tag called `end`.
+priv fn Odt.blocks(mut r: Odt, mut c: docx.Cursor, end: str) fails { docx.Error } {
+    // What is nested past any real document is passed over.
+    if r.nest > 120u32 { r.lost = true; let _ = c.element()?; return }
+    r.nest += 1u32
+    r.blocks_in(mut c, end)?
+    r.nest -= 1u32
+}
+
+priv fn Odt.blocks_in(mut r: Odt, mut c: docx.Cursor, end: str) fails { docx.Error } {
+    while c.next()? {
+        if c.kind() is .EndTag { if c.name() == end { return }; continue }
+        if !(c.kind() is .StartTag | .EmptyTag) { continue }
+        let tag = c.name()
+        match tag {
+            "p" | "h" => r.paragraph(mut c)?
+            "list" => {
+                let name = c.exact("text:style-name") ?? ""
+                let (list, level) = (r.list, r.level)
+                if level > 0u32 { r.level += 1u32 } else { r.level = 1u32 }
+                if !name.is_empty() { if r.lists.lookup(name) is .Some(k) { r.list = k } }
+                if level == 0u32 && r.list != 0u32 {
+                    // A list that doesn't say it goes on starts counting afresh.
+                    let from = c.exact("text:continue-list") ?? ""
+                    let on = (c.exact("text:continue-numbering") ?? "") == "true"
+                    let before: Option<u32> = .None
+                    if !from.is_empty() { before = r.by_id.lookup(from) } else if on { before = r.used.lookup(name) }
+                    if before is .Some(k) { r.list = k } else if r.used.lookup(name) is .Some(_) {
+                        let x: view doc.List = r.b.d.lists[r.list.to_u64()]
+                        let levels = x.levels.clone()
+                        r.list = r.b.d.new_list(.Decimal, "")
+                        r.b.d.lists[r.list.to_u64()].levels = move levels
+                    }
+                    r.used.insert(name.clone(), r.list)
+                    if c.exact("xml:id") is .Some(v) { r.by_id.insert(v, r.list) }
+                }
+                if r.list == 0u32 { r.list = r.b.d.new_list(.Bullet, "") }
+                if c.kind() is .StartTag { r.blocks(mut c, "list")? }
+                r.list = list
+                r.level = level
+            }
+            "list-item" => { r.item = true; if c.kind() is .StartTag { r.blocks(mut c, "list-item")? }; r.item = false }
+            "list-header" => { r.item = false; if c.kind() is .StartTag { r.blocks(mut c, "list-header")? } }
+            "table" => r.table(mut c)?
+            "section" => if c.kind() is .StartTag { r.part(mut c)? }
+            "index-body" | "index-title" | "table-of-content" | "illustration-index" | "table-index" | "object-index" | "user-index" | "alphabetical-index" | "bibliography" | "numbered-paragraph" => if c.kind() is .StartTag { r.blocks(mut c, tag)? }
+            // Drawn on a page rather than in a paragraph: it goes to the next one.
+            "frame" | "rect" | "ellipse" | "circle" | "line" | "path" | "custom-shape" | "polygon" | "polyline" => r.frame(mut c, doc.CharProps {})?
+            "tracked-changes" | "annotation" | "table-of-content-source" | "sequence-decls" | "variable-decls" | "user-field-decls" | "forms" | "bibliography-source" | "alphabetical-index-source" | "illustration-index-source" | "table-index-source" | "object-index-source" | "user-index-source" | "desc" | "title" => { let _ = c.element()? }
+            _ => {}
+        }
+    }
+}
+
+priv fn Odt.paragraph(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
+    let tag = c.name()
+    let name = c.exact("text:style-name") ?? ""
+    let level = std.num.clamp(std.num.parse_u64(c.exact("text:outline-level") ?? "") ?? 1u64, 1u64, 9u64).to_u32()
+    let master = match r.looks.lookup("paragraph|$name") { .Some(x) => x.master.clone(), .None => "" }
+    if !master.is_empty() && r.b.text.is_empty() { r.turn_page(master) }
+    let (chars, props, style) = r.own("paragraph", name)
+    props.style = if style == 0u32 { 0u32 } else { style }
+    if tag == "h" { let q = r.b.d.resolve_para(props).outline; if q == 0u32 || q > 9u32 { props.outline = level } }
+    let list = if r.list != 0u32 { r.list } else { match r.looks.lookup("paragraph|$name") { .Some(x) => if x.list.is_empty() { 0u32 } else { r.lists.lookup(x.list) ?? 0u32 }, .None => 0u32 } }
+    if list != 0u32 && (r.item || r.list == 0u32) { props.num = list; props.level = std.num.min(std.num.max(r.level, 1u32) - 1u32, 8u32) } else if r.list != 0u32 {
+        // More paragraphs of one item line up with its text.
+        let v = r.b.d.lists[r.list.to_u64()].levels[std.num.min(std.num.max(r.level, 1u32) - 1u32, 8u32).to_u64()].paras.left
+        if v != doc.UNSET { props.left = v }
+    }
+    r.item = false
+    if r.break_after { props.page_break = .On; r.break_after = false }
+    let space = true
+    if c.kind() is .StartTag { r.inline(mut c, tag, chars, mut space)? }
+    // The look of the paragraph's end is what typing there takes on.
+    if r.b.spans.is_empty() && chars != (doc.CharProps {}) { let f = r.b.d.intern(chars); r.b.spans.push(doc.Span { end: 0u32, format: f }) }
+    r.b.props = props
+    r.b.finish()
+}
+
+/// Text inside a paragraph up to the end tag called `end`. `space`: the text so far ends in one, so another is dropped.
+priv fn Odt.inline(mut r: Odt, mut c: docx.Cursor, end: str, look: doc.CharProps, mut space: bool) fails { docx.Error } {
+    if r.nest > 120u32 { r.lost = true; let _ = c.element()?; return }
+    r.nest += 1u32
+    r.inline_in(mut c, end, look, mut space)?
+    r.nest -= 1u32
+}
+
+priv fn Odt.inline_in(mut r: Odt, mut c: docx.Cursor, end: str, look: doc.CharProps, mut space: bool) fails { docx.Error } {
+    let depth: u32 = 0u32
+    while c.next()? {
+        let kind = c.kind()
+        if kind is .Text | .Cdata {
+            let t = c.text()
+            let out = ""
+            let from: u64 = 0u64
+            for i in 0..t.len() {
+                let b = t.byte(i)
+                if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 { continue }
+                if from < i { out.push(t[from..i]); space = false }
+                if !space { out.push(" "); space = true }
+                from = i + 1u64
+            }
+            if from < t.len() { out.push(t[from..t.len()]); space = false }
+            r.b.add(out.replace("\u{fffc}", "").replace("\u{c}", ""), look)
+            continue
+        }
+        if kind is .EndTag { if c.name() == end && depth == 0u32 { return }; if c.name() == end { depth -= 1u32 }; continue }
+        if !(kind is .StartTag | .EmptyTag) { continue }
+        let tag = c.name()
+        let open = kind is .StartTag
+        match tag {
+            "span" => {
+                let (x, _, s) = r.own("text", c.exact("text:style-name") ?? "")
+                let now = x.over(look)
+                if s != 0u32 { now.style = s }
+                if open { r.inline(mut c, "span", now, mut space)? }
+            }
+            "s" => { let n = std.num.clamp(std.num.parse_u64(c.exact("text:c") ?? "") ?? 1u64, 1u64, 1000u64); for _ in 0..n { r.b.add(" ", look) }; space = false }
+            "tab" => { r.b.add("\t", look); space = false }
+            "line-break" => { r.b.add("\u{b}", look); space = true }
+            "a" => {
+                let to = c.exact("xlink:href") ?? ""
+                if to.starts_with("#") { r.b.object(doc.Object.plain(.Open, "<w:hyperlink w:anchor=\"${docx.esc(to[1u64..to.len()])}\">", to), doc.CharProps {}) } else { r.b.link(to) }
+                let now = look
+                let s = r.b.d.usual_style("hyperlink")
+                now.style = s
+                if open { r.inline(mut c, "a", now, mut space)? }
+                r.b.unlink()
+            }
+            "note" => {
+                let foot = (c.exact("text:note-class") ?? "") != "endnote"
+                if !open { continue }
+                while c.next()? { if c.name() == "note-body" || c.kind() is .EndTag && c.name() == "note" { break } }
+                if c.kind() is .EndTag { continue }
+                let k = r.story(mut c, if foot { .Footnote } else { .Endnote }, "note-body")?
+                while c.next()? { if c.kind() is .EndTag && c.name() == "note" { break } }
+                r.note(k, foot, look)
+                space = false
+            }
+            "annotation" => {
+                let (who, when) = ("", "")
+                let mark = c.exact("office:name") ?? ""
+                if !open { continue }
+                // Its author and date come before its text.
+                let raw = c.element()?
+                for q in docx.children(raw)? { if q.0 == "creator" { who = docx.text_in(q.1) } else if q.0 == "date" { when = docx.text_in(q.1) } }
+                let x = docx.Cursor.open(std.bytes.of_str(raw))
+                let _ = x.next()?
+                let k = r.story(mut x, .Comment, "annotation")?
+                r.b.d.stories[k.to_u64()].author = move who
+                r.b.d.stories[k.to_u64()].date = move when
+                let n = r.b.d.stories[k.to_u64()].id
+                r.b.object(doc.Object.plain(.Hidden, "<w:commentRangeStart w:id=\"$n\"/>", ""), look)
+                if mark.is_empty() { r.b.object(doc.Object.plain(.Hidden, "<w:commentRangeEnd w:id=\"$n\"/><w:r><w:commentReference w:id=\"$n\"/></w:r>", ""), look) } else { r.lists.insert("comment $mark", n.to_u32()) }
+            }
+            "annotation-end" => if r.lists.lookup("comment ${c.exact("office:name") ?? ""}") is .Some(n) { r.b.object(doc.Object.plain(.Hidden, "<w:commentRangeEnd w:id=\"$n\"/><w:r><w:commentReference w:id=\"$n\"/></w:r>", ""), look) }
+            "page-number" | "page-count" => {
+                let label = if open { docx.text_in(c.element()?) } else { "1" }
+                let o = doc.Object.plain(.Field, "", label)
+                o.code = if tag == "page-number" { "PAGE" } else { "NUMPAGES" }
+                r.b.object(move o, look)
+                space = false
+            }
+            "bookmark" | "bookmark-start" => {
+                let n = c.exact("text:name") ?? ""
+                if !n.is_empty() { let k = 5000u64 + r.b.d.objects.len(); r.b.object(doc.Object.plain(.Hidden, "<w:bookmarkStart w:id=\"$k\" w:name=\"${docx.esc(n)}\"/><w:bookmarkEnd w:id=\"$k\"/>", ""), look) }
+            }
+            "frame" | "rect" | "ellipse" | "circle" | "line" | "path" | "custom-shape" | "polygon" | "polyline" => { r.frame(mut c, look)?; space = false }
+            "ruby-text" | "desc" | "title" | "tracked-changes" => { let raw = c.element()?; if tag == "title" && end != "frame" { r.b.add(docx.text_in(raw), look); space = false } }
+            _ => if open && tag == end { depth += 1u32 }
+        }
+    }
+}
+
+priv fn Odt.note(mut r: Odt, k: u32, foot: bool, look: doc.CharProps) {
+    let name = if foot { "footnote" } else { "endnote" }
+    let mark = r.b.d.usual_style("$name reference")
+    let f = doc.Object.plain(.Field, "", "1")
+    f.code = "${name}Ref"
+    r.b.d.objects.push(move f)
+    let sign = r.b.d.intern(doc.CharProps { style: mark, object: (r.b.d.objects.len() - 1u64).to_u32() })
+    // The note starts with its own number.
+    let old = r.b.d.stories[k.to_u64()].paras[0u64].clone()
+    let p = old.clone()
+    p.text = "\u{fffc} ${old.text}"
+    p.spans = [doc.Span { end: 3u32, format: sign }, doc.Span { end: 4u32, format: 0u32 }]
+    for s in old.spans { p.spans.push(doc.Span { end: s.end + 4u32, format: s.format }) }
+    if p.spans[p.spans.len() - 1u64].end == 4u32 && p.spans.len() > 2u64 { let _ = p.spans.try_pop() }
+    r.b.d.stories[k.to_u64()].paras[0u64] = move p
+    let o = doc.Object.plain(.Note, "", "")
+    o.story = k
+    r.b.object(move o, doc.CharProps { style: mark, ..look })
+}
+
+/// A picture, a box of text or a simple shape.
+priv fn Odt.frame(mut r: Odt, mut c: docx.Cursor, look: doc.CharProps) fails { docx.Error } {
+    let tag = c.name()
+    let style = c.exact("draw:style-name") ?? ""
+    let anchor = c.exact("text:anchor-type") ?? "paragraph"
+    let (w, h) = (length(c.exact("svg:width") ?? ""), length(c.exact("svg:height") ?? c.exact("fo:min-height") ?? ""))
+    let (x, y) = (length(c.exact("svg:x") ?? ""), length(c.exact("svg:y") ?? ""))
+    let name = c.exact("draw:name") ?? ""
+    let round = c.exact("draw:corner-radius") ?? ""
+    let o = doc.Object.plain(.Inline, "", "Picture")
+    o.w = if w == doc.UNSET || w <= 0i32 { 72.0 } else { w.to_f32() / 20.0 }
+    o.h = if h == doc.UNSET || h <= 0i32 { 24.0 } else { h.to_f32() / 20.0 }
+    o.name = move name
+    if anchor != "as-char" {
+        let p = doc.Place { z: r.b.d.places.len().to_i64().to_i32() }
+        p.wrap = match r.bit("graphic", style, "style:wrap") { "none" => .TopBottom, "run-through" => if r.bit("graphic", style, "style:run-through") == "background" { .Behind } else { .Front }, _ => .Square }
+        p.across = match r.bit("graphic", style, "style:horizontal-rel") { "page" => .Page, "page-content" => .Margin, "page-start-margin" => .LeftMargin, "page-end-margin" => .RightMargin, _ => .Column }
+        p.down = match r.bit("graphic", style, "style:vertical-rel") { "page" => .Page, "page-content" => .Margin, "line" => .Line, _ => .Paragraph }
+        if anchor == "page" { p.across = .Page; p.down = .Page }
+        p.snap_x = match r.bit("graphic", style, "style:horizontal-pos") { "left" => .Start, "center" => .Middle, "right" => .End, _ => .None }
+        p.snap_y = match r.bit("graphic", style, "style:vertical-pos") { "top" => if y == doc.UNSET { .Start } else { .None }, "middle" => .Middle, "bottom" => .End, _ => .None }
+        p.x = if x == doc.UNSET { 0i32 } else { x }
+        p.y = if y == doc.UNSET { 0i32 } else { y }
+        for i in 0..4u64 { let n = length(r.bit("graphic", style, ["fo:margin-left", "fo:margin-top", "fo:margin-right", "fo:margin-bottom"][i])); if n != doc.UNSET { p.pad[i] = std.num.max(n, 0i32) } }
+        o.place = r.b.d.add_place(p)
+    }
+    let g = doc.Drawing.new(.Shape, match tag { "ellipse" | "circle" => "ellipse", "line" => "line", _ => if round.is_empty() { "rect" } else { "roundRect" } })
+    let fill = r.bit("graphic", style, "draw:fill")
+    if tag == "frame" { g.fill = css_color(r.bit("graphic", style, "fo:background-color")) } else if fill != "none" { g.fill = css_color(r.bit("graphic", style, "draw:fill-color")); if g.fill == 0u32 { g.fill = doc.COLOR_SET | 0x729fcfu32 } }
+    if fill == "none" { g.fill = 0u32 }
+    if percent(r.bit("graphic", style, "draw:opacity")) is .Some(n) { g.alpha = std.num.clamp(n / 100.0, 0.0, 1.0).to_f32() }
+    if tag == "frame" {
+        let b = r.bit("graphic", style, "fo:border")
+        if !b.is_empty() && b != "none" { let e = css_border(b); g.line = e.color; g.width = e.size.to_f32() / 8.0 }
+    } else if r.bit("graphic", style, "draw:stroke") != "none" {
+        let n = length(r.bit("graphic", style, "svg:stroke-width"))
+        g.line = css_color(r.bit("graphic", style, "svg:stroke-color")) | doc.COLOR_SET
+        g.width = if n == doc.UNSET || n <= 0i32 { 0.75 } else { n.to_f32() / 20.0 }
+    }
+    let all = r.bit("graphic", style, "fo:padding")
+    for i in 0..4u64 { let v = r.bit("graphic", style, ["fo:padding-left", "fo:padding-top", "fo:padding-right", "fo:padding-bottom"][i]); let n = length(if v.is_empty() { all.clone() } else { move v }); if n != doc.UNSET { g.inset[i] = std.num.max(n, 0i32).to_f32() / 20.0 } else if tag == "frame" { g.inset[i] = 0.0 } }
+    g.anchor = match r.bit("graphic", style, "draw:textarea-vertical-align") { "middle" => 1u32, "bottom" => 2u32, _ => 0u32 }
+    g.text_turn = match r.bit("graphic", style, "style:writing-mode") { "tb-rl" => 1u32, "bt-lr" => 3u32, _ => 0u32 }
+    let got = tag != "frame"
+    let next = ""
+    if c.kind() is .StartTag {
+        while c.next()? {
+            if c.kind() is .EndTag { if c.name() == tag { break }; continue }
+            if !(c.kind() is .StartTag | .EmptyTag) { continue }
+            match c.name() {
+                "image" => {
+                    let to = c.exact("xlink:href") ?? ""
+                    let bytes: Vec<u8> = []
+                    if c.kind() is .StartTag { let raw = c.element()?; if raw.contains("binary-data") { bytes = std.enc.base64_decode_vec(docx.text_in(raw).replace("\n", "").replace("\r", "").replace(" ", "").replace("\t", ""), .Standard) catch { _ => [] } } }
+                    if o.media != 0u32 { continue }
+                    if bytes.is_empty() && !to.is_empty() { bytes = r.z.bytes(to.replace("./", ""), zip.Options.default()) catch { _ => [] } }
+                    let ext = kind_of_picture(bytes)
+                    if ext.is_empty() { r.lost = true; continue }
+                    let n = r.b.d.media.len()
+                    r.b.d.media.push(doc.Media { part: "word/media/odt$n.$ext", bytes: move bytes })
+                    o.media = n.to_u32()
+                    got = true
+                }
+                "text-box" => {
+                    let least = length(c.exact("fo:min-height") ?? "")
+                    next = c.exact("draw:chain-next-name") ?? ""
+                    if h == doc.UNSET && least != doc.UNSET { o.h = least.to_f32() / 20.0 }
+                    g.story = r.story(mut c, .Box, "text-box")?
+                    got = true
+                }
+                "p" => if tag != "frame" {
+                    // Text straight inside a shape.
+                    let raw = c.element()?
+                    let x = docx.Cursor.open(std.bytes.of_str("<x>$raw</x>"))
+                    let _ = x.next()?
+                    let k = r.story(mut x, .Box, "x")?
+                    if g.story == 0u32 { g.story = k; g.anchor = 1u32 } else { let more = std.mem.take(mut r.b.d.stories[k.to_u64()].paras); r.b.d.stories[g.story.to_u64()].paras.append_move(move more) }
+                }
+                "desc" => o.alt = docx.text_in(c.element()?)
+                "object" | "object-ole" | "enhanced-geometry" | "glue-point" => if c.kind() is .StartTag { let _ = c.element()? }
+                _ => {}
+            }
+        }
+    }
+    if !got { r.lost = true; return }
+    if o.media == 0u32 {
+        if g.story != 0u32 { let n = g.line_room(o.w, o.h); r.b.d.stories[g.story.to_u64()].width = n }
+        if tag == "path" || tag == "polygon" || tag == "polyline" || tag == "custom-shape" && g.story == 0u32 { r.lost = true }
+        o.label = "Shape"
+        o.drawing = r.b.d.add_drawing(move g)
+        if !o.name.is_empty() { r.boxes.insert(o.name.clone(), r.b.d.objects.len().to_u32()) }
+        if !next.is_empty() { r.chains.push((r.b.d.objects.len().to_u32(), move next)) }
+    }
+    o.raw = docx.object_xml(r.b.d, o, 10000u64 + r.b.d.objects.len())
+    r.b.object(move o, doc.CharProps { ..look })
+}
+
+/// A picture's kind from its first bytes, if we can show it.
+pub fn kind_of_picture(b: Vec<u8>) -> str {
+    if b.len() < 12u64 { return "" }
+    if b[0u64] == 0x89u8 && b[1u64] == 0x50u8 { return "png" }
+    if b[0u64] == 0xffu8 && b[1u64] == 0xd8u8 { return "jpg" }
+    if b[0u64] == 0x47u8 && b[1u64] == 0x49u8 && b[2u64] == 0x46u8 { return "gif" }
+    if b[0u64] == 0x42u8 && b[1u64] == 0x4du8 { return "bmp" }
+    if b[8u64] == 0x57u8 && b[9u64] == 0x45u8 && b[0u64] == 0x52u8 { return "webp" }
+    ""
+}
+
+/// Boxes whose text goes on in another share one story, kept by the first.
+priv fn Odt.link_boxes(mut r: Odt) {
+    let id: u32 = 0u32
+    let all = std.mem.take(mut r.chains)
+    for x in all {
+        // Only from a box no other leads to.
+        let led = false
+        for y in all { if r.boxes.lookup(y.1) is .Some(k) { if k == x.0 { led = true } } }
+        if led { continue }
+        id += 1u32
+        let (at, seq) = (x.0, 0u32)
+        while seq < 1000u32 {
+            let k = r.b.d.objects[at.to_u64()].drawing.to_u64()
+            if r.b.d.drawings[k].chain != 0u32 { break }
+            r.b.d.drawings[k].chain = id
+            r.b.d.drawings[k].seq = seq
+            if seq > 0u32 { r.b.d.drawings[k].story = 0u32 }
+            let o = engine.copy(r.b.d.objects[at.to_u64()])
+            o.raw = docx.object_xml(r.b.d, o, 10000u64 + at.to_u64())
+            r.b.d.objects[at.to_u64()] = move o
+            let to: Option<u32> = .None
+            for y in all { if y.0 == at { to = r.boxes.lookup(y.1) } }
+            let .Some(n) = to else { break }
+            at = n
+            seq += 1u32
+        }
+    }
+}
+
+priv struct Got { paras: Vec<doc.Para>, style: str, span: u32, down: u32, covered: bool }
+
+priv fn Odt.table(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
+    let name = c.exact("table:style-name") ?? ""
+    if c.kind() is .EmptyTag { return }
+    // Its page may be a new one.
+    let master = match r.looks.lookup("table|$name") { .Some(x) => x.master.clone(), .None => "" }
+    if !master.is_empty() { r.turn_page(master) }
+    if r.deep > 0u32 { r.nested(mut c)?; return }
+    r.deep += 1u32
+    let widths: Vec<i32> = []
+    let rows: Vec<(Vec<Got>, str, bool)> = []
+    let head = false
+    let (list, level, item) = (r.list, r.level, r.item)
+    r.list = 0u32; r.level = 0u32
+    while c.next()? {
+        if c.kind() is .EndTag { if c.name() == "table" { break }; if c.name() == "table-header-rows" { head = false }; continue }
+        if !(c.kind() is .StartTag | .EmptyTag) { continue }
+        match c.name() {
+            "table-column" => {
+                let w = length(r.bit("table-column", c.exact("table:style-name") ?? "", "style:column-width"))
+                let n = std.num.clamp(std.num.parse_u64(c.exact("table:number-columns-repeated") ?? "") ?? 1u64, 1u64, 63u64)
+                for _ in 0..n { if widths.len() < 63u64 { widths.push(if w == doc.UNSET { 0i32 } else { std.num.clamp(w, 20i32, 31680i32) }) } }
+            }
+            "table-header-rows" => head = true
+            "table-row" => {
+                let style = c.exact("table:style-name") ?? ""
+                let cells: Vec<Got> = []
+                if c.kind() is .StartTag { while c.next()? {
+                    if c.kind() is .EndTag { if c.name() == "table-row" { break }; continue }
+                    if !(c.kind() is .StartTag | .EmptyTag) { continue }
+                    let tag = c.name()
+                    if tag != "table-cell" && tag != "covered-table-cell" { continue }
+                    let q = Got { paras: [], style: c.exact("table:style-name") ?? "", span: std.num.clamp(std.num.parse_u64(c.exact("table:number-columns-spanned") ?? "") ?? 1u64, 1u64, 63u64).to_u32(), down: std.num.clamp(std.num.parse_u64(c.exact("table:number-rows-spanned") ?? "") ?? 1u64, 1u64, 10000u64).to_u32(), covered: tag == "covered-table-cell" }
+                    let more = std.num.clamp(std.num.parse_u64(c.exact("table:number-columns-repeated") ?? "") ?? 1u64, 1u64, 63u64)
+                    if c.kind() is .StartTag {
+                        let from = r.b.d.paras.len()
+                        r.cell = true
+                        r.blocks(mut c, tag)?
+                        r.cell = false
+                        for i in from..r.b.d.paras.len() { q.paras.push(r.b.d.paras[i].clone()) }
+                        r.b.d.paras.truncate(from)
+                    }
+                    for _ in 1..more { cells.push(Got { paras: [], style: q.style.clone(), span: 1u32, down: 1u32, covered: q.covered }) }
+                    cells.push(move q)
+                } }
+                rows.push((move cells, move style, head))
+            }
+            _ => {}
+        }
+    }
+    r.deep -= 1u32
+    r.list = list; r.level = level; r.item = item
+    r.place_table(name, move widths, move rows)
+}
+
+/// A table inside a cell is read as more paragraphs of that cell.
+priv fn Odt.nested(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
+    r.lost = true
+    r.blocks(mut c, "table")?
+}
+
+priv fn Odt.place_table(mut r: Odt, name: str, move widths: Vec<i32>, move rows: Vec<(Vec<Got>, str, bool)>) {
+    let cols = widths.len()
+    for x in rows { cols = std.num.max(cols, x.0.len()) }
+    if rows.is_empty() || cols == 0u64 || cols > 63u64 { return }
+    let room = { let s = r.section(r.master); std.num.max(s.width - s.left - s.right, 1440i32) }
+    let known: i32 = 0i32
+    let blank: i32 = 0i32
+    while widths.len() < cols { widths.push(0i32) }
+    for w in widths { if w == 0i32 { blank += 1i32 } else { known += w } }
+    for w in mut widths { if w == 0i32 { w = std.num.max((room - known) / std.num.max(blank, 1i32), 360i32) } }
+    let id = r.b.d.tables.len().to_u32()
+    let props = doc.TABLE_BASE
+    props.pad_left = 0i32
+    props.pad_right = 0i32
+    let n = length(r.bit("table", name, "fo:margin-left"))
+    let rtl = r.bit("table", name, "style:writing-mode").starts_with("rl")
+    match r.bit("table", name, "table:align") { "center" => props.align = .Center, "right" => props.align = .Right, _ => if n != doc.UNSET { props.indent = n } }
+    // Cells covered from above, by column: how many rows more.
+    let over: Vec<u32> = []
+    for _ in 0..cols { over.push(0u32) }
+    let list: Vec<doc.Row> = []
+    let ri: u64 = 0u64
+    for x in move rows {
+        let (cells, style, head) = move x
+        let (least, exact) = (length(r.bit("table-row", style, "style:min-row-height")), length(r.bit("table-row", style, "style:row-height")))
+        let row = doc.Row { cells: [], height: if exact != doc.UNSET { exact } else if least != doc.UNSET { least } else { 0i32 }, exact: exact != doc.UNSET && exact > 0i32, header: head, whole: r.bit("table-row", style, "fo:keep-together") == "always", raw: "", trail: "" }
+        let col: u64 = 0u64
+        let skip: u32 = 0u32
+        for q in move cells {
+            if col >= cols { break }
+            if q.covered && skip > 0u32 { skip -= 1u32; continue }
+            let span = std.num.min(q.span.to_u64(), cols - col).to_u32()
+            let ix = r.b.d.cells.len().to_u32()
+            let p = doc.TableProps {}
+            let all = r.bit("table-cell", q.style, "fo:border")
+            let sides = ["top", "left", "bottom", "right"]
+            for i in 0..4u64 {
+                let v = r.bit("table-cell", q.style, "fo:border-${sides[i]}")
+                if v.is_empty() { v = all.clone() }
+                let b = if v.is_empty() { doc.Border { size: 0i32 } } else { css_border(v) }
+                match i { 0u64 => p.top = b, 1u64 => p.left = b, 2u64 => p.bottom = b, _ => p.right = b }
+                let g = r.bit("table-cell", q.style, "fo:padding-${sides[i]}")
+                if g.is_empty() { g = r.bit("table-cell", q.style, "fo:padding") }
+                let n = length(g)
+                if n != doc.UNSET { match i { 0u64 => p.pad_top = n, 1u64 => p.pad_left = n, 2u64 => p.pad_bottom = n, _ => p.pad_right = n } }
+            }
+            let merge: doc.Merge = if q.covered && over[col] > 0u32 { .Continue } else if q.down > 1u32 { .Start } else { .None }
+            if q.covered && over[col] > 0u32 {
+                // As wide as the cell above that covers it.
+                let above = r.b.d.cells.len()
+                while above > 1u64 { above -= 1u64; let z = r.b.d.cells[above].clone(); if z.table != id { break }; if z.col.to_u64() == col && z.row.to_u64() + 1u64 == ri { span = z.span; p = z.props; break } }
+                for k in col..std.num.min(col + span.to_u64(), cols) { over[k] = if over[k] > 0u32 { over[k] - 1u32 } else { 0u32 } }
+            } else if q.down > 1u32 { for k in col..col + span.to_u64() { over[k] = q.down - 1u32 } }
+            skip = span - 1u32
+            let turn = match r.bit("table-cell", q.style, "style:writing-mode") { "tb-rl" | "tb" => 1u32, "bt-lr" => 3u32, _ => 0u32 }
+            let fill = css_color(r.bit("table-cell", q.style, "fo:background-color"))
+            let sits = r.bit("table-cell", q.style, "style:vertical-align")
+            r.b.d.cells.push(doc.Cell { table: id, row: ri.to_u32(), col: col.to_u32(), span, merge, props: p, fill, anchor: match sits { "middle" => 0.5, "bottom" => 1.0, _ => 0.0 }, raw: "", hidden: "", resized: true, turn })
+            row.cells.push(ix)
+            col += span.to_u64()
+            if merge is .Continue { continue }
+            let any = false
+            for p in move q.paras { p.cell = ix; p.props.section = 0u32; r.b.d.paras.push(move p); any = true }
+            if !any { let (t, s) = (std.mem.take(mut r.b.text), std.mem.take(mut r.b.spans)); r.b.cell = ix; r.b.finish(); r.b.cell = 0u32; r.b.text = move t; r.b.spans = move s }
+        }
+        // A short row gets empty cells to its end.
+        while col < cols {
+            let ix = r.b.d.cells.len().to_u32()
+            r.b.d.cells.push(doc.Cell { table: id, row: ri.to_u32(), col: col.to_u32(), span: 1u32, merge: .None, props: doc.TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: true })
+            row.cells.push(ix)
+            let (t, s) = (std.mem.take(mut r.b.text), std.mem.take(mut r.b.spans))
+            r.b.cell = ix; r.b.finish(); r.b.cell = 0u32
+            r.b.text = move t; r.b.spans = move s
+            col += 1u64
+        }
+        list.push(move row)
+        ri += 1u64
+    }
+    r.b.d.tables.push(doc.Table { rows: move list, grid: move widths, style: 0u32, raw: "", props, own: props, rtl })
+}
+
+/// Reads an OpenDocument file, packed or as one piece of XML. Says why not if it can't.
+pub fn read_odt(bytes: [u8]) -> Result<doc.Document, str> {
+    let flat = bytes.len() > 0u64 && bytes[0u64] != 0x50u8
+    let z = if flat { zip.Archive.new() } else { zip.Archive.from_bytes(bytes) catch { _ => return .Err("it isn't an ODT file, or it is damaged") } }
+    let (styles, content): (Vec<u8>, Vec<u8>) = ([], [])
+    if flat { styles = bytes.to_vec(); content = bytes.to_vec() } else {
+        if (try z.bytes("META-INF/manifest.xml", zip.Options.default())).ok() is .Some(m) { if (m.to_str() catch { std.Malformed { .. } => "" }).contains("encryption-data") { return .Err("ODT files with a password can't be opened yet") } }
+        styles = z.bytes("styles.xml", zip.Options.default()) catch { _ => [] }
+        content = z.bytes("content.xml", zip.Options.default()) catch { _ => return .Err("it isn't an ODT file, or it is damaged") }
+    }
+    let r = Odt { nest: 0u32, b: Build.new(), faces: Map.new(), flow: Flow { columns: 0u32, gap: 720i32, rule: false, within: false }, z: move z, looks: Map.new(), lists: Map.new(), pages: Map.new(), setups: Map.new(), list: 0u32, level: 0u32, item: false, deep: 0u32, cell: false, master: "Standard", break_after: false, flat, lost: false, boxes: Map.new(), used: Map.new(), by_id: Map.new(), chains: [] }
+    r.b.d.styles.truncate(1u64)
+    r.b.d.default_chars = doc.CharProps { font: r.b.d.font_index("Liberation Serif"), size: 24u32 }
+    r.b.d.default_paras = doc.ParaProps { before: 0i32, after: 0i32, line: 240i32, rule: .Multiple }
+    let ok = (try r.parts(move styles, move content, flat)) is .Ok(_)
+    if !ok { return .Err("it is damaged") }
+    let about = if flat { "" } else { (r.z.bytes("meta.xml", zip.Options.default()) catch { _ => [] }).to_str() catch { std.Malformed { .. } => "" } }
+    let tags = ["dc:title", "dc:subject", "meta:initial-creator", "meta:keyword", "dc:description"]
+    for i in 0..5u64 { let t = docx.text_in(docx.part_of(about, tags[i])); if !t.is_empty() { r.b.d.about[i] = move t; r.b.d.about_changed = true } }
+    r.link_boxes()
+    let last = r.section(r.master)
+    let n = r.b.d.paras.len()
+    if n == 0u64 || r.b.d.paras[n - 1u64].cell != 0u32 || !r.b.text.is_empty() { r.b.finish(); n = r.b.d.paras.len() }
+    for p in r.pages.keys_view() { if r.pages.lookup(p) is .Some(x) { if x.heads[2u64] != 0u32 || x.heads[5u64] != 0u32 { r.b.d.even_heads = true } } }
+    if r.b.d.paras[n - 1u64].props.section == 0u32 { r.b.d.paras[n - 1u64].props.section = r.b.d.add_section(last) }
+    r.b.d.settings_changed = true
+    r.b.d.defaults_changed = true
+    let _ = r.b.d.number_notes()
+    if r.lost { r.b.d.notice = "Some drawings or tables inside tables in this file couldn't be read as they were" }
+    .Ok(std.mem.replace(mut r.b.d, doc.Document.new()))
+}
+
+priv fn Odt.parts(mut r: Odt, move styles: Vec<u8>, move content: Vec<u8>, flat: bool) fails { docx.Error } {
+    // The content's own styles come first: headers may use none of them, but its text needs both.
+    if !styles.is_empty() { let c = docx.Cursor.open(move styles); r.styles(mut c)? }
+    if !flat { let c = docx.Cursor.open(content.clone()); r.styles(mut c)? }
+    let c = docx.Cursor.open(move content)
+    while c.next()? { if c.kind() is .StartTag && c.name() == "body" { break } }
+    while c.next()? { if c.kind() is .StartTag && c.name() == "text" { r.blocks(mut c, "text")?; return } }
+}

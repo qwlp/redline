@@ -6,11 +6,11 @@ pub fn kind_of(path: str) -> str {
     let s = stem(path)
     if s.len() >= path.len() { return "" }
     let e = path[s.len() + 1u64..path.len()].lower()
-    match e { "text" | "log" | "csv" => "txt", "markdown" => "md", "htm" | "xhtml" => "html", "docm" | "dotx" | "dotm" => "docx", _ => e }
+    match e { "text" | "log" | "csv" => "txt", "markdown" => "md", "htm" | "xhtml" => "html", "docm" | "dotx" | "dotm" => "docx", "ott" | "fodt" => "odt", _ => e }
 }
 
 /// What a format can't hold, said whenever something is saved in it.
-pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", _ => " This format doesn't keep pictures, headers, footers, notes or comments." } }
+pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "odt" => " Charts, diagrams, unusual shapes, picture effects and page numbers that start afresh are left out, and tracked changes are saved as accepted.", _ => " This format doesn't keep pictures, headers, footers, notes or comments." } }
 
 /// Saves in the format the name asks for. Returns what went wrong.
 pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
@@ -18,6 +18,16 @@ pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.F
     for l in e.l.lines { labels.push(l.label.clone()) }
     let text = match kind_of(path) {
         "docx" | "" => return save_file(mut e.d, path)
+        "odt" => {
+            if path.lower().ends_with(".fodt") { return .Some("Save as .odt: flat files are only opened") }
+            let story = e.active
+            e.open_story(0u32)
+            let bytes = formats.write_odt(docx.read(docx.write(mut e.d) catch { x => return .Some(why(x)) }) catch { x => return .Some(why(x)) })
+            e.open_story(story)
+            if bytes.is_empty() { return .Some("The file is too large to save") }
+            std.sys.Fs.write_atomic(path, bytes.view_of()) catch { std.sys.IoError { .. } => return .Some("$path can't be written") }
+            return .None
+        }
         "txt" => formats.write_text(e.d, labels)
         "md" => formats.write_markdown(e.d)
         "html" => formats.write_html(e.d, docx.leaf(stem(path)))
@@ -147,6 +157,7 @@ pub fn put_picture(mut e: engine.Editor, path: str) -> Result<str, str> needs { 
 priv fn convert(from: str, to: str) -> u8 needs { std.sys.Host } {
     if !(std.sys.Fs.exists(from) catch { std.sys.IoError { .. } => false }) { std.sys.Stdio.eprintln("There is no file called $from"); return 1u8 }
     let d = match open_file(from) { .Ok(d) => d, .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 } }
+    if !d.notice.is_empty() { std.sys.Stdio.eprintln(d.notice) }
     if to.lower().ends_with(".docx") {
         let e = move d
         if save_file(mut e, to) is .Some(m) { std.sys.Stdio.eprintln(m); return 1u8 }

@@ -170,6 +170,8 @@ pub struct Document {
     /// The theme the file came with, which its markup refers to, and the one it has now.
     /// The password the file is kept under, or nothing.
     pub secret: str = ""
+    /// What was lost in reading the file, to tell the user.
+    pub notice: str = ""
     pub theme: Theme
     pub theme_now: Theme
     pub theme_changed: bool

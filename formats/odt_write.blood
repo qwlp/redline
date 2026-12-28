@@ -1,0 +1,550 @@
+/// Writes OpenDocument text files.
+namespace formats
+
+priv const NAMES: str = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\" xmlns:number=\"urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0\" office:version=\"1.3\""
+priv const TOP: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+
+priv struct Odf { d: doc.Document
+    /// Automatic styles by what they hold, and their markup.
+    known: Map<str, str>, autos: str, count: u64
+    /// Which lists were begun already, for going on with their numbers.
+    begun: Map<u32, u64>, listed: u64, pictures: Vec<u32>, lists: Vec<u32>
+    /// Page setup for the next paragraph to name.
+    page: str }
+
+priv fn pt(tw: i32) -> str { "${tw.to_f64() / 20.0}pt" }
+
+priv fn hex_of(c: u32) -> str { hex6(c) }
+
+/// A style's name in the file, where only letters, digits and a few signs may stand.
+priv fn style_id(name: str) -> str {
+    if name.lower() == "normal" { return "Standard" }
+    let out = ""
+    for c in name.chars() {
+        let u: u32 = c
+        if (u >= 48u32 && u <= 57u32) || (u >= 65u32 && u <= 90u32) || (u >= 97u32 && u <= 122u32) || u > 127u32 { out.push(letter(u)) } else { out.push("_${hex6(u)[5u64..7u64]}_") }
+    }
+    if out.is_empty() || (out.byte(0u64) >= '0' && out.byte(0u64) <= '9') { "s$out" } else { out }
+}
+
+/// Headings have names other programs look for.
+priv fn shown_name(name: str) -> str {
+    let low = name.lower()
+    if low == "normal" { return "Standard" }
+    if low.starts_with("heading ") { return "Heading ${name[8u64..name.len()]}" }
+    if low == "title" { return "Title" }
+    if low == "subtitle" { return "Subtitle" }
+    name.clone()
+}
+
+priv fn chars_xml(d: doc.Document, c: doc.CharProps) -> str {
+    let a = ""
+    if c.font != 0u32 { let f = docx.esc(d.fonts[c.font.to_u64()]); a.push(" fo:font-family=\"'$f'\" style:font-family-asian=\"'$f'\" style:font-family-complex=\"'$f'\"") }
+    if c.size != 0u32 { let z = "${c.size.to_f64() / 2.0}pt"; a.push(" fo:font-size=\"$z\" style:font-size-asian=\"$z\" style:font-size-complex=\"$z\"") }
+    if !(c.bold is .Inherit) { let v = if c.bold is .On { "bold" } else { "normal" }; a.push(" fo:font-weight=\"$v\" style:font-weight-asian=\"$v\" style:font-weight-complex=\"$v\"") }
+    if !(c.italic is .Inherit) { let v = if c.italic is .On { "italic" } else { "normal" }; a.push(" fo:font-style=\"$v\" style:font-style-asian=\"$v\" style:font-style-complex=\"$v\"") }
+    if c.color == doc.COLOR_AUTO { a.push(" style:use-window-font-color=\"true\"") } else if c.color & doc.COLOR_SET != 0u32 { a.push(" fo:color=\"${hex_of(c.color)}\"") }
+    let back = if c.highlight != 0u32 { c.highlight } else { c.shade }
+    if back == doc.COLOR_AUTO { a.push(" fo:background-color=\"transparent\"") } else if back & doc.COLOR_SET != 0u32 { a.push(" fo:background-color=\"${hex_of(back)}\"") }
+    if c.underline is .None { a.push(" style:text-underline-style=\"none\"") } else if !(c.underline is .Inherit) {
+        a.push(" style:text-underline-style=\"${match c.underline { .Dotted => "dotted", .Dash => "dash", .Wave => "wave", _ => "solid" }}\" style:text-underline-width=\"${if c.underline is .Thick { "bold" } else { "auto" }}\"")
+        a.push(" style:text-underline-color=\"${if c.underline_color & doc.COLOR_SET != 0u32 && c.underline_color != doc.COLOR_AUTO { hex_of(c.underline_color) } else { "font-color" }}\"")
+        if c.underline is .Double { a.push(" style:text-underline-type=\"double\"") }
+        if c.underline is .Words { a.push(" style:text-underline-mode=\"skip-white-space\"") }
+    }
+    if c.strike is .On || c.double_strike is .On { a.push(" style:text-line-through-style=\"solid\"${if c.double_strike is .On { " style:text-line-through-type=\"double\"" } else { "" }}") } else if c.strike is .Off { a.push(" style:text-line-through-style=\"none\"") }
+    if c.caps is .On { a.push(" fo:text-transform=\"uppercase\"") } else if c.caps is .Off { a.push(" fo:text-transform=\"none\"") }
+    if c.small_caps is .On { a.push(" fo:font-variant=\"small-caps\"") } else if c.small_caps is .Off { a.push(" fo:font-variant=\"normal\"") }
+    if c.hidden is .On { a.push(" text:display=\"none\"") } else if c.hidden is .Off { a.push(" text:display=\"true\"") }
+    if c.outline is .On { a.push(" style:text-outline=\"true\"") }
+    if c.shadow is .On { a.push(" fo:text-shadow=\"1pt 1pt\"") }
+    if c.emboss is .On { a.push(" style:font-relief=\"embossed\"") } else if c.engrave is .On { a.push(" style:font-relief=\"engraved\"") }
+    match c.vert { .Super => a.push(" style:text-position=\"super 58%\""), .Sub => a.push(" style:text-position=\"sub 58%\""), .Base => a.push(" style:text-position=\"0% 100%\""), _ => {
+        if c.raise != doc.UNSET && c.raise != 0i32 { a.push(" style:text-position=\"${c.raise * 100i32 / std.num.max(if c.size == 0u32 { 24i32 } else { c.size.to_i32() }, 1i32)}% 100%\"") }
+    } }
+    if c.spacing != doc.UNSET { a.push(if c.spacing == 0i32 { " fo:letter-spacing=\"normal\"" } else { " fo:letter-spacing=\"${pt(c.spacing)}\"" }) }
+    if c.stretch != 0u32 { a.push(" style:text-scale=\"${c.stretch}%\"") }
+    if c.emphasis > 1u32 { a.push(" style:text-emphasize=\"${match c.emphasis { 3u32 => "accent above", 4u32 => "circle above", 5u32 => "dot below", _ => "dot above" }}\"") }
+    if c.lang != 0u32 { let l = doc.lang_name(c.lang).split("-"); if l.len() == 2u64 { a.push(" fo:language=\"${docx.esc(l[0u64])}\" fo:country=\"${docx.esc(l[1u64])}\"") } }
+    if a.is_empty() { a } else { "<style:text-properties$a/>" }
+}
+
+priv fn border_of(b: doc.Border) -> str { if b.size <= 0i32 { "none" } else { "${b.size.to_f64() / 8.0}pt solid ${if b.color & doc.COLOR_SET == 0u32 || b.color == doc.COLOR_AUTO { "#000000" } else { hex_of(b.color) }}" } }
+
+priv fn paras_xml(d: doc.Document, p: doc.ParaProps) -> str {
+    let a = ""
+    match p.align { .Left => a.push(" fo:text-align=\"start\""), .Center => a.push(" fo:text-align=\"center\""), .Right => a.push(" fo:text-align=\"end\""), .Justify | .Distribute => a.push(" fo:text-align=\"justify\""), _ => {} }
+    let all = [("fo:margin-left", p.left), ("fo:margin-right", p.right), ("fo:text-indent", p.first), ("fo:margin-top", p.before), ("fo:margin-bottom", p.after)]
+    for x in all { if x.1 != doc.UNSET { a.push(" ${x.0}=\"${pt(x.1)}\"") } }
+    if p.line != doc.UNSET && !(p.rule is .Inherit) { a.push(match p.rule { .Exact => " fo:line-height=\"${pt(p.line)}\"", .AtLeast => " style:line-height-at-least=\"${pt(p.line)}\"", _ => " fo:line-height=\"${(p.line.to_f64() * 100.0 / 240.0 + 0.5).to_i32()}%\"" }) }
+    if p.keep_next is .On { a.push(" fo:keep-with-next=\"always\"") } else if p.keep_next is .Off { a.push(" fo:keep-with-next=\"auto\"") }
+    if p.keep_lines is .On { a.push(" fo:keep-together=\"always\"") } else if p.keep_lines is .Off { a.push(" fo:keep-together=\"auto\"") }
+    if p.page_break is .On { a.push(" fo:break-before=\"page\"") }
+    if p.widow is .On { a.push(" fo:widows=\"2\" fo:orphans=\"2\"") } else if p.widow is .Off { a.push(" fo:widows=\"0\" fo:orphans=\"0\"") }
+    if !(p.contextual is .Inherit) { a.push(" style:contextual-spacing=\"${p.contextual is .On}\"") }
+    if p.shade & doc.COLOR_SET != 0u32 && p.shade != doc.COLOR_AUTO { a.push(" fo:background-color=\"${hex_of(p.shade)}\"") }
+    if p.borders != 0u32 {
+        let b = d.borders[p.borders.to_u64()]
+        let sides = ["top", "left", "bottom", "right"]
+        for i in 0..4u64 { if b[i].size >= 0i32 { a.push(" fo:border-${sides[i]}=\"${border_of(b[i])}\"${if b[i].size > 0i32 { " fo:padding-${sides[i]}=\"2pt\"" } else { "" }}") } }
+    }
+    if p.rtl is .On { a.push(" style:writing-mode=\"rl-tb\"") } else if p.rtl is .Off { a.push(" style:writing-mode=\"lr-tb\"") }
+    let kids = ""
+    if p.tabs != 0u32 {
+        // Stops count from the paragraph's own left edge here.
+        for t in d.tabs[p.tabs.to_u64()] {
+            if t.kind is .Clear | .Bar { continue }
+            kids.push("<style:tab-stop style:position=\"${pt(t.at - (if p.left == doc.UNSET { 0i32 } else { p.left }))}\" style:type=\"${match t.kind { .Center => "center", .Right => "right", .Decimal => "char", _ => "left" }}\"${if t.kind is .Decimal { " style:char=\".\"" } else { "" }}${match t.leader { 1u32 => " style:leader-style=\"dotted\" style:leader-text=\".\"", 2u32 => " style:leader-style=\"dash\" style:leader-text=\"-\"", 3u32 => " style:leader-style=\"solid\" style:leader-text=\"_\"", _ => "" }}/>")
+        }
+        kids = "<style:tab-stops>$kids</style:tab-stops>"
+    }
+    if a.is_empty() && kids.is_empty() { "" } else { "<style:paragraph-properties$a>$kids</style:paragraph-properties>" }
+}
+
+/// The name of an automatic style that holds this, made the first time.
+priv fn Odf.auto(mut o: Odf, family: str, head: str, inner: str) -> str {
+    let key = "$family|$head|$inner"
+    if o.known.lookup(key) is .Some(n) { return n.clone() }
+    o.count += 1u64
+    let name = "${match family { "paragraph" => "P", "text" => "T", "table" => "Ta", "table-column" => "Co", "table-row" => "Ro", "table-cell" => "Ce", "graphic" => "Fr", _ => "Se" }}${o.count}"
+    o.autos.push("<style:style style:name=\"$name\" style:family=\"$family\"$head>$inner</style:style>")
+    o.known.insert(move key, name.clone())
+    name
+}
+
+priv fn list_xml(d: doc.Document, k: u64) -> str {
+    let out = "<text:list-style style:name=\"L$k\">"
+    for i in 0..d.lists[k].levels.len() {
+        let v: view doc.Level = d.lists[k].levels[i]
+        let left = if v.paras.left == doc.UNSET { 0i32 } else { v.paras.left }
+        let first = if v.paras.first == doc.UNSET { 0i32 } else { v.paras.first }
+        let space = "<style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\"><style:list-level-label-alignment text:label-followed-by=\"${match v.suffix { .Tab => "listtab", .Space => "space", .Nothing => "nothing" }}\"${if v.suffix is .Tab { " text:list-tab-stop-position=\"${pt(left)}\"" } else { "" }} fo:text-indent=\"${pt(first)}\" fo:margin-left=\"${pt(left)}\"/></style:list-level-properties>"
+        let look = chars_xml(d, v.chars)
+        if v.format is .Bullet {
+            let mark = if v.text.is_empty() { "\u{2022}" } else { let n = std.text.decode_char(v.text, 0u64).len; v.text[0u64..n].clone() }
+            out.push("<text:list-level-style-bullet text:level=\"${i + 1u64}\" text:bullet-char=\"${docx.esc(mark)}\">$space$look</text:list-level-style-bullet>")
+            continue
+        }
+        let kind = match v.format { .UpperRoman => "I", .LowerRoman => "i", .UpperLetter => "A", .LowerLetter => "a", .None => "", _ => "1" }
+        let a = (try v.text.find("%")).ok() ?? v.text.len()
+        let z = a
+        let depth: u64 = 0u64
+        for j in 0..v.text.len() { if v.text.byte(j) == '%' { z = std.num.min(j + 2u64, v.text.len()); depth += 1u64 } }
+        out.push("<text:list-level-style-number text:level=\"${i + 1u64}\" style:num-format=\"$kind\" style:num-prefix=\"${docx.esc(v.text[0u64..a])}\" style:num-suffix=\"${docx.esc(v.text[z..v.text.len()])}\"${if depth > 1u64 { " text:display-levels=\"$depth\"" } else { "" }}${if v.start != 1i32 { " text:start-value=\"${std.num.max(v.start, 0i32)}\"" } else { "" }}>$space$look</text:list-level-style-number>")
+    }
+    "$out</text:list-style>"
+}
+
+/// Text as markup: runs of spaces, tabs and line ends have elements of their own.
+priv fn plain_xml(t: str) -> str {
+    let out = ""
+    let from: u64 = 0u64
+    let i: u64 = 0u64
+    while i < t.len() {
+        let c = t.byte(i)
+        let n: u64 = 1u64
+        let put = ""
+        if c == 32u8 {
+            while i + n < t.len() && t.byte(i + n) == 32u8 { n += 1u64 }
+            // One in the middle of a text is an ordinary one.
+            if n == 1u64 && i > 0u64 && i + 1u64 < t.len() { i += 1u64; continue }
+            put = "<text:s text:c=\"$n\"/>"
+        } else if c == 9u8 { put = "<text:tab/>" } else if c == 11u8 { put = "<text:line-break/>" } else if c >= 32u8 { i += 1u64; continue }
+        out.push(docx.esc(t[from..i]))
+        out.push(put)
+        i += n
+        from = i
+    }
+    out.push(docx.esc(t[from..t.len()]))
+    out
+}
+
+/// A story's paragraphs, which take the body's place while they are written.
+priv fn Odf.story(mut o: Odf, k: u64) -> str {
+    let own = std.mem.take(mut o.d.stories[k].paras)
+    let body = std.mem.replace(mut o.d.paras, move own)
+    let page = std.mem.replace(mut o.page, "")
+    let out = if o.d.paras.is_empty() { "<text:p/>" } else { o.blocks() }
+    o.page = move page
+    o.d.stories[k].paras = std.mem.replace(mut o.d.paras, move body)
+    out
+}
+
+/// The number a comment has in some markup.
+priv fn id_in(raw: str) -> i32 {
+    let at = (try raw.find("w:id=\"")).ok() ?? return -1i32
+    let rest = raw[at + 6u64..raw.len()].clone()
+    let end = (try rest.find("\"")).ok() ?? return -1i32
+    (std.num.parse_u64(rest[0u64..end]) ?? 0u64).to_i64().to_i32()
+}
+
+priv fn named_in(raw: str, name: str) -> str {
+    let key = "$name=\""
+    let at = (try raw.find(key)).ok() ?? return ""
+    let rest = raw[at + key.len()..raw.len()].clone()
+    let end = (try rest.find("\"")).ok() ?? return ""
+    rest[0u64..end].clone()
+}
+
+/// Bytes of a picture, from the document or its file.
+priv fn picture_bytes(d: doc.Document, m: u64) -> Vec<u8> {
+    let x: view doc.Media = d.media[m]
+    if !x.bytes.is_empty() { return x.bytes.clone() }
+    let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return [] }
+    z.bytes(x.part, zip.Options.default()) catch { _ => [] }
+}
+
+priv fn ending(part: str) -> str { let p = part.split("."); p[p.len() - 1u64].lower() }
+
+priv fn Odf.frame(mut o: Odf, k: u64) -> str {
+    let x = engine.copy(o.d.objects[k])
+    let p = o.d.places[x.place.to_u64()]
+    let head = ""
+    let look = ""
+    if x.place == 0u32 {
+        head = " text:anchor-type=\"as-char\""
+        look = " style:vertical-pos=\"top\" style:vertical-rel=\"baseline\""
+    } else {
+        head = " text:anchor-type=\"char\" svg:x=\"${pt(p.x)}\" svg:y=\"${pt(p.y)}\" draw:z-index=\"${std.num.max(p.z, 0i32)}\""
+        let across = match p.snap_x { .None => "from-left", .Start => "left", .Middle => "center", .End => "right" }
+        let down = match p.snap_y { .None => "from-top", .Start => "top", .Middle => "middle", .End => "bottom" }
+        look = " style:horizontal-pos=\"$across\" style:horizontal-rel=\"${match p.across { .Page => "page", .Margin => "page-content", .LeftMargin => "page-start-margin", .RightMargin => "page-end-margin", _ => "paragraph" }}\" style:vertical-pos=\"$down\" style:vertical-rel=\"${match p.down { .Page => "page", .Margin => "page-content", .Line => "line", _ => "paragraph" }}\""
+        look.push(match p.wrap { .Square => " style:wrap=\"parallel\"", .TopBottom => " style:wrap=\"none\"", .Behind => " style:wrap=\"run-through\" style:run-through=\"background\"", .Front => " style:wrap=\"run-through\" style:run-through=\"foreground\"" })
+        look.push(" fo:margin-left=\"${pt(p.pad[0u64])}\" fo:margin-top=\"${pt(p.pad[1u64])}\" fo:margin-right=\"${pt(p.pad[2u64])}\" fo:margin-bottom=\"${pt(p.pad[3u64])}\"")
+    }
+    let size = " svg:width=\"${x.w}pt\" svg:height=\"${std.num.max(x.h, 0.1)}pt\""
+    let title = if x.name.is_empty() { "" } else { " draw:name=\"${docx.esc(x.name)}\"" }
+    let about = if x.alt.is_empty() { "" } else { "<svg:desc>${docx.esc(x.alt)}</svg:desc>" }
+    if x.media != 0u32 {
+        if !o.pictures.contains(x.media) { o.pictures.push(x.media) }
+        let name = o.auto("graphic", "", "<style:graphic-properties$look fo:border=\"none\"/>")
+        return "<draw:frame draw:style-name=\"$name\"$title$head$size><draw:image xlink:href=\"Pictures/p${x.media}.${ending(o.d.media[x.media.to_u64()].part)}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>$about</draw:frame>"
+    }
+    if x.drawing == 0u32 { return if x.sum != 0u32 { plain_xml(x.label) } else { "" } }
+    let g = o.d.drawings[x.drawing.to_u64()].clone()
+    let line = if g.line & doc.COLOR_SET == 0u32 { "none" } else { "solid" }
+    let i = g.inset
+    if g.story != 0u32 || g.chain != 0u32 {
+        // Boxes with text keep their text, their colours and their edges.
+        let pads = " fo:padding-left=\"${i[0u64]}pt\" fo:padding-top=\"${i[1u64]}pt\" fo:padding-right=\"${i[2u64]}pt\" fo:padding-bottom=\"${i[3u64]}pt\""
+        let edge = if line == "none" { "none\" draw:stroke=\"none" } else { "${g.width}pt solid ${hex_of(g.line)}\" draw:stroke=\"solid\" svg:stroke-width=\"${g.width}pt\" svg:stroke-color=\"${hex_of(g.line)}" }
+        let back = if g.fill & doc.COLOR_SET == 0u32 { " draw:fill=\"none\"" } else { " draw:fill=\"solid\" draw:fill-color=\"${hex_of(g.fill)}\" fo:background-color=\"${hex_of(g.fill)}\"${if g.alpha < 1.0 { " draw:opacity=\"${(g.alpha * 100.0).to_i32()}%\"" } else { "" }}" }
+        let name = o.auto("graphic", "", "<style:graphic-properties$look fo:border=\"$edge\"$pads$back draw:textarea-vertical-align=\"${match g.anchor { 1u32 => "middle", 2u32 => "bottom", _ => "top" }}\"${match g.text_turn { 1u32 => " style:writing-mode=\"tb-rl\"", 3u32 => " style:writing-mode=\"bt-lr\"", _ => "" }}/>")
+        let text = if g.story == 0u32 { "<text:p/>" } else { o.story(g.story.to_u64()) }
+        let next = ""
+        if g.chain != 0u32 {
+            // A box names the one its text goes on in.
+            title = " draw:name=\"Chain ${g.chain} ${g.seq}\""
+            for q in o.d.objects { let z: view doc.Drawing = o.d.drawings[q.drawing.to_u64()]; if z.chain == g.chain && z.seq == g.seq + 1u32 { next = " draw:chain-next-name=\"Chain ${g.chain} ${z.seq}\"" } }
+        }
+        return "<draw:frame draw:style-name=\"$name\"$title$head$size><draw:text-box$next>$text</draw:text-box>$about</draw:frame>"
+    }
+    let back = if g.fill & doc.COLOR_SET == 0u32 { " draw:fill=\"none\"" } else { " draw:fill=\"solid\" draw:fill-color=\"${hex_of(g.fill)}\"${if g.alpha < 1.0 { " draw:opacity=\"${(g.alpha * 100.0).to_i32()}%\"" } else { "" }}" }
+    let stroke = if line == "none" { " draw:stroke=\"none\"" } else { " draw:stroke=\"solid\" svg:stroke-width=\"${g.width}pt\" svg:stroke-color=\"${hex_of(g.line)}\"" }
+    let name = o.auto("graphic", "", "<style:graphic-properties$look$back$stroke/>")
+    if !g.strokes.is_empty() {
+        let path = ""
+        for s in g.strokes { for j in 0..s.len() { path.push("${if j == 0u64 { "M" } else { "L" }}${(s[j].0 * 100.0).to_i32()} ${(s[j].1 * 100.0).to_i32()} ") }; if g.fill != 0u32 { path.push("Z ") } }
+        return "<draw:path draw:style-name=\"$name\"$title$head$size svg:viewBox=\"0 0 ${(x.w * 100.0).to_i32()} ${(std.num.max(x.h, 0.1) * 100.0).to_i32()}\" svg:d=\"$path\">$about</draw:path>"
+    }
+    match g.preset {
+        "rect" => "<draw:rect draw:style-name=\"$name\"$title$head$size>$about</draw:rect>"
+        "roundRect" => "<draw:rect draw:style-name=\"$name\"$title$head$size draw:corner-radius=\"${std.num.min(x.w, x.h) / 6.0}pt\">$about</draw:rect>"
+        "ellipse" => "<draw:ellipse draw:style-name=\"$name\"$title$head$size>$about</draw:ellipse>"
+        _ => ""
+    }
+}
+
+/// Everything in a paragraph.
+priv fn Odf.runs(mut o: Odf, p: doc.Para) -> str {
+    let out = ""
+    let links: u64 = 0u64
+    let from: u64 = 0u64
+    let skip = false
+    for s in p.spans {
+        let end = s.end.to_u64()
+        let c = o.d.formats[s.format.to_u64()]
+        let text = p.text[from..end].clone()
+        from = end
+        // The file shows the text as it stands with the changes taken.
+        if c.del != 0u32 { continue }
+        if c.object == 0u32 {
+            if skip { skip = false; if text.starts_with(" ") { text = text[1u64..text.len()].clone() } }
+            if text.is_empty() { continue }
+            // What the table's style says about the letters has no place of its own here.
+            let inner = chars_xml(o.d, if p.cell == 0u32 { c } else { c.over(doc.CharProps { style: 0u32, object: 0u32, ..o.d.dress(p.cell).chars }) })
+            let style = c.style.to_u64()
+            let body = plain_xml(text)
+            if inner.is_empty() && style == 0u64 { out.push(body); continue }
+            let base = if style == 0u64 { "" } else { style_id(o.d.styles[style].name) }
+            let name = if inner.is_empty() { base } else { o.auto("text", if base.is_empty() { "" } else { " style:parent-style-name=\"$base\"" }, inner) }
+            out.push("<text:span text:style-name=\"$name\">$body</text:span>")
+            continue
+        }
+        let k = c.object.to_u64()
+        let (kind, raw, label, code, story) = { let x: view doc.Object = o.d.objects[k]; (x.kind, x.raw.clone(), x.label.clone(), x.code.clone(), x.story) }
+        match kind {
+            .Open => if raw.starts_with("<w:hyperlink") {
+                let to = named_in(raw, "w:anchor")
+                out.push("<text:a xlink:type=\"simple\" xlink:href=\"${if to.is_empty() { docx.esc(label) } else { "#$to" }}\">")
+                links += 1u64
+            }
+            .Close => if links > 0u64 { out.push("</text:a>"); links -= 1u64 }
+            .Note => {
+                let foot = o.d.stories[story.to_u64()].kind is .Footnote
+                let body = o.story(story.to_u64())
+                out.push("<text:note text:id=\"n$story\" text:note-class=\"${if foot { "footnote" } else { "endnote" }}\"><text:note-citation>${docx.esc(label)}</text:note-citation><text:note-body>$body</text:note-body></text:note>")
+            }
+            .Field => {
+                let word = code.trim().split(" ")[0u64].upper()
+                match word {
+                    "FOOTNOTEREF" | "ENDNOTEREF" => skip = true
+                    "PAGE" => out.push("<text:page-number text:select-page=\"current\">${docx.esc(label)}</text:page-number>")
+                    "NUMPAGES" => out.push("<text:page-count>${docx.esc(label)}</text:page-count>")
+                    "TITLE" => out.push("<text:title>${docx.esc(label)}</text:title>")
+                    _ => out.push(plain_xml(label))
+                }
+            }
+            .Inline => out.push(o.frame(k))
+            _ => if raw.starts_with("<w:commentRangeStart") {
+                let n = id_in(raw)
+                for i in 1..o.d.stories.len() {
+                    if !(o.d.stories[i].kind is .Comment) || o.d.stories[i].id != n || o.d.stories[i].paras.is_empty() { continue }
+                    let body = o.story(i)
+                    out.push("<office:annotation office:name=\"c$n\"><dc:creator>${docx.esc(o.d.stories[i].author)}</dc:creator><dc:date>${docx.esc(o.d.stories[i].date)}</dc:date>$body</office:annotation>")
+                }
+            } else if raw.starts_with("<w:commentRangeEnd") { out.push("<office:annotation-end office:name=\"c${id_in(raw)}\"/>") } else if raw.starts_with("<w:bookmarkStart") {
+                let n = named_in(raw, "w:name")
+                if !n.is_empty() { out.push("<text:bookmark text:name=\"$n\"/>") }
+            }
+        }
+    }
+    while links > 0u64 { out.push("</text:a>"); links -= 1u64 }
+    out
+}
+
+/// One paragraph, or several where a page ends inside it.
+priv fn Odf.para(mut o: Odf, i: u64, mut broke: bool) -> str {
+    let p = o.d.paras[i].clone()
+    let level = o.d.resolve_at(i).outline
+    let q = p.props
+    let page = std.mem.replace(mut o.page, "")
+    let out = ""
+    let parts: Vec<doc.Para> = []
+    let from: u64 = 0u64
+    for k in 0..p.text.len() { if p.text.byte(k) == 12u8 { parts.push(p.cut(from, k)); from = k + 1u64 } }
+    parts.push(p.cut(from, p.text.len()))
+    let n = parts.len()
+    for k in 0..n {
+        // A break at the very end belongs to the next paragraph.
+        if k > 0u64 && k + 1u64 == n && parts[k].text.is_empty() { broke = true; break }
+        let r = q
+        if broke || k > 0u64 { r.page_break = .On }
+        broke = false
+        r.num = 0u32
+        let inner = "${paras_xml(o.d, r)}${if parts[k].text.is_empty() && !p.spans.is_empty() { chars_xml(o.d, o.d.formats[p.spans[p.spans.len() - 1u64].format.to_u64()]) } else { "" }}"
+        let base = if q.style == 0u32 { "Standard" } else { style_id(o.d.styles[q.style.to_u64()].name) }
+        let master = if k == 0u64 { page.clone() } else { "" }
+        let name = if inner.is_empty() && master.is_empty() { base } else { o.auto("paragraph", " style:parent-style-name=\"$base\"$master", inner) }
+        let text = o.runs(parts[k])
+        if level > 0u32 && level < 10u32 { out.push("<text:h text:style-name=\"$name\" text:outline-level=\"$level\">$text</text:h>") } else { out.push("<text:p text:style-name=\"$name\">$text</text:p>") }
+    }
+    out
+}
+
+priv fn Odf.table(mut o: Odf, a: u64) -> str {
+    let id = o.d.table_of(a)
+    let t = o.d.tables[id.to_u64()].clone()
+    let total: i32 = 0i32
+    for g in t.grid { total += g }
+    let head = match t.props.align { .Center => " table:align=\"center\"", .Right => " table:align=\"right\"", _ => " table:align=\"left\" fo:margin-left=\"${pt(if t.props.indent == doc.UNSET { 0i32 } else { t.props.indent })}\"" }
+    let name = o.auto("table", o.page.clone(), "<style:table-properties style:width=\"${pt(total)}\"$head table:border-model=\"collapsing\"${if t.rtl { " style:writing-mode=\"rl-tb\"" } else { "" }}/>")
+    o.page = ""
+    let out = "<table:table table:style-name=\"$name\">"
+    for g in t.grid { let c = o.auto("table-column", "", "<style:table-column-properties style:column-width=\"${pt(g)}\"/>"); out.push("<table:table-column table:style-name=\"$c\"/>") }
+    let heads = false
+    for r in 0..t.rows.len() {
+        let row: view doc.Row = t.rows[r]
+        if row.header && r == 0u64 { out.push("<table:table-header-rows>"); heads = true }
+        if heads && !row.header { out.push("</table:table-header-rows>"); heads = false }
+        let tall = if row.height <= 0i32 { "" } else if row.exact { " style:row-height=\"${pt(row.height)}\"" } else { " style:min-row-height=\"${pt(row.height)}\"" }
+        let rn = o.auto("table-row", "", "<style:table-row-properties$tall fo:keep-together=\"${if row.whole { "always" } else { "auto" }}\"/>")
+        out.push("<table:table-row table:style-name=\"$rn\">")
+        for ix in row.cells {
+            let c = o.d.cells[ix.to_u64()].clone()
+            if c.merge is .Continue { for _ in 0..c.span { out.push("<table:covered-table-cell/>") }; continue }
+            let down: u64 = 1u64
+            while r + down < t.rows.len() && o.d.covered(id, r + down, c.col) { down += 1u64 }
+            let (e, fill) = o.d.cell_look(ix)
+            let look = " fo:border-top=\"${border_of(e.top)}\" fo:border-left=\"${border_of(e.left)}\" fo:border-bottom=\"${border_of(e.bottom)}\" fo:border-right=\"${border_of(e.right)}\""
+            for x in [("top", e.pad_top), ("left", e.pad_left), ("bottom", e.pad_bottom), ("right", e.pad_right)] { look.push(" fo:padding-${x.0}=\"${pt(if x.1 == doc.UNSET { 0i32 } else { x.1 })}\"") }
+            if fill & doc.COLOR_SET != 0u32 && fill != doc.COLOR_AUTO { look.push(" fo:background-color=\"${hex_of(fill)}\"") }
+            if c.anchor > 0.0 { look.push(" style:vertical-align=\"${if c.anchor > 0.75 { "bottom" } else { "middle" }}\"") }
+            if c.turn != 0u32 { look.push(" style:writing-mode=\"${if c.turn == 1u32 { "tb-rl" } else { "bt-lr" }}\"") }
+            let cn = o.auto("table-cell", "", "<style:table-cell-properties$look/>")
+            let (x, y) = o.d.cell_range(a, ix)
+            let body = o.range(x, y)
+            out.push("<table:table-cell table:style-name=\"$cn\"${if c.span > 1u32 { " table:number-columns-spanned=\"${c.span}\"" } else { "" }}${if down > 1u64 { " table:number-rows-spanned=\"$down\"" } else { "" }} office:value-type=\"string\">$body</table:table-cell>")
+            for _ in 1..c.span { out.push("<table:covered-table-cell/>") }
+        }
+        out.push("</table:table-row>")
+    }
+    if heads { out.push("</table:table-header-rows>") }
+    out.push("</table:table>")
+    out
+}
+
+/// Paragraphs that are in no table of their own, with their lists.
+priv fn Odf.range(mut o: Odf, from: u64, to: u64) -> str {
+    let out = ""
+    let open: u64 = 0u64
+    let list: u32 = 0u32
+    let broke = false
+    for i in from..to {
+        let at = o.d.level_of(o.d.resolve_at(i))
+        let (num, want) = match at { .Some(x) => (x.0.to_u32(), x.1 + 1u64), .None => (0u32, 0u64) }
+        if num != list { while open > 0u64 { out.push("</text:list-item></text:list>"); open -= 1u64 } }
+        while open > want { out.push("</text:list-item></text:list>"); open -= 1u64 }
+        if want > 0u64 && open == want { out.push("</text:list-item><text:list-item>") }
+        while open < want {
+            if open == 0u64 {
+                if !o.lists.contains(num) { o.lists.push(num) }
+                o.listed += 1u64
+                let more = match o.begun.lookup(num) { .Some(k) => " text:continue-list=\"li$k\"", .None => "" }
+                out.push("<text:list text:style-name=\"L$num\"$more xml:id=\"li${o.listed}\"><text:list-item>")
+                o.begun.insert(num, o.listed)
+            } else { out.push("<text:list><text:list-item>") }
+            open += 1u64
+        }
+        list = num
+        out.push(o.para(i, mut broke))
+    }
+    while open > 0u64 { out.push("</text:list-item></text:list>"); open -= 1u64 }
+    out
+}
+
+priv fn Odf.blocks(mut o: Odf) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while i < o.d.paras.len() {
+        if o.d.paras[i].cell != 0u32 { let end = o.d.table_range(i).1; out.push(o.table(i)); i = end; continue }
+        let end = i
+        while end < o.d.paras.len() && o.d.paras[end].cell == 0u32 { end += 1u64; if o.d.paras[end - 1u64].props.section != 0u32 { break } }
+        out.push(o.range(i, end))
+        i = end
+    }
+    out
+}
+
+/// A page's setup as the file has it: its layout, and a master page with headers and footers.
+priv fn Odf.page_of(mut o: Odf, n: u64, s: doc.Section, heads: [u32; 6]) -> (str, str) {
+    let top = heads[0u64] != 0u32 || heads[1u64] != 0u32
+    let foot = heads[3u64] != 0u32 || heads[4u64] != 0u32
+    let (t, b) = (std.num.max(s.top, 0i32 - s.top), std.num.max(s.bottom, 0i32 - s.bottom))
+    let (mt, mb) = (if top { std.num.min(s.header, t) } else { t }, if foot { std.num.min(s.footer, b) } else { b })
+    let columns = if s.columns > 1u32 { "<style:columns fo:column-count=\"${s.columns}\" fo:column-gap=\"${pt(s.gap)}\">${if s.rule { "<style:column-sep style:width=\"0.5pt\" style:color=\"#000000\"/>" } else { "" }}</style:columns>" } else { "" }
+    let kind = match s.numbers { .UpperRoman => "I", .LowerRoman => "i", .UpperLetter => "A", .LowerLetter => "a", _ => "1" }
+    let back = if o.d.page_color & doc.COLOR_SET != 0u32 { " fo:background-color=\"${hex_of(o.d.page_color)}\"" } else { "" }
+    let layout = "<style:page-layout style:name=\"pm$n\"><style:page-layout-properties fo:page-width=\"${pt(s.width)}\" fo:page-height=\"${pt(s.height)}\" style:print-orientation=\"${if s.width > s.height { "landscape" } else { "portrait" }}\" style:num-format=\"$kind\" fo:margin-top=\"${pt(mt)}\" fo:margin-bottom=\"${pt(mb)}\" fo:margin-left=\"${pt(s.left + s.gutter)}\" fo:margin-right=\"${pt(s.right)}\"$back>$columns</style:page-layout-properties>"
+    if top { layout.push("<style:header-style><style:header-footer-properties fo:min-height=\"${pt(t - mt)}\" fo:margin-bottom=\"0pt\"/></style:header-style>") }
+    if foot { layout.push("<style:footer-style><style:header-footer-properties fo:min-height=\"${pt(b - mb)}\" fo:margin-top=\"0pt\"/></style:footer-style>") }
+    layout.push("</style:page-layout>")
+    let master = "<style:master-page style:name=\"${if n == 0u64 { "Standard" } else { "Page$n" }}\" style:page-layout-name=\"pm$n\">"
+    let names = ["header", "header-first", "header-left", "footer", "footer-first", "footer-left"]
+    // The order the format asks for: every page, even pages, the first page.
+    for i in [0u64, 2u64, 1u64, 3u64, 5u64, 4u64] {
+        let on = match i % 3u64 { 1u64 => s.title, 2u64 => o.d.even_heads, _ => true }
+        if !on || !(if i < 3u64 { top } else { foot }) { continue }
+        let text = if heads[i] == 0u32 { "<text:p/>" } else { o.story(heads[i].to_u64()) }
+        master.push("<style:${names[i]}>$text</style:${names[i]}>")
+    }
+    (move layout, "$master</style:master-page>")
+}
+
+pub fn write_odt(move d: doc.Document) -> Vec<u8> {
+    let o = Odf { d: move d, known: Map.new(), autos: "", count: 0u64, begun: Map.new(), listed: 0u64, pictures: [], lists: [], page: "" }
+    // Sections: the paragraphs of each, its page and how it starts.
+    let (body, layouts, masters) = ("", "", "")
+    let all = std.mem.take(mut o.d.paras)
+    let count = all.len()
+    let at: u64 = 0u64
+    let n: u64 = 0u64
+    let last: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32]
+    let pages: Vec<doc.Section> = []
+    while at < count {
+        let part: Vec<doc.Para> = []
+        let end = at
+        loop { part.push(all[end].clone()); end += 1u64; if end >= count || all[end - 1u64].props.section != 0u32 { break } }
+        let s = o.d.sections[part[part.len() - 1u64].props.section.to_u64()]
+        let heads = s.heads
+        for i in 0..6u64 { if heads[i] == 0u32 { heads[i] = last[i] } }
+        last = heads
+        let k = n
+        let same = !pages.is_empty() && s.begins is .Continuous
+        // Columns belong to the page unless they change before it ends.
+        let mixed = same
+        if !same && s.columns > 1u32 && end < count {
+            let next = end
+            while next + 1u64 < count && all[next].props.section == 0u32 { next += 1u64 }
+            mixed = o.d.sections[all[next].props.section.to_u64()].begins is .Continuous
+        }
+        if !same {
+            pages.push(s)
+            let (a, b) = o.page_of(k, if mixed { doc.Section { columns: 1u32, ..s } } else { s }, heads)
+            layouts.push(a)
+            masters.push(b)
+            o.page = " style:master-page-name=\"${if k == 0u64 { "Standard" } else { "Page$k" }}\""
+        }
+        o.d.paras = move part
+        let text = o.blocks()
+        if mixed {
+            // Columns that change in the middle of a page.
+            let look = "<style:section-properties text:dont-balance-text-columns=\"false\">${if s.columns > 1u32 { "<style:columns fo:column-count=\"${s.columns}\" fo:column-gap=\"${pt(s.gap)}\">${if s.rule { "<style:column-sep style:width=\"0.5pt\" style:color=\"#000000\"/>" } else { "" }}</style:columns>" } else { "" }}</style:section-properties>"
+            let name = o.auto("section", "", look)
+            body.push("<text:section text:style-name=\"$name\" text:name=\"Section$n\">$text</text:section>")
+        } else { body.push(text) }
+        n += 1u64
+        at = end
+    }
+    let lists = ""
+    for k in o.lists { lists.push(list_xml(o.d, k.to_u64())) }
+    let styles = "<style:default-style style:family=\"paragraph\">${paras_xml(o.d, o.d.default_paras)}${chars_xml(o.d, o.d.default_chars)}</style:default-style><style:default-style style:family=\"table\"/>"
+    let normal = false
+    for i in 1..o.d.styles.len() {
+        let x: view doc.Style = o.d.styles[i]
+        let family = match x.kind { .Paragraph => "paragraph", .Character => "text", _ => "" }
+        if family.is_empty() || x.name.is_empty() { continue }
+        if x.name.lower() == "normal" { normal = true }
+        let up = if x.based_on == 0u32 { "" } else { " style:parent-style-name=\"${style_id(o.d.styles[x.based_on.to_u64()].name)}\"" }
+        let next = if x.next == 0u32 { "" } else { " style:next-style-name=\"${style_id(o.d.styles[x.next.to_u64()].name)}\"" }
+        let level = if x.paras.outline > 0u32 && x.paras.outline < 10u32 { " style:default-outline-level=\"${x.paras.outline}\"" } else { "" }
+        styles.push("<style:style style:name=\"${style_id(x.name)}\" style:display-name=\"${docx.esc(shown_name(x.name))}\" style:family=\"$family\"$up$next$level>${if family == "paragraph" { paras_xml(o.d, x.paras) } else { "" }}${chars_xml(o.d, x.chars)}</style:style>")
+    }
+    if !normal { styles.push("<style:style style:name=\"Standard\" style:family=\"paragraph\"/>") }
+    // Headers may use automatic styles too, so both files get all of them.
+    let autos = "<office:automatic-styles>$lists${o.autos}</office:automatic-styles>"
+    let content = "$TOP<office:document-content $NAMES>$autos<office:body><office:text>$body</office:text></office:body></office:document-content>"
+    let looks = "$TOP<office:document-styles $NAMES><office:styles>$styles</office:styles><office:automatic-styles>$lists${o.autos}$layouts</office:automatic-styles><office:master-styles>$masters</office:master-styles></office:document-styles>"
+    let about = "$TOP<office:document-meta $NAMES><office:meta><meta:generator>WordCraft</meta:generator>"
+    let tags = ["dc:title", "dc:subject", "meta:initial-creator", "meta:keyword", "dc:description"]
+    for i in 0..5u64 { if !o.d.about[i].is_empty() { about.push("<${tags[i]}>${docx.esc(o.d.about[i])}</${tags[i]}>") } }
+    about.push("</office:meta></office:document-meta>")
+    let mime = "application/vnd.oasis.opendocument.text"
+    let list = "$TOP<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" manifest:version=\"1.3\"><manifest:file-entry manifest:full-path=\"/\" manifest:version=\"1.3\" manifest:media-type=\"$mime\"/>"
+    for f in ["content.xml", "styles.xml", "meta.xml"] { list.push("<manifest:file-entry manifest:full-path=\"$f\" manifest:media-type=\"text/xml\"/>") }
+    let z = zip.Archive.new()
+    // The type comes first and unpacked, so that it can be read without unpacking anything.
+    z.put("mimetype", std.bytes.of_str(mime), .Stored) catch { _ => return [] }
+    z.put("content.xml", std.bytes.of_str(content), .Deflated) catch { _ => return [] }
+    z.put("styles.xml", std.bytes.of_str(looks), .Deflated) catch { _ => return [] }
+    z.put("meta.xml", std.bytes.of_str(about), .Deflated) catch { _ => return [] }
+    for m in o.pictures {
+        let ext = ending(o.d.media[m.to_u64()].part)
+        let bytes = picture_bytes(o.d, m.to_u64())
+        z.put("Pictures/p$m.$ext", bytes.view_of(), .Stored) catch { _ => continue }
+        list.push("<manifest:file-entry manifest:full-path=\"Pictures/p$m.$ext\" manifest:media-type=\"image/${if ext == "jpg" { "jpeg" } else { ext }}\"/>")
+    }
+    list.push("</manifest:manifest>")
+    z.put("META-INF/manifest.xml", std.bytes.of_str(list), .Deflated) catch { _ => return [] }
+    z.to_bytes()
+}

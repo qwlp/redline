@@ -23,6 +23,7 @@ pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { 
         "md" => return .Ok(formats.read_markdown(bytes.view_of()))
         "html" => return .Ok(formats.read_html(bytes.view_of()))
         "rtf" => return .Ok(formats.read_rtf(bytes.view_of()))
+        "odt" => return match formats.read_odt(bytes.view_of()) { .Ok(d) => .Ok(move d), .Err(m) => .Err("Can't open $path: $m") }
         _ => {}
     }
     let locked = box.is_locked(bytes)
@@ -86,7 +87,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     let s = new_state(engine.Editor.new(move d, move book, move faces))
     s.e.path = move path
     s.orders = move orders
-    if !asks.is_empty() { s.status = NEEDS_WORD.clone() }
+    if !asks.is_empty() { s.status = NEEDS_WORD.clone() } else if !s.e.d.notice.is_empty() { s.status = s.e.d.notice.clone() }
     s.asks = move asks
     s.e.today = today()
     s.prefs = Prefs.read()
@@ -251,7 +252,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                         s.drawable = []
                         s.scroll = 0.0
                         fonts = s.e.d.fonts.len()
-                        s.status = if w.0 == "file.copy" { "This is a copy. Save as gives it a name" } else { w.1.clone() }
+                        s.status = if w.0 == "file.copy" { "This is a copy. Save as gives it a name" } else if !s.e.d.notice.is_empty() { s.e.d.notice.clone() } else { w.1.clone() }
                     }
                 }
             } else if w.0 == "mailings.printDocuments" {
