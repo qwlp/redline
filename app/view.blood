@@ -306,6 +306,12 @@ priv fn State.box_in(s: State, story: u32, part: u64, l: layout.Layout, page: u6
         let c = s.box_corner(g, r.w, r.h)
         return .Some((t.x + (r.x + c.0) * k, t.y + (r.y + c.1) * k))
     }
+    s.box_among(story, part, l, page, t.x + t.geo.left * k, t.y + top * k, 0u32)
+}
+
+/// Where a box standing in lines of text is, those in tables inside cells included. `ox` and `oy`: where the text starts.
+priv fn State.box_among(s: State, story: u32, part: u64, l: layout.Layout, page: u64, ox: f32, oy: f32, deep: u32) -> Option<(f32, f32)> {
+    let k = s.k()
     for sl in l.pages[page].slices {
         let q: view layout.Lines = l.lines[sl.para.to_u64()]
         let y = sl.y
@@ -314,8 +320,12 @@ priv fn State.box_in(s: State, story: u32, part: u64, l: layout.Layout, page: u6
             for j in ln.first..ln.first + ln.count {
                 let fr = q.frags[j.to_u64()]
                 let o: view doc.Object = s.e.d.objects[s.e.d.formats[fr.format.to_u64()].object.to_u64()]
+                if o.drawing == 0u32 || o.place != 0u32 { continue }
                 let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
-                if o.drawing != 0u32 && o.place == 0u32 && s.e.shows(g) == (story, part) { let c = s.box_corner(g, o.w, o.h); return .Some((t.x + (t.geo.left + sl.x + fr.x + c.0) * k, t.y + (top + y + ln.base - o.h + c.1) * k)) }
+                let c = s.box_corner(g, o.w, o.h)
+                let (x, top) = (ox + (sl.x + fr.x + c.0) * k, oy + (y + ln.base - o.h + c.1) * k)
+                if s.e.shows(g) == (story, part) { return .Some((x, top)) }
+                if g.table && deep < 8u32 && !s.e.story_l[g.story.to_u64()].pages.is_empty() { if s.box_among(story, part, s.e.story_l[g.story.to_u64()], 0u64, x, top, deep + 1u32) is .Some(p) { return .Some(p) } }
             }
             y += ln.height
         }

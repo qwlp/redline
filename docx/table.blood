@@ -96,6 +96,8 @@ pub fn Reader.table(mut r: Reader, raw: str) -> bool fails { Error } {
 
     let id = r.d.tables.len().to_u32()
     let t = doc.Table { rows: [], grid: [], props: doc.TABLE_BASE, style: 0u32, raw: "" }
+    // Tables inside its cells are numbered while it is read.
+    r.d.tables.push(doc.Table { rows: [], grid: [], props: doc.TABLE_BASE, style: 0u32, raw: "" })
     let ri: u64 = 0u64
     for k in kids {
         match k.0 {
@@ -130,7 +132,7 @@ pub fn Reader.table(mut r: Reader, raw: str) -> bool fails { Error } {
         t.grid.clear()
         for _ in 0..n { t.grid.push(each) }
     }
-    r.d.tables.push(move t)
+    r.d.tables[id.to_u64()] = move t
     true
 }
 
@@ -194,9 +196,43 @@ priv fn Reader.row(mut r: Reader, mut t: doc.Table, id: u32, at: u32, parts: Vec
     t.rows.push(move row)
 }
 
+/// Reads a table inside a cell as a box without edges, whose text is the table. Returns whether it could.
+pub fn Reader.nested(mut r: Reader, raw: str) -> bool fails { Error } {
+    if r.deep >= 8u32 { return false }
+    let body = std.mem.take(mut r.d.paras)
+    let (cell, ins, del, inside) = (r.cell, r.ins, r.del, r.inside)
+    r.cell = 0u32
+    r.ins = 0u32
+    r.del = 0u32
+    r.inside = 0u32
+    r.deep += 1u32
+    let (tables, cells) = (r.d.tables.len(), r.d.cells.len())
+    let good = r.table(raw)?
+    r.deep -= 1u32
+    let paras = std.mem.replace(mut r.d.paras, move body)
+    r.cell = cell
+    r.ins = ins
+    r.del = del
+    r.inside = inside
+    if !good { return false }
+    let _ = (tables, cells)
+    let id = r.d.cells[paras[0u64].cell.to_u64()].table.to_u64()
+    paras.push(doc.Para { text: "", spans: [doc.Span { end: 0u32, format: 0u32 }], props: doc.ParaProps {}, cell: 0u32, rev: 0u64 })
+    let o = r.d.table_object(id, move paras)
+    o.raw = raw.clone()
+    r.d.objects.push(move o)
+    r.d.stories[r.d.stories.len() - 1u64].changed = false
+    let f = r.d.intern(doc.CharProps { object: (r.d.objects.len() - 1u64).to_u32() })
+    let p = r.d.table_line(id, f)
+    p.cell = cell
+    r.d.paras.push(move p)
+    true
+}
+
 priv fn Reader.last_is_block(r: Reader) -> bool {
     let p: view doc.Para = r.d.paras[r.d.paras.len() - 1u64]
-    r.d.objects[r.d.formats[p.spans[0u64].format.to_u64()].object.to_u64()].kind is .Block
+    let o: view doc.Object = r.d.objects[r.d.formats[p.spans[0u64].format.to_u64()].object.to_u64()]
+    o.kind is .Block || r.d.drawings[o.drawing.to_u64()].table
 }
 
 /// A row's settings as the file has them.

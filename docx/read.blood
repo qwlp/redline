@@ -604,6 +604,7 @@ pub fn Reader.block(mut r: Reader, name: str, move raw: str) fails { Error } {
             }
         }
     }
+    if name == "tbl" && r.nested(raw)? { return }
     let shown = name == "tbl" || name == "sdt"
     let b = Build { text: "", spans: [], props: doc.ParaProps {} }
     r.object(mut b, if shown { .Block } else { .Hidden }, move raw, if name == "tbl" { "Table" } else { "Content" }, 0u32)

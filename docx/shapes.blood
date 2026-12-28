@@ -334,6 +334,8 @@ pub fn picture_graphic(d: doc.Document, o: doc.Object, n: u64) -> str {
 /// Markup for a picture or shape as it now is, as a whole run. `n` is a number no other object has.
 /// A shape's text goes in when the document is saved.
 pub fn object_xml(d: doc.Document, o: doc.Object, n: u64) -> str {
+    // A table in a cell is written from its text.
+    if d.drawings[o.drawing.to_u64()].table { return o.raw.clone() }
     let title = if o.name.is_empty() { "$n" } else { o.name.clone() }
     let graphic = ""
     let shape = false

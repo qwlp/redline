@@ -1,0 +1,140 @@
+/// Tables inside the cells of others: keeping the cell as tall as what is in it, and walking in and out.
+namespace engine
+
+/// Where an object stands: the story holding it (0 is the body) and its place there.
+pub fn Editor.home_of(e: Editor, object: u32) -> Option<(u32, doc.Pos)> {
+    if e.find_object(object) is .Some(p) { return .Some((e.active, p)) }
+    if e.active != 0u32 { if among(e.d, e.aside.paras, object) is .Some(p) { return .Some((0u32, p)) } }
+    for i in 1..e.d.stories.len() { if among(e.d, e.d.stories[i].paras, object) is .Some(p) { return .Some((i.to_u32(), p)) } }
+    .None
+}
+
+priv fn among(d: doc.Document, paras: Vec<doc.Para>, object: u32) -> Option<doc.Pos> {
+    for i in 0..paras.len() {
+        let from: u64 = 0u64
+        for s in paras[i].spans {
+            if d.formats[s.format.to_u64()].object == object { return .Some(doc.Pos { para: i, at: from }) }
+            from = s.end.to_u64()
+        }
+    }
+    .None
+}
+
+/// The object a box or inner table's text belongs to that is in use, and where it is.
+pub fn Editor.holder(e: Editor, story: u32) -> Option<(u32, u32, doc.Pos)> {
+    let i = e.d.objects.len()
+    while i > 1u64 {
+        i -= 1u64
+        // Older copies of an object stay on record but stand nowhere.
+        if e.d.boxes_in(i.to_u32()).contains(story) { if e.home_of(i.to_u32()) is .Some(h) { return .Some((i.to_u32(), h.0, h.1)) } }
+    }
+    .None
+}
+
+/// Whether the text being edited is a table inside a cell.
+pub fn Editor.in_nested(e: Editor) -> bool { e.active != 0u32 && e.d.table_story(e.active) }
+
+/// How tall an inner table is. The empty line after it doesn't show.
+pub fn table_depth(paras: Vec<doc.Para>, l: layout.Layout) -> f32 {
+    let h = depth(l)
+    let n = paras.len()
+    if n > 1u64 && l.lines.len() == n && paras[n - 1u64].text.is_empty() && paras[n - 1u64].cell == 0u32 {
+        h = 0.0
+        for p in l.pages { for r in p.rows { h = std.num.max(h, r.y + r.height) } }
+        // Something may stand between the last row and that line.
+        if n > 1u64 && paras[n - 2u64].cell == 0u32 { h = depth(l) - l.lines[n - 1u64].lines[0u64].height }
+    }
+    std.num.max(h, 1.0)
+}
+
+/// After an edit in an inner table: gives its cell, and those around that, the new height.
+pub fn Editor.stretch_nested(mut e: Editor) {
+    let story = e.active
+    let h = table_depth(e.d.paras, e.l)
+    e.aside.l.stories[story.to_u64()] = depth(e.l)
+    for _ in 0..9 {
+        let (o, home, at) = e.holder(story) ?? return
+        if std.f32.abs(e.d.objects[o.to_u64()].h - h) < 0.01 { return }
+        e.d.objects[o.to_u64()].h = h
+        if home == 0u32 {
+            let own = std.mem.replace(mut e.d.paras, std.mem.take(mut e.aside.paras))
+            e.aside.l.update(e.d, e.book, e.faces, at.para, 1u64, 1u64)
+            e.aside.paras = std.mem.replace(mut e.d.paras, move own)
+            return
+        }
+        let k = home.to_u64()
+        let own = std.mem.replace(mut e.d.paras, std.mem.take(mut e.d.stories[k].paras))
+        e.story_l[k].update(e.d, e.book, e.faces, at.para, 1u64, 1u64)
+        h = table_depth(e.d.paras, e.story_l[k])
+        let deep = depth(e.story_l[k])
+        e.aside.l.stories[k] = deep
+        e.d.stories[k].paras = std.mem.replace(mut e.d.paras, move own)
+        if !e.d.table_story(home) {
+            // A header, a note or a box: the pages may have less room now.
+            let own = std.mem.replace(mut e.d.paras, std.mem.take(mut e.aside.paras))
+            if !(e.d.stories[k].kind is .Box) { e.aside.l.full(e.d, e.book, e.faces) }
+            e.aside.paras = std.mem.replace(mut e.d.paras, move own)
+            return
+        }
+        story = home
+    }
+}
+
+/// The inner table a paragraph is there to hold, if it holds nothing else.
+priv fn Editor.table_on(e: Editor, para: u64) -> Option<u32> {
+    let p: view doc.Para = e.d.paras[para]
+    if p.text.len() != 3u64 || p.spans.is_empty() { return .None }
+    let o = e.d.formats[p.spans[0u64].format.to_u64()].object
+    if o != 0u32 && e.d.is_nested(o) { .Some(e.d.drawings[e.d.objects[o.to_u64()].drawing.to_u64()].story) } else { .None }
+}
+
+/// Where the caret goes when an arrow key takes it to `to`: into an inner table it meets, or out of the one it is in.
+pub fn Editor.cross_nested(mut e: Editor, to: doc.Pos, m: Move) -> bool {
+    let back = m is .Left | .Up | .WordLeft | .PageUp
+    let from = e.caret
+    if !(m is .Left | .Right | .Up | .Down | .WordLeft | .WordRight | .PageUp | .PageDown) { return false }
+    if e.in_nested() {
+        let last = e.d.paras.len() - 1u64
+        let over = !back && e.d.paras[last].cell == 0u32 && e.d.paras[last].text.is_empty() && (to.para == last || to == from)
+        if over || back && to == from {
+            e.leave_box()
+            let c = e.caret
+            if back { if c.para > 0u64 { e.set_caret(doc.Pos { para: c.para - 1u64, at: e.d.paras[c.para - 1u64].text.len() }, false) } } else if c.para + 1u64 < e.d.paras.len() { e.set_caret(doc.Pos { para: c.para + 1u64, at: 0u64 }, false) }
+            return true
+        }
+    }
+    if to.para == from.para { return false }
+    let k = e.table_on(to.para) ?? return false
+    e.set_caret(to, false)
+    e.open_story(k)
+    if e.active != k { return true }
+    let n = e.d.paras.len()
+    if back && n > 1u64 { e.set_caret(doc.Pos { para: n - 2u64, at: e.d.paras[n - 2u64].text.len() }, false) }
+    true
+}
+
+/// Whether erasing from one of these paragraphs into the other would run text into an inner table.
+pub fn Editor.beside_nested(e: Editor, a: u64, b: u64) -> bool { a != b && (e.table_on(a) is .Some(_) || e.table_on(b) is .Some(_)) }
+
+/// Typing beside an inner table goes to the paragraph after it.
+pub fn Editor.step_past_nested(mut e: Editor) {
+    let p = e.caret.para
+    if e.has_selection() || p + 1u64 >= e.d.paras.len() || e.table_on(p) is .None || e.d.paras[p + 1u64].cell != e.d.paras[p].cell { return }
+    e.set_caret(doc.Pos { para: p + 1u64, at: 0u64 }, false)
+}
+
+/// Deletes the inner table being edited from the cell it is in.
+pub fn Editor.delete_nested(mut e: Editor) {
+    e.leave_box()
+    let at = e.caret.para
+    if e.table_on(at) is .None { return }
+    // The cell keeps the paragraph after it.
+    let (first, end) = if e.d.paras[at].cell == 0u32 { (0u64, e.d.paras.len()) } else { e.d.cell_range(at, e.d.paras[at].cell) }
+    if end - first > 1u64 { e.put(at, 1u64, []) } else {
+        let p = e.d.paras[at].cut(0u64, 0u64)
+        for s in mut p.spans { s.format = 0u32 }
+        e.put(at, 1u64, [move p])
+    }
+    let to = std.num.min(at, e.d.paras.len() - 1u64)
+    e.set_caret(doc.Pos { para: to, at: 0u64 }, false)
+}

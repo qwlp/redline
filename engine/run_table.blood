@@ -62,7 +62,7 @@ pub fn Editor.run_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         "table.insertColumnRight" => e.edit_table(.ColumnRight)
         "table.deleteRow" => e.edit_table(.DeleteRow)
         "table.deleteColumn" => e.edit_table(.DeleteColumn)
-        "table.deleteTable" => e.edit_table(.DeleteTable)
+        "table.deleteTable" => if e.in_nested() { e.delete_nested() } else { e.edit_table(.DeleteTable) }
         "table.selectCell" => { let (x, y) = e.d.cell_range(para, e.d.paras[para].cell); e.select_paras(x, y) }
         "table.selectRow" => {
             let x = e.d.row_start(para)

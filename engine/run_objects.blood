@@ -11,7 +11,7 @@ pub fn Editor.object_here(e: Editor) -> Option<(doc.Pos, u32)> {
     for s in p.spans {
         let end = s.end.to_u64()
         let o = e.d.formats[s.format.to_u64()].object
-        if o != 0u32 && e.d.objects[o.to_u64()].kind is .Inline {
+        if o != 0u32 && e.d.objects[o.to_u64()].kind is .Inline && !e.d.is_nested(o) {
             if from >= a.at && end <= b.at { return .Some((doc.Pos { para: a.para, at: from }, o)) }
             if a == b && (end == a.at || (from == a.at && near is .None)) { near = .Some((doc.Pos { para: a.para, at: from }, o)) }
         }
@@ -24,14 +24,12 @@ pub fn Editor.object_here(e: Editor) -> Option<(doc.Pos, u32)> {
 pub fn Editor.leave_box(mut e: Editor) {
     let k = e.active
     if k == 0u32 || !(e.d.stories[k.to_u64()].kind is .Box) { return }
+    let to = e.holder(k)
     e.open_story(0u32)
-    for i in 0..e.d.paras.len() {
-        let from: u64 = 0u64
-        for s in e.d.paras[i].spans {
-            if e.d.drawings[e.d.objects[e.d.formats[s.format.to_u64()].object.to_u64()].drawing.to_u64()].story == k { e.anchor = doc.Pos { para: i, at: from }; e.caret = doc.Pos { para: i, at: s.end.to_u64() }; return }
-            from = s.end.to_u64()
-        }
-    }
+    let (_, home, at) = to ?? return
+    e.open_story(home)
+    e.anchor = at
+    e.caret = doc.Pos { para: at.para, at: at.at + 3u64 }
 }
 
 /// A copy of an object to change. Text is not copied: both share it until one is given its own.

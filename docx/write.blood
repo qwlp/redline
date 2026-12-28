@@ -279,6 +279,15 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
             return
         }
     }
+    // A table in a cell stands before the paragraph it was put in, which goes on without it.
+    let alone = p.text.len() == 3u64
+    for s in p.spans {
+        let o = d.formats[s.format.to_u64()].object
+        if o == 0u32 || !d.is_nested(o) { alone = false; continue }
+        let k = d.drawings[d.objects[o.to_u64()].drawing.to_u64()].story
+        out.push_str(m.boxes.lookup(k) ?? d.objects[o.to_u64()].raw.clone())
+    }
+    if alone && d.formats[p.spans[0u64].format.to_u64()].object != 0u32 { return }
     out.push_str("<w:p>")
     let ppr = m.paras.lookup(doc.ParaProps { section: 0u32, block: 0u32, ins: 0u32, del: 0u32, ..p.props }) ?? ""
     // The last section's setup stands at the end of the body instead.
@@ -303,6 +312,7 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
         if end == from { continue }
         let f = d.formats[s.format.to_u64()]
         let o = f.object.to_u64()
+        if o != 0u64 && d.is_nested(f.object) { from = end; continue }
         let solid = o == 0u64 || !(d.objects[o].kind is .Open | .Close | .Block) && (d.objects[o].raw.is_empty() || d.objects[o].raw.starts_with("<w:r>"))
         if solid && f.ins != 0u32 { out.push_str("<w:ins ${rev_attrs(d, f.ins, i * 1000u64 + from)}>") }
         if solid && f.del != 0u32 { out.push_str("<w:del ${rev_attrs(d, f.del, i * 1000u64 + from + 500u64)}>") }
@@ -499,11 +509,21 @@ priv fn write_boxes(mut d: doc.Document, mut m: Markup, story: u32) fails { Erro
     if d.drawings.len() < 2u64 && d.groups.len() < 2u64 { return }
     let all: Vec<u32> = []
     let paras: view Vec<doc.Para> = if story == 0u32 { d.paras } else { d.stories[story.to_u64()].paras }
-    for q in paras { for s in q.spans { for k in d.boxes_in(d.formats[s.format.to_u64()].object) { if d.stories[k.to_u64()].changed { all.push(k) } } } }
+    for q in paras { for s in q.spans { for k in d.boxes_in(d.formats[s.format.to_u64()].object) { all.push(k) } } }
     for k in all {
+        // What stands inside this one, which has to be written again when any of that changed.
+        let had = m.boxes.len()
+        write_boxes(mut d, mut m, k)?
+        if !d.stories[k.to_u64()].changed && m.boxes.len() == had { continue }
         let out = std.bytes.Bytes.new()
         story_blocks(mut d, k.to_u64(), mut out, m)?
-        m.boxes.insert(k, out.view_of().to_vec().to_str() catch { std.Malformed { .. } => "" })
+        let text = out.view_of().to_vec().to_str() catch { std.Malformed { .. } => "" }
+        // The empty line after a table in a cell is there to type in, not part of the file.
+        let last = d.stories[k.to_u64()].paras.len() - 1u64
+        let table = false
+        for g in d.drawings { if g.story == k && g.table { table = true } }
+        if table && last > 0u64 && d.stories[k.to_u64()].paras[last].text.is_empty() { if (try text.rfind("<w:p>")).ok() is .Some(at) { text = text[0u64..at].clone() } }
+        m.boxes.insert(k, move text)
     }
 }
 

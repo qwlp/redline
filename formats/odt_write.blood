@@ -170,6 +170,17 @@ priv fn Odf.story(mut o: Odf, k: u64) -> str {
     out
 }
 
+/// A table inside a cell, without the line after it.
+priv fn Odf.inner(mut o: Odf, k: u64) -> str {
+    let own = std.mem.take(mut o.d.stories[k].paras)
+    let body = std.mem.replace(mut o.d.paras, move own)
+    let page = std.mem.replace(mut o.page, "")
+    let out = if o.d.paras.is_empty() || o.d.paras[0u64].cell == 0u32 { "" } else { o.table(0u64) }
+    o.page = move page
+    o.d.stories[k].paras = std.mem.replace(mut o.d.paras, move body)
+    out
+}
+
 /// The number a comment has in some markup.
 priv fn id_in(raw: str) -> i32 {
     let at = (try raw.find("w:id=\"")).ok() ?? return -1i32
@@ -326,8 +337,13 @@ priv fn Odf.runs(mut o: Odf, p: doc.Para) -> str {
 /// One paragraph, or several where a page ends inside it.
 priv fn Odf.para(mut o: Odf, i: u64, mut broke: bool) -> str {
     let p = o.d.paras[i].clone()
-    let level = o.d.resolve_at(i).outline
+    let full = o.d.resolve_at(i)
+    let level = full.outline
     let q = p.props
+    // What the table's style gives its paragraphs has nowhere else to stand.
+    if p.cell != 0u32 && o.d.tables[o.d.cells[p.cell.to_u64()].table.to_u64()].style != 0u32 {
+        q.before = full.before; q.after = full.after; q.line = full.line; q.rule = full.rule; q.align = full.align
+    }
     let page = std.mem.replace(mut o.page, "")
     let out = ""
     let parts: Vec<doc.Para> = []
@@ -401,6 +417,13 @@ priv fn Odf.range(mut o: Odf, from: u64, to: u64) -> str {
     let list: u32 = 0u32
     let broke = false
     for i in from..to {
+        let inner = o.d.table_at(o.d.paras[i])
+        if inner != 0u32 {
+            while open > 0u64 { out.push("</text:list-item></text:list>"); open -= 1u64 }
+            list = 0u32
+            out.push(o.inner(inner.to_u64()))
+            continue
+        }
         let at = o.d.level_of(o.d.resolve_at(i))
         let (num, want) = match at { .Some(x) => (x.0.to_u32(), x.1 + 1u64), .None => (0u32, 0u64) }
         if num != list { while open > 0u64 { out.push("</text:list-item></text:list>"); open -= 1u64 } }

@@ -212,7 +212,7 @@ pub fn Editor.finish_word(mut e: Editor, spaced: bool, gap: u64) {
             let n = whole.len()
             let digits = true
             for i in 0..n - 2u64 { let b = whole.byte(i); if b < '0' || b > '9' { digits = false } }
-            let tail = whole[n - 2u64..n].clone()
+            let tail = if whole.is_char_boundary(n - 2u64) { whole[n - 2u64..n].clone() } else { "" }
             if digits && (tail == "st" || tail == "nd" || tail == "rd" || tail == "th") {
                 let caret = e.caret
                 e.seal()

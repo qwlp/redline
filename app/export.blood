@@ -10,29 +10,48 @@ pub fn kind_of(path: str) -> str {
 }
 
 /// What a format can't hold, said whenever something is saved in it.
-pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "odt" => " Charts, diagrams, unusual shapes, picture effects and page numbers that start afresh are left out, and tracked changes are saved as accepted.", _ => " This format doesn't keep pictures, headers, footers, notes or comments." } }
+pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "odt" => " Charts, diagrams, unusual shapes, picture effects and page numbers that start afresh are left out, and tracked changes are saved as accepted.", "html" => " This format doesn't keep pictures, headers, footers, notes or comments.", _ => " This format doesn't keep pictures, headers, footers, notes or comments, and tables inside tables become lines of text." } }
 
 /// Saves in the format the name asks for. Returns what went wrong.
 pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
+    let kind = kind_of(path)
+    if kind == "docx" || kind.is_empty() { return save_file(mut e.d, path) }
+    // The main text is what is written, wherever the caret is.
+    let (story, anchor, caret) = (e.active, e.anchor, e.caret)
+    e.open_story(0u32)
+    let r = save_other(mut e, path, kind)
+    e.open_story(story)
+    e.anchor = anchor
+    e.caret = caret
+    r
+}
+
+priv fn save_other(mut e: engine.Editor, path: str, kind: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
     let labels: Vec<str> = []
     for l in e.l.lines { labels.push(l.label.clone()) }
-    let text = match kind_of(path) {
-        "docx" | "" => return save_file(mut e.d, path)
+    let text = match kind {
         "doc" => return .Some("Older Word files (.doc) can be opened but not saved. Save it as .docx")
         "odt" => {
             if path.lower().ends_with(".fodt") { return .Some("Save as .odt: flat files are only opened") }
-            let story = e.active
-            e.open_story(0u32)
-            let bytes = formats.write_odt(docx.read(docx.write(mut e.d) catch { x => return .Some(why(x)) }) catch { x => return .Some(why(x)) })
-            e.open_story(story)
+            let again = docx.read(docx.write(mut e.d) catch { x => return .Some(why(x)) }) catch { x => return .Some(why(x)) }
+            let bytes = formats.write_odt(move again)
             if bytes.is_empty() { return .Some("The file is too large to save") }
             std.sys.Fs.write_atomic(path, bytes.view_of()) catch { std.sys.IoError { .. } => return .Some("$path can't be written") }
             return .None
         }
-        "txt" => formats.write_text(e.d, labels)
-        "md" => formats.write_markdown(e.d)
-        "html" => formats.write_html(e.d, docx.leaf(stem(path)))
-        "rtf" => formats.write_rtf(e.d, labels)
+        "html" => formats.write_html(mut e.d, docx.leaf(stem(path)))
+        "txt" | "md" | "rtf" => {
+            let whole: Option<Vec<doc.Para>> = .None
+            if e.d.has_nested() {
+                let copy: Vec<doc.Para> = []
+                for p in e.d.paras { copy.push(p.clone()) }
+                whole = .Some(std.mem.replace(mut e.d.paras, move copy))
+                e.d.flatten(mut labels)
+            }
+            let t = match kind { "txt" => formats.write_text(e.d, labels), "md" => formats.write_markdown(e.d), _ => formats.write_rtf(e.d, labels) }
+            if move whole is .Some(old) { e.d.paras = move old }
+            t
+        }
         "pdf" => return .Some("Use Export PDF for that")
         k => return .Some("Files ending in .$k can't be written yet")
     }

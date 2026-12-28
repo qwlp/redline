@@ -149,3 +149,34 @@ pub fn Editor.next_cell(mut e: Editor, back: bool) {
     e.anchor = doc.Pos { para: f, at: 0u64 }
     e.caret = doc.Pos { para: l - 1u64, at: e.d.paras[l - 1u64].text.len() }
 }
+
+/// Puts a table inside the cell with the caret, and the caret in its first cell.
+pub fn Editor.table_in_cell(mut e: Editor, a: Args) -> Result<str, str> {
+    if e.active != 0u32 { return .Err("A table can't go inside this one. Go back to the main text first") }
+    let at = e.caret.para
+    let wide = (e.l.lines[at].width * 20.0).to_i32()
+    if wide < 400i32 { return .Err("The cell is too narrow for a table") }
+    let (rows, cols) = (std.num.clamp(a.int("rows", 3i32), 1i32, 200i32).to_i64().to_u64(), std.num.clamp(a.int("columns", 3i32), 1i32, 63i32).to_i64().to_u64())
+    let keep = e.d.paras[at].clone()
+    let cell = keep.cell
+    let blank = keep.text.is_empty()
+    // It is made after an empty paragraph of its own, away from the text.
+    let body = std.mem.replace(mut e.d.paras, [doc.Para { text: "", spans: [doc.Span { end: 0u32, format: 0u32 }], props: doc.ParaProps {}, cell: 0u32, rev: 0u64 }])
+    let id = e.d.tables.len()
+    let _ = e.d.new_table(0u64, rows, cols, wide)
+    let made = std.mem.replace(mut e.d.paras, move body)
+    let _ = made.remove(0u64) catch { _ => return .Err("The table couldn't be made") }
+    let o = e.d.table_object(id, move made)
+    e.d.objects.push(move o)
+    let f = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32() })
+    let line = e.d.table_line(id, f)
+    line.cell = cell
+    let k = (e.d.stories.len() - 1u64).to_u32()
+    e.lay_stories()
+    let after = doc.Para { text: "", spans: [doc.Span { end: 0u32, format: 0u32 }], props: doc.ParaProps { section: 0u32, block: 0u32, ..keep.props }, cell, rev: 0u64 }
+    if blank { e.put(at, 1u64, [move line, move keep]) } else { e.put(at, 1u64, [move keep, move line, move after]) }
+    e.caret = doc.Pos { para: at + (if blank { 0u64 } else { 1u64 }), at: 3u64 }
+    e.anchor = e.caret
+    e.open_story(k)
+    .Ok("")
+}

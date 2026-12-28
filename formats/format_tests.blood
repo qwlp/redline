@@ -13,14 +13,14 @@ test "Markdown keeps its structure through every text format" {
     let want = texts(d)
     assert want == "1Title|0Some bold and italic with code and a link.|0*one|0*two|0*deeper|0*first|0*second|0quoted|0#A|0#B|0#1|0#2|"
     assert texts(read_markdown(std.bytes.of_str(write_markdown(d)))) == want
-    assert texts(read_html(std.bytes.of_str(write_html(d, "t")))) == want
+    assert texts(read_html(std.bytes.of_str(write_html(mut d, "t")))) == want
     // RTF has no list records here, so its lists are plain text.
     assert texts(read_rtf(std.bytes.of_str(write_rtf(d, [])))) == want.replace("*", "")
 }
 
 test "bold survives Markdown, HTML and RTF" {
     let d = read_markdown(std.bytes.of_str("a **b** c"))
-    for x in [read_markdown(std.bytes.of_str(write_markdown(d))), read_html(std.bytes.of_str(write_html(d, ""))), read_rtf(std.bytes.of_str(write_rtf(d, [])))] {
+    for x in [read_markdown(std.bytes.of_str(write_markdown(d))), read_html(std.bytes.of_str(write_html(mut d, ""))), read_rtf(std.bytes.of_str(write_rtf(d, [])))] {
         let all = pieces(x, x.paras[0u64])
         assert all.len() == 3u64
         assert all[0u64].look.bold != .On && all[1u64].look.bold == .On && all[2u64].look.bold != .On
@@ -36,7 +36,7 @@ test "non-Latin text and astral characters survive RTF" {
 test "damaged files are read as far as they go, never trapped" (seed: u64, mut random: std.Tape) {
     let d = read_markdown(std.bytes.of_str(SAMPLE))
     for k in 0..3u32 {
-        let t = if k == 0u32 { write_rtf(d, []) } else if k == 1u32 { write_html(d, "t") } else { SAMPLE.clone() }
+        let t = if k == 0u32 { write_rtf(d, []) } else if k == 1u32 { write_html(mut d, "t") } else { SAMPLE.clone() }
         let b: Vec<u8> = []
         for c in std.bytes.of_str(t) { b.push(c) }
         for _ in 0..12 { let i = random.pick(b.len()); b[i] = random.pick(256u64).to_u8() }
@@ -83,4 +83,22 @@ test "columns in the middle of a page come back from OpenDocument" {
         assert (s.begins is .Continuous) == (i > 0u64)
     }
     assert back.section_at(0u64).gap == 400i32
+}
+
+test "a table inside a cell comes back from web pages and OpenDocument, no wider than its cell" {
+    let d = read_html(std.bytes.of_str("<table><tr><td>over<table><tr><td>in one</td><td>in two</td></tr></table>under</td><td>beside</td></tr></table><p>after</p>"))
+    for turn in 0..3u32 {
+        assert d.has_nested()
+        let k: u64 = 0u64
+        let outer: u32 = 0u32
+        for p in d.paras { if d.table_at(p) != 0u32 { k = d.table_at(p).to_u64(); outer = p.cell } }
+        assert outer != 0u32
+        let q: view Vec<doc.Para> = d.stories[k].paras
+        assert q[0u64].text == "in one" && q[1u64].text == "in two" && q[0u64].cell != q[1u64].cell
+        assert d.stories[k].width * 20.0 <= d.cell_extent(outer).1.to_f32()
+        let (over, under) = (false, false)
+        for p in d.paras { if p.cell == outer { if p.text == "over" { over = true }; if p.text == "under" { under = over } } }
+        assert under
+        if turn == 0u32 { d = read_html(std.bytes.of_str(write_html(mut d, ""))) } else if turn == 1u32 { match read_odt(write_odt(move d)) { .Ok(x) => d = move x, .Err(_) => { assert false; return } } }
+    }
 }

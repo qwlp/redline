@@ -140,7 +140,7 @@ pub fn Editor.seal(mut e: Editor) {
 /// Whatever depends on the text beyond its own lines.
 priv fn Editor.after_change(mut e: Editor, p: doc.Patch) {
     e.changed = true
-    if e.active != 0u32 { e.d.stories[e.active.to_u64()].changed = true; return }
+    if e.active != 0u32 { e.d.stories[e.active.to_u64()].changed = true; if e.in_nested() { e.stretch_nested() }; return }
     let notes = false
     for q in p.old { for s in q.spans { if e.d.is_note(s.format) { notes = true } } }
     for i in p.at..p.at + p.now { for s in e.d.paras[i].spans { if e.d.is_note(s.format) { notes = true } } }
@@ -156,6 +156,7 @@ priv fn Editor.after_change(mut e: Editor, p: doc.Patch) {
 
 pub fn Editor.insert(mut e: Editor, text: str) {
     if e.locked("text.insert") is .Some(_) || e.held_shut() is .Some(_) { return }
+    if e.d.drawings.len() > 1u64 { e.step_past_nested() }
     if e.drop_block() { let n = e.undo.len(); e.insert(text); if e.undo.len() > n { e.join_steps(2u64) }; return }
     if e.leave_prompt() { e.insert(text); e.join_steps(2u64); return }
     // Text typed beside a picture is text, not another picture.
@@ -194,7 +195,7 @@ pub fn Editor.erase(mut e: Editor, forward: bool, word: bool) {
         let caret = e.caret
         let (a, b) = if forward { (caret, to) } else { (to, caret) }
         // Backspace and Delete stop at a cell's edge.
-        if e.d.paras[a.para].cell != e.d.paras[b.para].cell { return }
+        if e.d.paras[a.para].cell != e.d.paras[b.para].cell || e.beside_nested(a.para, b.para) { return }
         if e.d.track { let end = e.strike(a, b); e.set_caret(if forward { end } else { a }, false); return }
         let (patch, end) = e.d.replace(a, b, "", 0u32)
         e.commit(move patch, caret, caret, if a.para == b.para { .Erasing } else { .Other })
@@ -243,6 +244,7 @@ pub fn Editor.travel(mut e: Editor, m: Move, shift: bool) {
     let goal = if vertical && e.goal >= 0.0 { e.goal } else { e.caret_x() }
     e.goal = goal
     let to = e.target(m)
+    if !extend && e.d.drawings.len() > 1u64 && e.cross_nested(to, m) { return }
     e.set_caret(to, extend)
     if vertical { e.goal = goal }
     if e.block_mode { let x = if vertical { goal } else { e.caret_x() }; e.stretch_block(x) }

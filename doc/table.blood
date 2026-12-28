@@ -312,3 +312,132 @@ pub fn Document.style_table(d: Document, style: u32) -> TableProps {
     }
     out
 }
+
+/// A new object holding a table that stands inside a cell, with the story that has its text.
+pub fn Document.table_object(mut d: Document, table: u64, move paras: Vec<Para>) -> Object {
+    let wide: i32 = 0i32
+    for g in d.tables[table].grid { wide += g }
+    let w = std.num.clamp(wide, 20i32, 31680i32).to_f32() / 20.0
+    d.stories.push(Story { kind: .Box, paras: move paras, part: "", root: "", changed: true, id: 0i32, author: "", date: "", width: w, parent: 0u32, settled: false })
+    let g = Drawing.new(.Shape, "rect")
+    g.table = true
+    g.inset = [0.0, 0.0, 0.0, 0.0]
+    g.story = (d.stories.len() - 1u64).to_u32()
+    let o = Object.plain(.Inline, "", "Table")
+    o.w = w
+    // Laying the story out finds the real height.
+    o.h = 14.0
+    o.drawing = d.add_drawing(move g)
+    o
+}
+
+/// The paragraph such an object stands in by itself, where the table's own setting puts it.
+pub fn Document.table_line(d: Document, table: u64, format: u32) -> Para {
+    let align = d.tables[table].props.align
+    Para { text: "\u{fffc}", spans: [Span { end: 3u32, format }], props: ParaProps { before: 0i32, after: 0i32, line: 240i32, rule: .Multiple, align: if align is .Center | .Right { align } else { .Inherit } }, cell: 0u32, rev: 0u64 }
+}
+
+/// Whether an object is a table inside a cell.
+pub fn Document.is_nested(d: Document, o: u32) -> bool { d.drawings[d.objects[o.to_u64()].drawing.to_u64()].table }
+
+/// Turns tables inside cells into paragraphs of those cells, for formats that can't hold them. `labels`
+/// has one entry for each paragraph and keeps in step.
+pub fn Document.flatten(mut d: Document, mut labels: Vec<str>) {
+    for _ in 0..9 {
+        let any = false
+        let out: Vec<Para> = []
+        let names: Vec<str> = []
+        let old = std.mem.take(mut d.paras)
+        let i: u64 = 0u64
+        for p in move old {
+            let label = if i < labels.len() { labels[i].clone() } else { "" }
+            i += 1u64
+            let alone = p.text.len() == 3u64
+            for s in p.spans {
+                let o = d.formats[s.format.to_u64()].object
+                if o == 0u32 || !d.is_nested(o) { alone = false; continue }
+                let q: view Vec<Para> = d.stories[d.drawings[d.objects[o.to_u64()].drawing.to_u64()].story.to_u64()].paras
+                any = true
+                for k in 0..q.len() {
+                    if k > 0u64 && k + 1u64 == q.len() && q[k].text.is_empty() { continue }
+                    let one = q[k].clone()
+                    one.cell = p.cell
+                    out.push(move one)
+                    names.push("")
+                }
+            }
+            if alone && any { continue }
+            out.push(move p)
+            names.push(move label)
+        }
+        d.paras = move out
+        labels = move names
+        if !any { return }
+    }
+}
+
+/// Whether a table stands inside a cell of another anywhere in the text.
+pub fn Document.has_nested(d: Document) -> bool {
+    for p in d.paras { for s in p.spans { let o = d.formats[s.format.to_u64()].object; if o != 0u32 && d.is_nested(o) { return true } } }
+    false
+}
+
+/// Whether a story is the text of a table inside a cell.
+pub fn Document.table_story(d: Document, story: u32) -> bool {
+    let i = d.drawings.len()
+    while i > 1u64 { i -= 1u64; if d.drawings[i].story == story { return d.drawings[i].table } }
+    false
+}
+
+/// Makes the paragraphs from `from` on, which are a table just read, one line holding that table: it
+/// stands inside a cell that is still being read.
+pub fn Document.box_table(mut d: Document, from: u64) {
+    if from >= d.paras.len() || d.paras[from].cell == 0u32 { return }
+    let id = d.table_of(from).to_u64()
+    let own: Vec<Para> = []
+    for i in from..d.paras.len() { own.push(d.paras[i].clone()) }
+    d.paras.truncate(from)
+    own.push(Para { text: "", spans: [Span { end: 0u32, format: 0u32 }], props: ParaProps {}, cell: 0u32, rev: 0u64 })
+    let o = d.table_object(id, move own)
+    d.objects.push(move o)
+    let f = d.intern(CharProps { object: (d.objects.len() - 1u64).to_u32() })
+    let line = d.table_line(id, f)
+    d.paras.push(move line)
+}
+
+/// The story of the inner table a paragraph is there to hold, or 0.
+pub fn Document.table_at(d: Document, p: Para) -> u32 {
+    if p.text.len() != 3u64 || p.spans.is_empty() { return 0u32 }
+    let o = d.formats[p.spans[0u64].format.to_u64()].object
+    if o != 0u32 && d.is_nested(o) { d.drawings[d.objects[o.to_u64()].drawing.to_u64()].story } else { 0u32 }
+}
+
+/// Narrows inner tables that are wider than the cells of the paragraphs from `from` on.
+pub fn Document.fit_nested(mut d: Document, from: u64) {
+    for i in from..d.paras.len() {
+        let k = d.table_at(d.paras[i]).to_u64()
+        let cell = d.paras[i].cell
+        if k == 0u64 || cell == 0u32 || d.stories[k].paras.is_empty() { continue }
+        let t = d.tables[d.cells[cell.to_u64()].table.to_u64()].props
+        let c = d.cells[cell.to_u64()].props
+        let (left, right) = (if c.pad_left == UNSET { t.pad_left } else { c.pad_left }, if c.pad_right == UNSET { t.pad_right } else { c.pad_right })
+        let room = std.num.max(d.cell_extent(cell).1 - set(left) - set(right), 200i32)
+        let inner = d.cells[d.stories[k].paras[0u64].cell.to_u64()].table.to_u64()
+        let wide: i32 = 0i32
+        for g in d.tables[inner].grid { wide += g }
+        if wide > room {
+            let n = d.tables[inner].grid.len().to_i32()
+            for g in mut d.tables[inner].grid { g = std.num.max((g.to_i64() * room.to_i64() / wide.to_i64()).to_i32(), 20i32) }
+            wide = std.num.max(room, 20i32 * n)
+            d.stories[k].width = wide.to_f32() / 20.0
+            let g = d.objects[d.formats[d.paras[i].spans[0u64].format.to_u64()].object.to_u64()].drawing
+            for o in mut d.objects { if o.drawing == g { o.w = wide.to_f32() / 20.0 } }
+        }
+        let own = std.mem.take(mut d.stories[k].paras)
+        let out = std.mem.replace(mut d.paras, move own)
+        d.fit_nested(0u64)
+        d.stories[k].paras = std.mem.replace(mut d.paras, move out)
+    }
+}
+
+priv fn set(x: i32) -> i32 { if x == UNSET { 0i32 } else { x } }

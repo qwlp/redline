@@ -392,7 +392,8 @@ priv fn State.click_object(mut s: State, x: f32, y: f32, clicks: u32) -> bool {
     let story = s.e.shows(g).0
     if g.watermark { return false }
     if story != 0u32 {
-        let near = x < p.x + 5.0 || x > p.x + p.w - 5.0 || y < p.y + 5.0 || y > p.y + p.h - 5.0
+        // A table in a cell is typed in wherever it is clicked.
+        let near = !g.table && (x < p.x + 5.0 || x > p.x + p.w - 5.0 || y < p.y + 5.0 || y > p.y + p.h - 5.0)
         if !near {
             s.story_page = p.page
             s.e.open_story(story)
@@ -402,7 +403,8 @@ priv fn State.click_object(mut s: State, x: f32, y: f32, clicks: u32) -> bool {
         if s.e.active == story { s.e.leave_box() }
     }
     if s.e.d.stories[s.e.active.to_u64()].kind is .Box { s.e.leave_box() }
-    let at = s.e.find_object(p.object) ?? return false
+    let (home, at) = s.e.home_of(p.object) ?? return false
+    if home != s.e.active { s.story_page = p.page; s.e.open_story(home) }
     s.e.set_caret(at, false)
     s.e.set_caret(doc.Pos { para: at.para, at: at.at + 3u64 }, true)
     if p.floats { s.grab = .Some(Grab { handle: 8u32, x, y, from: p, now: p }) }

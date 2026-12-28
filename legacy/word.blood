@@ -19,6 +19,9 @@ struct Extra { special: bool, picture: u64, has_picture: bool, data: bool, sym: 
 @derive(Copy)
 struct Tc { first: bool, merged: bool, down: u32, turn: u32, anchor: u32, borders: [doc.Border; 4], fill: u32, pad: [i32; 4] }
 
+/// A table put aside while one inside it is read.
+struct Held { rows: Vec<(Vec<Vec<doc.Para>>, Line)>, cells: Vec<Vec<doc.Para>>, cell: Vec<doc.Para> }
+
 struct Line { edges: Vec<i32>, cells: Vec<Tc>, in_table: bool, ends: bool, inner_cell: bool, inner_end: bool, depth: u32, height: i32, header: bool, whole: bool, align: doc.Align, gap: i32, indent: i32, rtl: bool, borders: [doc.Border; 6], pad: [i32; 4] }
 
 /// Something that stands at a place in the text.
@@ -41,6 +44,8 @@ pub struct Word {
     fields: Vec<Field>
     /// The table being read: its finished rows, and the cells of the row being read.
     rows: Vec<(Vec<Vec<doc.Para>>, Line)>, cells: Vec<Vec<doc.Para>>, cell: Vec<doc.Para>
+    /// The same for the tables around it, outermost first.
+    outer: Vec<Held>
     shapes: Map<u32, Shape>, boxes: Map<u32, (u64, u64)>, blips: Vec<(u64, u64)>, pictures: Map<str, u32>
     base: [u64; 8]
     lost: bool, depth: u32

@@ -48,6 +48,7 @@ pub fn Build.table(mut b: Build, move rows: Vec<Vec<Vec<doc.Para>>>, header: boo
     let cols: u64 = 1u64
     for r in rows { cols = std.num.max(cols, r.len()) }
     if rows.is_empty() || cols > 63u64 { return }
+    let start = b.d.paras.len()
     let line = doc.Border { size: 4i32, color: doc.COLOR_AUTO }
     let id = b.d.tables.len().to_u32()
     let s = b.d.sections[0u64]
@@ -68,12 +69,15 @@ pub fn Build.table(mut b: Build, move rows: Vec<Vec<Vec<doc.Para>>>, header: boo
                 b.d.paras.push(move q)
                 any = true
             } }
+            // A cell can't end with an inner table.
+            if any && b.d.table_at(b.d.paras[b.d.paras.len() - 1u64]) != 0u32 { any = false }
             if !any { b.cell = ix; b.props.after = 0i32; b.finish() }
         }
         list.push(move row)
     }
     b.cell = 0u32
     b.d.tables.push(doc.Table { rows: move list, grid: move grid, style: 0u32, raw: "", props: doc.TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line, ..doc.TABLE_BASE }, own: doc.TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line } })
+    if b.d.drawings.len() > 1u64 { b.d.fit_nested(start) }
 }
 
 /// The document, which always ends in an ordinary paragraph.

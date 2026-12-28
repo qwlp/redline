@@ -65,7 +65,7 @@ pub fn Editor.insert_paras(mut e: Editor, paras: Vec<doc.Para>) {
 }
 
 /// Gives copied notes and boxes text of their own, and drops marks that must stay unique.
-priv fn Editor.own_text(mut e: Editor, mut paras: Vec<doc.Para>) {
+fn Editor.own_text(mut e: Editor, mut paras: Vec<doc.Para>) {
     for p in mut paras {
         let any = false
         for s in p.spans { if e.d.formats[s.format.to_u64()].object != 0u32 { any = true } }
@@ -89,6 +89,7 @@ priv fn Editor.own_text(mut e: Editor, mut paras: Vec<doc.Para>) {
                 if k != 0u64 && k != e.active.to_u64() {
                     let text: Vec<doc.Para> = []
                     for t in e.d.stories[k].paras { text.push(t.clone()) }
+                    if e.d.stories[k].kind is .Box { text = e.d.copy_paras(text); e.own_text(mut text) }
                     let (kind, width) = (e.d.stories[k].kind, e.d.stories[k].width)
                     let ix = e.add_story(kind, move text, "", "")
                     e.d.stories[ix.to_u64()].width = width

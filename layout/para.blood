@@ -201,6 +201,7 @@ priv fn ink_of(d: doc.Document, book: font.Book, faces: Faces, p: doc.Para, form
             // A picture stands on the baseline.
             k.height = std.num.max(k.height, o.h + k.height - k.ascent)
             k.ascent = std.num.max(k.ascent, o.h)
+            if d.drawings[o.drawing.to_u64()].table { k.ascent = o.h; k.height = o.h }
         }
     }
     if c.hidden is .On { k.object = 0.0; k.height = 0.0; k.ascent = 0.0 }

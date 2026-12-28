@@ -182,7 +182,7 @@ pub fn Editor.run_insert(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             e.put(0u64, 1u64, move made)
             e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
         }
-        "insert.table" => { if e.in_table() { return .Err("A table can't go inside another yet") }; e.insert_table(std.num.max(a.int("rows", 3i32), 1i32).to_i64().to_u64(), std.num.max(a.int("columns", 3i32), 1i32).to_i64().to_u64()) }
+        "insert.table" => { if e.in_table() { return e.table_in_cell(a) }; e.insert_table(std.num.max(a.int("rows", 3i32), 1i32).to_i64().to_u64(), std.num.max(a.int("columns", 3i32), 1i32).to_i64().to_u64()) }
         "insert.horizontalLine" => {
             let b = e.d.intern_borders([doc.Border {}, doc.Border {}, side(6i32, 0u32), doc.Border {}, doc.Border {}])
             e.format_paras(doc.ParaProps { borders: b })

@@ -777,7 +777,9 @@ pub fn Layout.hit(l: Layout, d: doc.Document, book: font.Book, page: u64, x: f32
     // Whichever starts lowest above the point: a row, or a paragraph outside tables.
     let cell: u32 = 0u32
     let best: f32 = -1.0
-    for s in pg.slices { if d.paras[s.para.to_u64()].cell == 0u32 && s.x == col && (s.y <= y || best < 0.0) { best = std.num.max(s.y, 0.0) } }
+    for s in pg.slices { if d.paras[s.para.to_u64()].cell == 0u32 && s.x == col && s.y <= y { best = std.num.max(s.y, 0.0) } }
+    // Above everything: whichever of the two comes first.
+    if best < 0.0 && !pg.slices.is_empty() && d.paras[pg.slices[0u64].para.to_u64()].cell == 0u32 { best = std.num.max(pg.slices[0u64].y, 0.0) }
     for r in pg.rows {
         if best < 0.0 || (r.y <= y && r.y >= best) {
             best = r.y

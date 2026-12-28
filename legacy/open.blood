@@ -10,7 +10,7 @@ pub fn is_doc(b: Vec<u8>) -> bool {
 pub const NEEDS: str = "needs a password"
 
 fn empty_word(move b: formats.Build) -> Word {
-    Word { b: move b, units: [], places: [], pieces: [], rules: [], char_fcs: [], char_pages: [], para_fcs: [], para_pages: [], fonts: [], styles: [], lists: [], authors: [], extra: no_extra(), marks: [], next: 0u64, sections: [], fields: [], rows: [], cells: [], cell: [], shapes: Map.new(), boxes: Map.new(), blips: [], pictures: Map.new(), base: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64], lost: false, depth: 0u32 }
+    Word { b: move b, units: [], places: [], pieces: [], rules: [], char_fcs: [], char_pages: [], para_fcs: [], para_pages: [], fonts: [], styles: [], lists: [], authors: [], extra: no_extra(), marks: [], next: 0u64, sections: [], fields: [], rows: [], cells: [], cell: [], outer: [], shapes: Map.new(), boxes: Map.new(), blips: [], pictures: Map.new(), base: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64], lost: false, depth: 0u32 }
 }
 
 pub fn read_doc(move bytes: Vec<u8>, password: str) -> Result<doc.Document, str> {
@@ -46,7 +46,7 @@ pub fn read_doc(move bytes: Vec<u8>, password: str) -> Result<doc.Document, str>
     let d = std.mem.replace(mut r.b.d, doc.Document.new())
     let packed = docx.write(mut d) catch { _ => return .Err(damaged) }
     let out = docx.read(move packed) catch { _ => return .Err(damaged) }
-    if lost { out.notice = "Some drawings or tables inside tables in this file couldn't be read as they were" }
+    if lost { out.notice = "Some drawings or tables in this file couldn't be read as they were" }
     .Ok(move out)
 }
 
@@ -444,6 +444,7 @@ fn Word.story(mut r: Word, f: Files, a: u64, z: u64, kind: doc.StoryKind) -> u32
     let paras = std.mem.take(mut r.b.d.paras)
     let (text, spans, props) = (std.mem.take(mut r.b.text), std.mem.take(mut r.b.spans), r.b.props)
     let (rows, cells, cell, fields) = (std.mem.take(mut r.rows), std.mem.take(mut r.cells), std.mem.take(mut r.cell), std.mem.take(mut r.fields))
+    let outer = std.mem.take(mut r.outer)
     let (next, extra) = (r.next, r.extra)
     r.next = 0u64
     while r.next < r.marks.len() && r.marks[r.next].0 < a { r.next += 1u64 }
@@ -457,7 +458,7 @@ fn Word.story(mut r: Word, f: Files, a: u64, z: u64, kind: doc.StoryKind) -> u32
     if n == 0u64 || r.b.d.paras[n - 1u64].cell != 0u32 { r.b.finish() }
     let made = std.mem.replace(mut r.b.d.paras, move paras)
     r.b.text = move text; r.b.spans = move spans; r.b.props = props
-    r.rows = move rows; r.cells = move cells; r.cell = move cell; r.fields = move fields
+    r.rows = move rows; r.cells = move cells; r.cell = move cell; r.fields = move fields; r.outer = move outer
     r.next = next
     r.extra = extra
     let id: i32 = 0i32
@@ -505,8 +506,8 @@ fn Word.paragraph(mut r: Word, f: Files, a: u64, z: u64) fails { docx.Error } {
     let inside = l.in_table || l.depth > 0u32
     if !inside { r.end_table() }
     // The marks that end rows have no text.
-    if l.inner_end { return }
-    if inside && l.ends { if !r.cell.is_empty() { r.cells.push(std.mem.take(mut r.cell)) }; r.rows.push((std.mem.take(mut r.cells), move l)); return }
+    if inside { r.go_deep(if l.depth == 0u32 { 1u64 } else { std.num.min(l.depth, 8u32).to_u64() }) }
+    if inside && (l.ends || l.inner_end) { if !r.cell.is_empty() { r.cells.push(std.mem.take(mut r.cell)) }; r.rows.push((std.mem.take(mut r.cells), move l)); return }
     let base = r.b.d.style_chars(p.style)
     let i = a
     let stop = if ended { mark } else { z }
@@ -520,7 +521,7 @@ fn Word.paragraph(mut r: Word, f: Files, a: u64, z: u64) fails { docx.Error } {
     r.b.finish()
     if inside {
         if r.b.d.paras.try_pop() is .Some(x) { r.cell.push(move x) }
-        if l.depth > 1u32 { r.lost = true } else if last == 7u32 { r.cells.push(std.mem.take(mut r.cell)) }
+        if last == 7u32 || l.inner_cell { r.cells.push(std.mem.take(mut r.cell)) }
     }
     for k in 0..r.fields.len() { if r.fields[k].link { let code = r.fields[k].code.clone(); r.open_link(code) } }
 }
@@ -712,8 +713,32 @@ fn Word.end_field(mut r: Word, c: doc.CharProps) {
     r.b.object(doc.Object.plain(.Hidden, "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">${docx.esc(x.code)}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>", ""), c)
 }
 
-/// The rows read so far become a table.
+/// Starts or ends tables inside tables until `level` of them stand in one another.
+fn Word.go_deep(mut r: Word, level: u64) {
+    while r.outer.len() + 1u64 < level { r.outer.push(Held { rows: std.mem.take(mut r.rows), cells: std.mem.take(mut r.cells), cell: std.mem.take(mut r.cell) }) }
+    while r.outer.len() + 1u64 > level {
+        let from = r.b.d.paras.len()
+        r.place_rows()
+        r.b.d.box_table(from)
+        let made: Vec<doc.Para> = []
+        for i in from..r.b.d.paras.len() { made.push(r.b.d.paras[i].clone()) }
+        r.b.d.paras.truncate(from)
+        let .Some(h) = r.outer.try_pop() else { return }
+        let Held { rows, cells, cell } = move h
+        r.rows = move rows
+        r.cells = move cells
+        r.cell = move cell
+        for p in move made { r.cell.push(move p) }
+    }
+}
+
 fn Word.end_table(mut r: Word) {
+    r.go_deep(1u64)
+    r.place_rows()
+}
+
+/// The rows read so far become a table.
+fn Word.place_rows(mut r: Word) {
     if !r.cell.is_empty() { r.cells.push(std.mem.take(mut r.cell)) }
     if !r.cells.is_empty() { r.rows.push((std.mem.take(mut r.cells), no_line())) }
     if r.rows.is_empty() { return }

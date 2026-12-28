@@ -38,10 +38,20 @@ pub fn Editor.lay_stories(mut e: Editor) {
             e.d.stories[i].paras = std.mem.replace(mut e.d.paras, move body)
         }
         e.l.stories.push(depth(l))
+        e.fit_table(i, l)
         e.story_l.push(move l)
     }
     e.find_chains()
     e.open_story(was)
+}
+
+/// Gives a table inside a cell the height its rows have come to. Those inside others are laid out first.
+priv fn Editor.fit_table(mut e: Editor, story: u64, l: layout.Layout) {
+    let g: u64 = 0u64
+    for i in 1..e.d.drawings.len() { if e.d.drawings[i].table && e.d.drawings[i].story.to_u64() == story { g = i } }
+    if g == 0u64 { return }
+    let h = table_depth(e.d.stories[story].paras, l)
+    for o in mut e.d.objects { if o.drawing.to_u64() == g { o.h = h } }
 }
 
 /// Makes a story (0 is the body) the one being edited.

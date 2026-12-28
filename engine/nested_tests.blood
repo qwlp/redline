@@ -1,0 +1,107 @@
+namespace engine
+
+/// A table with another in its first cell and the caret in that one.
+priv fn inner() -> Editor {
+    let e = start("before\n")
+    e.insert_table(2u64, 2u64)
+    e.insert("over")
+    assert e.run("insert.table", Args.none().with("rows", "2").with("columns", "2")) is .Ok(_)
+    e
+}
+
+priv fn row_height(l: layout.Layout) -> f32 { l.pages[0u64].rows[0u64].height }
+
+test "a table goes inside a cell, and its cell grows and shrinks with what is typed in it" {
+    let e = inner()
+    let story = e.active
+    assert story != 0u32 && e.in_nested() && e.in_table()
+    let was = row_height(e.aside.l)
+    e.insert("one\ntwo\nthree")
+    let now = row_height(e.aside.l)
+    assert now > was
+    // What was laid out bit by bit is what a full layout gives.
+    e.relayout()
+    assert std.f32.abs(row_height(e.aside.l) - now) < 0.01
+    e.undo_once()
+    assert std.f32.abs(row_height(e.aside.l) - was) < 0.01
+}
+
+test "arrow keys go into a table inside a cell and out of it" {
+    let e = inner()
+    let story = e.active
+    e.travel(.Left, false)
+    assert e.active == 0u32 && e.d.paras[e.caret.para].text == "over" && e.caret.at == 4u64
+    e.travel(.Right, false)
+    assert e.active == story && e.caret == doc.Pos { para: 0u64, at: 0u64 }
+    for _ in 0..4 { e.travel(.Right, false) }
+    assert e.active == 0u32 && e.in_table() && e.d.paras[e.caret.para].text.is_empty()
+    // Erasing back into it leaves both as they are.
+    let n = e.d.paras.len()
+    e.erase(false, false)
+    assert e.d.paras.len() == n
+    e.travel(.Up, false)
+    assert e.active == story
+}
+
+test "tables inside tables are saved as tables and read back, however deep" {
+    let e = inner()
+    e.insert("middle")
+    let story = e.active
+    e.leave_box()
+    let d = again(mut e)
+    assert d.has_nested()
+    let made = false
+    for i in 1..d.stories.len() { if d.table_story(i.to_u32()) { assert d.stories[i].paras[0u64].text == "middle" && d.stories[i].paras[0u64].cell != 0u32; made = true } }
+    assert made
+    // Changing only the inner one is enough for it to be written again.
+    let f = Editor.new(move d, move e.book, layout.Faces.new())
+    f.lay_stories()
+    f.open_story((f.d.stories.len() - 1u64).to_u32())
+    assert f.in_nested() && story != 0u32
+    f.insert("new ")
+    let g = again(mut f)
+    let found = false
+    for s in g.stories { for p in s.paras { if p.text == "new middle" { found = true } } }
+    assert found
+    // Formats without them get the words as lines of the cell.
+    let none: Vec<str> = []
+    g.flatten(mut none)
+    assert !g.has_nested()
+    let cell: u32 = 0u32
+    for p in g.paras { if p.text == "new middle" { cell = p.cell } }
+    assert cell != 0u32
+}
+
+test "deleting a table inside a cell leaves the cell around it" {
+    let e = inner()
+    let rows = e.d.tables.len()
+    assert e.run("table.deleteTable", Args.none()) is .Ok(_)
+    assert e.active == 0u32 && e.in_table() && !e.d.has_nested() && rows > 0u64
+    e.undo_once()
+    assert e.d.has_nested()
+}
+
+test "a copied table inside a cell has text of its own" {
+    let e = inner()
+    e.insert("mine")
+    let first = e.active
+    e.leave_box()
+    e.anchor = doc.Pos { para: e.caret.para, at: 0u64 }
+    let all: Vec<doc.Para> = [e.d.paras[e.caret.para].clone()]
+    e.own_text(mut all)
+    let o = e.d.formats[all[0u64].spans[0u64].format.to_u64()].object
+    let k = e.d.drawings[e.d.objects[o.to_u64()].drawing.to_u64()].story
+    assert k != first && e.d.table_story(k)
+    assert e.d.stories[k.to_u64()].paras[0u64].cell != e.d.stories[first.to_u64()].paras[0u64].cell
+}
+
+test "clicking a table that starts the page reaches its cells" {
+    let e = start("")
+    e.insert_table(2u64, 2u64)
+    let p = e.d.swap(0u64, 1u64, [])
+    e.did(move p)
+    assert e.d.paras[0u64].cell != 0u32
+    let r = e.l.pages[0u64].rows[1u64]
+    e.click(0u64, r.x + 10.0, r.y + 3.0, false, 1u32)
+    assert e.in_table() && e.d.cells[e.d.paras[e.caret.para].cell.to_u64()].row == 1u32
+}

@@ -86,7 +86,9 @@ priv struct Open { tag: str, look: doc.CharProps, link: bool }
 
 priv struct Reader { b: Build, look: doc.CharProps, stack: Vec<Open>, lists: Vec<u32>, block: doc.ParaProps, space: bool, any: bool, quotes: u32, pre: bool
     /// Tables being read: rows so far, and where the present cell's paragraphs start.
-    rows: Vec<Vec<Vec<doc.Para>>>, tables: u32, cell: Option<u64>, title: str }
+    rows: Vec<Vec<Vec<doc.Para>>>, tables: u32, cell: Option<u64>, title: str
+    /// The same for the tables around the one being read.
+    outer: Vec<(Vec<Vec<Vec<doc.Para>>>, u64)> }
 
 priv fn Reader.end_block(mut r: Reader) {
     // A line break at the very end of a block shows nothing.
@@ -134,7 +136,7 @@ priv fn Reader.words(mut r: Reader, raw: str) {
 
 pub fn read_html(bytes: [u8]) -> doc.Document {
     let t = decode(bytes)
-    let r = Reader { b: Build.new(), look: doc.CharProps {}, stack: [], lists: [], block: doc.ParaProps {}, space: true, any: false, quotes: 0u32, pre: false, rows: [], tables: 0u32, cell: .None, title: "" }
+    let r = Reader { b: Build.new(), look: doc.CharProps {}, stack: [], lists: [], block: doc.ParaProps {}, space: true, any: false, quotes: 0u32, pre: false, rows: [], tables: 0u32, cell: .None, title: "", outer: [] }
     let i: u64 = 0u64
     while i < t.len() {
         if t.byte(i) != '<' {
@@ -197,7 +199,13 @@ priv fn Reader.open(mut r: Reader, name: str, tag: str) {
         "blockquote" => r.quotes += 1u32
         "center" => r.block.align = .Center
         "hr" => { let e = doc.Border {}; r.b.props = doc.ParaProps { borders: r.b.d.intern_borders([e, e, doc.Border { size: 6i32, color: doc.COLOR_AUTO }, e, e]) }; r.b.finish() }
-        // A table inside a cell is read as more paragraphs of that cell.
+        "table" if r.tables == 1u32 && r.cell is .Some(_) && r.outer.len() < 7u64 => {
+            r.end_block()
+            let from = r.cell ?? 0u64
+            r.outer.push((std.mem.take(mut r.rows), from))
+            r.cell = .None
+        }
+        // One deeper than that is read as more paragraphs of the cell.
         "table" => { r.tables += 1u32; if r.tables == 1u32 { r.rows = [] } }
         "tr" => if r.tables == 1u32 { r.end_cell(); r.rows.push([]) }
         "td" | "th" => if r.tables == 1u32 { r.end_cell(); r.cell = .Some(r.b.d.paras.len()) }
@@ -256,7 +264,9 @@ priv fn Reader.close(mut r: Reader, name: str) {
             "blockquote" => if r.quotes > 0u32 { r.quotes -= 1u32 }
             "td" | "th" => if r.tables == 1u32 { r.end_cell() }
             "table" => {
-                if r.tables == 1u32 { r.end_cell(); let rows = std.mem.take(mut r.rows); r.b.table(move rows, false) }
+                if r.tables == 1u32 { r.end_cell(); let rows = std.mem.take(mut r.rows); let from = r.b.d.paras.len(); r.b.table(move rows, false)
+                    if r.outer.try_pop() is .Some(x) { let (rows, cell) = move x; r.b.d.box_table(from); r.rows = move rows; r.cell = .Some(cell); continue }
+                }
                 if r.tables > 0u32 { r.tables -= 1u32 }
             }
             _ => {}
@@ -303,7 +313,18 @@ priv fn spans_html(d: doc.Document, p: doc.Para) -> str {
     out
 }
 
-priv fn block_html(d: doc.Document, i: u64) -> str {
+/// Writes what is in a table inside a cell, which takes the body's place meanwhile.
+priv fn inner_html(mut d: doc.Document, k: u64) -> str {
+    let own = std.mem.take(mut d.stories[k].paras)
+    let out = std.mem.replace(mut d.paras, move own)
+    let t = if d.paras.is_empty() || d.paras[0u64].cell == 0u32 { "" } else { table_html(mut d, 0u64) }
+    d.stories[k].paras = std.mem.replace(mut d.paras, move out)
+    t
+}
+
+priv fn block_html(mut d: doc.Document, i: u64) -> str {
+    let k = d.table_at(d.paras[i])
+    if k != 0u32 { return inner_html(mut d, k.to_u64()) }
     let p: view doc.Para = d.paras[i]
     let q = d.resolve_at(i)
     let level = heading_of(d, i)
@@ -316,7 +337,30 @@ priv fn block_html(d: doc.Document, i: u64) -> str {
     "<$tag$style>${if body.is_empty() { "<br>" } else { move body }}</$tag>\n"
 }
 
-pub fn write_html(d: doc.Document, title: str) -> str {
+priv fn table_html(mut d: doc.Document, a: u64) -> str {
+    let t = d.tables[d.table_of(a).to_u64()].clone()
+    let out = ""
+    out.push("<table>\n")
+    for r in 0..t.rows.len() {
+        out.push("<tr>")
+        for ix in t.rows[r].cells {
+            let cell = d.cells[ix.to_u64()].duplicate()
+            if cell.merge is .Continue { continue }
+            let down: u64 = 1u64
+            while r + down < t.rows.len() && d.covered(cell.table, r + down, cell.col) { down += 1u64 }
+            let fill = if cell.fill & doc.COLOR_SET != 0u32 { " style=\"background-color:${hex6(cell.fill)}\"" } else { "" }
+            out.push("<td${if cell.span > 1u32 { " colspan=\"${cell.span}\"" } else { "" }}${if down > 1u64 { " rowspan=\"$down\"" } else { "" }}$fill>")
+            let (x, y) = d.cell_range(a, ix)
+            for k in x..y { out.push(block_html(mut d, k)) }
+            out.push("</td>")
+        }
+        out.push("</tr>\n")
+    }
+    out.push("</table>\n")
+    out
+}
+
+pub fn write_html(mut d: doc.Document, title: str) -> str {
     let c = d.resolve_chars(0u32, doc.ParaProps {})
     let out = "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>${docx.esc(title)}</title>\n<style>body{font-family:'${if c.font == 0u32 { "serif" } else { docx.esc(d.fonts[c.font.to_u64()]) }}';font-size:${c.size.to_f64() / 2.0}pt;max-width:48em;margin:2em auto;line-height:1.35}table{border-collapse:collapse}td{border:1px solid #888;padding:.2em .5em;vertical-align:top}td p{margin:0}</style>\n</head>\n<body>\n"
     let i: u64 = 0u64
@@ -332,27 +376,9 @@ pub fn write_html(d: doc.Document, title: str) -> str {
             i += 1u64
             continue
         }
-        if d.paras[i].cell == 0u32 { out.push(block_html(d, i)); i += 1u64; continue }
-        let (a, z) = d.table_range(i)
-        let t: view doc.Table = d.tables[d.table_of(a).to_u64()]
-        out.push("<table>\n")
-        for r in 0..t.rows.len() {
-            out.push("<tr>")
-            for ix in t.rows[r].cells {
-                let cell: view doc.Cell = d.cells[ix.to_u64()]
-                if cell.merge is .Continue { continue }
-                let down: u64 = 1u64
-                while r + down < t.rows.len() && d.covered(cell.table, r + down, cell.col) { down += 1u64 }
-                let fill = if cell.fill & doc.COLOR_SET != 0u32 { " style=\"background-color:${hex6(cell.fill)}\"" } else { "" }
-                out.push("<td${if cell.span > 1u32 { " colspan=\"${cell.span}\"" } else { "" }}${if down > 1u64 { " rowspan=\"$down\"" } else { "" }}$fill>")
-                let (x, y) = d.cell_range(a, ix)
-                for k in x..y { out.push(block_html(d, k)) }
-                out.push("</td>")
-            }
-            out.push("</tr>\n")
-        }
-        out.push("</table>\n")
-        i = z
+        if d.paras[i].cell == 0u32 { out.push(block_html(mut d, i)); i += 1u64; continue }
+        out.push(table_html(mut d, i))
+        i = d.table_range(i).1
     }
     while open.try_pop() is .Some(t) { out.push("</$t>\n") }
     out.push("</body>\n</html>\n")

@@ -744,7 +744,8 @@ priv fn Odt.table(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
     // Its page may be a new one.
     let master = match r.looks.lookup("table|$name") { .Some(x) => x.master.clone(), .None => "" }
     if !master.is_empty() { r.turn_page(master) }
-    if r.deep > 0u32 { r.nested(mut c)?; return }
+    if r.deep >= 8u32 { r.nested(mut c)?; return }
+    let within = r.cell
     r.deep += 1u32
     let widths: Vec<i32> = []
     let rows: Vec<(Vec<Got>, str, bool)> = []
@@ -789,10 +790,13 @@ priv fn Odt.table(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
     }
     r.deep -= 1u32
     r.list = list; r.level = level; r.item = item
+    let from = r.b.d.paras.len()
     r.place_table(name, move widths, move rows)
+    if r.deep > 0u32 { r.b.d.box_table(from) } else if r.b.d.drawings.len() > 1u64 { r.b.d.fit_nested(from) }
+    r.cell = within
 }
 
-/// A table inside a cell is read as more paragraphs of that cell.
+/// A table deeper than any real one is read as more paragraphs of the cell it is in.
 priv fn Odt.nested(mut r: Odt, mut c: docx.Cursor) fails { docx.Error } {
     r.lost = true
     r.blocks(mut c, "table")?
@@ -861,6 +865,7 @@ priv fn Odt.place_table(mut r: Odt, name: str, move widths: Vec<i32>, move rows:
             if merge is .Continue { continue }
             let any = false
             for p in move q.paras { p.cell = ix; p.props.section = 0u32; r.b.d.paras.push(move p); any = true }
+            if any && r.b.d.table_at(r.b.d.paras[r.b.d.paras.len() - 1u64]) != 0u32 { any = false }
             if !any { let (t, s) = (std.mem.take(mut r.b.text), std.mem.take(mut r.b.spans)); r.b.cell = ix; r.b.finish(); r.b.cell = 0u32; r.b.text = move t; r.b.spans = move s }
         }
         // A short row gets empty cells to its end.
