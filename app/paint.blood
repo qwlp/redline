@@ -181,7 +181,7 @@ priv fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.L
                 if a <= ln.to.to_u64() && z >= ln.from.to_u64() && (z > ln.from.to_u64() || para < to.para) {
                     let xa = if a <= ln.from.to_u64() { ln.x } else { l.x_at(s.e.d, s.e.book, para, li.to_u64(), a) }
                     let xb = if z >= ln.to.to_u64() { ln.x + ln.width + (if z > ln.to.to_u64() { 4.0 } else { 0.0 }) } else { l.x_at(s.e.d, s.e.book, para, li.to_u64(), z) }
-                    if xb > xa { v.shape(paper.Shape { x: ox + xa * k, y: top, w: (xb - xa) * k, h: ln.height * k, fill: (0xb7d3fbu32) }) }
+                    if xb > xa { v.shape(paper.Shape { x: ox + xa * k, y: top + ln.skip * k, w: (xb - xa) * k, h: std.num.max(ln.height - ln.skip, 12.0) * k, fill: (0xb7d3fbu32) }) }
                 }
             }
             if li == 0u32 && !q.label.is_empty() { paint_label(s, mut v, paras[para], q, ox, top + ln.base * k, b) }
@@ -473,6 +473,7 @@ priv fn paint_counts(s: State, mut v: paper.Ink, page: u64, t: Sheet, sec: doc.S
         let y = x.y
         for i in x.first..x.last {
             let ln = l.lines[x.para.to_u64()].lines[i.to_u64()]
+            if ln.height == 0.0 { continue }
             if n % sec.count_by == 0i32 {
                 let w = layout.text_width(s.e.book, s.e.faces, slot, size, "$n") * k
                 paint_run(s, mut v, "$n", slot, size * k, doc.CharProps { spacing: doc.UNSET }, 0u32, t.x + (t.geo.left + x.x - gap) * k - w, t.y + (t.top + y + ln.base) * k, w, k)

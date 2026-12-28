@@ -33,6 +33,8 @@ pub struct Page {
 pub struct Start {
     pub para: u32
     pub line: u32
+    /// Where that line's text starts: lines around objects can change without their number changing.
+    pub text: u32
     /// For a row split between pages, the next paragraph and line of each of its cells.
     pub resume: Vec<(u32, u32)>
 }
@@ -61,15 +63,19 @@ pub struct Layout {
     pub stories: Vec<f32>
     /// Set when this lays out a story: one endless page this wide.
     pub strip: f32
+    /// This paragraph starts the next page: what floats beside it would push it off this one.
+    hold: u32
+    /// One past the last paragraph broken again while filling the latest page.
+    reach: u32
 }
 
-pub fn Layout.empty() -> Layout { Layout { lines: [], pages: [], geos: [], stories: [], strip: 0.0 } }
+pub fn Layout.empty() -> Layout { Layout { lines: [], pages: [], geos: [], stories: [], strip: 0.0, hold: std.u32.MAX, reach: 0u32 } }
 
 /// Space above footnotes, with the line that separates them.
 pub const NOTE_GAP: f32 = 10.0
 
 priv fn Start.matches(old: Start, now: Start, moved: i64) -> bool {
-    if old.para.to_i64() + moved != now.para.to_i64() || old.line != now.line || old.resume.len() != now.resume.len() { return false }
+    if old.para.to_i64() + moved != now.para.to_i64() || old.line != now.line || old.text != now.text || old.resume.len() != now.resume.len() { return false }
     for i in 0..now.resume.len() {
         if old.resume[i].0.to_i64() + moved != now.resume[i].0.to_i64() || old.resume[i].1 != now.resume[i].1 { return false }
     }
@@ -137,8 +143,8 @@ pub fn Layout.full(mut l: Layout, d: doc.Document, book: font.Book, faces: Faces
     }
     let _ = l.renumber(d, book, faces)
     l.pages.clear()
-    let next = Start { para: 0u32, line: 0u32, resume: [] }
-    while next.para.to_u64() < l.lines.len() { next = l.fill(d, move next) }
+    let next = Start { para: 0u32, line: 0u32, text: 0u32, resume: [] }
+    while next.para.to_u64() < l.lines.len() { next = l.fill(d, book, faces, move next) }
     l.finish()
 }
 
@@ -209,7 +215,7 @@ pub fn Layout.update(mut l: Layout, d: doc.Document, book: font.Book, faces: Fac
             let w = l.room(d, i, l.geos[l.geo_at(i.to_u32())].width)
             let fresh = break_para(d, book, faces, i, w, l.lines[i].label)
             if fresh.list != 0u32 && fresh.list == l.lines[i].list && fresh.level == l.lines[i].level { fresh.mark = l.lines[i].mark } else if fresh.list != 0u32 { lists = true }
-            if !fresh.same_shape(l.lines[i]) { same = false }
+            if !fresh.same_shape(l.lines[i]) || l.lines[i].bent { same = false }
             l.lines[i] = move fresh
         }
     } else {
@@ -248,7 +254,7 @@ pub fn Layout.update(mut l: Layout, d: doc.Document, book: font.Book, faces: Fac
     // Widow control and keep-with-next can pull lines back from the page before.
     let from = if page > 0u64 { page - 1u64 } else { 0u64 }
     if g.columns > 1u32 { settled = std.num.max(settled, g.to.to_u64() + 1u64) }
-    l.flow_from(d, from, settled, now.to_i64() - was.to_i64(), at + now)
+    l.flow_from(d, book, faces, from, settled, now.to_i64() - was.to_i64(), at + now)
     l.finish()
 }
 
@@ -277,7 +283,7 @@ pub fn Layout.find(l: Layout, d: doc.Document, para: u32, line: u32) -> (u64, Sl
 
 pub fn Layout.page_of(l: Layout, d: doc.Document, para: u32, line: u32) -> u64 { l.find(d, para, line).0 }
 
-priv fn Layout.flow_from(mut l: Layout, d: doc.Document, page: u64, settled: u64, moved: i64, edge_now: u64) {
+priv fn Layout.flow_from(mut l: Layout, d: doc.Document, book: font.Book, faces: Faces, page: u64, settled: u64, moved: i64, edge_now: u64) {
     let next = l.pages[page].start.clone()
     let edge = edge_now.to_i64() - moved
     let old = std.mem.take(mut l.pages)
@@ -292,7 +298,7 @@ priv fn Layout.flow_from(mut l: Layout, d: doc.Document, page: u64, settled: u64
     let k: u64 = 0
     while next.para.to_u64() < l.lines.len() {
         // Past the edit, an old page with the same start means everything after it still holds.
-        if next.para.to_u64() >= settled {
+        if next.para.to_u64() >= settled && next.para >= l.reach {
             while k < rest.len() && rest[k].start.para.to_i64() + moved < next.para.to_i64() { k += 1u64 }
             let m = k
             while m < rest.len() && rest[m].start.para.to_i64() + moved == next.para.to_i64() && !rest[m].start.matches(next, moved) { m += 1u64 }
@@ -316,7 +322,7 @@ priv fn Layout.flow_from(mut l: Layout, d: doc.Document, page: u64, settled: u64
                 return
             }
         }
-        next = l.fill(d, move next)
+        next = l.fill(d, book, faces, move next)
     }
 }
 
@@ -340,7 +346,95 @@ pub fn gap_between(a: Lines, b: Lines) -> f32 {
 priv enum Stop { Done, Full, Page, Column }
 
 /// Fills one page from `at` and returns where the next one starts.
-priv fn Layout.fill(mut l: Layout, d: doc.Document, move at: Start) -> Start {
+priv fn Layout.fill(mut l: Layout, d: doc.Document, book: font.Book, faces: Faces, move at: Start) -> Start {
+    l.reach = 0u32
+    if d.places.len() > 1u64 { l.straighten(d, book, faces, at) }
+    let (page, next) = l.flow(d, at.clone())
+    // Text goes around what floats on the page, which moves the text after it, so this repeats
+    // until nothing changes. Each round settles one more paragraph.
+    let rounds: u64 = page.slices.len() * 6u64 + 16u64
+    while rounds > 0u64 && l.bend(d, book, faces, page) {
+        let (p, n) = l.flow(d, at.clone())
+        for f in page.floats {
+            let stays = false
+            for g in p.floats { if g.object == f.object { stays = true } }
+            if !stays { l.hold = std.num.min(l.hold, f.para) }
+        }
+        page = move p
+        next = move n
+        rounds -= 1u64
+    }
+    l.hold = std.u32.MAX
+    l.pages.push(move page)
+    next
+}
+
+/// Undoes any bending of the paragraphs that may come on a page, so what it ends up like doesn't
+/// depend on what it was like before.
+priv fn Layout.straighten(mut l: Layout, d: doc.Document, book: font.Book, faces: Faces, at: Start) {
+    let g = l.geos[l.geo_at(at.para)]
+    let room = g.page_h * g.columns.to_f32()
+    let i = at.para.to_u64()
+    let from = at.line.to_u64()
+    while i < l.lines.len() && room > 0.0 {
+        if l.lines[i].bent {
+            let q: view Lines = l.lines[i]
+            let kept: Vec<Line> = []
+            for k in 0..from { kept.push(q.lines[k]) }
+            let fresh = break_around(d, book, faces, i, q.width, q.label, .Some(Bend { zones: [], lines: kept, frags: if from > 0u64 { q.frags.clone() } else { [] } }))
+            fresh.mark = q.mark
+            fresh.bent = from > 0u64
+            l.lines[i] = move fresh
+            l.reach = i.to_u32() + 1u32
+        }
+        for k in from..l.lines[i].lines.len() { room -= l.lines[i].lines[k].height }
+        from = 0u64
+        i += 1u64
+    }
+}
+
+/// Breaks the first paragraph on a page whose lines don't suit the objects around them again.
+/// Returns whether there was one.
+priv fn Layout.bend(mut l: Layout, d: doc.Document, book: font.Book, faces: Faces, page: Page) -> bool {
+    let any = !page.floats.is_empty()
+    if !any { for s in page.slices { if l.lines[s.para.to_u64()].bent { any = true } } }
+    if !any { return false }
+    let g = l.geos[page.geo.to_u64()]
+    let zones: Vec<Rect> = []
+    for f in page.floats {
+        let p = d.places[d.objects[f.object.to_u64()].place.to_u64()]
+        if p.wrap is .Behind | .Front || d.paras[f.para.to_u64()].cell != 0u32 { continue }
+        let r = place_of(d, g, page.top, page.height, page.top, f)
+        let (a, b, c, e) = (twips(p.pad[0u64]), twips(p.pad[1u64]), twips(p.pad[2u64]), twips(p.pad[3u64]))
+        if p.wrap is .TopBottom { zones.push(Rect { x: -1.0e5, y: r.y - page.top - b, w: 2.0e5, h: r.h + b + e }) } else { zones.push(Rect { x: r.x - g.left - a, y: r.y - page.top - b, w: r.w + a + c, h: r.h + b + e }) }
+    }
+    zones.sort_by_key() { z => (z.x * 100.0).to_i64() }
+    for s in page.slices {
+        let i = s.para.to_u64()
+        if d.paras[i].cell != 0u32 { continue }
+        let q: view Lines = l.lines[i]
+        let h: f32 = 0.0
+        // Lines already sent to the next page count: something here may be why they went.
+        for k in s.first.to_u64()..q.lines.len() { h += q.lines[k].height }
+        let near: Vec<Rect> = []
+        for z in zones { if z.y < s.y + h + 0.01 && z.y + z.h > s.y && z.x < s.x + q.width && z.x + z.w > s.x { near.push(Rect { x: z.x - s.x, y: z.y - s.y, w: z.w, h: z.h }) } }
+        if near.is_empty() && !q.bent { continue }
+        let kept: Vec<Line> = []
+        for k in 0..s.first { kept.push(q.lines[k.to_u64()]) }
+        let fresh = break_around(d, book, faces, i, q.width, q.label, .Some(Bend { zones: move near, lines: kept, frags: if s.first > 0u32 { q.frags.clone() } else { [] } }))
+        fresh.mark = q.mark
+        if s.first > 0u32 && q.bent { fresh.bent = true }
+        if fresh.lines == q.lines && fresh.bent == q.bent { continue }
+        let moved = fresh.lines != q.lines
+        l.reach = std.num.max(l.reach, s.para + 1u32)
+        l.lines[i] = move fresh
+        if moved { return true }
+    }
+    false
+}
+
+/// Lays out one page as the lines stand.
+priv fn Layout.flow(l: Layout, d: doc.Document, move at: Start) -> (Page, Start) {
     let gi = l.geo_at(at.para)
     let g0 = l.geos[gi]
     let first = at.para == g0.from && at.line == 0u32 && at.resume.is_empty()
@@ -390,8 +484,7 @@ priv fn Layout.fill(mut l: Layout, d: doc.Document, move at: Start) -> Start {
         y = low + l.lines[g.to.to_u64() - 1u64].after
     }
     page.floats = l.floats_of(d, page)
-    l.pages.push(move page)
-    next
+    (move page, move next)
 }
 
 priv fn Layout.story(l: Layout, ix: u32) -> f32 { if ix.to_u64() < l.stories.len() && ix != 0u32 { l.stories[ix.to_u64()] } else { 0.0 } }
@@ -450,12 +543,13 @@ priv fn Layout.column(l: Layout, d: doc.Document, mut page: Page, g: Geo, move a
     let stop: Stop = .Done
     while para < g.to {
         let fresh = page.slices.is_empty()
+        if para == l.hold && line == 0u32 && !fresh { stop = .Page; break }
         if d.paras[para.to_u64()].cell != 0u32 {
             let top = if above >= 0i64 { y + l.lines[above.to_u64()].after } else { y }
             match l.place_rows(d, mut page, g, x, para, top, limit, resume) {
                 .Fit { bottom, next } => { y = bottom; para = next; line = 0u32; above = -1i64; resume.clear() }
-                .Moved => { return (Start { para, line: 0u32, resume: move resume }, y, .Full) }
-                .Split { rest } => { return (Start { para, line: 0u32, resume: move rest }, limit, .Full) }
+                .Moved => { return (Start { para, line: 0u32, text: 0u32, resume: move resume }, y, .Full) }
+                .Split { rest } => { return (Start { para, line: 0u32, text: 0u32, resume: move rest }, limit, .Full) }
             }
             continue
         }
@@ -486,6 +580,8 @@ priv fn Layout.column(l: Layout, d: doc.Document, mut page: Page, g: Geo, move a
                 if n - fit == 1u32 && fit > line { fit -= 1u32 }
                 if fit == 1u32 && line == 0u32 && !fresh { fit = 0u32 }
             }
+            // Lines side by side stay together.
+            while fit > line && q.lines[fit.to_u64() - 1u64].height == 0.0 { fit -= 1u32 }
             if fit == line && fresh { fit = line + 1u32; cut = q.lines[line.to_u64()].cut; used = top + q.lines[line.to_u64()].height }
         }
         if fit > line { page.slices.push(Slice { para, first: line, last: fit, x, y: top }) }
@@ -516,7 +612,8 @@ priv fn Layout.column(l: Layout, d: doc.Document, mut page: Page, g: Geo, move a
         page.notes.clear()
         for s in page.slices { for i in s.first..s.last { for n in l.notes_on(d, s.para, i) { page.notes.push(n) } } }
     }
-    (Start { para, line, resume: [] }, y, stop)
+    let text = if line > 0u32 && para < g.to { l.lines[para.to_u64()].lines[line.to_u64()].from } else { 0u32 }
+    (Start { para, line, text, resume: [] }, y, stop)
 }
 
 /// The line holding byte `at` of a paragraph.
@@ -601,6 +698,8 @@ pub fn Layout.hit(l: Layout, d: doc.Document, book: font.Book, page: u64, x: f32
         }
     }
     let para = at.para.to_u64()
+    // Of lines side by side, the one the point is over or the last one left of it.
+    while line > at.first.to_u64() && l.lines[para].lines[line - 1u64].height == 0.0 && x - at.x < l.lines[para].lines[line].x - 4.0 { line -= 1u64 }
     doc.Pos { para, at: l.near(d, book, para, line, x - at.x) }
 }
 
@@ -637,7 +736,7 @@ pub fn Layout.depth_of(l: Layout, page: u64) -> f32 {
 /// Lines counted for margin numbers on the pages from `from` up to `page`.
 pub fn Layout.counted(l: Layout, d: doc.Document, from: u64, page: u64) -> i32 {
     let n: i32 = 0i32
-    for i in from..page { for s in l.pages[i].slices { if l.counts(d, s) { n += (s.last - s.first).to_i32() } } }
+    for i in from..page { for s in l.pages[i].slices { if l.counts(d, s) { for k in s.first..s.last { if l.lines[s.para.to_u64()].lines[k.to_u64()].height > 0.0 { n += 1i32 } } } } }
     n
 }
 

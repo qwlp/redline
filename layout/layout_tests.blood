@@ -107,3 +107,87 @@ test "clicking where the caret is drawn returns the same position" {
         assert l.near(d, book, 0u64, line, x) == at
     }
 }
+
+/// Puts a floating box in the text at the start of a paragraph.
+priv fn float_in(mut d: doc.Document, para: u64, w: f32, h: f32, p: doc.Place) {
+    let o = doc.Object.plain(.Inline, "", "box")
+    o.w = w
+    o.h = h
+    o.place = d.add_place(p)
+    d.objects.push(move o)
+    let f = d.intern(doc.CharProps { object: (d.objects.len() - 1u64).to_u32() })
+    let at = doc.Pos { para, at: 0u64 }
+    let _ = d.replace(at, at, "\u{fffc}", f)
+}
+
+/// Whether some text on a page lies under one of the boxes it should go around.
+priv fn overlaps(d: doc.Document, l: Layout) -> bool { !clash(d, l).is_empty() }
+
+priv fn clash(d: doc.Document, l: Layout) -> str {
+    for p in l.pages { for f in p.floats {
+        let r = place_of(d, l.geos[p.geo.to_u64()], p.top, p.height, p.top, f)
+        let (bx, by) = (r.x - l.geos[p.geo.to_u64()].left, r.y - p.top)
+        for s in p.slices {
+            let q: view Lines = l.lines[s.para.to_u64()]
+            let y = s.y
+            for i in s.first..s.last {
+                let ln = q.lines[i.to_u64()]
+                let tall = i.to_u64()
+                while q.lines[tall].height == 0.0 && tall + 1u64 < q.lines.len() { tall += 1u64 }
+                let (t, b) = (y + ln.skip + 0.05, y + q.lines[tall].height - 0.05)
+                if ln.width > 0.0 && t < by + r.h && b > by && s.x + ln.x < bx + r.w - 0.05 && s.x + ln.x + ln.width > bx + 0.05 { return "$bx,$by ${r.w}x${r.h} of ${f.para}, p ${s.para} l $i of ${s.first}-${s.last}/${q.lines.len()} x ${ln.x} y $t bent ${q.bent} n ${p.slices.len()}/${p.floats.len()}" }
+                y += ln.height
+            }
+        }
+    } }
+    ""
+}
+
+test "text goes around a box on both sides and carries on below it" {
+    let d = doc_of("${words(200u64)}")
+    float_in(mut d, 0u64, 100.0, 60.0, doc.Place { x: 3000i32, y: 0i32 })
+    let l = Layout.empty()
+    l.full(d, even_book(), none())
+    let q: view Lines = l.lines[0u64]
+    assert q.bent && !overlaps(d, l) && complete(l)
+    // The first row is two stretches, the last one is whole again.
+    assert q.lines[0u64].height == 0.0 && q.lines[1u64].height > 0.0
+    assert q.lines[1u64].x > 250.0
+    assert q.lines[q.lines.len() - 2u64].x == 0.0
+}
+
+priv fn whats_wrong(d: doc.Document, l: Layout, f: Layout) -> str {
+    let out = ""
+    if !complete(l) { out.push("lines missing; ") }
+    if overlaps(d, l) { out.push("L ${clash(d, l)}") }
+    if overlaps(d, f) { out.push("F ${clash(d, f)}") }
+    if !same_pages(l, f) {
+        out.push("pages differ: ${l.pages.len()} ${f.pages.len()}")
+        for i in 0..std.num.min(l.pages.len(), f.pages.len()) { for s in l.pages[i].slices { let hit = false; for t in f.pages[i].slices { if s == t { hit = true } }; if !hit { out.push(" page $i para ${s.para} ${s.first}-${s.last} y ${s.y}") } } }
+    }
+    out
+}
+
+test "text around boxes never overlaps them, and editing agrees with starting over" (seed: u64, mut random: std.Tape) {
+    let text = ""
+    for i in 0..9 { if i > 0u64 { text.push("\n") }; text.push(words(10u64 + random.pick(120u64))) }
+    let d = doc_of(text)
+    for _ in 0..1u64 + random.pick(3u64) {
+        let p = random.pick(d.paras.len())
+        let wrap: doc.Wrap = if random.pick(3u64) == 0u64 { .TopBottom } else { .Square }
+        float_in(mut d, p, 40.0 + random.pick(300u64).to_f32(), 20.0 + random.pick(200u64).to_f32(), doc.Place { wrap, x: random.pick(6000u64).to_i32(), y: random.pick(2000u64).to_i32(), down: if random.pick(2u64) == 0u64 { .Margin } else { .Paragraph } })
+    }
+    let book = even_book()
+    let l = Layout.empty()
+    l.full(d, book, none())
+    assert whats_wrong(d, l, l) == ""
+    for _ in 0..2 {
+        let p = random.pick(d.paras.len())
+        let at = d.paras[p].text.floor_char_boundary(random.pick(d.paras[p].text.len() + 1u64))
+        let (u, _) = d.replace(doc.Pos { para: p, at }, doc.Pos { para: p, at }, if random.pick(2u64) == 0u64 { "new\ntext here" } else { "z" }, 0u32)
+        l.update(d, book, none(), u.at, u.old.len(), u.now)
+        let f = Layout.empty()
+        f.full(d, book, none())
+        assert whats_wrong(d, l, f) == ""
+    }
+}

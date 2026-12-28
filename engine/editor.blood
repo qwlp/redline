@@ -395,7 +395,12 @@ pub fn Editor.caret_place(e: Editor) -> (u64, f32, f32) {
     let (page, s) = e.l.find(e.d, e.caret.para.to_u32(), k)
     let y = s.y
     for i in s.first..k { y += e.l.lines[e.caret.para].lines[i.to_u64()].height }
-    (page, y, e.l.lines[e.caret.para].lines[k.to_u64()].height)
+    // One of several lines side by side has its height in the last of them.
+    let q: view layout.Lines = e.l.lines[e.caret.para]
+    let j = k.to_u64()
+    let skip = q.lines[j].skip
+    while q.lines[j].height == 0.0 && j + 1u64 < q.lines.len() { j += 1u64 }
+    (page, y + skip, q.lines[j].height - skip)
 }
 
 /// Commits a change that leaves the selection where it is.

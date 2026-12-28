@@ -27,6 +27,9 @@ pub struct Line {
     pub cut: Cut
     /// Footnotes and endnotes referred to.
     pub notes: u32
+    /// Room at the top, part of `height`, left empty to get past a floating object. A line with no
+    /// height shares its place with the next, on the other side of one.
+    pub skip: f32
 }
 
 pub struct Lines {
@@ -57,6 +60,8 @@ pub struct Lines {
     pub borders: u32
     /// Tells which floating objects are anchored here; 0 for none.
     pub anchors: u64
+    /// Broken around something floating on its page.
+    pub bent: bool
 }
 
 /// What a run needs for measuring, worked out once per format per paragraph.
@@ -186,6 +191,16 @@ priv const SLACK: f32 = 0.01
 /// What both passes over a line need.
 priv struct Job { p: doc.ParaProps, inks: Vec<Ink>, tabs: Vec<doc.Tab>, step: f32, right: f32 }
 
+/// A line's height with the paragraph's line spacing.
+priv fn Job.tall(j: Job, natural: f32) -> f32 {
+    if j.p.line == doc.UNSET { return natural }
+    match j.p.rule {
+        .Exact => twips(j.p.line)
+        .AtLeast => std.num.max(natural, twips(j.p.line))
+        _ => natural * j.p.line.to_f32() / 240.0
+    }
+}
+
 /// The next tab stop after `x`, both from the paragraph's left edge.
 priv fn Job.stop(j: Job, x: f32) -> doc.Tab {
     for t in j.tabs { if twips(t.at) > x + 0.05 && !(t.kind is .Clear | .Bar) { return t } }
@@ -218,7 +233,51 @@ priv fn Job.after_tab(j: Job, para: doc.Para, book: font.Book, faces: Faces, x: 
     (std.num.max(to - back, x), t.leader)
 }
 
-pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, width: f32, label: str) -> Lines {
+/// What a paragraph's lines must keep clear of, measured from its column's left edge and its own top.
+pub struct Bend { pub zones: Vec<Rect>
+    /// Lines already on earlier pages, which stay as they are, and all the paragraph's fragments;
+    /// the paragraph's top is that of the line after these.
+    pub lines: Vec<Line>, pub frags: Vec<Frag> }
+
+/// Narrower gaps beside an object stay empty.
+pub const LEAST: f32 = 36.0
+
+/// The first free stretch at or right of `from` for a line `h` high at `y`, and whether something
+/// stands to the right of it; `None` if there isn't one.
+priv fn Bend.gap(b: Bend, y: f32, h: f32, from: f32, to: f32) -> Option<(f32, f32, bool)> {
+    let a = from
+    // Zones are kept in order of their left edges.
+    for r in b.zones {
+        if r.y >= y + h || r.y + r.h <= y || r.x + r.w <= a || r.x >= to { continue }
+        if r.x - a >= LEAST { return .Some((a, r.x, true)) }
+        a = r.x + r.w
+    }
+    if to - a >= LEAST || a == from { .Some((a, to, false)) } else { .None }
+}
+
+/// Gives the lines from `first` on, which stand side by side, one height and baseline. Only the
+/// last keeps the height. Returns it.
+priv fn close_row(mut out: Lines, first: u64, skip: f32) -> f32 {
+    let base: f32 = 0.0
+    let below: f32 = 0.0
+    let n = out.lines.len()
+    for i in first..n { let l = out.lines[i]; base = std.num.max(base, l.base); below = std.num.max(below, l.height - l.base) }
+    for i in first..n { out.lines[i].base = skip + base; out.lines[i].skip = skip; out.lines[i].height = 0.0 }
+    if n > first { out.lines[n - 1u64].height = skip + base + below }
+    skip + base + below
+}
+
+/// How far down the nearest bottom of anything beside a line at `y` is.
+priv fn Bend.below(b: Bend, y: f32, h: f32) -> f32 {
+    let out: f32 = 1.0e9
+    for r in b.zones { if r.y < y + h && r.y + r.h > y { out = std.num.min(out, r.y + r.h) } }
+    if out > 1.0e8 { y + h } else { std.num.max(out, y + 0.5) }
+}
+
+pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, width: f32, label: str) -> Lines { break_around(d, book, faces, index, width, label, .None) }
+
+/// The same, around floating objects.
+pub fn break_around(d: doc.Document, book: font.Book, faces: Faces, index: u64, width: f32, label: str, bend: Option<Bend>) -> Lines {
     let para: view doc.Para = d.paras[index]
     let p = d.resolve_at(index)
     let left = set_or(p.left)
@@ -232,7 +291,7 @@ pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, wi
         page_break: p.page_break is .On, widow: p.widow is .On
         contextual: p.contextual is .On, style: d.para_style(para.props)
         section: para.props.section, list: 0u32, level: 0u32, mark: 0u64, label: "", label_at: none
-        left, right, shade: p.shade, borders: p.borders, anchors: 0u64
+        left, right, shade: p.shade, borders: p.borders, anchors: 0u64, bent: false
     }
     let j = Job { p, inks: [], tabs: d.tabs[p.tabs.to_u64()].clone(), step: std.num.max(twips(d.tab_width), 1.0), right }
     for s in para.spans {
@@ -264,9 +323,44 @@ pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, wi
     let len = para.text.len()
     let line_from: u64 = 0u64
     let span: u64 = 0u64
+    // Around objects a row may hold several lines: where it starts, its first line, how far down
+    // it had to move, and the end of the stretch just filled, if any.
+    let y: f32 = 0.0
+    let row: u64 = 0u64
+    let skip: f32 = 0.0
+    let beside: f32 = -1.0
+    if bend is .Some(b) {
+        out.bent = !b.zones.is_empty()
+        for kept in b.lines {
+            let ln = kept
+            let at = out.frags.len()
+            for k in ln.first..ln.first + ln.count { out.frags.push(b.frags[k.to_u64()]) }
+            ln.first = at.to_u32()
+            out.lines.push(ln)
+            line_from = ln.to.to_u64()
+        }
+        row = out.lines.len()
+    }
     loop {
         let indent = left + (if line_from == 0u64 { first } else { 0.0 })
         let room = std.num.max(width - indent - right, 1.0)
+        let more = false
+        let narrowed = false
+        if bend is .Some(b) { if !b.zones.is_empty() {
+            while span + 1u64 < para.spans.len() && para.spans[span].end.to_u64() <= line_from { span += 1u64 }
+            let h = j.tall(j.inks[span].height)
+            let whole = room
+            if beside >= 0.0 && b.gap(y + skip, h, beside, width - right) is .None {
+                // The row is full. If nothing at all fitted on it, it moves down instead.
+                if row < out.lines.len() { y += close_row(mut out, row, skip); row = out.lines.len(); skip = 0.0 } else { skip = b.below(y + skip, h) - y }
+                beside = -1.0
+            }
+            for _ in 0..500u32 {
+                if b.gap(y + skip, h, if beside >= 0.0 { beside } else { indent }, width - right) is .Some(g) { indent = g.0; room = std.num.max(g.1 - g.0, 1.0); more = g.2; break }
+                skip = b.below(y + skip, h) - y
+            }
+            narrowed = room + SLACK < whole
+        } }
         let x: f32 = 0.0
         // The last place this line may end, and the state to return to there.
         let brk: u64 = line_from
@@ -333,7 +427,15 @@ pub fn break_para(d: doc.Document, book: font.Book, faces: Faces, index: u64, wi
         let ink_width = if at >= len && !hard { inked } else if brk > line_from { brk_ink } else { inked }
         // A page break at the end leaves the paragraph's mark beside it, not on a line of its own.
         let last = to >= len && (!hard || !(cut is .None))
+        if narrowed && brk == line_from && !hard && at < len {
+            // Not even one word fits here: try beside the next object, or lower.
+            if bend is .Some(b) { if more { beside = indent + room } else if row < out.lines.len() { y += close_row(mut out, row, skip); row = out.lines.len(); skip = 0.0; beside = -1.0 } else { skip = b.below(y + skip, j.tall(j.inks[span].height)) - y; beside = -1.0 } }
+            continue
+        }
         place_line(mut out, para, book, faces, j, line_from, to, span, indent, room, ink_width, last || hard, cut)
+        if out.bent {
+            if more && !last && !hard { beside = indent + room } else { y += close_row(mut out, row, skip); row = out.lines.len(); skip = 0.0; beside = -1.0 }
+        }
         line_from = to
         if last { break }
     }
@@ -430,16 +532,10 @@ priv fn place_line(
         below = ink.height - ink.ascent
     }
     let natural = asc + below
-    let height = if j.p.line == doc.UNSET { natural } else {
-        match j.p.rule {
-            .Exact => twips(j.p.line)
-            .AtLeast => std.num.max(natural, twips(j.p.line))
-            _ => natural * j.p.line.to_f32() / 240.0
-        }
-    }
+    let height = j.tall(natural)
     // Extra line spacing goes above the text, as in Word.
     out.lines.push(Line {
         from: from.to_u32(), to: to.to_u32(), first: first.to_u32(), count: (out.frags.len() - first).to_u32()
-        height, base: height - below, x: indent + shift, width: ink_width, cut, notes
+        height, base: height - below, x: indent + shift, width: ink_width, cut, notes, skip: 0.0
     })
 }
