@@ -271,6 +271,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
     let quiet = m_quiet(s)
     // Anything done elsewhere closes the menu.
     if m is .Do { .. } | .Tab { .. } | .Drop { .. } | .Wheel { .. } | .Text { .. } { s.touch.menu = [] }
+    if s.retouch.cut is .Some(_) && m is .Do { .. } | .Run { .. } | .Text { .. } | .Menu { .. } | .Choose { .. } { s.end_cut(true) }
     if !s.bar.drop.is_empty() && m is .Text { text } {
         // Letters go to the line that starts with them.
         let c = text.trim().clone()
@@ -348,7 +349,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Roll { dy } => { s.roll_beside(dy); if s.beside.sync { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()) } }
         .Replay => if s.replay_step() { cmds.after(std.time.millis(160i64), .Replay) }
         .Down { x, y, clicks, shift, block, low, .. } if !(s.hand.tool is .Text) => { let _ = (clicks, shift, block); s.use_pane(low); s.pressed = true; s.hand_down(x, y) }
-        .Drag { x, y } if !(s.hand.tool is .Text) => s.hand_move(x, y)
+        .Drag { x, y, .. } if !(s.hand.tool is .Text) => s.hand_move(x, y)
         .Up { .. } if !(s.hand.tool is .Text) => { s.pressed = false; match s.hand_up() { .Err(m) => s.status = move m, .Ok(m) => if !m.is_empty() { s.status = move m } } }
         .Down { x, y, clicks, shift, block, low, follow } => {
             if !s.touch.menu.is_empty() { s.touch.menu = []; cmds.focus(pages_id()); return }
@@ -358,6 +359,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             s.blocking = block && clicks == 1u32
             s.e.block_mode = false
             click(mut s, x, y, shift, clicks)
+            if s.touch.lift is .Some(_) { s.pressed = true; return }
             // Double and triple clicks keep the word or paragraph they chose.
             s.pressed = clicks == 1u32 || s.grab is .Some(_)
             if clicks == 1u32 && !shift && !s.e.has_selection() && s.e.link_here() is .Some(l) {
@@ -373,7 +375,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             s.pressed = false
             s.touch.pulling = false
             if std.mem.replace(mut s.touch.lift, .None) is .Some(g) {
-                if g.moved { s.put_down(g, copy); s.reveal() } else { click(mut s, g.x, g.y, false, 1u32) }
+                if g.moved { s.put_down(g, copy); s.reveal() } else if s.e.chosen_object() is .None { click(mut s, g.x, g.y, false, 1u32); s.touch.lift = .None }
                 return
             }
             drop_object(mut s)
@@ -406,8 +408,8 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             s.reveal()
             start_command(mut s, "object.altText", host, mut cmds)
         }
-        .Drag { x, y } => {
-            if s.touch.lift is .Some(_) { s.carry(x, y) } else { drag(mut s, x, y) }
+        .Drag { x, y, shift } => {
+            if s.touch.lift is .Some(_) { s.carry(x, y) } else { drag(mut s, x, y, shift) }
             // Past the edge, the pages go on moving while the button is held.
             s.touch.pull = (x, y)
             if s.grab is .None && (y < 0.0 || y > s.view_h) && !s.touch.pulling { s.touch.pulling = true; cmds.after(std.time.millis(16i64), .Pull) }
@@ -418,18 +420,23 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             if !s.pressed || past == 0.0 { s.touch.pulling = false; return }
             s.scroll = std.num.clamp(s.scroll + std.num.clamp(past * 0.4, -60.0, 60.0), 0.0, s.max_scroll())
             let edge = std.num.clamp(y, 1.0, std.num.max(s.view_h - 1.0, 1.0))
-            if s.touch.lift is .Some(_) { s.carry(x, edge) } else { drag(mut s, x, edge) }
+            if s.touch.lift is .Some(_) { s.carry(x, edge) } else { drag(mut s, x, edge, false) }
             cmds.after(std.time.millis(16i64), .Pull)
         }
         .Menu { x, y } => {
             if !(s.hand.tool is .Text) { return }
-            if !s.on_selected(x, y) || s.e.chosen_object() is .Some(_) { click(mut s, x, y, false, 1u32); s.grab = .None }
+            if !s.on_selected(x, y) || s.e.chosen_object() is .Some(_) { click(mut s, x, y, false, 1u32); s.grab = .None; s.touch.lift = .None }
             s.pressed = false
             s.open_menu(x, y)
             cmds.focus(pages_id())
         }
         .Choose { ix } => choose(mut s, ix, host, mut cmds)
-        .Over { on } => { s.touch.over = on; let _ = ui.WindowHost.set_cursor(host, (if on { ui.PointerCursor.Text } else { ui.PointerCursor.Default }).raw()) }
+        .Over { shape } => s.touch.shape = shape
+        .Tune { which, to, held } => s.tune(which, to, held)
+        .Retouch { what } => {
+            if what == "more" { let p = s.chosen(view_ink(s)) ?? return; s.open_menu(p.x + p.w / 2.0, std.num.max(p.y, 50.0)); cmds.focus(pages_id()); return }
+            if s.retouch_do(what) is .Some(id) { start_command(mut s, id, host, mut cmds) } else { cmds.focus(pages_id()) }
+        }
         .Compose { text } => s.touch.composing = if s.mode() is .Read || s.e.locked("text.insert") is .Some(_) { "" } else { s.typed.push(text); move text }
         .Settle => { s.touch.told = (-1.0, -1.0, -1.0) }
         .Wheel { dy, zoom, aside, low, x, y } => {
@@ -575,6 +582,7 @@ priv fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) 
         return
     }
     s.lately(id)
+    if id == "picture.crop" { if s.start_cut() is .Some(why) { s.status = move why }; cmds.focus(pages_id()); return }
     if id == "view.toggleRibbon" { s.bar.thin = !s.bar.thin; cmds.focus(pages_id()); return }
     // These have a page of their own; a file with a password still asks for it.
     if (id == "file.open" && s.asks.is_empty()) || id == "file.saveAs" || id == "file.exportPdf" {
@@ -782,6 +790,14 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: 
             _ => s.bar.drop = ""
         }
     }
+    if key is .Escape && s.grab is .Some(g) {
+        // Puts back what is being dragged.
+        if g.handle >= CROP && s.retouch.cut is .Some(c) { s.retouch.cut = .Some(Cut { left: g.now.x, top: g.now.y, right: g.now.w, bottom: g.now.h, ..c }) }
+        s.grab = .None; s.pressed = false; s.retouch.guides.clear(); s.retouch.trial = .None; s.retouch.turned = .None
+        return true
+    }
+    if s.retouch.cut is .Some(_) { match key { .Enter => { s.end_cut(true); return true }, .Escape => { s.end_cut(false); return true }, _ => s.end_cut(true) } }
+    if key is .Escape && s.retouch.panel != 0u32 && s.e.chosen_object() is .Some(_) { s.retouch.panel = 0u32; return true }
     if key is .Escape && s.touch.lift is .Some(g) { s.touch.lift = .None; s.pressed = false; s.e.set_caret(g.anchor, false); s.e.set_caret(g.caret, true); s.status = ""; return true }
     if s.mode() is .Read && key is .Backspace | .Delete | .Enter | .Tab | .Space { return true }
     if !mods.opt {

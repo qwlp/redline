@@ -23,7 +23,7 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
     if s.window { v.spots.push(paper.Spot { object: ix, x, y, w, h, page: b.page, floats: o.place != 0u32 }) }
     if o.drawing != 0u32 {
         let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
-        let a = art_of(s, g, w, h, k)
+        let a = if s.retouch.turned is .Some(t) && s.window { let q: doc.Drawing = s.e.d.drawings[o.drawing.to_u64()].clone(); if t.0 == ix { q.turn = t.1 }; art_of(s, q, w, h, k) } else { art_of(s, g, w, h, k) }
         a.x += x
         a.y += y
         if !a.paths.is_empty() { v.art(move a) }

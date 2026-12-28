@@ -65,8 +65,11 @@ priv fn State.ink_from(s: State, from: u64, shift: f32) -> paper.Ink {
 }
 
 /// Draws the pages in view.
-pub fn paint_pages(s: State, mut v: ui.View<Msg>) {
+pub fn paint_pages(s: State, mut v: ui.View<Msg>, mut chosen: Option<paper.Spot>, mut spots: Vec<paper.Spot>) {
     let ink = view_ink(s)
+    chosen = s.chosen(ink)
+    spots = ink.spots.clone()
+    s.retouch_ink(mut ink, chosen)
     ink.at = .Body
     if !s.e.has_selection() {
         let c = s.caret_rect().1
@@ -82,8 +85,20 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>) {
     }
     for i in 0..ink.front.len() { show_layer(s, mut v, ink, ink.front[i], 1000u64 + i) }
     let l = paper.Layer.new()
-    if s.chosen(ink) is .Some(p) { frame(mut l, p, true) }
-    if s.grab is .Some(g) { frame(mut l, g.now, false) }
+    if chosen is .Some(p) { s.retouch_frame(mut l, p) }
+    if s.touch.lift is .Some(g) && g.moved {
+        if g.pic is .Some(p) {
+            let o: view doc.Object = s.e.d.objects[p.object.to_u64()]
+            let u = std.num.min(150.0 / std.num.max(std.num.max(p.w, p.h), 1.0), 0.6)
+            let (w, h) = (p.w * u, p.h * u)
+            let (x, y) = (g.nx + 14.0, g.ny + 14.0)
+            if o.media != 0u32 { l.pics.push(paper.Pic { media: o.media, x, y, w, h, finish: o.finish, own_w: o.w, own_h: o.h }) } else { l.ops.push(.Shape(paper.Shape { x, y, w, h, fill: 0x1a73e8u32, alpha: 0.12, border_w: 1.5, border: 0x1a73e8u32 })) }
+            // Where it would go.
+            let c = s.caret_rect().1
+            let t = s.sheet(s.page_at(c.x, c.y))
+            if g.alone { l.ops.push(.Shape(paper.Shape { x: t.x + t.geo.left * s.k(), y: c.y - 2.0, w: t.geo.width * s.k(), h: 3.0, radius: 1.5, fill: 0x1a73e8u32 })) }
+        }
+    }
     // The caret of a box would be under the box.
     if !s.e.has_selection() && s.e.active != 0u32 {
         let c = s.caret_rect().1
@@ -120,15 +135,6 @@ pub fn State.chosen(s: State, ink: paper.Ink) -> Option<paper.Spot> {
     .None
 }
 
-/// A thin frame, with handles at its corners and sides.
-priv fn frame(mut l: paper.Layer, p: paper.Spot, handles: bool) {
-    let blue = 0x1a5fb4u32
-    let sides: [(f32, f32, f32, f32); 4] = [(p.x, p.y, p.w, 1.0), (p.x, p.y + p.h - 1.0, p.w, 1.0), (p.x, p.y, 1.0, p.h), (p.x + p.w - 1.0, p.y, 1.0, p.h)]
-    for r in sides { l.ops.push(.Shape(paper.Shape { x: r.0, y: r.1, w: r.2, h: r.3, fill: blue })) }
-    if !handles { return }
-    for i in 0..8u32 { let (x, y) = handle_at(p, i); l.ops.push(.Shape(paper.Shape { x: x - 4.0, y: y - 4.0, w: 8.0, h: 8.0, fill: 0xffffffu32, border_w: 1.0, border: blue })) }
-}
-
 /// Handles go round from the top left; the odd ones are in the middle of a side.
 pub fn handle_at(p: paper.Spot, i: u32) -> (f32, f32) {
     let (u, t): (f32, f32) = match i { 0u32 => (0.0, 0.0), 1u32 => (0.5, 0.0), 2u32 => (1.0, 0.0), 3u32 => (1.0, 0.5), 4u32 => (1.0, 1.0), 5u32 => (0.5, 1.0), 6u32 => (0.0, 1.0), _ => (0.0, 0.5) }
@@ -147,7 +153,7 @@ priv fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer
 priv fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) {
     for op in l.ops {
         match op {
-            .Shape(r) => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x, r.y, r.w, r.h), fill: rgb(s.toned(r.fill)), radius: r.radius, border_w: r.border_w, border_color: rgb(s.toned(r.border)) }) }
+            .Shape(r) => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x, r.y, r.w, r.h), fill: rgb(s.toned(r.fill)).with_alpha(r.alpha), radius: r.radius, border_w: r.border_w, border_color: rgb(s.toned(r.border)) }) }
             .Run(r) => show_run(s, mut v, ink.text[r.from..r.to], r)
         }
     }
@@ -160,7 +166,9 @@ priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
     }
     for i in 0..l.pics.len() {
         let p = l.pics[i]
-        if s.pics.lookup(p.key()) is .Some(id) { show_image(mut v, n * 10000u64 + 5000u64 + i, p.x, p.y, p.w, p.h, id) }
+        // One that is being made shows as it was.
+        let id = if p.finish == std.u32.MAX { Option.Some(s.retouch.shot) } else if s.pics.lookup(p.key()) is .Some(id) { Option.Some(id) } else { s.looks.lookup(p.media.to_u64()) }
+        if id is .Some(id) { show_image(mut v, n * 10000u64 + 5000u64 + i, p.x, p.y, p.w, p.h, id) }
     }
 }
 
@@ -299,7 +307,9 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
     let k = b.k
     let (from, to) = s.lit()
     let blocked = live && s.e.has_block()
-    let selecting = live && from != to
+    // A chosen picture has its frame, and blue would show behind it when it is turned or made smaller.
+    let framed = if s.touch.lift is .Some(g) { g.pic is .Some(_) } else if s.e.chosen_object() is .Some(o) { s.e.d.objects[o.to_u64()].media != 0u32 || s.e.d.objects[o.to_u64()].drawing != 0u32 } else { false }
+    let selecting = live && from != to && !framed
     for f in l.pages[page].floats { paint_float(s, mut v, f, (oy - s.sheet(b.page).y) / k, b) }
     // The page's own objects stay as they are; its text turns around a corner of the text area.
     let turned = b.turn

@@ -4,6 +4,10 @@ Package {
     version: "0.1.0"
     entry: "app.main"
     toolchain: "0.0.25"
+    ffi: Ffi {
+        symbols: ["redline_*"]
+        linux: Link { c_sources: ["native/pointer.c"], c_flags: ["-std=c17"], libs: ["wayland-client"] }
+    }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }

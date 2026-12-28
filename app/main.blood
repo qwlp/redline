@@ -2,7 +2,7 @@
 namespace app
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } { start() }
+    provide { std.sys.Host, ui.WindowHost, Mouse } { start() }
 }
 
 priv fn why(e: docx.Error) -> str { match e { .NotADocument { why } => why.clone() } }
@@ -86,7 +86,7 @@ pub fn sealed(d: doc.Document, move plain: Vec<u8>) -> Vec<u8> needs { std.sys.R
     box.lock(plain, d.secret, r)
 }
 
-priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
+priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost, Mouse } {
     let args = std.os.args()
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
     if args.len() >= 3u64 && args[0u64] == "run" { return run_commands(args) }
@@ -144,6 +144,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     let spec = ui.app.WindowSpec { theme: .Light, capacity: 512u64, ..ui.app.WindowSpec.standard(1200.0, 800.0) }
     let first = true
     let shoot_at: u64 = 0u64
+    let pointer = 0u32
     let known = move found
     let everything = all_text(s.e.d)
     for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, everything) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
@@ -183,6 +184,20 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             r.invalidate(ui.app.MAIN)
         }
         if s.bar.drop == "do:format.font" && s.bar.families.is_empty() { s.bar.families = families(); r.invalidate(ui.app.MAIN) }
+        if s.touch.shape != pointer { pointer = s.touch.shape; show_pointer(host, pointer) } else if pointer == 0u32 { show_pointer(host, 0u32) }
+        // A picture as it would be is made from a small copy, quick enough for every frame.
+        if s.retouch.trial is .Some(t) && s.retouch.made != s.retouch.trial {
+            let o: view doc.Object = s.e.d.objects[t.0.to_u64()]
+            let (m, ow, oh) = (o.media, o.w, o.h)
+            let has = if s.retouch.small is .Some(q) { q.0 == m } else { false }
+            if !has { s.retouch.small = if picture(s.e.d, m) is .Some(raw) { .Some((m, small_of(move raw, 700u32))) } else { .None } }
+            let id = ui.ImageId.none()
+            if s.retouch.small is .Some(q) { let px = finished(q.1, t.1, ow, oh, 700.0); let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(px.pixels.view_of(), px.w.to_u64(), px.h.to_u64()) } }
+            let old = std.mem.replace(mut s.retouch.shot, id)
+            if !old.is_none() { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(old) } }
+            s.retouch.made = .Some(t)
+            r.invalidate(ui.app.MAIN)
+        }
         // A turn of the wheel glides to its end, a step for every frame.
         if s.keep_tab() { r.invalidate(ui.app.MAIN) }
         let going = s.moving()
@@ -259,6 +274,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             }
             if !id.is_none() { s.drawable.push(m) }
             s.pics.insert(m.to_u64(), id)
+            s.looks.insert(m.to_u64(), id)
             r.invalidate(ui.app.MAIN)
         }
         for p in s.missing_finished() {
@@ -268,6 +284,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                 let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(q.pixels.view_of(), q.w.to_u64(), q.h.to_u64()) }
             }
             s.pics.insert(p.key(), id)
+            s.looks.insert(p.media.to_u64(), id)
             r.invalidate(ui.app.MAIN)
         }
         // A picture of the screen waits until this window's own dialog is off it.
@@ -346,6 +363,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                         s.adopt_prefs()
                         s.e.today = today()
                         s.pics = Map.new()
+                        s.looks = Map.new()
                         s.files = Map.new()
                         s.drawable = []
                         s.scroll = 0.0
@@ -455,14 +473,18 @@ priv fn time_keys(mut e: engine.Editor, label: str, key: str) needs { std.sys.Ho
 priv fn State.click_object(mut s: State, x: f32, y: f32, clicks: u32) -> bool {
     let ink = view_ink(s)
     if s.chosen(ink) is .Some(p) {
-        for i in 0..8u32 {
-            let (hx, hy) = handle_at(p, i)
-            if std.f32.abs(x - hx) <= 6.0 && std.f32.abs(y - hy) <= 6.0 { s.e.leave_box(); s.grab = .Some(Grab { handle: i, x, y, from: p, now: p }); return true }
+        let part = s.part_at(p, x, y)
+        if s.retouch.cut is .Some(c) {
+            if part is .Some(i) { if clicks == 2u32 { s.end_cut(true) } else { s.grab = .Some(Grab { handle: i, x, y, from: p, now: paper.Spot { x: c.left, y: c.top, w: c.right, h: c.bottom, ..p } }) }; return true }
+            // A click elsewhere is done with it, and does nothing more.
+            s.end_cut(true)
+            return true
         }
+        if part is .Some(i) { if i != BODY { s.e.leave_box(); s.grab = .Some(Grab { handle: i, x, y, from: p, now: p }); return true } }
+        if clicks == 2u32 && part is .Some(_) && s.e.d.objects[p.object.to_u64()].media != 0u32 { if s.start_cut() is .None { return true } }
         // Its edge moves it, a little way outside too.
-        let out = x < p.x - 4.0 || x > p.x + p.w + 4.0 || y < p.y - 4.0 || y > p.y + p.h + 4.0
         let within = x > p.x + 5.0 && x < p.x + p.w - 5.0 && y > p.y + 5.0 && y < p.y + p.h - 5.0
-        if !out && !within && p.floats && clicks == 1u32 { s.e.leave_box(); s.grab = .Some(Grab { handle: 8u32, x, y, from: p, now: p }); return true }
+        if part is .Some(_) && !within && p.floats && clicks == 1u32 { s.e.leave_box(); s.grab = .Some(Grab { handle: BODY, x, y, from: p, now: p }); return true }
     }
     let best: Option<paper.Spot> = .None
     let z: i32 = -1i32
@@ -496,11 +518,16 @@ priv fn State.click_object(mut s: State, x: f32, y: f32, clicks: u32) -> bool {
     if home != s.e.active { s.story_page = p.page; s.e.open_story(home) }
     s.e.set_caret(at, false)
     s.e.set_caret(doc.Pos { para: at.para, at: at.at + 3u64 }, true)
-    if p.floats { s.grab = .Some(Grab { handle: 8u32, x, y, from: p, now: p }) }
+    // One in a line of text is carried to another place in it, as text is.
+    if p.floats { s.grab = .Some(Grab { handle: BODY, x, y, from: p, now: p }) } else if clicks == 1u32 && s.e.active == 0u32 { 
+        let (a, _) = s.e.range()
+        let alone = s.e.d.paras[a.para].text.len() == 3u64 && a.para + 1u64 < s.e.d.paras.len() && s.e.d.paras[a.para + 1u64].cell == s.e.d.paras[a.para].cell
+        s.touch.lift = .Some(Lift { x, y, anchor: a, caret: doc.Pos { para: a.para, at: a.at + 3u64 }, moved: false, pic: .Some(p), alone })
+    }
     true
 }
 
-pub fn drag(mut s: State, x: f32, y: f32) {
+pub fn drag(mut s: State, x: f32, y: f32, free: bool) {
     let .Some(g) = s.grab else {
         if s.e.d.stories[s.e.active.to_u64()].kind is .Box && s.e.active != 0u32 {
             let _ = s.click_box(x, y, true, 1u32)
@@ -508,16 +535,21 @@ pub fn drag(mut s: State, x: f32, y: f32) {
         if s.blocking && s.e.anchor != s.e.caret || s.e.has_block() { let t = s.sheet(s.page_at(x, y)); s.e.stretch_block((x - t.x) / s.k() - t.geo.left) }
         return
     }
+    if g.handle == TURN { s.turn_to(g, x, y); return }
+    if g.handle >= CROP { s.cut_to(g, x, y); return }
     let (dx, dy) = (x - g.x, y - g.y)
     let p = g.from
-    if g.handle == 8u32 { p.x += dx; p.y += dy } else {
+    if g.handle == BODY { p.x += dx; p.y += dy; if !free { s.line_up(mut p) } } else {
         let (left, right) = (g.handle == 0u32 || g.handle >= 6u32, g.handle >= 2u32 && g.handle <= 4u32)
         let (up, down) = (g.handle <= 2u32, g.handle >= 4u32 && g.handle <= 6u32)
         if left { p.w = std.num.max(p.w - dx, 4.0) } else if right { p.w = std.num.max(p.w + dx, 4.0) }
         if up { p.h = std.num.max(p.h - dy, 4.0) } else if down { p.h = std.num.max(p.h + dy, 4.0) }
-        // Corners keep a picture's proportions.
-        if g.handle % 2u32 == 0u32 && s.e.d.objects[p.object.to_u64()].media != 0u32 {
-            let r = std.num.max(p.w / g.from.w, p.h / std.num.max(g.from.h, 1.0))
+        let w = if left || right { s.fit_width(p, p.w) } else { p.w }
+        let pulled = w != p.w
+        p.w = w
+        // Corners keep a picture's proportions, unless Shift is held.
+        if !free && g.handle % 2u32 == 0u32 && s.e.d.objects[p.object.to_u64()].media != 0u32 {
+            let r = if pulled { p.w / g.from.w } else { std.num.max(p.w / g.from.w, p.h / std.num.max(g.from.h, 1.0)) }
             p.w = g.from.w * r
             p.h = g.from.h * r
         }
@@ -530,6 +562,14 @@ pub fn drag(mut s: State, x: f32, y: f32) {
 /// Lets go of an object being dragged, which makes the change.
 pub fn drop_object(mut s: State) {
     let .Some(g) = std.mem.replace(mut s.grab, .None) else { return }
+    s.retouch.guides.clear()
+    if g.handle >= CROP { return }
+    if g.handle == TURN {
+        let a: Option<f32> = if std.mem.replace(mut s.retouch.trial, .None) is .Some(t) { .Some(t.1.turn.to_f32()) } else if s.retouch.turned is .Some(t) { .Some(t.1) } else { .None }
+        s.retouch.turned = .None
+        if a is .Some(a) { if s.e.run("arrange.rotation", engine.Args.none().with("angle", "$a")) is .Err(m) { s.status = move m } }
+        return
+    }
     let (a, b) = (g.from, g.now)
     if std.f32.abs(a.x - b.x) + std.f32.abs(a.y - b.y) + std.f32.abs(a.w - b.w) + std.f32.abs(a.h - b.h) < 2.0 { return }
     let k = s.k()
@@ -604,7 +644,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
+        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
         ready: (0.0, 0.0, 0u64), scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), plan: plan_of(all_commands()) }, page: Page.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }

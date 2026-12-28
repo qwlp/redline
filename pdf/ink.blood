@@ -3,7 +3,9 @@ namespace paper
 
 /// Colours are 0xRRGGBB.
 @derive(Copy)
-pub struct Shape { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub fill: u32, pub radius: f32 = 0.0, pub border_w: f32 = 0.0, pub border: u32 = 0u32 }
+pub struct Shape { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub fill: u32, pub radius: f32 = 0.0, pub border_w: f32 = 0.0, pub border: u32 = 0u32
+    /// Only in the window.
+    pub alpha: f32 = 1.0 }
 
 /// Text `[from, to)` of `Ink.text` with its first letter's origin at `x`, `base`. A `face` of
 /// `PLAIN` is the window's own font.

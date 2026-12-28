@@ -6,15 +6,17 @@ pub struct Choice { pub label: str, pub key: str, pub id: str, pub args: engine.
 
 /// Selected text the mouse went down on: where, the selection then, and whether it has moved.
 @derive(Copy)
-pub struct Lift { pub x: f32, pub y: f32, pub anchor: doc.Pos, pub caret: doc.Pos, pub moved: bool }
+pub struct Lift { pub x: f32, pub y: f32, pub anchor: doc.Pos, pub caret: doc.Pos, pub moved: bool
+    /// A picture rather than text, where the mouse has it now, and whether it is all its paragraph has.
+    pub pic: Option<paper.Spot> = Option.None, pub nx: f32 = 0.0, pub ny: f32 = 0.0, pub alone: bool = false }
 
 pub struct Touch {
     pub menu: Vec<Choice>, pub at: (f32, f32), pub on: Option<u64>
     /// The word the spelling lines are about.
     pub word: Option<(doc.Pos, doc.Pos)>
     pub lift: Option<Lift>
-    /// The pointer is over the pages, where it is the one for text.
-    pub over: bool
+    /// The mouse pointer's shape over the pages; 0 when it is elsewhere.
+    pub shape: u32
     pub composing: str
     /// Where the input method was last told the caret is.
     pub told: (f32, f32, f32)
@@ -22,7 +24,7 @@ pub struct Touch {
     pub pull: (f32, f32), pub pulling: bool
 }
 
-pub fn Touch.new() -> Touch { Touch { menu: [], at: (0.0, 0.0), on: .None, word: .None, lift: .None, over: false, composing: "", told: (-1.0, -1.0, -1.0), pull: (0.0, 0.0), pulling: false } }
+pub fn Touch.new() -> Touch { Touch { menu: [], at: (0.0, 0.0), on: .None, word: .None, lift: .None, shape: 0u32, composing: "", told: (-1.0, -1.0, -1.0), pull: (0.0, 0.0), pulling: false } }
 
 priv const ROW: f32 = 25.0
 priv const LINE: f32 = 7.0
@@ -52,9 +54,18 @@ pub fn State.carry(mut s: State, x: f32, y: f32) {
     let g = s.touch.lift ?? return
     if !g.moved && std.f32.abs(x - g.x) + std.f32.abs(y - g.y) < 5.0 { return }
     let p = s.under(x, y) ?? return
-    s.touch.lift = .Some(Lift { moved: true, ..g })
-    s.e.set_caret(p, false)
-    s.status = "Let go to move the text here, with Ctrl to copy it"
+    s.touch.lift = .Some(Lift { moved: true, nx: x, ny: y, ..g })
+    if g.alone {
+        // It goes between paragraphs, before or after the one under the mouse.
+        s.e.set_caret(doc.Pos { para: p.para, at: 0u64 }, false)
+        let r = s.caret_rect().1
+        s.e.set_caret(doc.Pos { para: p.para, at: s.e.d.paras[p.para].text.len() }, false)
+        let q = s.caret_rect().1
+        let next = p.para + 1u64
+        let after = y > (r.y + q.y + q.h) / 2.0 && next < s.e.d.paras.len() && s.e.d.paras[next].cell == s.e.d.paras[p.para].cell
+        s.e.set_caret(doc.Pos { para: if after { next } else { p.para }, at: 0u64 }, false)
+    } else { s.e.set_caret(p, false) }
+    s.status = "Let go to move ${if g.pic is .Some(_) { "the picture" } else { "the text" }} here, with Ctrl to copy it"
 }
 
 /// The selection as it is drawn, which stays while its text is dragged.
@@ -68,9 +79,17 @@ pub fn State.put_down(mut s: State, g: Lift, copy: bool) {
     let to = s.e.caret
     s.status = ""
     s.e.set_caret(g.anchor, false)
-    s.e.set_caret(g.caret, true)
+    s.e.set_caret(if g.alone { doc.Pos { para: g.anchor.para + 1u64, at: 0u64 } } else { g.caret }, true)
     if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }
-    let _ = s.e.move_text(to, copy)
+    let moved = s.e.move_text(to, copy)
+    if g.pic is .Some(p) {
+        // The picture stays chosen where it now is; its number may be new.
+        if !moved { s.e.set_caret(g.anchor, false); s.e.set_caret(g.caret, true); return }
+        let at = s.e.range().0
+        s.e.set_caret(at, false)
+        s.e.set_caret(doc.Pos { para: at.para, at: at.at + 3u64 }, true)
+        if s.e.chosen_object() is .None { if s.e.find_object(p.object) is .Some(q) { s.e.set_caret(q, false); s.e.set_caret(doc.Pos { para: q.para, at: q.at + 3u64 }, true) } }
+    }
 }
 
 priv fn State.key_of(s: State, id: str) -> str { for c in s.commands { if c.id == id { return c.key.clone() } }; "" }
@@ -112,7 +131,7 @@ pub fn State.open_menu(mut s: State, x: f32, y: f32) {
     s.part()
     if shut { let n = s.touch.menu.len(); if s.touch.menu[n - 1u64].id.is_empty() { let _ = s.touch.menu.try_pop() } } else if object is .Some(o) {
         let q: view doc.Object = s.e.d.objects[o.to_u64()]
-        if q.media != 0u32 { s.offer("Size...", "picture.size") }
+        if q.media != 0u32 { s.offer("Crop", "picture.crop"); s.offer("Size...", "picture.size"); s.offer("Picture style...", "picture.style"); s.offer("Turn...", "arrange.rotation") }
         if q.drawing != 0u32 && q.media == 0u32 { s.offer("Fill...", "shape.fill"); s.offer("Outline...", "shape.outline") }
         s.offer("Text wrapping...", "arrange.wrap")
         s.offer("Bring forward", "arrange.bringForward")

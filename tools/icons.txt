@@ -506,3 +506,5 @@ view.toggleRibbon chevron_up
 =parent arrow_up
 =export arrow_export
 =share share
+=delete delete
+=inline text_position_line

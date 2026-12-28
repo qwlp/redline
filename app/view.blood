@@ -7,7 +7,10 @@ pub enum Msg {
     Text { text: str }
     /// `low` tells which pane, when there are two.
     Down { x: f32, y: f32, clicks: u32, shift: bool, block: bool, low: bool, follow: bool }
-    Drag { x: f32, y: f32 }
+    Drag { x: f32, y: f32, shift: bool }
+    /// A button of the bar beside a picture, and one of its sliders.
+    Retouch { what: str }
+    Tune { which: u32, to: f32, held: bool }
     Up { copy: bool }
     Wheel { dy: f32, zoom: bool, aside: bool, low: bool, x: f32, y: f32 }
     /// The zoom slider is dragged to a size, or let go.
@@ -64,7 +67,7 @@ pub enum Msg {
     /// A line of that menu.
     Choose { ix: u64 }
     /// The pointer came over the pages or left them.
-    Over { on: bool }
+    Over { shape: u32 }
     /// What an input method has put together so far.
     Compose { text: str }
     /// Tells the input method where the caret is once more.
@@ -113,6 +116,9 @@ pub struct State {
     pub pressed: bool
     /// An object being moved or resized with the mouse.
     pub grab: Option<Grab>
+    pub retouch: Retouch
+    /// The latest picture of each file, for while a changed one is being made.
+    pub looks: Map<u64, ui.ImageId>
     /// Work for the main loop, which has file access: a command and its file.
     pub want: Option<(str, str)>
     /// What else that command was given.
@@ -449,10 +455,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             let area = v.style(ui.Style { clip_children: true })
             if s.panes.split && s.panes.low { other_pane(s, mut v, area) }
             let g = v.open_stack("pages", ui.Box { h: .Fill, style: area })
-            paint_pages(s, mut v)
+            let chosen: Option<paper.Spot> = .None
+            let spots: Vec<paper.Spot> = []
+            paint_pages(s, mut v, mut chosen, mut spots)
+            retouch_bar(s, mut v, chosen)
             menu_box(s, mut v)
             v.end(move g)
-            v.on_input() { move e => route(e, s.pressed, s.panes.low, s.touch.over) }
+            v.on_input() { move e => { let want = if e.kind is .Move { s.shape_at(chosen, spots, e.x, e.y) } else { 0u32 }; route(e, s.pressed, s.panes.low, s.touch.shape, want) } }
             if s.panes.split && !s.panes.low { other_pane(s, mut v, area) }
             }
             if s.shows_beside() && !s.panes.focus { beside_pane(s, mut v) } else if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v) }
@@ -482,16 +491,16 @@ priv fn other_pane(s: State, mut v: ui.View<Msg>, area: ui.StyleId) {
     let g = v.open_stack("other", ui.Box { h: .Fill, style: area })
     paint_other(s, mut v)
     v.end(move g)
-    v.on_input() { move e => route(e, false, !s.panes.low, true) }
+    v.on_input() { move e => route(e, false, !s.panes.low, 0u32, 0u32) }
 }
 
-priv fn route(e: ui.InputEvent, pressed: bool, low: bool, over: bool) -> ui.Reply<Msg> {
+priv fn route(e: ui.InputEvent, pressed: bool, low: bool, shape: u32, want: u32) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button: .Left, clicks } => .Send(.Down { x: e.x, y: e.y, clicks, shift: e.mods.shift, block: e.mods.opt, low, follow: e.mods.ctrl || e.mods.cmd })
         .Down { button: .Right, .. } => .Send(.Menu { x: e.x, y: e.y })
         // Moving without the button held changes nothing, so it must not cause a frame.
-        .Move => if pressed { .Send(.Drag { x: e.x, y: e.y }) } else if !over { .Send(.Over { on: true }) } else { .Pass }
-        .Leave => .Send(.Over { on: false })
+        .Move => if pressed { .Send(.Drag { x: e.x, y: e.y, shift: e.mods.shift }) } else if want != shape { .Send(.Over { shape: want }) } else { .Pass }
+        .Leave => .Send(.Over { shape: 0u32 })
         .Up { button: .Left } => .Send(.Up { copy: e.mods.ctrl || e.mods.cmd })
         .Cancel => .Send(.Up { copy: false })
         .Composing { text, .. } => .Send(.Compose { text: text.clone() })

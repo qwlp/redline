@@ -37,13 +37,13 @@ priv fn toned(f: doc.Finish, r: f32, g: f32, b: f32) -> (f32, f32, f32) {
 priv fn byte(v: f32) -> u8 { std.num.clamp(v + 0.5, 0.0, 255.0).to_u8() }
 
 /// A picture as its finish says, `w` by `h` points before it is turned.
-pub fn finished(p: image.Image, f: doc.Finish, w: f32, h: f32) -> image.Image {
+pub fn finished(p: image.Image, f: doc.Finish, w: f32, h: f32, most: f32 = 3000.0) -> image.Image {
     let (iw, ih) = (p.w.to_f32(), p.h.to_f32())
     let (cl, ct) = (f.crop[0u64].to_f32() / 100000.0 * iw, f.crop[1u64].to_f32() / 100000.0 * ih)
     let (cw, ch) = (iw * (1.0 - (f.crop[0u64] + f.crop[2u64]).to_f32() / 100000.0), ih * (1.0 - (f.crop[1u64] + f.crop[3u64]).to_f32() / 100000.0))
     let to = reach_of(f, w, h)
     // As fine as the picture is, within reason; small ones still need smooth edges.
-    let fine = std.num.clamp(std.num.max(cw / w, ch / h), 2.0, 3000.0 / std.num.max(to.w, to.h))
+    let fine = std.num.min(std.num.max(std.num.max(cw / w, ch / h), 2.0), most / std.num.max(to.w, to.h))
     let (ow, oh) = (std.num.max((to.w * fine).to_u32(), 1u32), std.num.max((to.h * fine).to_u32(), 1u32))
     let a = 0.0 - f.turn.to_f32() * 0.01745329252
     let (s, c) = (std.f32.sin(a), std.f32.cos(a))

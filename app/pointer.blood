@@ -1,0 +1,32 @@
+/// The shape of the mouse pointer over the pages.
+namespace app
+
+extern service Mouse {
+    fn shape(kind: u32) -> u32 = "redline_pointer"
+}
+
+// Numbers of the Wayland protocol for pointer shapes.
+pub const ARROW: u32 = 1u32
+pub const HAND: u32 = 4u32
+pub const CROSS: u32 = 8u32
+pub const BEAM: u32 = 9u32
+pub const MOVE: u32 = 13u32
+pub const GRAB: u32 = 16u32
+pub const GRABBING: u32 = 17u32
+pub const SIDEWAYS: u32 = 26u32
+pub const UPDOWN: u32 = 27u32
+pub const RISING: u32 = 28u32
+pub const FALLING: u32 = 29u32
+
+/// Shows a shape; 0 leaves it as it is and only gets things ready.
+pub fn show_pointer(host: u64, kind: u32) needs { ui.WindowHost, Mouse } {
+    if kind != 0u32 {
+        // The toolkit puts its own shape back when the mouse comes in, so it gets the nearest it knows.
+        let near = match kind { BEAM => ui.PointerCursor.Text, HAND => ui.PointerCursor.Pointer, SIDEWAYS => ui.PointerCursor.ResizeEW, UPDOWN => ui.PointerCursor.ResizeNS, _ => ui.PointerCursor.Default }
+        let _ = ui.WindowHost.set_cursor(host, near.raw())
+    }
+    let _ = Mouse.shape(kind)
+}
+
+/// The shape for a handle, counted round from the top left.
+pub fn handle_shape(i: u32) -> u32 { match i % 4u32 { 0u32 => FALLING, 1u32 => UPDOWN, 2u32 => RISING, _ => SIDEWAYS } }

@@ -1,0 +1,565 @@
+/// Working on a picture or shape right on the page: what shows while it is sized, moved, turned or
+/// cropped, and the small bar beside it.
+namespace app
+
+/// The parts of a frame beyond its eight handles.
+pub const BODY: u32 = 8u32
+pub const TURN: u32 = 9u32
+/// Handles 10 to 17 are those of the crop, 18 its inside.
+pub const CROP: u32 = 10u32
+
+/// What is kept of a picture while it is being cropped, as shares cut from each side.
+@derive(Copy)
+pub struct Cut { pub object: u32, pub left: f32, pub top: f32, pub right: f32, pub bottom: f32 }
+
+pub struct Retouch {
+    /// The object the panel is open for; 1 is light and color, 2 is style.
+    pub object: u32 = 0u32
+    pub panel: u32 = 0u32
+    pub cut: Option<Cut> = Option.None
+    /// How a picture would look, and the picture of that.
+    pub trial: Option<(u32, doc.Finish)> = Option.None
+    pub made: Option<(u32, doc.Finish)> = Option.None
+    pub shot: ui.ImageId = ui.ImageId.none()
+    /// A picture's pixels, made small enough to be changed for every frame.
+    pub small: Option<(u32, image.Image)> = Option.None
+    /// A shape being turned.
+    pub turned: Option<(u32, f32)> = Option.None
+    /// Lines that show what something lines up with.
+    pub guides: Vec<layout.Rect>
+    pub held: u32 = 0u32
+}
+
+pub fn Retouch.new() -> Retouch { Retouch { guides: [] } }
+
+// Where things are
+
+/// The handle that turns an object hangs below it.
+pub fn turn_at(p: paper.Spot) -> (f32, f32) { (p.x + p.w / 2.0, p.y + p.h + 24.0) }
+
+pub fn State.can_turn(s: State, ix: u32) -> bool {
+    let o: view doc.Object = s.e.d.objects[ix.to_u64()]
+    o.media != 0u32 || (o.drawing != 0u32 && !s.e.d.drawings[o.drawing.to_u64()].table)
+}
+
+/// The whole picture, and the part that is kept, while cropping.
+pub fn State.cut_places(s: State, p: paper.Spot, c: Cut) -> (layout.Rect, layout.Rect) {
+    let was = s.e.d.finishes[s.e.d.objects[p.object.to_u64()].finish.to_u64()].crop
+    let (l, t, r, b) = (was[0u64].to_f32() / 100000.0, was[1u64].to_f32() / 100000.0, was[2u64].to_f32() / 100000.0, was[3u64].to_f32() / 100000.0)
+    let (w, h) = (p.w / std.num.max(1.0 - l - r, 0.02), p.h / std.num.max(1.0 - t - b, 0.02))
+    let all = layout.Rect { x: p.x - l * w, y: p.y - t * h, w, h }
+    (all, layout.Rect { x: all.x + c.left * w, y: all.y + c.top * h, w: w * (1.0 - c.left - c.right), h: h * (1.0 - c.top - c.bottom) })
+}
+
+priv fn as_spot(p: paper.Spot, r: layout.Rect) -> paper.Spot { paper.Spot { x: r.x, y: r.y, w: r.w, h: r.h, ..p } }
+
+/// Which part of the chosen object's frame is under the mouse.
+pub fn State.part_at(s: State, p: paper.Spot, x: f32, y: f32) -> Option<u32> {
+    if s.retouch.cut is .Some(c) {
+        if c.object == p.object {
+            let q = as_spot(p, s.cut_places(p, c).1)
+            for i in 0..8u32 { let (hx, hy) = handle_at(q, i); if std.f32.abs(x - hx) <= 9.0 && std.f32.abs(y - hy) <= 9.0 { return .Some(CROP + i) } }
+            return if x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h { .Some(CROP + BODY) } else { .None }
+        }
+    }
+    for i in 0..8u32 {
+        // On something small the corners are enough, or nothing would be left to take hold of.
+        if i % 2u32 == 1u32 && (if i % 4u32 == 1u32 { p.w } else { p.h }) < 30.0 { continue }
+        let (hx, hy) = handle_at(p, i)
+        if std.f32.abs(x - hx) <= 7.0 && std.f32.abs(y - hy) <= 7.0 { return .Some(i) }
+    }
+    if s.can_turn(p.object) { let (hx, hy) = turn_at(p); if std.f32.abs(x - hx) <= 10.0 && std.f32.abs(y - hy) <= 10.0 { return .Some(TURN) } }
+    if x >= p.x - 4.0 && x <= p.x + p.w + 4.0 && y >= p.y - 4.0 && y <= p.y + p.h + 4.0 { .Some(BODY) } else { .None }
+}
+
+/// The mouse pointer's shape at a place on the pages.
+pub fn State.shape_at(s: State, chosen: Option<paper.Spot>, spots: Vec<paper.Spot>, x: f32, y: f32) -> u32 {
+    if !(s.hand.tool is .Text) { return CROSS }
+    if chosen is .Some(p) {
+        let inner = s.e.active != 0u32 && s.e.d.stories[s.e.active.to_u64()].kind is .Box
+        match s.part_at(p, x, y) {
+            .Some(i) if i == TURN => return GRAB
+            .Some(i) if i == CROP + BODY || (i == BODY && !(inner && x > p.x + 5.0 && x < p.x + p.w - 5.0 && y > p.y + 5.0 && y < p.y + p.h - 5.0)) => return MOVE
+            .Some(i) if i != BODY => return handle_shape(if i >= CROP { i - CROP } else { i })
+            _ => {}
+        }
+    }
+    // Over a picture there is no text to point at.
+    for p in spots { if x > p.x && x < p.x + p.w && y > p.y && y < p.y + p.h && s.e.d.objects[p.object.to_u64()].media != 0u32 { return ARROW } }
+    BEAM
+}
+
+// While something is dragged
+
+/// Pulls `v` to one of the places if it is near, which gets a line.
+priv fn pull(v: f32, to: Vec<f32>) -> Option<f32> { for x in to { if std.f32.abs(v - x) < 6.0 { return .Some(x) } }; .None }
+
+/// Lines a moved object up with the margins and the middle of its page.
+pub fn State.line_up(mut s: State, mut p: paper.Spot) {
+    let t = s.sheet(p.page)
+    let k = s.k()
+    let (l, r) = (t.x + t.geo.left * k, t.x + (t.geo.left + t.geo.width * t.geo.columns.to_f32() + t.geo.gap * (t.geo.columns - 1u32).to_f32()) * k)
+    let (a, b) = (t.y + t.top * k, t.y + (t.top + t.height) * k)
+    s.retouch.guides.clear()
+    for e in [(0.0f32, [l, t.x]), (0.5, [(l + r) / 2.0, t.x + t.w / 2.0]), (1.0, [r, t.x + t.w])] {
+        if pull(p.x + p.w * e.0, [e.1[0u64], e.1[1u64]]) is .Some(x) { p.x = x - p.w * e.0; s.retouch.guides.push(layout.Rect { x, y: t.y, w: 1.0, h: t.h }); break }
+    }
+    for e in [(0.0f32, [a, t.y]), (0.5, [(a + b) / 2.0, t.y + t.h / 2.0]), (1.0, [b, t.y + t.h])] {
+        if pull(p.y + p.h * e.0, [e.1[0u64], e.1[1u64]]) is .Some(y) { p.y = y - p.h * e.0; s.retouch.guides.push(layout.Rect { x: t.x, y, w: t.w, h: 1.0 }); break }
+    }
+}
+
+/// The width a sized object is pulled to: that of the text, or half of it.
+pub fn State.fit_width(mut s: State, p: paper.Spot, w: f32) -> f32 {
+    let t = s.sheet(p.page)
+    let full = t.geo.width * s.k()
+    s.retouch.guides.clear()
+    let near = pull(w, [full, full / 2.0]) ?? return w
+    for x in [p.x, p.x + near] { s.retouch.guides.push(layout.Rect { x, y: t.y, w: 1.0, h: t.h }) }
+    near
+}
+
+/// Turns the object so that its handle follows the mouse.
+pub fn State.turn_to(mut s: State, g: Grab, x: f32, y: f32) {
+    let (cx, cy) = (g.from.x + g.from.w / 2.0, g.from.y + g.from.h / 2.0)
+    let by = (std.f32.atan2(y - cy, x - cx) - std.f32.atan2(g.y - cy, g.x - cx)) * 57.29578
+    let o: view doc.Object = s.e.d.objects[g.from.object.to_u64()]
+    let f = s.e.d.finishes[o.finish.to_u64()]
+    let was = if o.media != 0u32 { f.turn.to_f32() } else { s.e.d.drawings[o.drawing.to_u64()].turn }
+    let a = was + by
+    a = a - std.f32.floor(a / 360.0) * 360.0
+    // Straight and halfway are easy to hit.
+    let near = std.f32.round(a / 45.0) * 45.0
+    a = if std.f32.abs(a - near) < 4.0 { near } else { std.f32.round(a) }
+    if a >= 360.0 { a -= 360.0 }
+    if o.media != 0u32 { f.turn = a.to_i32(); s.retouch.trial = .Some((g.from.object, f)) } else { s.retouch.turned = .Some((g.from.object, a)) }
+}
+
+/// Moves a side of the crop, or all of it.
+pub fn State.cut_to(mut s: State, g: Grab, x: f32, y: f32) {
+    let c = s.retouch.cut ?? return
+    // Where the mouse went down tells how far the sides were then; `now` carries them.
+    let all = s.cut_places(g.from, c).0
+    let (dx, dy) = ((x - g.x) / all.w, (y - g.y) / all.h)
+    let (l, t, r, b) = (g.now.x, g.now.y, g.now.w, g.now.h)
+    let i = g.handle - CROP
+    let least = 0.04f32
+    if i == BODY {
+        let (mx, my) = (std.num.clamp(dx, 0.0 - l, r), std.num.clamp(dy, 0.0 - t, b))
+        s.retouch.cut = .Some(Cut { left: l + mx, right: r - mx, top: t + my, bottom: b - my, ..c })
+        return
+    }
+    if i == 0u32 || i >= 6u32 { c.left = std.num.clamp(l + dx, 0.0, 1.0 - r - least) }
+    if i >= 2u32 && i <= 4u32 { c.right = std.num.clamp(r - dx, 0.0, 1.0 - l - least) }
+    if i <= 2u32 { c.top = std.num.clamp(t + dy, 0.0, 1.0 - b - least) }
+    if i >= 4u32 && i <= 6u32 { c.bottom = std.num.clamp(b - dy, 0.0, 1.0 - t - least) }
+    s.retouch.cut = .Some(c)
+}
+
+// Cropping
+
+pub fn State.start_cut(mut s: State) -> Option<str> {
+    if s.e.locked("picture.crop") is .Some(why) { return .Some(why) }
+    let ix = s.e.chosen_object() ?? return .Some("Choose a picture first")
+    let o: view doc.Object = s.e.d.objects[ix.to_u64()]
+    if o.media == 0u32 { return .Some("Only pictures can be cropped") }
+    let f = s.e.d.finishes[o.finish.to_u64()].crop
+    s.retouch.cut = .Some(Cut { object: ix, left: f[0u64].to_f32() / 100000.0, top: f[1u64].to_f32() / 100000.0, right: f[2u64].to_f32() / 100000.0, bottom: f[3u64].to_f32() / 100000.0 })
+    s.retouch.panel = 0u32
+    s.retouch.trial = .None
+    s.status = "Drag the edges. Enter keeps the crop, Esc leaves the picture as it was"
+    .None
+}
+
+/// Crops the picture to what is shown. A floating picture's kept part stays where it is.
+pub fn State.end_cut(mut s: State, keep: bool) {
+    let c = std.mem.replace(mut s.retouch.cut, .None) ?? return
+    s.status = ""
+    if !keep { return }
+    let at = s.e.find_object(c.object) ?? return
+    let o: view doc.Object = s.e.d.objects[c.object.to_u64()]
+    let was = s.e.d.finishes[o.finish.to_u64()].crop
+    let cut = [c.left, c.top, c.right, c.bottom]
+    let same = true
+    for i in 0..4u64 { if std.f32.abs(cut[i] - was[i].to_f32() / 100000.0) > 0.0005 { same = false } }
+    if same { return }
+    let (fw, fh) = (o.w / std.num.max(1.0 - (was[0u64] + was[2u64]).to_f32() / 100000.0, 0.02), o.h / std.num.max(1.0 - (was[1u64] + was[3u64]).to_f32() / 100000.0, 0.02))
+    let (dx, dy) = ((c.left - was[0u64].to_f32() / 100000.0) * fw, (c.top - was[1u64].to_f32() / 100000.0) * fh)
+    let floats = o.place != 0u32
+    s.e.set_caret(at, false)
+    s.e.set_caret(doc.Pos { para: at.para, at: at.at + 3u64 }, true)
+    let n = s.e.undo.len()
+    let a = engine.Args.none().with("left", "${c.left * 100.0}").with("top", "${c.top * 100.0}").with("right", "${c.right * 100.0}").with("bottom", "${c.bottom * 100.0}")
+    if s.e.run("picture.crop", a) is .Err(m) { s.status = move m; return }
+    if floats && (dx != 0.0 || dy != 0.0) {
+        let r = s.e.range()
+        if s.e.object_here() is .Some(q) {
+            let p = s.e.d.places[s.e.d.objects[q.1.to_u64()].place.to_u64()]
+            // One lined up with a margin goes on being lined up.
+            if p.snap_x is .None && p.snap_y is .None { s.e.shift_object(q.0, q.1, dx, dy, 1.0, 1.0, 0.0, 0.0); s.e.set_caret(r.0, false); s.e.set_caret(r.1, true) }
+        }
+    }
+    if s.e.undo.len() > n { s.e.join_steps(s.e.undo.len() - n) }
+}
+
+/// The largest part of the picture with these proportions, about the middle of what is kept now.
+priv fn State.cut_ratio(mut s: State, ratio: f32) {
+    let c = s.retouch.cut ?? return
+    let o: view doc.Object = s.e.d.objects[c.object.to_u64()]
+    let was = s.e.d.finishes[o.finish.to_u64()].crop
+    let (fw, fh) = (o.w / std.num.max(1.0 - (was[0u64] + was[2u64]).to_f32() / 100000.0, 0.02), o.h / std.num.max(1.0 - (was[1u64] + was[3u64]).to_f32() / 100000.0, 0.02))
+    let r = if ratio == 0.0 { fw / fh } else { ratio }
+    let (w, h) = (std.num.min(fw, fh * r) / fw, std.num.min(fh, fw / r) / fh)
+    let (mx, my) = (std.num.clamp((c.left + 1.0 - c.right) / 2.0, w / 2.0, 1.0 - w / 2.0), std.num.clamp((c.top + 1.0 - c.bottom) / 2.0, h / 2.0, 1.0 - h / 2.0))
+    s.retouch.cut = .Some(Cut { left: std.num.max(mx - w / 2.0, 0.0), right: std.num.max(1.0 - mx - w / 2.0, 0.0), top: std.num.max(my - h / 2.0, 0.0), bottom: std.num.max(1.0 - my - h / 2.0, 0.0), ..c })
+}
+
+// Sliders
+
+/// A slider moved to a share of its length, or let go, which makes the change.
+pub fn State.tune(mut s: State, which: u32, to: f32, held: bool) {
+    let ix = s.e.chosen_object() ?? return
+    if s.e.locked("picture.corrections") is .Some(why) { s.status = move why; return }
+    let u = std.num.clamp(to, 0.0, 1.0)
+    let f = if s.retouch.trial is .Some(t) { if t.0 == ix { t.1 } else { s.e.d.finishes[s.e.d.objects[ix.to_u64()].finish.to_u64()] } } else { s.e.d.finishes[s.e.d.objects[ix.to_u64()].finish.to_u64()] }
+    if held {
+        s.retouch.held = which
+        let v = std.f32.round(u * 200.0 - 100.0)
+        if std.f32.abs(v) < 5.0 { v = 0.0 }
+        match which { 1u32 => f.bright = v.to_i32(), 2u32 => f.contrast = v.to_i32(), _ => f.clear = std.num.min(std.f32.round(u * 100.0), 95.0).to_i32() }
+        s.retouch.trial = .Some((ix, f))
+        return
+    }
+    if s.retouch.held == 0u32 { return }
+    s.retouch.held = 0u32
+    s.retouch.trial = .None
+    let _ = if which == 3u32 { s.e.run("picture.transparency", engine.Args.none().with("percent", "${f.clear}")) } else { s.e.run("picture.corrections", engine.Args.none().with("brightness", "${f.bright}").with("contrast", "${f.contrast}")) }
+}
+
+/// A copy with no side over `most` dots.
+pub fn small_of(move p: image.Image, most: u32) -> image.Image {
+    let big = std.num.max(p.w, p.h)
+    if big <= most { return p }
+    let (w, h) = (std.num.max(p.w * most / big, 1u32), std.num.max(p.h * most / big, 1u32))
+    let out: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4u64)
+    let step = big.to_f32() / most.to_f32()
+    let n: u64 = std.num.clamp(step.to_u64(), 1u64, 4u64)
+    for y in 0..h { for x in 0..w {
+        // The mean of a few dots, as single ones would shimmer.
+        let sum = [0u32, 0u32, 0u32, 0u32]
+        for j in 0..n { for i in 0..n {
+            let sx = std.num.min(((x.to_f32() + (i.to_f32() + 0.5) / n.to_f32()) * step).to_u64(), p.w.to_u64() - 1u64)
+            let sy = std.num.min(((y.to_f32() + (j.to_f32() + 0.5) / n.to_f32()) * step).to_u64(), p.h.to_u64() - 1u64)
+            let at = (sy * p.w.to_u64() + sx) * 4u64
+            for c in 0..4u64 { sum[c] += p.pixels[at + c].to_u32() }
+        } }
+        for c in 0..4u64 { out.push((sum[c] / (n * n).to_u32()).to_u8()) }
+    } }
+    image.Image { w, h, pixels: move out }
+}
+
+// Drawing
+
+/// Puts the picture being worked on where and how it would be, in its own place among the others.
+pub fn State.retouch_ink(s: State, mut ink: paper.Ink, chosen: Option<paper.Spot>) {
+    let p = chosen ?? return
+    let o: view doc.Object = s.e.d.objects[p.object.to_u64()]
+    if o.media == 0u32 { return }
+    let n = ink.behind.len()
+    for i in 0..n { s.retouch_layer(mut ink.behind[i], p) }
+    s.retouch_layer(mut ink.body, p)
+    let n = ink.front.len()
+    for i in 0..n { s.retouch_layer(mut ink.front[i], p) }
+}
+
+priv fn State.retouch_layer(s: State, mut l: paper.Layer, p: paper.Spot) {
+    let o: view doc.Object = s.e.d.objects[p.object.to_u64()]
+    let k = s.k()
+    let far = o.finish != 0u32
+    for i in 0..l.pics.len() {
+        let q = l.pics[i]
+        if q.media != o.media || q.finish != o.finish || std.f32.abs(q.x + q.w / 2.0 - p.x - p.w / 2.0) + std.f32.abs(q.y + q.h / 2.0 - p.y - p.h / 2.0) > 12.0 * (if far { k } else { 0.2 }) { continue }
+        if s.retouch.cut is .Some(c) {
+            if c.object == p.object { let r = s.cut_places(p, c).0; l.pics[i] = paper.Pic { media: o.media, x: r.x, y: r.y, w: r.w, h: r.h }; return }
+        }
+        if s.retouch.trial is .Some(t) && s.retouch.made is .Some(m) {
+            if t.0 == p.object && m.0 == p.object && !s.retouch.shot.is_none() {
+                let r = reach_of(m.1, o.w, o.h)
+                l.pics[i] = paper.Pic { media: o.media, finish: std.u32.MAX, x: p.x + r.x * k, y: p.y + r.y * k, w: r.w * k, h: r.h * k }
+                return
+            }
+        }
+        if s.grab is .Some(g) {
+            if g.handle <= BODY && g.from.object == p.object {
+                let (kx, ky) = (g.now.w / std.num.max(g.from.w, 1.0), g.now.h / std.num.max(g.from.h, 1.0))
+                l.pics[i] = paper.Pic { x: g.now.x + (q.x - g.from.x) * kx, y: g.now.y + (q.y - g.from.y) * ky, w: q.w * kx, h: q.h * ky, ..q }
+            }
+        }
+        return
+    }
+}
+
+/// The frame, handles, crop and guides over the pages.
+pub fn State.retouch_frame(s: State, mut l: paper.Layer, p: paper.Spot) {
+    for r in s.retouch.guides { l.ops.push(.Shape(paper.Shape { x: r.x, y: r.y, w: r.w, h: r.h, fill: 0xe0218au32 })) }
+    if s.retouch.cut is .Some(c) {
+        if c.object == p.object {
+            let (a, q) = s.cut_places(p, c)
+            let (qr, qb, ar, ab) = (q.x + q.w, q.y + q.h, a.x + a.w, a.y + a.h)
+            for r in [(a.x, a.y, a.w, q.y - a.y), (a.x, qb, a.w, ab - qb), (a.x, q.y, q.x - a.x, q.h), (qr, q.y, ar - qr, q.h)] {
+                if r.2 > 0.0 && r.3 > 0.0 { l.ops.push(.Shape(paper.Shape { x: r.0, y: r.1, w: r.2, h: r.3, fill: 0x101014u32, alpha: 0.6 })) }
+            }
+            // Thirds help to place what matters.
+            for i in 1..3u32 {
+                let u = i.to_f32() / 3.0
+                l.ops.push(.Shape(paper.Shape { x: q.x + q.w * u, y: q.y, w: 1.0, h: q.h, fill: 0xffffffu32, alpha: 0.45 }))
+                l.ops.push(.Shape(paper.Shape { x: q.x, y: q.y + q.h * u, w: q.w, h: 1.0, fill: 0xffffffu32, alpha: 0.45 }))
+            }
+            edges(mut l, q, 1.0, 0xffffffu32)
+            for i in 0..8u32 {
+                let (x, y) = handle_at(as_spot(p, q), i)
+                let (w, h): (f32, f32) = match i % 4u32 { 1u32 => (26.0, 6.0), 3u32 => (6.0, 26.0), _ => (12.0, 12.0) }
+                l.ops.push(.Shape(paper.Shape { x: x - w / 2.0, y: y - h / 2.0, w, h, radius: 3.0, fill: 0xffffffu32, border_w: 1.0, border: 0x55555bu32 }))
+            }
+            return
+        }
+    }
+    let held = s.grab is .Some(_)
+    let q = if s.grab is .Some(g) { if g.handle <= BODY { g.now } else { p } } else { p }
+    let blue = 0x1a73e8u32
+    edges(mut l, layout.Rect { x: q.x, y: q.y, w: q.w, h: q.h }, 1.5, blue)
+    for i in 0..8u32 {
+        if i % 2u32 == 1u32 && (if i % 4u32 == 1u32 { q.w } else { q.h }) < 30.0 { continue }
+        let (x, y) = handle_at(q, i)
+        l.ops.push(.Shape(paper.Shape { x: x - 5.0, y: y - 5.0, w: 10.0, h: 10.0, radius: 5.0, fill: 0xffffffu32, border_w: 1.5, border: blue }))
+    }
+    if !held && s.can_turn(q.object) {
+        let (x, y) = turn_at(q)
+        l.ops.push(.Shape(paper.Shape { x: x - 0.5, y: q.y + q.h + 5.0, w: 1.0, h: 10.0, fill: blue }))
+        l.ops.push(.Shape(paper.Shape { x: x - 9.0, y: y - 9.0, w: 18.0, h: 18.0, radius: 9.0, fill: 0xffffffu32, border_w: 1.5, border: blue }))
+    }
+}
+
+priv fn edges(mut l: paper.Layer, r: layout.Rect, d: f32, c: u32) {
+    for q in [(r.x - d / 2.0, r.y - d / 2.0, r.w + d, d), (r.x - d / 2.0, r.y + r.h - d / 2.0, r.w + d, d), (r.x - d / 2.0, r.y, d, r.h), (r.x + r.w - d / 2.0, r.y, d, r.h)] {
+        l.ops.push(.Shape(paper.Shape { x: q.0, y: q.1, w: q.2, h: q.3, fill: c }))
+    }
+}
+
+/// Inches with two places.
+priv fn inches(points: f32) -> str { let n = (points / 72.0 * 100.0 + 0.5).to_u64(); "${n / 100u64}.${n / 10u64 % 10u64}${n % 10u64}" }
+
+/// What the bar beside an object offers: command, name (empty for only its icon), what it sets, and
+/// whether a thin line comes before it.
+priv struct Offer { pub id: str, pub icon: str, pub name: str, pub say: str, pub on: bool, pub gap: bool }
+
+priv fn State.bar_tools(s: State, p: paper.Spot) -> Vec<Offer> {
+    let out: Vec<Offer> = []
+    if s.retouch.cut is .Some(_) {
+        for r in [("whole", "Whole"), ("1:1", "Square"), ("4:3", "4:3"), ("3:2", "3:2"), ("16:9", "16:9")] { out.push(Offer { id: "cut ${r.0}", icon: "", name: r.1.clone(), say: r.1.clone(), on: false, gap: false }) }
+        out.push(Offer { id: "cut stop", icon: "", name: "Cancel", say: "Cancel", on: false, gap: true })
+        out.push(Offer { id: "cut done", icon: "=check", name: "Done", say: "Crop the picture", on: true, gap: false })
+        return out
+    }
+    let o: view doc.Object = s.e.d.objects[p.object.to_u64()]
+    let mine = s.retouch.object == p.object
+    if o.media != 0u32 {
+        out.push(Offer { id: "cut start", icon: "picture.crop", name: "Crop", say: "Crop", on: false, gap: false })
+        out.push(Offer { id: "panel 1", icon: "picture.corrections", name: "Adjust", say: "Light and color", on: mine && s.retouch.panel == 1u32, gap: false })
+        out.push(Offer { id: "panel 2", icon: "picture.style", name: "Style", say: "Style", on: mine && s.retouch.panel == 2u32, gap: false })
+        out.push(Offer { id: "do picture.change", icon: "picture.change", name: "Replace", say: "Change the picture", on: false, gap: false })
+    } else if o.drawing != 0u32 {
+        out.push(Offer { id: "do shape.fill", icon: "shape.fill", name: "Fill", say: "Fill", on: false, gap: false })
+        out.push(Offer { id: "do shape.outline", icon: "shape.outline", name: "Outline", say: "Outline", on: false, gap: false })
+    }
+    let align = s.e.d.resolve_at(s.e.caret.para).align
+    for a in [("left", "para.alignLeft"), ("center", "para.alignCenter"), ("right", "para.alignRight")] {
+        let on = !p.floats && match align { .Left | .Inherit => a.0 == "left", .Center => a.0 == "center", .Right => a.0 == "right", _ => false }
+        out.push(Offer { id: "side ${a.0}", icon: a.1.clone(), name: "", say: "Put at the ${a.0}", on, gap: a.0 == "left" })
+    }
+    let wrap = s.e.d.places[o.place.to_u64()].wrap
+    out.push(Offer { id: "wrap in line with text", icon: "=inline", name: "In line", say: "In line with the text", on: !p.floats, gap: true })
+    out.push(Offer { id: "wrap around it", icon: "arrange.wrap", name: "Text around", say: "Text goes around it", on: p.floats && !(wrap is .Behind | .Front | .TopBottom), gap: false })
+    out.push(Offer { id: "drop", icon: "=delete", name: "", say: "Delete", on: false, gap: true })
+    out.push(Offer { id: "more", icon: "=more", name: "", say: "More", on: false, gap: false })
+    out
+}
+
+/// Carries out a button of the bar. What it returns is a command for the window to start.
+pub fn State.retouch_do(mut s: State, what: str) -> Option<str> {
+    let ix = s.e.chosen_object() ?? { s.retouch.cut = .None; return .None }
+    let rest = if (try what.find(" ")).ok() is .Some(i) { what[i + 1u64..what.len()].clone() } else { "" }
+    if what.starts_with("do ") { return .Some(rest) }
+    if what.starts_with("panel ") {
+        let n = if rest == "1" { 1u32 } else { 2u32 }
+        s.retouch.panel = if s.retouch.object == ix && s.retouch.panel == n { 0u32 } else { n }
+        s.retouch.object = ix
+        return .None
+    }
+    if what.starts_with("cut ") {
+        match rest {
+            "start" => if s.start_cut() is .Some(why) { s.status = move why }
+            "stop" => s.end_cut(false)
+            "done" => s.end_cut(true)
+            "whole" => s.cut_ratio(0.0)
+            "1:1" => s.cut_ratio(1.0)
+            "4:3" => s.cut_ratio(4.0 / 3.0)
+            "3:2" => s.cut_ratio(1.5)
+            _ => s.cut_ratio(16.0 / 9.0)
+        }
+        return .None
+    }
+    let floats = s.e.d.objects[ix.to_u64()].place != 0u32
+    let none = engine.Args.none()
+    let r = if what == "drop" { s.e.erase(true, false); return .None } else if what.starts_with("side ") {
+        if floats { s.e.run("arrange.align", none.with("side", rest).with("to", "margin")) } else { s.e.run(match rest { "left" => "para.alignLeft", "right" => "para.alignRight", _ => "para.alignCenter" }, none) }
+    } else if what.starts_with("wrap ") { s.e.run("arrange.wrap", none.with("wrap", rest)) } else if what.starts_with("color ") { s.e.run("picture.color", none.with("color", rest)) } else if what.starts_with("style ") { s.e.run("picture.style", none.with("style", rest)) } else { s.e.run("picture.reset", none) }
+    if r is .Err(m) { s.status = move m }
+    .None
+}
+
+priv const BAR_H: f32 = 40.0
+
+/// The bar beside the chosen object, with its panel, and the size or angle while one changes.
+pub fn retouch_bar(s: State, mut v: ui.View<Msg>, chosen: Option<paper.Spot>) {
+    let p = chosen ?? return
+    if s.grab is .Some(g) { badge(s, mut v, g); return }
+    if s.touch.lift is .Some(g) { if g.moved { return } }
+    if s.mode() is .Read || !(s.hand.tool is .Text) || !s.touch.menu.is_empty() || s.e.locked("picture.size") is .Some(_) || s.e.chosen_object() != .Some(p.object) { return }
+    let o: view doc.Object = s.e.d.objects[p.object.to_u64()]
+    if o.media == 0u32 && o.drawing == 0u32 { return }
+    let box = if s.retouch.cut is .Some(c) { s.cut_places(p, c).0 } else { layout.Rect { x: p.x, y: p.y, w: p.w, h: p.h } }
+    if box.y > s.view_h || box.y + box.h < 0.0 { return }
+    let tools = s.bar_tools(p)
+    let sizes: Vec<f32> = []
+    let across: f32 = 10.0
+    for t in tools {
+        let w = (if t.icon.is_empty() { 12.0 } else { 30.0 }) + (if t.name.is_empty() { 0.0 } else { wide(mut v, t.name, 12.5) + (if t.icon.is_empty() { 8.0 } else { 6.0 }) })
+        sizes.push(w)
+        across += w + 2.0 + (if t.gap { 9.0 } else { 0.0 })
+    }
+    let x = std.num.clamp(box.x + (box.w - across) / 2.0, 6.0, std.num.max(s.view_w - across - 6.0, 6.0))
+    // Above it, or below when there is no room, or over a picture taller than the window.
+    let under = box.y + box.h + 42.0
+    let y = if box.y >= BAR_H + 14.0 { box.y - BAR_H - 10.0 } else if under + BAR_H < s.view_h { under } else { 8.0 }
+    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 9.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2 })
+    let g = at(mut v, "retouch", x, y)
+    let b = v.open_stack("bar", ui.Box { style: look, ..ui.Box.fixed(across, BAR_H) })
+    let cx: f32 = 6.0
+    for i in 0..tools.len() {
+        let t: view Offer = tools[i]
+        if t.gap { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(cx + 3.0, 9.0, 1.0, BAR_H - 18.0), fill: s.hair() }); cx += 9.0 }
+        cx += sizes[i] + 2.0
+    }
+    cx = 6.0
+    for i in 0..tools.len() {
+        let t: view Offer = tools[i]
+        if t.gap { cx += 9.0 }
+        let c = if t.on { s.accent() } else { s.ink() }
+        let st = s.press_style(mut v, t.on, 6.0)
+        let q = at(mut v, "tool$i", cx, 5.0)
+        let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(sizes[i], 30.0) })
+        if !t.icon.is_empty() { glyph(mut v, s.icon(t.icon), 5.0, 5.0, 20.0, c) }
+        if !t.name.is_empty() { words(mut v, t.name, if t.icon.is_empty() { 10.0 } else { 28.0 }, 0.0, sizes[i], 30.0, 12.5, c, THIN, .Left) }
+        v.end(move k)
+        v.on_click(.Retouch { what: t.id.clone() })
+        v.describe(if t.on { 1u8 } else { 0u8 }, t.say)
+        v.end(move q)
+        cx += sizes[i] + 2.0
+    }
+    v.end(move b)
+    v.on_input() { move e => match e.kind { .Down { .. } => .Take, _ => .Pass } }
+    v.end(move g)
+    if o.media != 0u32 && s.retouch.cut is .None && s.retouch.panel != 0u32 && s.retouch.object == p.object { panel(s, mut v, p, x, y) }
+}
+
+priv const PANEL_W: f32 = 300.0
+
+priv fn panel(s: State, mut v: ui.View<Msg>, p: paper.Spot, x: f32, y: f32) {
+    let light = s.retouch.panel == 1u32
+    let f = if s.retouch.trial is .Some(t) { t.1 } else { s.e.d.finishes[s.e.d.objects[p.object.to_u64()].finish.to_u64()] }
+    let tall: f32 = if light { 178.0 } else { 80.0 }
+    let top = if y + BAR_H + 6.0 + tall < s.view_h { y + BAR_H + 6.0 } else { std.num.max(y - tall - 6.0, 4.0) }
+    let look = v.style(ui.Style { bg: .Some(s.surface()), radius: 9.0, border_w: 1.0, border: .Some(s.hair()), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2 })
+    let g = at(mut v, "panel", x, top)
+    let b = v.open_stack("box", ui.Box { style: look, ..ui.Box.fixed(PANEL_W, tall) })
+    let choices: Vec<(str, str, bool)> = []
+    let first: f32 = 12.0
+    if light {
+        for i in 1..4u32 {
+            let (name, value) = match i { 1u32 => ("Brightness", f.bright), 2u32 => ("Contrast", f.contrast), _ => ("See-through", f.clear) }
+            let ry = 8.0 + (i - 1u32).to_f32() * 32.0
+            words(mut v, name, 14.0, ry, 84.0, 30.0, 12.5, s.ink(), THIN, .Left)
+            words(mut v, "$value", PANEL_W - 46.0, ry, 32.0, 30.0, 12.0, s.quiet(), THIN, .Right)
+        }
+        for c in [("as it is", "Color"), ("greys", "Greys"), ("sepia", "Sepia"), ("washed out", "Washed out"), ("black and white", "Black and white")] {
+            let on = match f.tint { 1u32 => c.0 == "greys", 2u32 => c.0 == "black and white", 3u32 => c.0 == "sepia", 4u32 => c.0 == "washed out", _ => c.0 == "as it is" }
+            choices.push(("color ${c.0}", c.1.clone(), on))
+        }
+        choices.push(("reset", "Undo all changes", false))
+        first = 110.0
+        for i in 1..4u32 { slider(s, mut v, i, 100.0, 8.0 + (i - 1u32).to_f32() * 32.0, match i { 1u32 => (f.bright.to_f32() + 100.0) / 200.0, 2u32 => (f.contrast.to_f32() + 100.0) / 200.0, _ => f.clear.to_f32() / 100.0 }) }
+    } else {
+        for c in [("plain", "Plain"), ("rounded", "Rounded"), ("oval", "Oval"), ("shadow", "Shadow"), ("thin frame", "Thin frame"), ("white frame", "White frame"), ("thick black frame", "Black frame")] {
+            let on = match c.0 {
+                "rounded" => f.edge == 1u32, "oval" => f.edge == 2u32, "shadow" => f.edge == 0u32 && f.width == 0i32 && f.shadow, "thin frame" => f.edge == 0u32 && f.width == 6i32
+                "white frame" => f.edge == 0u32 && f.width == 56i32, "thick black frame" => f.edge == 0u32 && f.width == 48i32, _ => f.edge == 0u32 && f.width == 0i32 && !f.shadow
+            }
+            choices.push(("style ${c.0}", c.1.clone(), on))
+        }
+    }
+    let (cx, cy) = (10.0f32, first)
+    for i in 0..choices.len() {
+        let c: view (str, str, bool) = choices[i]
+        let w = wide(mut v, c.1, 12.0) + 18.0
+        if cx + w > PANEL_W - 8.0 { cx = 10.0; cy += 32.0 }
+        let st = v.style(ui.Style { radius: 13.0, border_w: 1.0, border: .Some(if c.2 { s.accent() } else { s.hair() }), bg: .Some(if c.2 { s.tint() } else { s.surface() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
+        let q = at(mut v, "chip$i", cx, cy)
+        let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
+        words(mut v, c.1, 0.0, 0.0, w, 26.0, 12.0, if c.2 { s.accent() } else { s.ink() }, THIN, .Center)
+        v.end(move k)
+        v.on_click(.Retouch { what: c.0.clone() })
+        v.describe(if c.2 { 1u8 } else { 0u8 }, c.1)
+        v.end(move q)
+        cx += w + 6.0
+    }
+    v.end(move b)
+    v.on_input() { move e => match e.kind { .Down { .. } => .Take, _ => .Pass } }
+    v.end(move g)
+}
+
+priv const SLIDE: f32 = 146.0
+
+priv fn slider(s: State, mut v: ui.View<Msg>, which: u32, x: f32, y: f32, u: f32) {
+    let g = at(mut v, "slider$which", x, y)
+    let k = v.open_stack("track", ui.Box.fixed(SLIDE, 30.0))
+    let (from, to) = if which == 3u32 { (0.0f32, u) } else { (std.num.min(u, 0.5), std.num.max(u, 0.5)) }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0, 13.5, SLIDE - 16.0, 3.0), fill: s.press(), radius: 1.5 })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0 + from * (SLIDE - 16.0), 13.5, std.num.max((to - from) * (SLIDE - 16.0), 0.5), 3.0), fill: s.accent(), radius: 1.5 })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(u * (SLIDE - 16.0), 7.0, 16.0, 16.0), fill: s.surface(), radius: 8.0, border_w: 2.0, border_color: s.accent() })
+    v.end(move k)
+    let held = s.retouch.held == which
+    v.on_input() { move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(.Tune { which, to: (e.x - 8.0) / (SLIDE - 16.0), held: true })
+        .Move if held => .Send(.Tune { which, to: (e.x - 8.0) / (SLIDE - 16.0), held: true })
+        .Up { .. } | .Cancel => .Send(.Tune { which, to: 0.0, held: false })
+        _ => .Pass
+    } }
+    v.end(move g)
+}
+
+/// The size, the angle or nothing, near the mouse's corner while something is dragged.
+priv fn badge(s: State, mut v: ui.View<Msg>, g: Grab) {
+    if g.handle == BODY || g.handle >= CROP { return }
+    let k = s.k()
+    let turn = if s.retouch.trial is .Some(t) { t.1.turn.to_f32() } else if s.retouch.turned is .Some(t) { t.1 } else { 0.0 }
+    let t = if g.handle == TURN { "${turn.to_i32()}°" } else { "${inches(g.now.w / k)} × ${inches(g.now.h / k)} in" }
+    let w = wide(mut v, t, 12.0) + 18.0
+    let (x, y) = (std.num.clamp(g.now.x + g.now.w / 2.0 - w / 2.0, 4.0, std.num.max(s.view_w - w - 4.0, 4.0)), std.num.clamp(g.now.y + g.now.h + 14.0, 4.0, std.num.max(s.view_h - 32.0, 4.0)))
+    let st = v.style(ui.Style { bg: .Some(rgb(0x26252au32)), radius: 6.0 })
+    let q = at(mut v, "badge", x, y)
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 24.0) })
+    words(mut v, t, 0.0, 0.0, w, 24.0, 12.0, rgb(0xffffffu32), FIRM, .Center)
+    v.end(move b)
+    v.end(move q)
+}
