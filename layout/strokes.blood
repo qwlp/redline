@@ -1,0 +1,117 @@
+/// Text as the glyphs that draw it, for scripts whose letters join as well as for plain ones.
+namespace layout
+
+/// One glyph to draw, in parts of the text's size: where it goes from the text's start, and how far
+/// it moves the next one on. `at` is the byte its cluster begins at.
+@derive(Copy)
+pub struct Stroke { pub face: u32, pub glyph: u32, pub at: u32, pub x: f32, pub y: f32, pub step: f32 }
+
+/// Whether any of a text needs its letters joined by the font's rules.
+pub fn joins(t: str) -> bool {
+    let b: [u8] = t
+    let i: u64 = 0u64
+    while i + 1u64 < b.len() { if b[i] == 0xe1u8 || (b[i] == 0xe0u8 && b[i + 1u64] >= 0xa4u8) { if font.script_of(scalar(std.text.decode_char(t, i))) != 0u32 { return true } }; i += 1u64 }
+    false
+}
+
+/// The end of the letters from `at` on that are shaped together, in the face for the first.
+priv fn together(book: font.Book, faces: Faces, slot: u32, text: str, at: u64, to: u64) -> (u64, u32) {
+    let d = std.text.decode_char(text, at)
+    let face = faces.having(book, slot, scalar(d))
+    let kind = font.script_of(scalar(d))
+    let i = at + d.len
+    while i < to {
+        let e = std.text.decode_char(text, i)
+        let c = scalar(e)
+        if !font.is_joiner(c) && c != 0x25ccu32 && (font.script_of(c) != kind || faces.having(book, slot, c) != face) { break }
+        i += e.len
+    }
+    (i, face)
+}
+
+pub fn strokes(book: font.Book, faces: Faces, slot: u32, text: str) -> Vec<Stroke> {
+    let out: Vec<Stroke> = []
+    let pen: f32 = 0.0
+    let i: u64 = 0u64
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let c = scalar(d)
+        if font.script_of(c) == 0u32 {
+            let face = faces.having(book, slot, c)
+            let f: view font.Face = book.faces[face.to_u64()]
+            let step = f.advance(c).to_f32() / f.units.to_f32()
+            out.push(Stroke { face, glyph: f.glyph(c), at: i.to_u32(), x: pen, y: 0.0, step })
+            pen += step
+            i += d.len
+            continue
+        }
+        let (to, face) = together(book, faces, slot, text, i, text.len())
+        let f: view font.Face = book.faces[face.to_u64()]
+        let u = f.units.to_f32()
+        for p in f.place(text[i..to]) {
+            out.push(Stroke { face, glyph: p.glyph, at: i.to_u32() + p.at, x: pen + p.dx.to_f32() / u, y: p.dy.to_f32() / u, step: p.step.to_f32() / u })
+            pen += p.step.to_f32() / u
+        }
+        i = to
+    }
+    out
+}
+
+/// How wide each cluster of joined letters in a paragraph is, by the byte it begins at; 0 inside
+/// one and below 0 for other text. Empty if there are none.
+fn Job.spread(j: Job, book: font.Book, faces: Faces, para: doc.Para) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if !joins(para.text) { return out }
+    for _ in 0..para.text.len() { out.push(-1.0) }
+    let from: u64 = 0u64
+    for sp in 0..para.spans.len() {
+        let end = para.spans[sp].end.to_u64()
+        let k = j.inks[sp]
+        let i = from
+        from = end
+        if k.object >= 0.0 { continue }
+        while i < end {
+            let d = std.text.decode_char(para.text, i)
+            if font.script_of(scalar(d)) == 0u32 { i += d.len; continue }
+            let (to, face) = together(book, faces, k.face, para.text, i, end)
+            let f: view font.Face = book.faces[face.to_u64()]
+            for x in i..to { out[x] = 0.0 }
+            for p in f.place(para.text[i..to]) {
+                let x = i + p.at.to_u64()
+                if out[x] == 0.0 { out[x] = k.spacing }
+                out[x] += p.step.to_f32() * k.size * k.stretch / f.units.to_f32()
+            }
+            i = to
+        }
+    }
+    out
+}
+
+/// Whether a line may end before a cluster in a script written without spaces: Thai, Lao, Khmer and
+/// Burmese. Their words can't be told apart without a dictionary, so this only keeps what plainly
+/// belongs together.
+fn ends_before(text: str, at: u64) -> bool {
+    let d = std.text.decode_char(text, at)
+    let c = scalar(d)
+    let kind = font.script_of(c)
+    if kind != 0xe00u32 && kind != 0xe80u32 && kind != 0x1000u32 && kind != 0x1780u32 { return false }
+    if at == 0u64 { return false }
+    let before = scalar(std.text.decode_char(text, std.text.floor_char_boundary(text, at - 1u64)))
+    if font.script_of(before) != kind { return false }
+    let o = c & 0x7fu32
+    if kind == 0xe00u32 || kind == 0xe80u32 {
+        let q = before & 0x7fu32
+        return !(o == 0x30u32 || o == 0x32u32 || o == 0x33u32 || o == 0x45u32 || o == 0x46u32 || o == 0x2fu32) && !(q >= 0x40u32 && q <= 0x44u32)
+    }
+    if kind == 0x1780u32 { return !(c >= 0x17d4u32 && c <= 0x17dau32) }
+    if c == 0x104au32 || c == 0x104bu32 { return false }
+    // A letter with its vowel killed ends the syllable before it.
+    let next = at + d.len
+    next >= text.len() || scalar(std.text.decode_char(text, next)) != 0x103au32
+}
+
+/// Whether the character at `at` is one that belongs with others round it.
+fn Job.held(j: Job, at: u64) -> bool { !j.wide.is_empty() && j.wide[at] >= 0.0 }
+
+@inline
+fn Job.width(j: Job, k: Ink, book: font.Book, faces: Faces, c: u32, at: u64) -> f32 { if !j.wide.is_empty() && j.wide[at] >= 0.0 { j.wide[at] } else { k.width(book, faces, c) } }

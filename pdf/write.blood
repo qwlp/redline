@@ -102,18 +102,14 @@ priv fn hex4(n: u32) -> str {
 /// A character as UTF-16 in hex.
 priv fn utf16(c: u32) -> str { if c < 0x10000u32 { hex4(c) } else { "${hex4(0xd800u32 + ((c - 0x10000u32) >> 10u32))}${hex4(0xdc00u32 + ((c - 0x10000u32) & 0x3ffu32))}" } }
 
-priv fn is_joined(c: u32) -> bool { (c >= 0x700u32 && c < 0x10a0u32) || (c >= 0x1780u32 && c < 0x1ab0u32) }
 
 pub struct Pdf { pub bytes: Vec<u8>
-    /// Some text is in a script whose letters join or reorder, which is written unjoined.
-    pub rough: bool
     /// Some font couldn't be embedded, so its text is missing.
     pub lost: bool }
 
 pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: Map<u64, Photo>, title: str, marks: Vec<Heading>) -> Pdf {
     let out = Out { b: std.bytes.Bytes.new(), at: [] }
-    let rough = false
-    let lost = false
+        let lost = false
     out.b.push_str("%PDF-1.7\n%\u{e2}\u{e3}\u{cf}\u{d3}\n")
     let used: Vec<Vec<bool>> = []
     let chars: Vec<Map<u32, u32>> = []
@@ -169,10 +165,24 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
                     if !writing { c.push_str("BT\n"); writing = true; set = (std.u32.MAX, 0.0) }
                     if r.color != ink { c.push_str("${tint(r.color)} rg\n"); ink = r.color }
                     if set.0 != slot.to_u32() || set.1 != r.size { c.push_str("/F$slot ${num(r.size)} Tf\n"); set = (slot.to_u32(), r.size) }
+                    let t: view str = leaf.ink.text[r.from..r.to]
+                    if layout.joins(t) {
+                        // Each glyph goes where the font puts it; the words themselves are noted beside.
+                        c.push_str("/Span <</ActualText <${wide(t)}>>> BDC\n")
+                        for p in layout.strokes(book, layout.Faces.new(), slot.to_u32(), t) {
+                            let (x, y) = (p.x * r.size, 0.0 - p.y * r.size)
+                            let (ax, ay) = match r.turn { 1u32 => (0.0 - y, x), 2u32 => (0.0 - x, 0.0 - y), 3u32 => (y, 0.0 - x), _ => (x, y) }
+                            while used[slot].len() <= p.glyph.to_u64() { used[slot].push(false) }
+                            used[slot][p.glyph.to_u64()] = true
+                            if chars[slot].lookup(p.glyph) is .None { chars[slot].insert(p.glyph, 0u32) }
+                            c.push_str("${match r.turn { 1u32 => "0 1 1 0", 2u32 => "-1 0 0 1", 3u32 => "0 -1 -1 0", _ => "1 0 0 -1" }} ${num(r.x - leaf.left + ax)} ${num(r.base - leaf.top + ay)} Tm <${hex4(p.glyph)}> Tj\n")
+                        }
+                        c.push_str("EMC\n")
+                        continue
+                    }
                     let glyphs = ""
                     for ch in leaf.ink.text[r.from..r.to].chars() {
                         let u: u32 = ch
-                        if is_joined(u) { rough = true }
                         let g = book.faces[slot].glyph(u)
                         glyphs.push(hex4(g))
                         while used[slot].len() <= g.to_u64() { used[slot].push(false) }
@@ -222,7 +232,7 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
     out.b.push_str("xref\n0 ${out.at.len() + 1u64}\n0000000000 65535 f \n")
     for a in out.at { let t = "${10000000000u64 + a}"; out.b.push_str("${t[1u64..11u64]} 00000 n \n") }
     out.b.push_str("trailer\n<</Size ${out.at.len() + 1u64} /Root $cat 0 R /Info $info 0 R>>\nstartxref\n$start\n%%EOF\n")
-    Pdf { bytes: out.b.view_of().to_vec(), rough, lost }
+    Pdf { bytes: out.b.view_of().to_vec(), lost }
 }
 
 priv fn draw_art(mut c: std.bytes.Bytes, a: Art, left: f32, top: f32, mut clear: Vec<u32>) {
@@ -263,13 +273,15 @@ priv fn embed(mut out: Out, face: font.Face, s: font.Subset, chars: Map<u32, u32
     let k: u64 = 0u64
     while k < ids.len() {
         let n = std.num.min(ids.len() - k, 100u64)
-        map.push("$n beginbfchar\n")
+        let named: u64 = 0u64
+        for j in k..k + n { if (chars.lookup(ids[j]) ?? 0u32) != 0u32 { named += 1u64 } }
+        if named > 0u64 { map.push("$named beginbfchar\n") }
         for j in k..k + n {
             let c = chars.lookup(ids[j]) ?? 0u32
-            widths.push(" ${ids[j]} [${num(face.advance(c).to_f32() * 1000.0 / u.to_f32())}]")
-            map.push("<${hex4(ids[j])}> <${utf16(c)}>\n")
+            widths.push(" ${ids[j]} [${num(face.glyph_advance(ids[j]).to_f32() * 1000.0 / u.to_f32())}]")
+            if c != 0u32 { map.push("<${hex4(ids[j])}> <${utf16(c)}>\n") }
         }
-        map.push("endbfchar\n")
+        if named > 0u64 { map.push("endbfchar\n") }
         k += n
     }
     map.push("endcmap\nend\nend\n")

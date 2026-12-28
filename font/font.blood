@@ -25,6 +25,8 @@ pub struct Face {
     /// Where it came from, for embedding.
     pub file: str
     pub index: u64
+    /// Rules for scripts whose letters join, in fonts that have any.
+    joins: Joins
 }
 
 /// Characters `first..=last` map to glyphs from `glyph` up, or through `Face.advances`' own map.
@@ -105,13 +107,34 @@ pub fn Face.parse(b: [u8], index: u64) -> Face fails { Error } {
             descent = wd
         }
     }
-    let f = Face { units, ascent, descent, gap: std.num.max(gap, 0i32), glyphs, draw_ascent, draw_descent, fast: [], ranges: [], advances: move advances, file: "", index }
+    let f = Face { units, ascent, descent, gap: std.num.max(gap, 0i32), glyphs, draw_ascent, draw_descent, fast: [], ranges: [], advances: move advances, file: "", index, joins: no_joins() }
     read_cmap(b, cmap, mut f.ranges)?
     for c in 0..FAST {
         let g = f.glyph(c.to_u32())
         f.fast.push(f.glyph_advance(g))
     }
+    let any = false
+    for s in SCRIPTS { if f.glyph(s.1) != 0u32 { any = true } }
+    if any {
+        let j = Joins { gsub: whole(b, base, 0x47535542u32)?, gpos: whole(b, base, 0x47504f53u32)?, gdef: whole(b, base, 0x47444546u32)?, rules: [] }
+        j.read(f)
+        f.joins = move j
+    }
     f
+}
+
+/// A copy of a table; empty if the font has none.
+priv fn whole(b: [u8], base: u64, tag: u32) -> Vec<u8> fails { Error } {
+    let n = u16_at(b, base + 4u64)?.to_u64()
+    for i in 0..n {
+        let rec = base + 12u64 + i * 16u64
+        if u32_at(b, rec)? == tag {
+            let from = u32_at(b, rec + 8u64)?.to_u64()
+            let to = std.num.min(from + u32_at(b, rec + 12u64)?.to_u64(), b.len())
+            if from < to { return b[from..to].to_vec() }
+        }
+    }
+    []
 }
 
 priv fn read_cmap(b: [u8], cmap: u64, mut out: Vec<Range>) fails { Error } {
@@ -186,7 +209,8 @@ pub fn Face.glyph(f: Face, c: u32) -> u32 {
     f.ranges[lo].glyph + (c - f.ranges[lo].first)
 }
 
-priv fn Face.glyph_advance(f: Face, g: u32) -> u32 {
+/// Advance width of a glyph, in font units.
+pub fn Face.glyph_advance(f: Face, g: u32) -> u32 {
     let last = f.advances.len() - 1u64
     f.advances[std.num.min(g.to_u64(), last)]
 }
@@ -212,7 +236,7 @@ pub fn Book.new() -> Book { Book { faces: [] } }
 
 /// A face whose characters all have the same width, for tests and for a missing font.
 pub fn Face.fixed(units: u32, advance: u32, ascent: i32, descent: i32) -> Face {
-    Face { units, ascent, descent, gap: 0i32, glyphs: 1u32, draw_ascent: ascent, draw_descent: descent, fast: [], ranges: [], advances: [advance], file: "", index: 0u64 }
+    Face { units, ascent, descent, gap: 0i32, glyphs: 1u32, draw_ascent: ascent, draw_descent: descent, fast: [], ranges: [], advances: [advance], file: "", index: 0u64, joins: no_joins() }
 }
 
 /// Hides embedded bitmaps by renaming their tables; true if there were any. The window toolkit

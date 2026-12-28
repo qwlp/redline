@@ -204,7 +204,7 @@ pub fn export(mut s: State, to: str, printing: bool) -> Result<str, str> needs {
     let p = make_pdf(mut s)
     s.e.back_to(was)
     if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
-    let note = if p.lost { " Some text is missing because its font couldn't be embedded." } else if p.rough { " Khmer, Indic and similar text isn't joined correctly in PDF yet." } else { "" }
+    let note = if p.lost { " Some text is missing because its font couldn't be embedded." } else { "" }
     let path = to.clone()
     if printing {
         let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"
@@ -301,11 +301,9 @@ pub fn pictures_of(mut s: State, dpi: f32, only: Option<u64>) -> Result<Vec<imag
     let known: Map<u64, Vec<Vec<paper.Pt>>> = Map.new()
     for p in pages { for n in 0..2u64 + p.ink.behind.len() + p.ink.front.len() { for op in p.ink.layer(n).ops { if op is .Run(r) {
         let slot = if r.face == paper.PLAIN { 0u32 } else { r.face }
-        for ch in p.ink.text[r.from..r.to].chars() {
-            let u: u32 = ch
-            let key = slot.to_u64() * 0x200000u64 + u.to_u64()
-            if known.lookup(key) is .Some(_) { continue }
-            known.insert(key, s.letter(slot, u))
+        for g in layout.strokes(s.e.book, s.e.faces, slot, p.ink.text[r.from..r.to]) {
+            let key = g.face.to_u64() * 0x200000u64 + g.glyph.to_u64()
+            if known.lookup(key) is .None { known.insert(key, s.letter(g.face, g.glyph)) }
         }
     } } } }
     let out: Vec<image.Image> = []
@@ -319,10 +317,10 @@ pub fn pictures_of(mut s: State, dpi: f32, only: Option<u64>) -> Result<Vec<imag
 }
 
 /// A letter's outline at size 1.
-priv fn State.letter(s: State, slot: u32, u: u32) -> Vec<Vec<paper.Pt>> {
+priv fn State.letter(s: State, slot: u32, glyph: u32) -> Vec<Vec<paper.Pt>> {
     let face: view font.Face = s.e.book.faces[slot.to_u64()]
     let .Some(data) = s.files.lookup(slot) else { return [] }
-    let loops = font.outline(data.view_of(), face.index, face.glyph(u)) catch { _ => [] }
+    let loops = font.outline(data.view_of(), face.index, glyph) catch { _ => [] }
     let q = paper.Path.new(0u32, paper.NO_INK, 0.0)
     for l in loops { trace(mut q, l, 0.0, 1.0 / face.units.to_f32()) }
     move q.pieces
@@ -331,13 +329,11 @@ priv fn State.letter(s: State, slot: u32, u: u32) -> Vec<Vec<paper.Pt>> {
 /// A run's outlines, from its start on the baseline.
 priv fn State.word(s: State, r: paper.Run, t: str, known: Map<u64, Vec<Vec<paper.Pt>>>) -> Vec<Vec<paper.Pt>> {
     let slot = if r.face == paper.PLAIN { 0u32 } else { r.face }
-    let face: view font.Face = s.e.book.faces[slot.to_u64()]
     let out: Vec<Vec<paper.Pt>> = []
-    let pen: f32 = 0.0
-    for ch in t.chars() {
-        let u: u32 = ch
-        if known.lookup(slot.to_u64() * 0x200000u64 + u.to_u64()) is .Some(loops) { for l in loops { let q: Vec<paper.Pt> = []; for p in l { q.push(paper.Pt { x: pen + p.x * r.size, y: p.y * r.size }) }; out.push(move q) } }
-        pen += face.advance(u).to_f32() * r.size / face.units.to_f32()
+    for g in layout.strokes(s.e.book, s.e.faces, slot, t) {
+        if known.lookup(g.face.to_u64() * 0x200000u64 + g.glyph.to_u64()) is .Some(loops) {
+            for l in loops { let q: Vec<paper.Pt> = []; for p in l { q.push(paper.Pt { x: (g.x + p.x) * r.size, y: (p.y - g.y) * r.size }) }; out.push(move q) }
+        }
     }
     out
 }

@@ -1,0 +1,655 @@
+/// Scripts whose letters change shape and place beside each other: Khmer, those of India, Burmese,
+/// Thai and Lao. Follows the published OpenType rules for each.
+namespace font
+
+/// A glyph of shaped text: the byte its cluster begins at, and how far it moves and steps, in font units.
+@derive(Copy, Eq, Show)
+pub struct Placed { pub glyph: u32, pub at: u32, pub step: i32, pub dx: i32, pub dy: i32 }
+
+/// Kind, a letter the font must have, the names of its rules, newest first.
+const SCRIPTS: [(u32, u32, str); 14] = [
+    (0x900u32, 0x915u32, "dev2 deva DFLT latn"), (0x980u32, 0x995u32, "bng2 beng DFLT latn"), (0xa00u32, 0xa15u32, "gur2 guru DFLT latn"),
+    (0xa80u32, 0xa95u32, "gjr2 gujr DFLT latn"), (0xb00u32, 0xb15u32, "ory2 orya DFLT latn"), (0xb80u32, 0xb95u32, "tml2 taml DFLT latn"),
+    (0xc00u32, 0xc15u32, "tel2 telu DFLT latn"), (0xc80u32, 0xc95u32, "knd2 knda DFLT latn"), (0xd00u32, 0xd15u32, "mlm2 mlym DFLT latn"),
+    (0xe00u32, 0xe01u32, "thai DFLT latn"), (0xe80u32, 0xe81u32, "lao DFLT latn"), (0x1000u32, 0x1000u32, "mym2 mymr DFLT latn"),
+    (0x1780u32, 0x1780u32, "khmr DFLT latn"), (0xd80u32, 0xd9au32, "sinh DFLT latn"),
+]
+
+/// The script a character needs shaping for, or 0.
+@inline
+pub fn script_of(c: u32) -> u32 {
+    if c < 0x900u32 || c >= 0x1800u32 { return 0u32 }
+    if c < 0xe00u32 { return c & 0xf80u32 }
+    if c < 0xf00u32 { return c & 0xf80u32 }
+    if c >= 0x1000u32 && c < 0x10a0u32 { return 0x1000u32 }
+    if c >= 0x1780u32 { return 0x1780u32 }
+    0u32
+}
+
+/// What goes on with the text of any script: spaces of no width, joiners, and the dotted circle.
+pub fn is_joiner(c: u32) -> bool { c == 0x200cu32 || c == 0x200du32 }
+
+// What a character does in its syllable.
+priv const X: u32 = 0u32
+priv const C: u32 = 1u32
+priv const V: u32 = 2u32
+priv const NUKTA: u32 = 3u32
+priv const H: u32 = 4u32
+priv const ZWNJ: u32 = 5u32
+priv const ZWJ: u32 = 6u32
+priv const M: u32 = 7u32
+priv const SM: u32 = 8u32
+priv const A: u32 = 10u32
+priv const HOLD: u32 = 11u32
+priv const RA: u32 = 15u32
+priv const CM: u32 = 16u32
+priv const REPHA: u32 = 17u32
+priv const VPRE: u32 = 20u32
+priv const VABV: u32 = 21u32
+priv const VBLW: u32 = 22u32
+priv const VPST: u32 = 23u32
+priv const ROBAT: u32 = 24u32
+priv const XG: u32 = 25u32
+priv const YG: u32 = 26u32
+priv const AS: u32 = 27u32
+priv const MY: u32 = 28u32
+priv const MR: u32 = 29u32
+priv const MW: u32 = 30u32
+priv const MH: u32 = 31u32
+priv const DB: u32 = 32u32
+priv const TONE: u32 = 33u32
+
+// Where it stands there.
+priv const START: u32 = 0u32
+priv const REPH: u32 = 1u32
+priv const PRE_M: u32 = 2u32
+priv const PRE_C: u32 = 3u32
+priv const BASE: u32 = 4u32
+priv const AFTER_MAIN: u32 = 5u32
+priv const BEFORE_SUB: u32 = 7u32
+priv const BELOW_C: u32 = 8u32
+priv const AFTER_SUB: u32 = 9u32
+priv const POST_C: u32 = 11u32
+priv const AFTER_POST: u32 = 12u32
+priv const SMVD: u32 = 13u32
+
+// Which features a glyph takes part in.
+priv const ALL: u32 = 1u32
+priv const RPHF: u32 = 2u32
+priv const HALF: u32 = 4u32
+priv const BLWF: u32 = 8u32
+priv const ABVF: u32 = 16u32
+priv const PSTF: u32 = 32u32
+priv const PREF: u32 = 64u32
+priv const CFAR: u32 = 128u32
+priv const INIT: u32 = 256u32
+
+priv fn khmer(c: u32) -> u32 {
+    if c == 0x179au32 { return RA }
+    if c <= 0x17b3u32 { return C }
+    match c {
+        0x17b6u32 => VPST
+        0x17b7u32 | 0x17b8u32 | 0x17b9u32 | 0x17bau32 | 0x17beu32 => VABV
+        0x17bbu32 | 0x17bcu32 | 0x17bdu32 => VBLW
+        0x17bfu32 | 0x17c0u32 | 0x17c4u32 | 0x17c5u32 => VPST
+        0x17c1u32 | 0x17c2u32 | 0x17c3u32 => VPRE
+        0x17c6u32 | 0x17cbu32 | 0x17cdu32 | 0x17ceu32 | 0x17cfu32 | 0x17d0u32 | 0x17d1u32 => XG
+        0x17c7u32 | 0x17c8u32 | 0x17ddu32 | 0x17d3u32 => YG
+        0x17c9u32 | 0x17cau32 | 0x17ccu32 => ROBAT
+        0x17d2u32 => H
+        _ => if c >= 0x17e0u32 && c <= 0x17e9u32 { HOLD } else { X }
+    }
+}
+
+priv fn burmese(c: u32) -> u32 {
+    if c == 0x101bu32 || c == 0x1004u32 || c == 0x105au32 { return RA }
+    if c <= 0x102au32 || c == 0x103fu32 || c == 0x104eu32 { return C }
+    match c {
+        0x102bu32 | 0x102cu32 | 0x1056u32 | 0x1057u32 | 0x1062u32 | 0x1067u32 | 0x1068u32 | 0x1083u32 => VPST
+        0x102du32 | 0x102eu32 | 0x1032u32 | 0x1033u32 | 0x1034u32 | 0x1035u32 | 0x1071u32 | 0x1072u32 | 0x1073u32 | 0x1074u32 | 0x1085u32 | 0x1086u32 | 0x109du32 => VABV
+        0x102fu32 | 0x1030u32 | 0x1058u32 | 0x1059u32 => VBLW
+        0x1031u32 | 0x1084u32 => VPRE
+        0x103au32 => AS
+        0x1039u32 => H
+        0x103bu32 | 0x105eu32 | 0x105fu32 => MY
+        0x103cu32 => MR
+        0x103du32 | 0x1082u32 => MW
+        0x103eu32 | 0x1060u32 => MH
+        0x1036u32 => A
+        0x1037u32 => DB
+        0x1038u32 | 0x1063u32 | 0x1064u32 | 0x108fu32 | 0x109au32 | 0x109bu32 | 0x109cu32 => TONE
+        _ => if (c >= 0x1069u32 && c <= 0x106du32) || (c >= 0x1087u32 && c <= 0x108du32) { TONE } else if c >= 0x1050u32 && !(c >= 0x1090u32 && c <= 0x1099u32) { C } else if c >= 0x1040u32 && c <= 0x1049u32 { HOLD } else if c >= 0x1090u32 { HOLD } else { X }
+    }
+}
+
+/// The scripts of India share one order of letters, each in a block of its own.
+priv fn indian(c: u32, kind: u32) -> u32 {
+    let o = c & 0x7fu32
+    if kind == 0xd80u32 {
+        if o <= 3u32 { return SM }
+        if o <= 0x19u32 { return V }
+        if o == 0x3bu32 { return RA }
+        if o <= 0x46u32 { return C }
+        if o == 0x4au32 { return H }
+        if (o >= 0x4fu32 && o <= 0x5fu32) || o == 0x72u32 || o == 0x73u32 { return M }
+        return if o >= 0x66u32 && o < 0x70u32 { HOLD } else { X }
+    }
+    if o == 0x30u32 || c == 0x9f0u32 { return RA }
+    if c == 0xb83u32 { return X }
+    if o <= 3u32 { return if (kind == 0xc00u32 || kind == 0xd00u32) && o == 0u32 { SM } else { SM } }
+    if o <= 0x14u32 || o == 0x60u32 || o == 0x61u32 { return V }
+    if o <= 0x39u32 { return C }
+    if o == 0x3au32 || o == 0x3bu32 { return if kind == 0x900u32 { M } else { X } }
+    if o == 0x3cu32 { return NUKTA }
+    if o == 0x3du32 { return X }
+    if o <= 0x4cu32 { return M }
+    if o == 0x4du32 { return H }
+    if c == 0x9ceu32 { return C }
+    if c == 0xd4eu32 { return REPHA }
+    if o == 0x4eu32 || o == 0x4fu32 { return if kind == 0x900u32 { M } else { X } }
+    if o >= 0x51u32 && o <= 0x54u32 { return if kind == 0x900u32 { A } else if c == 0xa51u32 { M } else if c == 0xd54u32 { C } else { X } }
+    if o >= 0x55u32 && o <= 0x57u32 { return if kind == 0xd00u32 && o != 0x57u32 { C } else { M } }
+    if o >= 0x58u32 && o <= 0x5fu32 { return C }
+    if o == 0x62u32 || o == 0x63u32 { return M }
+    if o >= 0x66u32 && o < 0x70u32 { return HOLD }
+    if kind == 0xa00u32 { return if o == 0x70u32 || o == 0x71u32 { SM } else if o == 0x75u32 { CM } else if o == 0x72u32 || o == 0x73u32 { C } else { X } }
+    if kind == 0x900u32 { return if o >= 0x78u32 { C } else if o >= 0x72u32 { V } else { X } }
+    if c == 0x9f1u32 || c == 0xb71u32 { return C }
+    if kind == 0xd00u32 && o >= 0x7au32 { return C }
+    X
+}
+
+fn category(c: u32, kind: u32) -> u32 {
+    if c == 0x200cu32 { return ZWNJ }
+    if c == 0x200du32 { return ZWJ }
+    if c == 0x25ccu32 || c == 0xa0u32 { return HOLD }
+    if script_of(c) != kind { return X }
+    match kind { 0x1780u32 => khmer(c), 0x1000u32 => burmese(c), 0xe00u32 | 0xe80u32 => X, _ => indian(c, kind) }
+}
+
+/// Which side of its letter a vowel sign goes, as a place in the syllable.
+priv fn sign_place(c: u32, kind: u32) -> u32 {
+    let o = c & 0x7fu32
+    match kind {
+        0x900u32 => if o == 0x3fu32 || o == 0x4eu32 { PRE_M } else { AFTER_SUB }
+        0x980u32 => if o == 0x3fu32 || o == 0x47u32 || o == 0x48u32 { PRE_M } else if (o >= 0x41u32 && o <= 0x44u32) || o == 0x62u32 || o == 0x63u32 { AFTER_SUB } else { AFTER_POST }
+        0xa00u32 => if o == 0x3fu32 { PRE_M } else { AFTER_POST }
+        0xa80u32 => if o == 0x3fu32 { PRE_M } else if o == 0x45u32 || o == 0x47u32 || o == 0x48u32 { AFTER_SUB } else { AFTER_POST }
+        0xb00u32 => if o == 0x47u32 { PRE_M } else if o == 0x3fu32 || o == 0x56u32 { AFTER_MAIN } else if (o >= 0x41u32 && o <= 0x44u32) || o == 0x62u32 || o == 0x63u32 { AFTER_SUB } else { AFTER_POST }
+        0xb80u32 => if o >= 0x46u32 && o <= 0x48u32 { PRE_M } else if o == 0x40u32 { AFTER_SUB } else { AFTER_POST }
+        0xc00u32 => if o == 0x43u32 || o == 0x44u32 { AFTER_SUB } else { BEFORE_SUB }
+        0xc80u32 => if o == 0x43u32 || o == 0x44u32 || o == 0x55u32 || o == 0x56u32 { AFTER_SUB } else { BEFORE_SUB }
+        0xd00u32 => if o >= 0x46u32 && o <= 0x48u32 { PRE_M } else { AFTER_POST }
+        _ => if o == 0x59u32 || o == 0x5bu32 { PRE_M } else { AFTER_POST }
+    }
+}
+
+/// A sign written in two parts, as both.
+priv fn halves(c: u32) -> (u32, u32) {
+    match c {
+        0x17beu32 | 0x17bfu32 | 0x17c0u32 | 0x17c4u32 | 0x17c5u32 => (0x17c1u32, c)
+        0x9cbu32 => (0x9c7u32, 0x9beu32)
+        0x9ccu32 => (0x9c7u32, 0x9d7u32)
+        0xb48u32 => (0xb47u32, 0xb56u32)
+        0xb4bu32 => (0xb47u32, 0xb3eu32)
+        0xb4cu32 => (0xb47u32, 0xb57u32)
+        0xbcau32 => (0xbc6u32, 0xbbeu32)
+        0xbcbu32 => (0xbc7u32, 0xbbeu32)
+        0xbccu32 => (0xbc6u32, 0xbd7u32)
+        0xc48u32 => (0xc46u32, 0xc56u32)
+        0xcc0u32 => (0xcbfu32, 0xcd5u32)
+        0xcc7u32 => (0xcc6u32, 0xcd5u32)
+        0xcc8u32 => (0xcc6u32, 0xcd6u32)
+        0xccau32 => (0xcc6u32, 0xcc2u32)
+        0xccbu32 => (0xccau32, 0xcd5u32)
+        0xd4au32 => (0xd46u32, 0xd3eu32)
+        0xd4bu32 => (0xd47u32, 0xd3eu32)
+        0xd4cu32 => (0xd46u32, 0xd57u32)
+        0xddau32 => (0xdd9u32, 0xdcau32)
+        0xddcu32 => (0xdd9u32, 0xdcfu32)
+        0xdddu32 => (0xddcu32, 0xdcau32)
+        0xddeu32 => (0xdd9u32, 0xddfu32)
+        _ => (c, 0u32)
+    }
+}
+
+priv fn does(k: Vec<Slot>, i: u64) -> u32 { if i < k.len() { k[i].cat } else { X } }
+priv fn one_of(k: Vec<Slot>, i: u64, a: u32, b: u32) -> bool { i < k.len() && (k[i].cat == a || k[i].cat == b) }
+
+/// The end of the syllable that begins at `i`, and whether it has a letter.
+priv fn syllable(k: Vec<Slot>, i: u64, kind: u32) -> (u64, bool) {
+    let n = k.len()
+    let p = i
+    if kind == 0x1780u32 {
+        let whole = one_of(k, p, C, RA) || does(k, p) == HOLD
+        if whole { p += 1u64; if one_of(k, p, ZWJ, ZWNJ) && does(k, p + 1u64) == ROBAT { p += 1u64 }; if does(k, p) == ROBAT { p += 1u64 } } else if does(k, p) == ROBAT { p += 1u64 }
+        while does(k, p) == H && one_of(k, p + 1u64, C, RA) { p += 2u64; if one_of(k, p, ZWJ, ZWNJ) && does(k, p + 1u64) == ROBAT { p += 1u64 }; if does(k, p) == ROBAT { p += 1u64 } }
+        if does(k, p) == H { return (p + 1u64, whole) }
+        // Signs in their order, each of which may be missing.
+        for s in 0..7u32 {
+            loop { let q = p; while one_of(k, q, ZWJ, ZWNJ) { q += 1u64 }; if does(k, q) == XG { p = q + 1u64 } else { break } }
+            let q = if s == 2u32 && one_of(k, p, ZWJ, ZWNJ) { p + 1u64 } else { p }
+            let want = match s { 0u32 => VPRE, 1u32 => VBLW, 2u32 => VABV, 3u32 => VPST, _ => 99u32 }
+            if does(k, q) == want { p = q + 1u64 }
+        }
+        if does(k, p) == H && one_of(k, p + 1u64, C, RA) { p += 2u64 }
+        while does(k, p) == YG { p += 1u64 }
+        return (p, whole)
+    }
+    if kind == 0x1000u32 {
+        if does(k, p) == RA && does(k, p + 1u64) == AS && does(k, p + 2u64) == H { p += 3u64 }
+        let whole = one_of(k, p, C, RA) || does(k, p) == HOLD
+        if whole { p += 1u64 }
+        while does(k, p) == H && one_of(k, p + 1u64, C, RA) { p += 2u64 }
+        if does(k, p) == H { return (p + 1u64, whole) }
+        while does(k, p) == AS { p += 1u64 }
+        for want in [MY, MR, MW, MH] { if does(k, p) == want { p += 1u64; if does(k, p) == AS && want != MR { p += 1u64 } } }
+        while does(k, p) == VPRE { p += 1u64 }
+        loop { if one_of(k, p, VABV, VBLW) || one_of(k, p, A, DB) || one_of(k, p, VPST, AS) || does(k, p) == MH { p += 1u64 } else { break } }
+        while one_of(k, p, TONE, DB) || one_of(k, p, A, AS) { p += 1u64 }
+        while one_of(k, p, ZWJ, ZWNJ) { p += 1u64 }
+        return (p, whole)
+    }
+    if does(k, p) == REPHA { p += 1u64 }
+    // A leading ra and its mark can stand before a vowel letter.
+    if does(k, p) == RA && does(k, p + 1u64) == H && (does(k, p + 2u64) == V || does(k, p + 2u64) == HOLD) { p += 2u64 }
+    let whole = one_of(k, p, C, RA) || one_of(k, p, V, HOLD)
+    let letter = one_of(k, p, C, RA)
+    if whole { p += 1u64; if letter && does(k, p) == ZWJ { p += 1u64 } }
+    while does(k, p) == NUKTA { p += 1u64 }
+    loop {
+        let q = if one_of(k, p, ZWJ, ZWNJ) { p + 1u64 } else { p }
+        if does(k, q) != H { break }
+        q += 1u64
+        if does(k, q) == ZWJ { q += 1u64; if does(k, q) == NUKTA { q += 1u64 } }
+        if !one_of(k, q, C, RA) { break }
+        p = q + 1u64
+        if does(k, p) == ZWJ { p += 1u64 }
+        while does(k, p) == NUKTA { p += 1u64 }
+    }
+    if does(k, p) == CM { p += 1u64 }
+    let q = if one_of(k, p, ZWJ, ZWNJ) { p + 1u64 } else { p }
+    if does(k, q) == H { p = q + 1u64; if one_of(k, p, ZWJ, ZWNJ) { p += 1u64 } } else {
+        loop {
+            let q = p
+            while one_of(k, q, ZWJ, ZWNJ) { q += 1u64 }
+            if does(k, q) != M { break }
+            p = q + 1u64
+            if does(k, p) == NUKTA { p += 1u64 }
+            if does(k, p) == H { p += 1u64 }
+        }
+    }
+    let q = if one_of(k, p, ZWJ, ZWNJ) { p + 1u64 } else { p }
+    if does(k, q) == SM { p = q + 1u64; if does(k, p) == SM { p += 1u64 }; if does(k, p) == ZWNJ { p += 1u64 } }
+    while does(k, p) == A { p += 1u64 }
+    (p, whole)
+}
+
+/// Shapes text of one script. Characters of other kinds in it stand as they are.
+pub fn Face.place(f: Face, text: str) -> Vec<Placed> {
+    let kind: u32 = 0u32
+    for c in text.chars() { let u: u32 = c; if script_of(u) != 0u32 { kind = script_of(u); break } }
+    let j: view Joins = f.joins
+    let plain = Rules { kind: 0u32, sub: [], pos: [] }
+    let at: u64 = 0u64
+    while at < j.rules.len() && j.rules[at].kind != kind { at += 1u64 }
+    let r: view Rules = if at < j.rules.len() { j.rules[at] } else { plain }
+    let k = f.slots(text, kind)
+    if kind == 0xe00u32 || kind == 0xe80u32 {
+        for name in ["locl", "ccmp"] { for x in r.named(name) { j.apply(mut k, x, ALL, false, false) } }
+        j.together(r, mut k, ["calt", "clig", "liga", "rlig", "rclt"], ALL, false)
+    } else if kind != 0u32 {
+        // Clusters: everything in a syllable belongs to its first character.
+        let ends: Vec<(u64, u64)> = []
+        let i: u64 = 0u64
+        let n: u32 = 1u32
+        let dot = f.glyph(0x25ccu32)
+        while i < k.len() {
+            let (to, whole) = syllable(k, i, kind)
+            if to <= i { k[i].syl = n; ends.push((i, i + 1u64)); i += 1u64; n += 1u32; continue }
+            // A sign with no letter stands on a dotted circle.
+            if !whole && dot != 0u32 && !is_joiner(k[i].c) {
+                k.insert(i, Slot { glyph: dot, c: 0x25ccu32, at: k[i].at, mask: ALL, cat: HOLD }) catch { _ => {} }
+                to += 1u64
+            }
+            for x in i..to { k[x].syl = n; k[x].at = k[i].at }
+            ends.push((i, to))
+            i = to
+            n += 1u32
+        }
+        for name in ["locl", "ccmp"] { for x in r.named(name) { j.apply(mut k, x, ALL, true, false) } }
+        spans_of(k, mut ends)
+        for e in ends { match kind {
+            0x1780u32 => order_khmer(mut k, e.0, e.1)
+            0x1000u32 => order_burmese(mut k, e.0, e.1)
+            _ => order_indian(f, j, r, mut k, e.0, e.1, kind)
+        } }
+        if kind == 0x1780u32 {
+            j.stage(r, mut k, [("pref", PREF), ("blwf", BLWF), ("abvf", ABVF), ("pstf", PSTF), ("cfar", CFAR)])
+        } else if kind == 0x1000u32 {
+            j.stage(r, mut k, [("rphf", ALL)]); j.stage(r, mut k, [("pref", ALL)]); j.stage(r, mut k, [("blwf", ALL)]); j.stage(r, mut k, [("pstf", ALL)])
+        } else {
+            j.stage(r, mut k, [("nukt", ALL)])
+            j.stage(r, mut k, [("akhn", ALL)])
+            j.stage(r, mut k, [("rphf", RPHF)])
+            j.stage(r, mut k, [("rkrf", ALL)])
+            j.stage(r, mut k, [("pref", PREF)])
+            j.stage(r, mut k, [("blwf", BLWF)])
+            j.stage(r, mut k, [("abvf", ABVF)])
+            j.stage(r, mut k, [("half", HALF)])
+            j.stage(r, mut k, [("pstf", PSTF)])
+            j.stage(r, mut k, [("vatu", ALL)])
+            j.stage(r, mut k, [("cjct", ALL)])
+            spans_of(k, mut ends)
+            for e in ends { settle(mut k, e.0, e.1, kind) }
+        }
+        if kind == 0x1000u32 { j.together(r, mut k, ["pres", "abvs", "blws", "psts"], ALL, false) } else { j.stage(r, mut k, [("init", INIT), ("pres", ALL), ("abvs", ALL), ("blws", ALL), ("psts", ALL), ("haln", ALL)]) }
+        if kind == 0x1780u32 { j.together(r, mut k, ["calt", "clig", "rlig", "rclt"], ALL, false) } else { j.together(r, mut k, ["calt", "clig", "liga", "rlig", "rclt"], ALL, false) }
+    }
+    // Joiners have done their work.
+    k.retain({ s => !is_joiner(s.c) || s.ligated })
+    for s in mut k { s.step = f.glyph_advance(s.glyph).to_i32(); s.dx = 0i32; s.dy = 0i32 }
+    if kind == 0x1000u32 || kind == 0xd80u32 { for s in mut k { if j.sort_of(s.glyph) == 3u32 { s.step = 0i32 } } }
+    for x in r.pos { j.apply(mut k, x, ALL, false, true) }
+    if kind == 0xe00u32 || kind == 0xe80u32 || kind == 0u32 { for s in mut k { if j.sort_of(s.glyph) == 3u32 { s.step = 0i32 } } }
+    for i in 0..k.len() {
+        if k[i].hang == 0u32 { continue }
+        let on = i - std.num.min(k[i].hang.to_u64(), i)
+        k[i].dx += k[on].dx
+        k[i].dy += k[on].dy
+        for x in on..i { k[i].dx -= k[x].step }
+    }
+    let out: Vec<Placed> = Vec.with_capacity(k.len())
+    for s in k { out.push(Placed { glyph: s.glyph, at: s.at, step: s.step, dx: s.dx, dy: s.dy }) }
+    out
+}
+
+/// The text as glyphs, one a character, with split signs as two.
+priv fn Face.slots(f: Face, text: str, kind: u32) -> Vec<Slot> {
+    let k: Vec<Slot> = []
+    let at: u64 = 0u64
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let c: u32 = d.c
+        if c == 0xe33u32 || c == 0xeb3u32 {
+            // Sara am is a ring over the letter, under any tone mark, and a sara aa.
+            let low = c - 0xe33u32
+            let i = k.len()
+            while i > 0u64 && ((k[i - 1u64].c >= 0xe48u32 + low && k[i - 1u64].c <= 0xe4eu32 + low) || (k[i - 1u64].c >= 0xe34u32 + low && k[i - 1u64].c <= 0xe37u32 + low) || k[i - 1u64].c == 0xe31u32 + low) { i -= 1u64 }
+            let first = if i < k.len() { k[i].at } else { at.to_u32() }
+            let ring = 0xe4du32 + low
+            k.insert(i, Slot { glyph: f.glyph(ring), c: ring, at: first, mask: ALL }) catch { _ => {} }
+            k.push(Slot { glyph: f.glyph(0xe32u32 + low), c: 0xe32u32 + low, at: at.to_u32(), mask: ALL })
+            at += d.len
+            continue
+        }
+        // One vowel is written as two characters.
+        if c == 0x102eu32 && k.len() > 0u64 && k[k.len() - 1u64].c == 0x1025u32 && f.glyph(0x1026u32) != 0u32 { let n = k.len() - 1u64; k[n].c = 0x1026u32; k[n].glyph = f.glyph(0x1026u32); at += d.len; continue }
+        let todo: Vec<u32> = [c]
+        while todo.try_pop() is .Some(u) {
+            let (a, b) = if script_of(u) == kind { halves(u) } else { (u, 0u32) }
+if b != 0u32 && f.glyph(a) != 0u32 {
+                if b != u { todo.push(b); todo.push(a); continue }
+                k.push(Slot { glyph: f.glyph(a), c: a, at: at.to_u32(), mask: ALL, cat: category(a, kind) })
+            }
+            k.push(Slot { glyph: f.glyph(u), c: u, at: at.to_u32(), mask: ALL, cat: category(u, kind) })
+        }
+        at += d.len
+    }
+    // The dot below comes before the stroke above, however they were typed.
+    if kind == 0x1000u32 {
+        for i in 1u64..std.num.max(k.len(), 1u64) { if k[i].c == 0x1037u32 && k[i - 1u64].c == 0x103au32 { k.swap(i - 1u64, i); let q = k[i].at; k[i].at = k[i - 1u64].at; k[i - 1u64].at = std.num.min(q, k[i].at) } }
+    }
+    // Thai and Lao marks belong to the letter before them.
+    if kind == 0xe00u32 || kind == 0xe80u32 {
+        for i in 1u64..std.num.max(k.len(), 1u64) { let o = k[i].c & 0x7fu32; if script_of(k[i].c) == kind && (o == 0x31u32 || (o >= 0x34u32 && o <= 0x3cu32) || (o >= 0x47u32 && o <= 0x4eu32)) { k[i].at = k[i - 1u64].at } }
+    }
+    k
+}
+
+/// Where each syllable now begins and ends.
+priv fn spans_of(k: Vec<Slot>, mut ends: Vec<(u64, u64)>) {
+    ends.clear()
+    let i: u64 = 0u64
+    while i < k.len() {
+        let to = i
+        while to < k.len() && k[to].syl == k[i].syl { to += 1u64 }
+        ends.push((i, to))
+        i = to
+    }
+}
+
+/// Applies features at once: their lists in the order the font keeps them.
+priv fn Joins.stage(j: Joins, r: Rules, mut k: Vec<Slot>, names: [(str, u32)]) {
+    let all: Vec<(u32, u32)> = []
+    for n in names { for x in r.named(n.0) { let had = false; for a in mut all { if a.0 == x { a.1 |= n.1; had = true } }; if !had { all.push((x, n.1)) } } }
+    all.sort_by_key({ a => a.0 })
+    for a in all { j.apply(mut k, a.0, a.1, true, false) }
+}
+
+priv fn Joins.together(j: Joins, r: Rules, mut k: Vec<Slot>, names: [str], mask: u32, syl: bool) {
+    let all: Vec<u32> = []
+    for n in names { for x in r.named(n) { if !all.contains(x) { all.push(x) } } }
+    all.sort()
+    for x in all { j.apply(mut k, x, mask, syl, false) }
+}
+
+/// Moves one glyph, sliding those between.
+priv fn slide(mut k: Vec<Slot>, from: u64, to: u64) {
+    let s = k.remove(from) catch { _ => return }
+    k.insert(to, move s) catch { _ => {} }
+}
+
+priv fn order_khmer(mut k: Vec<Slot>, a: u64, b: u64) {
+    for i in a + 1u64..std.num.max(b, a + 1u64) { k[i].mask |= BLWF | ABVF | PSTF }
+    let feet: u32 = 0u32
+    let i = a + 1u64
+    while i < b {
+        if k[i].cat == H && feet <= 2u32 && i + 1u64 < b {
+            feet += 1u32
+            if k[i + 1u64].cat == RA {
+                // A ro below goes before everything.
+                k[i].mask |= PREF
+                k[i + 1u64].mask |= PREF
+                slide(mut k, i, a)
+                slide(mut k, i + 1u64, a + 1u64)
+                for x in i + 2u64..std.num.max(b, i + 2u64) { k[x].mask |= CFAR }
+                feet = 2u32
+            }
+        } else if k[i].cat == VPRE { slide(mut k, i, a) }
+        i += 1u64
+    }
+}
+
+priv fn order_burmese(mut k: Vec<Slot>, a: u64, b: u64) {
+    let kinzi = a + 3u64 <= b && k[a].cat == RA && k[a + 1u64].cat == AS && k[a + 2u64].cat == H
+    let from = if kinzi { a + 3u64 } else { a }
+    let base = from
+    while base < b && !(k[base].cat == C || k[base].cat == RA || k[base].cat == HOLD) { base += 1u64 }
+    if base == b { base = std.num.min(from, b - 1u64) }
+    if kinzi { for i in a..from { k[i].pos = AFTER_MAIN } }
+    for i in from..base { k[i].pos = PRE_C }
+    if base < b { k[base].pos = BASE }
+    let pos = AFTER_MAIN
+    for i in base + 1u64..std.num.max(b, base + 1u64) {
+        let c = k[i].cat
+        if c == MR { k[i].pos = PRE_C; continue }
+        if c == VPRE { k[i].pos = PRE_M; continue }
+        if pos == AFTER_MAIN && c == VBLW { pos = BELOW_C } else if pos == BELOW_C && c == A { k[i].pos = BEFORE_SUB; continue } else if pos == BELOW_C && c != VBLW { pos = AFTER_SUB }
+        k[i].pos = pos
+    }
+    arrange(mut k, a, b)
+}
+
+/// Sorts a syllable by place, keeping the order of equals.
+priv fn arrange(mut k: Vec<Slot>, a: u64, b: u64) {
+    for i in a + 1u64..std.num.max(b, a + 1u64) {
+        let to = i
+        while to > a && k[to - 1u64].pos > k[i].pos { to -= 1u64 }
+        if to < i { slide(mut k, i, to) }
+    }
+    // Several signs before a letter go nearest first.
+    let x = a
+    while x < b && k[x].pos != PRE_M { x += 1u64 }
+    let y = x
+    while y < b && k[y].pos == PRE_M { y += 1u64 }
+    let n = x
+    while n + 1u64 < y { slide(mut k, y - 1u64, n); n += 1u64 }
+}
+
+priv fn is_letter(c: u32) -> bool { c == C || c == RA || c == CM || c == V || c == HOLD }
+
+priv fn order_indian(f: Face, j: Joins, r: Rules, mut k: Vec<Slot>, a: u64, b: u64, kind: u32) {
+    if !is_letter(k[a].cat) && k[a].cat != REPHA { return }
+    let virama = f.glyph(if kind == 0xd80u32 { 0xdcau32 } else { kind + 0x4du32 })
+    let (below, post, pref, vatu) = (r.named("blwf"), r.named("pstf"), r.named("pref"), r.named("vatu"))
+    for i in a..b {
+        let c = k[i].cat
+        k[i].pos = if k[i].c == 0xb01u32 { BEFORE_SUB } else if c == M { sign_place(k[i].c, kind) } else if c == SM || c == A { SMVD } else if c == C || c == RA {
+            let g = k[i].glyph
+            if j.would(below, virama, g) || j.would(below, g, virama) || j.would(vatu, virama, g) || j.would(vatu, g, virama) { BELOW_C } else if j.would(post, virama, g) || j.would(post, g, virama) || j.would(pref, virama, g) || j.would(pref, g, virama) { POST_C } else { BASE }
+        } else if is_letter(c) { BASE } else { SMVD + 1u32 }
+    }
+    // The letter the others gather round: the last that has no form below or after another.
+    let reph = false
+    let limit = a
+    if k[a].cat == REPHA { reph = true; limit = a + 1u64 } else if b >= a + 3u64 && k[a].cat == RA && k[a + 1u64].cat == H && kind != 0xd80u32 && kind != 0xc00u32 && !is_joiner(k[a + 2u64].c) && j.would(r.named("rphf"), k[a].glyph, virama) {
+        reph = true
+        limit = a + 2u64
+    } else if (kind == 0xc00u32 || kind == 0xd80u32) && b >= a + 4u64 && k[a].cat == RA && k[a + 1u64].cat == H && k[a + 2u64].cat == ZWJ {
+        reph = true
+        limit = a + 3u64
+    }
+    let base = if reph { a } else { b }
+    let i = b
+    let seen = false
+    while i > limit {
+        i -= 1u64
+        if is_letter(k[i].cat) {
+            if k[i].pos != BELOW_C && (k[i].pos != POST_C || seen) { base = i; break }
+            if k[i].pos == BELOW_C { seen = true }
+            base = i
+        } else if i > a && k[i].cat == ZWJ && k[i - 1u64].cat == H { break }
+    }
+    if reph && base == a && b - limit <= 2u64 { reph = false }
+    for x in a..base { k[x].pos = std.num.min(PRE_C, k[x].pos) }
+    if base < b { k[base].pos = BASE }
+    if reph { k[a].pos = REPH }
+    // What has no place of its own stays with what stands before it.
+    let last = START
+    for x in a..b {
+        let c = k[x].cat
+        if c == ZWJ || c == ZWNJ || c == NUKTA || c == CM || c == H {
+            k[x].pos = last
+            if c == H && last == PRE_M { let y = x; while y > a { y -= 1u64; if k[y].pos != PRE_M { k[x].pos = k[y].pos; break } } }
+        } else if k[x].pos != SMVD { last = k[x].pos }
+    }
+    let done = base
+    for x in base + 1u64..std.num.max(b, base + 1u64) {
+        if is_letter(k[x].cat) { for y in done + 1u64..x { if k[y].pos < SMVD { k[y].pos = k[x].pos } }; done = x } else if k[x].cat == M { done = x }
+    }
+    arrange(mut k, a, b)
+    base = a
+    while base < b && k[base].pos != BASE { base += 1u64 }
+    let early = if kind == 0xc00u32 || kind == 0xc80u32 { HALF } else { HALF | BLWF }
+    for x in a..b { k[x].mask |= if k[x].pos == REPH { RPHF } else if x < base { early } else if x > base { BLWF | ABVF | PSTF } else { 0u32 } }
+    if !pref.is_empty() {
+        for x in base + 1u64..std.num.max(b, base + 1u64) { if x + 1u64 < b && j.would(pref, k[x].glyph, k[x + 1u64].glyph) { k[x].mask |= PREF; k[x + 1u64].mask |= PREF; break } }
+    }
+    for x in a + 1u64..std.num.max(b, a + 1u64) {
+        if k[x].cat != ZWNJ { continue }
+        let y = x
+        loop { y -= 1u64; k[y].mask &= HALF ^ 0xffffffffu32; if y <= a || is_letter(k[y].cat) { break } }
+    }
+}
+
+priv fn signs(s: Slot) -> bool { !s.ligated && (s.cat == M || s.cat == H) }
+priv fn mute(s: Slot) -> bool { s.cat == H && !s.ligated }
+
+/// Puts signs, the ra above and the ra before in their final places, once letters are joined.
+priv fn settle(mut k: Vec<Slot>, a: u64, b: u64, kind: u32) {
+    let south = kind == 0xb80u32 || kind == 0xd00u32
+    let base = a
+    let pref = false
+    for i in a..b { if k[i].mask & PREF != 0u32 { pref = true } }
+    while base < b {
+        if k[base].pos < BASE { base += 1u64; continue }
+        if pref {
+            for i in base + 1u64..std.num.max(b, base + 1u64) {
+                if k[i].mask & PREF == 0u32 { continue }
+                if !(k[i].ligated && !k[i].split) { base = i; while base < b && mute(k[base]) { base += 1u64 }; if base < b { k[base].pos = BASE }; pref = false }
+                break
+            }
+            if base == b { break }
+        }
+        if kind == 0xd00u32 {
+            let i = base + 1u64
+            while i < b {
+                while i < b && is_joiner(k[i].c) { i += 1u64 }
+                if i == b || !mute(k[i]) { break }
+                i += 1u64
+                while i < b && is_joiner(k[i].c) { i += 1u64 }
+                if i < b && is_letter(k[i].cat) && !k[i].ligated && k[i].pos == BELOW_C { base = i; k[base].pos = BASE }
+                i += 1u64
+            }
+        }
+        if a < base && k[base].pos > BASE { base -= 1u64 }
+        break
+    }
+    if base == b && a < base && k[base - 1u64].cat == ZWJ { base -= 1u64 }
+    if base < b { while a < base && (k[base].cat == NUKTA || mute(k[base])) { base -= 1u64 } }
+    // Signs before the letter move up to it past letters that didn't join.
+    if a + 1u64 < b && a < base {
+        let to = if base == b { std.num.max(base, a + 2u64) - 2u64 } else { base - 1u64 }
+        if !south {
+            loop {
+                while to > a && !signs(k[to]) { to -= 1u64 }
+                if mute(k[to]) && k[to].pos != PRE_M {
+                    if to + 1u64 < b && k[to + 1u64].cat == ZWJ && to > a { to -= 1u64; continue }
+                } else { to = a }
+                break
+            }
+        }
+        if a < to && k[to].pos != PRE_M {
+            let i = to
+            while i > a {
+                if k[i - 1u64].pos == PRE_M {
+                    let old = i - 1u64
+                    if old < base && base <= to { base -= 1u64 }
+                    slide(mut k, old, to)
+                    if to > a { to -= 1u64 }
+                }
+                i -= 1u64
+            }
+        }
+    }
+    if a + 1u64 < b && k[a].pos == REPH && ((k[a].cat == REPHA) != (k[a].ligated && !k[a].split)) {
+        let where = match kind { 0x980u32 => AFTER_SUB, 0xb00u32 | 0xd00u32 => AFTER_MAIN, 0xa00u32 => BEFORE_SUB, 0xb80u32 | 0xc00u32 | 0xc80u32 | 0xd80u32 => AFTER_POST, _ => 10u32 }
+        let to = b
+        let x = a + 1u64
+        while x < base && !mute(k[x]) { x += 1u64 }
+        if x < base { if x + 1u64 < base && is_joiner(k[x + 1u64].c) { x += 1u64 }; to = x }
+        if to == b && where == AFTER_MAIN && base < b { to = base; while to + 1u64 < b && k[to + 1u64].pos <= AFTER_MAIN { to += 1u64 } }
+        if to == b && where == AFTER_SUB && base < b { to = base; while to + 1u64 < b && !(k[to + 1u64].pos == POST_C || k[to + 1u64].pos == AFTER_POST || k[to + 1u64].pos >= SMVD) { to += 1u64 } }
+        if to == b {
+            to = b - 1u64
+            while to > a && k[to].pos >= SMVD { to -= 1u64 }
+            if mute(k[to]) { let e = to; for i in base + 1u64..std.num.max(e, base + 1u64) { if k[i].cat == M { to -= 1u64 } } }
+        }
+        slide(mut k, a, to)
+        if a < base && base <= to { base -= 1u64 }
+    }
+    if pref && base + 1u64 < b {
+        for i in base + 1u64..b {
+            if k[i].mask & PREF == 0u32 { continue }
+            if k[i].ligated && !k[i].split {
+                let to = base
+                if !south { while to > a && !signs(k[to - 1u64]) { to -= 1u64 } }
+                if to > a && mute(k[to - 1u64]) && to < b && is_joiner(k[to].c) { to += 1u64 }
+                slide(mut k, i, to)
+            }
+            break
+        }
+    }
+    if k[a].pos == PRE_M && (a == 0u64 || (script_of(k[a - 1u64].c) == 0u32 && !is_joiner(k[a - 1u64].c))) { k[a].mask |= INIT }
+}

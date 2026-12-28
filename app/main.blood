@@ -92,6 +92,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     if args.len() >= 3u64 && args[0u64] == "run" { return run_commands(args) }
     if args.len() == 3u64 && args[0u64] == "convert" { return convert(args[1u64], args[2u64]) }
     if args.len() == 1u64 && args[0u64] == "commands" { return list_commands() }
+    if args.len() == 4u64 && args[0u64] == "--shape" { return shape_lines(args[1u64], args[2u64], args[3u64]) }
     if args.len() == 2u64 && args[0u64] == "--bench" { return bench(args[1u64]) }
     let path = ""
     // Commands to carry out once the window is open.
@@ -567,4 +568,16 @@ pub fn State.check_words(mut s: State) {
         while n < s.page_count() && !s.past(s.sheet(n)) { for x in s.e.l.pages[n].slices { all.push(x.para.to_u64()) }; n += 1u64 }
     }
     let _ = s.e.proofread(all)
+}
+
+/// Prints how each line of a file is shaped in one font, to compare with other programs.
+priv fn shape_lines(file: str, index: str, words: str) -> u8 needs { std.sys.Host } {
+    let b = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => return 1u8 }
+    let t = std.sys.Fs.read(words) catch { std.sys.IoError { .. } => return 1u8 }
+    let f = font.Face.parse(b, std.num.parse_u64(index) ?? 0u64) catch { font.Error.NotAFont | font.Error.Truncated => return 1u8 }
+    let out = ""
+    let text = std.bytes.to_str(t.view_of()) catch { _ => return 1u8 }
+    for line in text.split("\n") { for p in f.place(line) { out.push("${p.glyph}@${p.at}:${p.step},${p.dx},${p.dy} ") }; out.push("\n") }
+    let _ = try std.sys.Stdio.write_out(std.bytes.of_str(out))
+    0u8
 }

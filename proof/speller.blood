@@ -17,6 +17,17 @@ pub struct Speller {
     letters: str
     long: bool, numbers: bool
     hidden: u32, partial: u32, needy: u32, banned: u32
+    /// The writing systems its words are in.
+    scripts: Vec<u32> = []
+}
+
+/// A number for a character's writing system; all Latin letters share one.
+priv fn script(c: u32) -> u32 { if c < 0x250u32 || (c >= 0x2000u32 && c < 0x2070u32) || (c >= 0x1e00u32 && c < 0x1f00u32) { 0u32 } else if c >= 0x1f00u32 && c < 0x2000u32 { 7u32 } else if c >= 0x500u32 && c < 0x530u32 { 8u32 } else { c >> 7u32 } }
+
+/// Whether a dictionary is for a word's writing system at all.
+pub fn Speller.reads(s: Speller, word: str) -> bool {
+    for c in word.chars() { let u: u32 = c; if u >= 0x250u32 && !s.scripts.contains(script(u)) { return false } }
+    true
 }
 
 /// What a flag field names, in whichever of the format's notations the dictionary uses.
@@ -109,6 +120,7 @@ pub fn Speller.read(aff: str, dic: str) -> Speller {
         let word = line[0u64..at].clone()
         let f = if slash < end { s.flags(line[slash + 1u64..end].trim()) } else { [] }
         if s.words.lookup(word) is .Some(old) { for x in old { f.push(x) } }
+        for c in word.chars() { let u: u32 = c; if u >= 0x250u32 { let k = script(u); if !s.scripts.contains(k) { s.scripts.push(k) } }; break }
         s.words.insert(word, move f)
     }
     s

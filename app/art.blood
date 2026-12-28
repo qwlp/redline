@@ -94,20 +94,17 @@ pub fn finish_turn(s: State, mut v: paper.Ink, m: paper.Mark, turn: u32, x: f32,
         let ink = s.toned(r.color)
         let n = art.paths.len()
         if n == 0u64 || art.paths[n - 1u64].fill != ink { art.paths.push(paper.Path.new(ink, paper.NO_INK, 0.0)); n += 1u64 }
-        let pen: f32 = 0.0
-        for ch in v.text[r.from..r.to].clone().chars() {
-            let u: u32 = ch
-            let one = s.e.faces.having(s.e.book, slot, u)
+        for g in layout.strokes(s.e.book, s.e.faces, slot, v.text[r.from..r.to]) {
+            let one = g.face
             let face: view font.Face = s.e.book.faces[one.to_u64()]
             let z = r.size / face.units.to_f32()
             if s.files.lookup(one) is .Some(data) {
-                let loops = font.outline(data.view_of(), face.index, face.glyph(u)) catch { _ => [] }
+                let loops = font.outline(data.view_of(), face.index, g.glyph) catch { _ => [] }
                 let q = paper.Path.new(ink, paper.NO_INK, 0.0)
-                for l in loops { trace(mut q, l, pen, z) }
-                for piece in mut q.pieces { for t in mut piece { let e = layout.turn_out(r.turn, t.x, t.y); t.x = r.x + e.0; t.y = r.base + e.1 } }
+                for l in loops { trace(mut q, l, g.x * r.size, z) }
+                for piece in mut q.pieces { for t in mut piece { let e = layout.turn_out(r.turn, t.x, t.y - g.y * r.size); t.x = r.x + e.0; t.y = r.base + e.1 } }
                 art.paths[n - 1u64].pieces.append_move(std.mem.take(mut q.pieces))
             } else if !v.wants.contains(one) { v.wants.push(one) }
-            pen += face.advance(u).to_f32() * z
         }
         count += 1u64
     }
@@ -211,16 +208,16 @@ priv fn letters(s: State, a: doc.Drawing, w: f32, h: f32) -> paper.Path {
     let own = s.letter_slot(a)
     let x: f32 = 0.0
     // An em of a hundred units, so curves are cut finely enough at any size.
-    for c in a.text.chars() {
-        let u: u32 = c
-        let slot = s.e.faces.having(s.e.book, own, u)
+    for g in layout.strokes(s.e.book, s.e.faces, own, a.text) {
+        let slot = g.face
         let face: view font.Face = s.e.book.faces[slot.to_u64()]
         let z = 100.0 / face.units.to_f32()
         if s.files.lookup(slot) is .Some(data) {
-            let loops = font.outline(data.view_of(), face.index, face.glyph(u)) catch { _ => [] }
-            for l in loops { trace(mut p, l, x, z) }
+            let loops = font.outline(data.view_of(), face.index, g.glyph) catch { _ => [] }
+            let n = p.pieces.len()
+            for l in loops { trace(mut p, l, x + g.x * 100.0, z) }
+            for k in n..p.pieces.len() { for t in mut p.pieces[k] { t.y -= g.y * 100.0 } }
         }
-        x += face.advance(u).to_f32() * z
     }
     // Fill the box with the letters themselves, whatever space the font leaves around them.
     let (x0, y0, x1, y1) = p.extent()
@@ -293,6 +290,23 @@ pub fn paint_wide(s: State, mut v: paper.Ink, text: str, slot: u32, size: f32, c
     let p = paper.Path.new(ink, paper.NO_INK, 0.0)
     let wide = c.stretch.to_f32() / 100.0
     let pen: f32 = 0.0
+    if layout.joins(text) {
+        for g in layout.strokes(s.e.book, s.e.faces, slot, text) {
+            if s.files.lookup(g.face) is .Some(data) {
+                let face: view font.Face = s.e.book.faces[g.face.to_u64()]
+                let loops = font.outline(data.view_of(), face.index, g.glyph) catch { _ => [] }
+                let q = paper.Path.new(ink, paper.NO_INK, 0.0)
+                for l in loops { trace(mut q, l, 0.0, size / face.units.to_f32()) }
+                for piece in move q.pieces { let made: Vec<paper.Pt> = []; for t in piece { made.push(paper.Pt { x: (g.x * size + t.x) * wide, y: t.y - g.y * size }) }; p.pieces.push(move made) }
+            } else if !v.wants.contains(g.face) { v.wants.push(g.face) }
+            pen = (g.x + g.step) * size * wide
+        }
+        if p.pieces.is_empty() { return }
+        let a = paper.Art { x, y: base, w: pen, h: size, paths: [move p] }
+        a.trim()
+        v.letters(move a)
+        return
+    }
     for ch in text.chars() {
         let raw: u32 = ch
         let (u, part) = layout.shown(raw, c.caps is .On, c.small_caps is .On)

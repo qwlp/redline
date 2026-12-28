@@ -1,0 +1,559 @@
+/// Reads a font's own rules for joining letters (GSUB) and placing marks (GPOS), and applies them.
+namespace font
+
+/// No glyph, class or place.
+priv const NONE: u32 = 0xffffffffu32
+
+/// One glyph being shaped.
+struct Slot {
+    glyph: u32
+    /// The character it came from and where that is in the text.
+    c: u32
+    at: u32
+    /// Which features apply.
+    mask: u32
+    syl: u32 = 0u32
+    cat: u32 = 0u32
+    pos: u32 = 0u32
+    ligated: bool = false
+    split: bool = false
+    lig: u32 = 0u32
+    comp: u32 = 0u32
+    step: i32 = 0i32
+    dx: i32 = 0i32
+    dy: i32 = 0i32
+    /// How many glyphs back the one it hangs on is.
+    hang: u32 = 0u32
+}
+
+/// One script's rules in one font.
+struct Rules { kind: u32, sub: Vec<(u32, Vec<u32>)>, pos: Vec<u32> }
+
+struct Joins { gsub: Vec<u8>, gpos: Vec<u8>, gdef: Vec<u8>, rules: Vec<Rules> }
+
+fn no_joins() -> Joins { Joins { gsub: [], gpos: [], gdef: [], rules: [] } }
+
+/// Two and four bytes of a table; damaged tables read as zeros past their end.
+@inline
+priv fn w(b: [u8], at: u64) -> u32 { if at + 2u64 > b.len() { 0u32 } else { std.bytes.load_u16_be(b, at).to_u32() } }
+priv fn sw(b: [u8], at: u64) -> i32 { let v = w(b, at); if v >= 0x8000u32 { v.to_i32() - 65536i32 } else { v.to_i32() } }
+priv fn l(b: [u8], at: u64) -> u32 { if at + 4u64 > b.len() { 0u32 } else { std.bytes.load_u32_be(b, at) } }
+
+/// A glyph's place in a coverage table.
+priv fn covered(b: [u8], at: u64, g: u32) -> u32 {
+    let n = w(b, at + 2u64).to_u64()
+    let two = w(b, at) == 2u32
+    let (lo, hi): (u64, u64) = (0u64, n)
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        if two {
+            let r = at + 4u64 + mid * 6u64
+            if w(b, r + 2u64) < g { lo = mid + 1u64 } else if w(b, r) > g { hi = mid } else { return w(b, r + 4u64) + g - w(b, r) }
+        } else {
+            let v = w(b, at + 4u64 + mid * 2u64)
+            if v == g { return mid.to_u32() }
+            if v < g { lo = mid + 1u64 } else { hi = mid }
+        }
+    }
+    NONE
+}
+
+priv fn class_of(b: [u8], at: u64, g: u32) -> u32 {
+    if w(b, at) == 1u32 {
+        let first = w(b, at + 2u64)
+        if g < first || g - first >= w(b, at + 4u64) { return 0u32 }
+        return w(b, at + 6u64 + (g - first).to_u64() * 2u64)
+    }
+    let (lo, hi): (u64, u64) = (0u64, w(b, at + 2u64).to_u64())
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        let r = at + 4u64 + mid * 6u64
+        if w(b, r + 2u64) < g { lo = mid + 1u64 } else if w(b, r) > g { hi = mid } else { return w(b, r + 4u64) }
+    }
+    0u32
+}
+
+/// Whether a glyph is what a rule names: a glyph, a class, or a set.
+priv fn fits(b: [u8], how: u32, base: u64, v: u32, g: u32) -> bool {
+    match how { 0u32 => g == v, 1u32 => class_of(b, base, g) == v, _ => covered(b, base + v.to_u64(), g) != NONE }
+}
+
+/// 1 a letter, 2 a ligature, 3 a mark.
+fn Joins.sort_of(j: Joins, g: u32) -> u32 {
+    let at = w(j.gdef.view_of(), 4u64)
+    if at == 0u32 { 0u32 } else { class_of(j.gdef.view_of(), at.to_u64(), g) }
+}
+
+/// One rule list being applied.
+priv struct Pass { flag: u32, set: u32, mask: u32, syl: bool, place: bool }
+
+priv fn Joins.skipped(j: Joins, p: Pass, s: Slot) -> bool {
+    if p.flag & 0xff1eu32 == 0u32 { return false }
+    let k = j.sort_of(s.glyph)
+    if (k == 1u32 && p.flag & 2u32 != 0u32) || (k == 2u32 && p.flag & 4u32 != 0u32) || (k == 3u32 && p.flag & 8u32 != 0u32) { return true }
+    if k != 3u32 { return false }
+    let b: [u8] = j.gdef.view_of()
+    if p.flag & 16u32 != 0u32 {
+        let sets = w(b, 12u64).to_u64()
+        if sets == 0u64 { return true }
+        return covered(b, sets + l(b, sets + 4u64 + p.set.to_u64() * 4u64).to_u64(), s.glyph) == NONE
+    }
+    if p.flag & 0xff00u32 != 0u32 {
+        let marks = w(b, 10u64).to_u64()
+        return marks == 0u64 || class_of(b, marks, s.glyph) != p.flag >> 8u32
+    }
+    false
+}
+
+/// The next glyph after `i` that a rule list looks at.
+priv fn Joins.next(j: Joins, p: Pass, buf: Vec<Slot>, i: u64) -> Option<u64> {
+    let k = i + 1u64
+    while k < buf.len() {
+        if p.syl && buf[k].syl != buf[i].syl { return .None }
+        if !j.skipped(p, buf[k]) { return .Some(k) }
+        k += 1u64
+    }
+    .None
+}
+
+priv fn Joins.prev(j: Joins, p: Pass, buf: Vec<Slot>, i: u64) -> Option<u64> {
+    let k = i
+    while k > 0u64 {
+        k -= 1u64
+        if p.syl && buf[k].syl != buf[i].syl { return .None }
+        if !j.skipped(p, buf[k]) { return .Some(k) }
+    }
+    .None
+}
+
+/// Applies list `ix` to every glyph it is meant for.
+fn Joins.apply(j: Joins, mut buf: Vec<Slot>, ix: u32, mask: u32, syl: bool, place: bool) {
+    let i: u64 = 0u64
+    // Rules that add glyphs can't go on for ever.
+    let left = buf.len() * 8u64 + 64u64
+    while i < buf.len() && left > 0u64 {
+        left -= 1u64
+        if buf[i].mask & mask == 0u32 { i += 1u64; continue }
+        let n = j.at(mut buf, i, ix, mask, syl, place, 0u32)
+        i = if n is .Some(to) { std.num.max(to, i + 1u64) } else { i + 1u64 }
+    }
+}
+
+/// Tries a list at one glyph. Returns where to go on, if a rule was used.
+priv fn Joins.at(j: Joins, mut buf: Vec<Slot>, i: u64, ix: u32, mask: u32, syl: bool, place: bool, depth: u32) -> Option<u64> {
+    let b: [u8] = if place { j.gpos.view_of() } else { j.gsub.view_of() }
+    let list = w(b, 8u64).to_u64()
+    if depth > 3u32 || ix >= w(b, list) { return .None }
+    let look = list + w(b, list + 2u64 + ix.to_u64() * 2u64).to_u64()
+    let n = w(b, look + 4u64).to_u64()
+    let p = Pass { flag: w(b, look + 2u64), set: w(b, look + 6u64 + n * 2u64), mask, syl, place }
+    if i >= buf.len() || j.skipped(p, buf[i]) { return .None }
+    for k in 0..n {
+        let t = look + w(b, look + 6u64 + k * 2u64).to_u64()
+        let kind = w(b, look)
+        if kind == (if place { 9u32 } else { 7u32 }) { kind = w(b, t + 2u64); t += l(b, t + 4u64).to_u64() }
+        let r: Option<u64> = if place { match kind {
+            1u32 => j.move_one(mut buf, i, b, t)
+            2u32 => j.move_two(mut buf, i, b, t, p)
+            4u32 | 5u32 | 6u32 => j.hang(mut buf, i, b, t, kind, p)
+            7u32 => j.context(mut buf, i, b, t, p, false, depth)
+            8u32 => j.context(mut buf, i, b, t, p, true, depth)
+            _ => Option.None
+        } } else { match kind {
+            1u32 => swap_one(mut buf, i, b, t)
+            2u32 => swap_many(mut buf, i, b, t)
+            3u32 => swap_first(mut buf, i, b, t)
+            4u32 => j.ligate(mut buf, i, b, t, p)
+            5u32 => j.context(mut buf, i, b, t, p, false, depth)
+            6u32 => j.context(mut buf, i, b, t, p, true, depth)
+            _ => Option.None
+        } }
+        if r is .Some(_) { return r }
+    }
+    .None
+}
+
+priv fn swap_one(mut buf: Vec<Slot>, i: u64, b: [u8], t: u64) -> Option<u64> {
+    let g = buf[i].glyph
+    let c = covered(b, t + w(b, t + 2u64).to_u64(), g)
+    if c == NONE { return .None }
+    if w(b, t) == 1u32 { buf[i].glyph = (g + w(b, t + 4u64)) & 0xffffu32 } else {
+        if c >= w(b, t + 4u64) { return .None }
+        buf[i].glyph = w(b, t + 6u64 + c.to_u64() * 2u64)
+    }
+    .Some(i + 1u64)
+}
+
+priv fn swap_first(mut buf: Vec<Slot>, i: u64, b: [u8], t: u64) -> Option<u64> {
+    let c = covered(b, t + w(b, t + 2u64).to_u64(), buf[i].glyph)
+    if c == NONE || c >= w(b, t + 4u64) { return .None }
+    let s = t + w(b, t + 6u64 + c.to_u64() * 2u64).to_u64()
+    if w(b, s) == 0u32 { return .None }
+    buf[i].glyph = w(b, s + 2u64)
+    .Some(i + 1u64)
+}
+
+priv fn swap_many(mut buf: Vec<Slot>, i: u64, b: [u8], t: u64) -> Option<u64> {
+    let c = covered(b, t + w(b, t + 2u64).to_u64(), buf[i].glyph)
+    if c == NONE || c >= w(b, t + 4u64) { return .None }
+    let s = t + w(b, t + 6u64 + c.to_u64() * 2u64).to_u64()
+    let n = std.num.min(w(b, s), 64u32).to_u64()
+    if n == 0u64 { let _ = buf.remove(i) catch { _ => return .None }; return .Some(i) }
+    if n > 1u64 { buf[i].split = true }
+    buf[i].glyph = w(b, s + 2u64)
+    for k in 1u64..std.num.max(n, 1u64) {
+        let q = buf[i].clone()
+        q.glyph = w(b, s + 2u64 + k * 2u64)
+        q.comp = 0u32
+        buf.insert(i + k, move q) catch { _ => return .None }
+    }
+    .Some(i + n)
+}
+
+priv fn Joins.ligate(j: Joins, mut buf: Vec<Slot>, i: u64, b: [u8], t: u64, p: Pass) -> Option<u64> {
+    let c = covered(b, t + w(b, t + 2u64).to_u64(), buf[i].glyph)
+    if c == NONE || c >= w(b, t + 4u64) { return .None }
+    let s = t + w(b, t + 6u64 + c.to_u64() * 2u64).to_u64()
+    for k in 0..w(b, s).to_u64() {
+        let q = s + w(b, s + 2u64 + k * 2u64).to_u64()
+        let n = w(b, q + 2u64).to_u64()
+        let took: Vec<u64> = []
+        let last = i
+        let ok = n > 0u64
+        for m in 1u64..std.num.max(n, 1u64) {
+            let .Some(x) = j.next(p, buf, last) else { ok = false; break }
+            if buf[x].glyph != w(b, q + 2u64 + m * 2u64) || buf[x].mask & p.mask == 0u32 { ok = false; break }
+            took.push(x)
+            last = x
+        }
+        if !ok { continue }
+        buf[i].glyph = w(b, q)
+        if n == 1u64 { return .Some(i + 1u64) }
+        // Marks passed over remember which part of the new glyph they stand on.
+        let marks = j.sort_of(buf[i].glyph) == 3u32
+        let id = buf[i].at + 1u32
+        let part: u32 = 0u32
+        for x in i + 1u64..last { if took.contains(x) { part += 1u32 } else if !marks { buf[x].lig = id; buf[x].comp = part + 1u32 } }
+        buf[i].ligated = true
+        buf[i].split = false
+        if !marks { buf[i].lig = id; buf[i].comp = 0u32 }
+        let low = buf[i].at
+        for x in took { low = std.num.min(low, buf[x].at) }
+        buf[i].at = low
+        while took.try_pop() is .Some(x) { let _ = buf.remove(x) catch { _ => return .None } }
+        return .Some(last + 2u64 - n)
+    }
+    .None
+}
+
+/// Rules that look at what stands around a glyph and send others to work there.
+priv fn Joins.context(j: Joins, mut buf: Vec<Slot>, i: u64, b: [u8], t: u64, p: Pass, chain: bool, depth: u32) -> Option<u64> {
+    let form = w(b, t)
+    let g = buf[i].glyph
+    if form == 3u32 {
+        if !chain {
+            let n = w(b, t + 2u64).to_u64()
+            let m = w(b, t + 4u64).to_u64()
+            if n == 0u64 || !fits(b, 2u32, t, w(b, t + 6u64), g) { return .None }
+            let .Some(seq) = j.follow(p, buf, i, b, 2u32, t, t + 8u64, n - 1u64, true) else { return .None }
+            return .Some(j.nested(mut buf, move seq, b, t + 6u64 + n * 2u64, m, p, depth))
+        }
+        let nb = w(b, t + 2u64).to_u64()
+        let a = t + 4u64 + nb * 2u64
+        let n = w(b, a).to_u64()
+        let c = a + 2u64 + n * 2u64
+        let nl = w(b, c).to_u64()
+        let r = c + 2u64 + nl * 2u64
+        if n == 0u64 || !fits(b, 2u32, t, w(b, a + 2u64), g) { return .None }
+        let .Some(seq) = j.follow(p, buf, i, b, 2u32, t, a + 4u64, n - 1u64, true) else { return .None }
+        if !j.behind(p, buf, i, b, 2u32, t, t + 4u64, nb) { return .None }
+        if j.follow(p, buf, seq[seq.len() - 1u64], b, 2u32, t, c + 2u64, nl, false) is .None { return .None }
+        return .Some(j.nested(mut buf, move seq, b, r + 2u64, w(b, r).to_u64(), p, depth))
+    }
+    if form != 1u32 && form != 2u32 { return .None }
+    let c = covered(b, t + w(b, t + 2u64).to_u64(), g)
+    if c == NONE { return .None }
+    let how = form - 1u32
+    let (cb, ci, cl) = if how == 0u32 { (t, t, t) } else if chain { (t + w(b, t + 4u64).to_u64(), t + w(b, t + 6u64).to_u64(), t + w(b, t + 8u64).to_u64()) } else { (t, t + w(b, t + 4u64).to_u64(), t) }
+    let head = t + (if how == 0u32 { 4u64 } else if chain { 10u64 } else { 6u64 })
+    let row = if how == 0u32 { c } else { class_of(b, ci, g) }
+    if row >= w(b, head) { return .None }
+    let off = w(b, head + 2u64 + row.to_u64() * 2u64)
+    if off == 0u32 { return .None }
+    let set = t + off.to_u64()
+    for k in 0..w(b, set).to_u64() {
+        let q = set + w(b, set + 2u64 + k * 2u64).to_u64()
+        if !chain {
+            let n = w(b, q).to_u64()
+            if n == 0u64 { continue }
+            let .Some(seq) = j.follow(p, buf, i, b, how, ci, q + 4u64, n - 1u64, true) else { continue }
+            return .Some(j.nested(mut buf, move seq, b, q + 2u64 + n * 2u64, w(b, q + 2u64).to_u64(), p, depth))
+        }
+        let nb = w(b, q).to_u64()
+        let a = q + 2u64 + nb * 2u64
+        let n = w(b, a).to_u64()
+        if n == 0u64 { continue }
+        let z = a + n * 2u64
+        let nl = w(b, z).to_u64()
+        let r = z + 2u64 + nl * 2u64
+        let .Some(seq) = j.follow(p, buf, i, b, how, ci, a + 2u64, n - 1u64, true) else { continue }
+        if !j.behind(p, buf, i, b, how, cb, q + 2u64, nb) { continue }
+        if j.follow(p, buf, seq[seq.len() - 1u64], b, how, cl, z + 2u64, nl, false) is .None { continue }
+        return .Some(j.nested(mut buf, move seq, b, r + 2u64, w(b, r).to_u64(), p, depth))
+    }
+    .None
+}
+
+/// The places of `n` glyphs after `i` that match, `i` first.
+priv fn Joins.follow(j: Joins, p: Pass, buf: Vec<Slot>, i: u64, b: [u8], how: u32, base: u64, at: u64, n: u64, own: bool) -> Option<Vec<u64>> {
+    let out: Vec<u64> = [i]
+    let last = i
+    for k in 0..n {
+        let .Some(x) = j.next(p, buf, last) else { return .None }
+        if !fits(b, how, base, w(b, at + k * 2u64), buf[x].glyph) || (own && buf[x].mask & p.mask == 0u32) { return .None }
+        out.push(x)
+        last = x
+    }
+    .Some(move out)
+}
+
+priv fn Joins.behind(j: Joins, p: Pass, buf: Vec<Slot>, i: u64, b: [u8], how: u32, base: u64, at: u64, n: u64) -> bool {
+    let last = i
+    for k in 0..n {
+        let .Some(x) = j.prev(p, buf, last) else { return false }
+        if !fits(b, how, base, w(b, at + k * 2u64), buf[x].glyph) { return false }
+        last = x
+    }
+    true
+}
+
+/// Applies the lists a matched rule names, at the places it names.
+priv fn Joins.nested(j: Joins, mut buf: Vec<Slot>, move seq: Vec<u64>, b: [u8], at: u64, n: u64, p: Pass, depth: u32) -> u64 {
+    let end = seq[seq.len() - 1u64] + 1u64
+    // A damaged font could otherwise go round for ever.
+    for k in 0..std.num.min(n, 16u64) {
+        let s = w(b, at + k * 4u64).to_u64()
+        if s >= seq.len() { continue }
+        let before = buf.len()
+        let _ = j.at(mut buf, seq[s], w(b, at + k * 4u64 + 2u64), p.mask, p.syl, p.place, depth + 1u32)
+        let after = buf.len()
+        if after > before {
+            let more = after - before
+            for x in s + 1u64..seq.len() { seq[x] += more }
+            for m in 0..more { seq.insert(s + 1u64 + m, seq[s] + 1u64 + m) catch { _ => return end } }
+            end += more
+        } else if after < before {
+            let less = before - after
+            for _ in 0..less { if s + 1u64 < seq.len() { let _ = seq.remove(s + 1u64) catch { _ => return end } } }
+            for x in s + 1u64..seq.len() { seq[x] -= std.num.min(less, seq[x]) }
+            end -= std.num.min(less, end)
+        }
+    }
+    end
+}
+
+/// Whether a list would join exactly these glyphs, whatever stands around them.
+fn Joins.would(j: Joins, lists: Vec<u32>, a: u32, c: u32) -> bool {
+    let b: [u8] = j.gsub.view_of()
+    let list = w(b, 8u64).to_u64()
+    for ix in lists {
+        if ix >= w(b, list) { continue }
+        let look = list + w(b, list + 2u64 + ix.to_u64() * 2u64).to_u64()
+        for k in 0..w(b, look + 4u64).to_u64() {
+            let t = look + w(b, look + 6u64 + k * 2u64).to_u64()
+            let kind = w(b, look)
+            if kind == 7u32 { kind = w(b, t + 2u64); t += l(b, t + 4u64).to_u64() }
+            if kind == 4u32 {
+                let q = covered(b, t + w(b, t + 2u64).to_u64(), a)
+                if q == NONE || q >= w(b, t + 4u64) { continue }
+                let s = t + w(b, t + 6u64 + q.to_u64() * 2u64).to_u64()
+                for m in 0..w(b, s).to_u64() {
+                    let x = s + w(b, s + 2u64 + m * 2u64).to_u64()
+                    if w(b, x + 2u64) == 2u32 && w(b, x + 4u64) == c { return true }
+                }
+            } else if (kind == 5u32 || kind == 6u32) && pair_in(b, t, kind == 6u32, a, c) { return true }
+        }
+    }
+    false
+}
+
+/// Whether a rule about surroundings is just about these two glyphs.
+priv fn pair_in(b: [u8], t: u64, chain: bool, a: u32, c: u32) -> bool {
+    let form = w(b, t)
+    if form == 3u32 {
+        if !chain { return w(b, t + 2u64) == 2u32 && fits(b, 2u32, t, w(b, t + 6u64), a) && fits(b, 2u32, t, w(b, t + 8u64), c) }
+        let r = t + 4u64 + w(b, t + 2u64).to_u64() * 2u64
+        return w(b, t + 2u64) == 0u32 && w(b, r) == 2u32 && w(b, r + 6u64) == 0u32 && fits(b, 2u32, t, w(b, r + 2u64), a) && fits(b, 2u32, t, w(b, r + 4u64), c)
+    }
+    let q = covered(b, t + w(b, t + 2u64).to_u64(), a)
+    if q == NONE || form == 0u32 || form > 3u32 { return false }
+    let how = form - 1u32
+    let classes = if how == 0u32 { t } else { t + w(b, t + (if chain { 6u64 } else { 4u64 })).to_u64() }
+    let head = t + (if how == 0u32 { 4u64 } else if chain { 10u64 } else { 6u64 })
+    let row = if how == 0u32 { q } else { class_of(b, classes, a) }
+    if row >= w(b, head) { return false }
+    let off = w(b, head + 2u64 + row.to_u64() * 2u64)
+    if off == 0u32 { return false }
+    let set = t + off.to_u64()
+    for k in 0..w(b, set).to_u64() {
+        let r = set + w(b, set + 2u64 + k * 2u64).to_u64()
+        if chain { if w(b, r) == 0u32 && w(b, r + 2u64) == 2u32 && w(b, r + 6u64) == 0u32 && fits(b, how, classes, w(b, r + 4u64), c) { return true } } else if w(b, r) == 2u32 && fits(b, how, classes, w(b, r + 4u64), c) { return true }
+    }
+    false
+}
+
+// Placing.
+
+/// Adds a value record's moves; returns its size.
+priv fn shift(b: [u8], at: u64, form: u32, mut s: Slot) {
+    let k = at
+    if form & 1u32 != 0u32 { s.dx += sw(b, k); k += 2u64 }
+    if form & 2u32 != 0u32 { s.dy += sw(b, k); k += 2u64 }
+    if form & 4u32 != 0u32 { s.step += sw(b, k) }
+}
+
+priv fn size_of(form: u32) -> u64 { let n: u64 = 0u64; for i in 0..8u32 { if form & (1u32 << i) != 0u32 { n += 2u64 } }; n }
+
+priv fn Joins.move_one(_j: Joins, mut buf: Vec<Slot>, i: u64, b: [u8], t: u64) -> Option<u64> {
+    let c = covered(b, t + w(b, t + 2u64).to_u64(), buf[i].glyph)
+    if c == NONE { return .None }
+    let form = w(b, t + 4u64)
+    if w(b, t) == 1u32 { shift(b, t + 6u64, form, mut buf[i]) } else { shift(b, t + 8u64 + c.to_u64() * size_of(form), form, mut buf[i]) }
+    .Some(i + 1u64)
+}
+
+priv fn Joins.move_two(j: Joins, mut buf: Vec<Slot>, i: u64, b: [u8], t: u64, p: Pass) -> Option<u64> {
+    let c = covered(b, t + w(b, t + 2u64).to_u64(), buf[i].glyph)
+    if c == NONE { return .None }
+    let .Some(x) = j.next(p, buf, i) else { return .None }
+    let (f1, f2) = (w(b, t + 4u64), w(b, t + 6u64))
+    let (s1, s2) = (size_of(f1), size_of(f2))
+    let at: u64 = 0u64
+    if w(b, t) == 1u32 {
+        if c >= w(b, t + 8u64) { return .None }
+        let s = t + w(b, t + 10u64 + c.to_u64() * 2u64).to_u64()
+        let each = 2u64 + s1 + s2
+        let (lo, hi): (u64, u64) = (0u64, w(b, s).to_u64())
+        while lo < hi {
+            let mid = (lo + hi) / 2u64
+            let v = w(b, s + 2u64 + mid * each)
+            if v == buf[x].glyph { at = s + 4u64 + mid * each; break }
+            if v < buf[x].glyph { lo = mid + 1u64 } else { hi = mid }
+        }
+        if at == 0u64 { return .None }
+    } else {
+        let a = class_of(b, t + w(b, t + 8u64).to_u64(), buf[i].glyph)
+        let q = class_of(b, t + w(b, t + 10u64).to_u64(), buf[x].glyph)
+        if a >= w(b, t + 12u64) || q >= w(b, t + 14u64) { return .None }
+        at = t + 16u64 + (a.to_u64() * w(b, t + 14u64).to_u64() + q.to_u64()) * (s1 + s2)
+    }
+    shift(b, at, f1, mut buf[i])
+    shift(b, at + s1, f2, mut buf[x])
+    .Some(if f2 != 0u32 { x + 1u64 } else { x })
+}
+
+/// Hangs a mark on the letter, ligature or mark before it.
+priv fn Joins.hang(j: Joins, mut buf: Vec<Slot>, i: u64, b: [u8], t: u64, kind: u32, p: Pass) -> Option<u64> {
+    let c = covered(b, t + w(b, t + 2u64).to_u64(), buf[i].glyph)
+    if c == NONE { return .None }
+    let on = i
+    if kind == 6u32 {
+        let .Some(x) = j.prev(Pass { flag: p.flag & 0xfff1u32, set: p.set, mask: p.mask, syl: false, place: true }, buf, i) else { return .None }
+        if j.sort_of(buf[x].glyph) != 3u32 { return .None }
+        if buf[x].lig != buf[i].lig || (buf[x].lig != 0u32 && buf[x].comp != buf[i].comp) { return .None }
+        on = x
+    } else {
+        let marks = Pass { flag: 8u32, set: 0u32, mask: p.mask, syl: false, place: true }
+        let .Some(x) = j.prev(marks, buf, i) else { return .None }
+        on = x
+    }
+    let d = covered(b, t + w(b, t + 4u64).to_u64(), buf[on].glyph)
+    if d == NONE { return .None }
+    let classes = w(b, t + 6u64)
+    let ma = t + w(b, t + 8u64).to_u64()
+    let ba = t + w(b, t + 10u64).to_u64()
+    if c >= w(b, ma) || d >= w(b, ba) { return .None }
+    let class = w(b, ma + 2u64 + c.to_u64() * 4u64)
+    if class >= classes { return .None }
+    let mark = ma + w(b, ma + 4u64 + c.to_u64() * 4u64).to_u64()
+    let (root, off): (u64, u32) = (ba, 0u32)
+    if kind == 5u32 {
+        root = ba + w(b, ba + 2u64 + d.to_u64() * 2u64).to_u64()
+        let n = w(b, root)
+        if n == 0u32 { return .None }
+        let part = if buf[i].lig != 0u32 && buf[i].lig == buf[on].lig && buf[i].comp > 0u32 { std.num.min(buf[i].comp, n) } else { n }
+        off = w(b, root + 2u64 + (((part - 1u32) * classes + class) * 2u32).to_u64())
+    } else { off = w(b, ba + 2u64 + ((d * classes + class) * 2u32).to_u64()) }
+    if off == 0u32 { return .None }
+    let to = root + off.to_u64()
+    buf[i].dx = sw(b, to + 2u64) - sw(b, mark + 2u64)
+    buf[i].dy = sw(b, to + 4u64) - sw(b, mark + 4u64)
+    buf[i].hang = (i - on).to_u32()
+    .Some(i + 1u64)
+}
+
+// Finding the rules.
+
+/// Features used in each stage, in order. What stands in one stage is applied list by list.
+priv const SUBS: [str; 30] = ["locl", "ccmp", "nukt", "akhn", "rphf", "rkrf", "pref", "blwf", "abvf", "half", "pstf", "vatu", "cjct", "cfar", "init", "pres", "abvs", "blws", "psts", "haln", "calt", "clig", "liga", "rlig", "rclt", "isol", "medi", "fina", "med2", "fin2"]
+priv const MOVES: [str; 6] = ["mark", "mkmk", "kern", "abvm", "blwm", "dist"]
+
+priv fn tag(t: str) -> u32 {
+    if t.len() < 4u64 { return tag("$t ") }
+    (t.byte(0u64).to_u32() << 24u32) | (t.byte(1u64).to_u32() << 16u32) | (t.byte(2u64).to_u32() << 8u32) | t.byte(3u64).to_u32() }
+
+/// The table of the first of these scripts a font has rules for, in its default language.
+priv fn language(b: [u8], names: [str]) -> u64 {
+    let list = w(b, 4u64).to_u64()
+    if list == 0u64 { return 0u64 }
+    for name in names {
+        for i in 0..w(b, list).to_u64() {
+            if l(b, list + 2u64 + i * 6u64) == tag(name) {
+                let s = list + w(b, list + 6u64 + i * 6u64).to_u64()
+                let d = w(b, s).to_u64()
+                if d != 0u64 { return s + d }
+                if w(b, s + 2u64) > 0u32 { return s + w(b, s + 8u64).to_u64() }
+            }
+        }
+    }
+    0u64
+}
+
+/// The lists one feature names in a language.
+priv fn lists_of(b: [u8], lang: u64, name: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if lang == 0u64 { return out }
+    let list = w(b, 6u64).to_u64()
+    let must = w(b, lang + 2u64)
+    for i in 0..w(b, lang + 4u64).to_u64() + 1u64 {
+        let f = if i == 0u64 { must } else { w(b, lang + 4u64 + i * 2u64) }
+        if f == 0xffffu32 || f >= w(b, list) { continue }
+        let r = list + 2u64 + f.to_u64() * 6u64
+        if l(b, r) != name { continue }
+        let q = list + w(b, r + 4u64).to_u64()
+        for k in 0..w(b, q + 2u64).to_u64() { let v = w(b, q + 4u64 + k * 2u64); if !out.contains(v) { out.push(v) } }
+    }
+    out.sort()
+    out
+}
+
+/// Reads the rules for every script here that the font has letters of.
+fn Joins.read(mut j: Joins, f: Face) {
+    for s in SCRIPTS {
+        if f.glyph(s.1) == 0u32 { continue }
+        let names: [str] = s.2.split(" ")
+        let lang = language(j.gsub.view_of(), names)
+        let sub: Vec<(u32, Vec<u32>)> = []
+        for t in SUBS { sub.push((tag(t), lists_of(j.gsub.view_of(), lang, tag(t)))) }
+        let lang2 = language(j.gpos.view_of(), names)
+        let pos: Vec<u32> = []
+        for t in MOVES { for v in lists_of(j.gpos.view_of(), lang2, tag(t)) { if !pos.contains(v) { pos.push(v) } } }
+        pos.sort()
+        j.rules.push(Rules { kind: s.0, sub: move sub, pos: move pos })
+    }
+}
+
+fn Rules.named(r: Rules, name: str) -> Vec<u32> {
+    for s in r.sub { if s.0 == tag(name) { return s.1.clone() } }
+    []
+}

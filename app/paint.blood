@@ -209,7 +209,9 @@ priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run) {
         let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x, r.base - r.size, r.w, h), color: rgb(s.toned(r.color)), font: ui.Font.sized(r.size, ui.FACE_REGULAR) })
         return
     }
-    // The toolkit centres (ascent - descent) in the box, each rounded up to whole pixels.
+    // Room for marks stacked above and below: the toolkit cuts off what is outside the box.
+    let h = r.size * 3.0
+    // It centres (ascent - descent) in the box, each rounded up to whole pixels.
     let face: view font.Face = s.e.book.faces[r.face.to_u64()]
     let drop = (std.f32.ceil(face.draw_ascent.to_f32() * r.size / face.units.to_f32()) - std.f32.ceil(face.draw_descent.to_f32() * r.size / face.units.to_f32()) + h) / 2.0
     let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x, r.base - drop, r.w + r.size, h), color: rgb(s.toned(r.color)), font: ui.Font.sized(r.size, (SLOT_BASE + r.face).to_u8()) })
@@ -470,7 +472,20 @@ priv fn paint_run(s: State, mut v: paper.Ink, text: str, slot: u32, size: f32, c
         return
     }
     if !is_simple(text) {
-        v.run(text, slot, size, x, base, w, ink)
+        let gap = if c.spacing == doc.UNSET { 0.0 } else { layout.twips(c.spacing) * k }
+        if gap == 0.0 || !layout.joins(text) { v.run(text, slot, size, x, base, w, ink); return }
+        // Spaced letters go cluster by cluster.
+        let all = layout.strokes(s.e.book, s.e.faces, slot, text)
+        let (i, pen): (u64, f32) = (0u64, x)
+        while i < all.len() {
+            let to = i
+            let one: f32 = 0.0
+            while to < all.len() && all[to].at == all[i].at { one += all[to].step * size; to += 1u64 }
+            let end = if to < all.len() { all[to].at.to_u64() } else { text.len() }
+            v.run(text[all[i].at.to_u64()..end], slot, size, pen, base, one, ink)
+            pen += one + gap
+            i = to
+        }
         return
     }
     let extra = if c.spacing == doc.UNSET { 0.0 } else { layout.twips(c.spacing) * k }

@@ -43,7 +43,7 @@ pub fn Editor.mistakes(e: Editor, para: u64) -> Vec<(u32, u32)> {
         known = .Some((lang, at))
         let .Some(b) = at else { continue }
         let t: view str = p.text[w.0..w.1]
-        if e.spell.books[b].1.right(t) { continue }
+        if !e.spell.books[b].1.reads(t) || e.spell.books[b].1.right(t) { continue }
         if e.spell.own.contains(t) || e.spell.ignored.contains(t) || e.spell.own.contains(std.text.lower(t)) { continue }
         out.push((w.0.to_u32(), w.1.to_u32()))
     }

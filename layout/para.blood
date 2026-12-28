@@ -148,6 +148,7 @@ pub fn Ink.width(k: Ink, book: font.Book, faces: Faces, c0: u32) -> f32 {
 
 pub fn text_width(book: font.Book, faces: Faces, slot: u32, size: f32, text: str) -> f32 {
     let w: f32 = 0.0
+    if joins(text) { for p in strokes(book, faces, slot, text) { w += p.step }; return w * size }
     for c in text.chars() {
         let u: u32 = c
         let f = faces.having(book, slot, u).to_u64()
@@ -218,7 +219,9 @@ pub fn scalar(d: std.text.Decoded) -> u32 {
 pub const SLACK: f32 = 0.01
 
 /// What both passes over a line need.
-pub struct Job { pub p: doc.ParaProps, pub inks: Vec<Ink>, pub tabs: Vec<doc.Tab>, pub step: f32, pub right: f32, pub divides: bool }
+pub struct Job { pub p: doc.ParaProps, pub inks: Vec<Ink>, pub tabs: Vec<doc.Tab>, pub step: f32, pub right: f32, pub divides: bool
+    /// See `Job.spread`.
+    wide: Vec<f32> = [] }
 
 /// A line's height with the paragraph's line spacing.
 priv fn Job.tall(j: Job, natural: f32) -> f32 {
@@ -255,7 +258,7 @@ priv fn Job.after_tab(j: Job, para: doc.Para, book: font.Book, faces: Faces, x: 
         let c = joined(book, faces, j.inks[sp].face, para.text, i, scalar(dec))
         if c == 9u32 || (c >= 11u32 && c <= 14u32) { break }
         if c == 46u32 && point < 0.0 { point = w }
-        w += j.inks[sp].width(book, faces, c)
+        w += j.width(j.inks[sp], book, faces, c, i)
         i += dec.len
     }
     let back = match t.kind { .Right => w, .Center => w / 2.0, .Decimal => if point < 0.0 { w } else { point }, _ => 0.0 }
@@ -329,6 +332,7 @@ pub fn break_around(d: doc.Document, book: font.Book, faces: Faces, index: u64, 
         let o = d.formats[s.format.to_u64()].object.to_u64()
         if o != 0u64 && d.objects[o].place != 0u32 { out.anchors = (out.anchors * 65537u64 + o + 1u64) % 0xffffffffffc5u64 }
     }
+    j.wide = j.spread(book, faces, para)
     if alone(para) {
         let o = d.objects[d.formats[para.spans[0u64].format.to_u64()].object.to_u64()].sum
         if o != 0u32 && d.sums[o.to_u64()].display {
@@ -451,7 +455,7 @@ pub fn break_around(d: doc.Document, book: font.Book, faces: Faces, index: u64, 
                 brk_span = sp
                 continue
             }
-            let w = ink.width(book, faces, c)
+            let w = j.width(ink, book, faces, c, at)
             if c == 32u32 {
                 x += w
                 at += step
@@ -461,6 +465,7 @@ pub fn break_around(d: doc.Document, book: font.Book, faces: Faces, index: u64, 
                 brk_span = sp
                 continue
             }
+            if w > 0.0 && at > line_from && j.held(at) && ends_before(para.text, at) { brk = at; brk_ink = inked; brk_x = x; brk_span = sp }
             // A picture may start a line and end one.
             if ink.block && at > line_from { brk = at; brk_ink = inked; brk_x = x; brk_span = sp }
             if x + w > room + SLACK && at > line_from { full = true; break }
@@ -577,6 +582,7 @@ priv fn place_line(
                 }
                 last = c
             }
+            if font.is_joiner(c) && j.held(at) { at += step; continue }
             if c >= COMMON && ink.object < 0.0 {
                 let f = faces.having(book, ink.face, c)
                 if f != face {
@@ -594,7 +600,7 @@ priv fn place_line(
                 start_x = x
                 face = ink.face
             }
-            x += ink.width(book, faces, c) + extra
+            x += j.width(ink, book, faces, c, at) + extra
             at += step
         }
         if at > start { out.frags.push(Frag { from: start.to_u32(), to: at.to_u32(), x: start_x, width: x - start_x, format: ink.format, face, size: ink.size, leader: 0u32, extra }) }

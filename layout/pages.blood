@@ -800,6 +800,18 @@ priv fn width_of(d: doc.Document, book: font.Book, para: u64, f: Frag, at: u64) 
     let x: f32 = 0.0
     let i = f.from.to_u64()
     let n: f32 = 0.0
+    let text: view str = d.paras[para].text
+    if !text.is_ascii() && joins(text[i..f.to.to_u64()]) {
+        let last = std.u32.MAX
+        for p in strokes(book, Faces.new(), f.face, text[i..f.to.to_u64()]) {
+            if p.at.to_u64() + i >= at { break }
+            x += p.step * f.size * (if c.stretch == 0u32 { 1.0 } else { c.stretch.to_f32() / 100.0 })
+            if p.at != last && c.spacing != doc.UNSET { x += twips(c.spacing) }
+            last = p.at
+        }
+        for _ in text[i..at].chars() { x += f.extra }
+        return x
+    }
     while i < at {
         let dec = std.text.decode_char(d.paras[para].text, i)
         let (u, part) = shown(digit(book, d.paras[para].text, i, joined_by(d.paras[para].text, i, scalar(dec), { u => face.glyph(u) != 0u32 })), c.caps is .On, c.small_caps is .On)
