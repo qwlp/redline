@@ -159,3 +159,47 @@ test "a table is drawn line by line, painted, and rubbed out again" {
     for p in e.d.paras { if p.cell != 0u32 && !n.contains(p.cell) { n.push(p.cell) } }
     assert n.len() == 2u64
 }
+
+test "text turned in a cell and a box keeps its place, its clicks and its file" {
+    let e = start("top\n\nend")
+    e.set_caret(doc.Pos { para: 1u64, at: 0u64 }, false)
+    e.insert_table(1u64, 2u64)
+    e.insert("Quarterly results of the year")
+    assert e.run("table.textDirection", Args.none().with("direction", "up")) is .Ok(_)
+    let r = e.l.pages[0u64].rows[0u64]
+    // The row is as tall as the text is long.
+    assert r.height > 80.0
+    let s = e.l.find(e.d, e.caret.para.to_u32(), 0u32).1
+    assert s.turn == 3u32 && std.f32.abs(s.py - r.y - r.height) < 0.1
+    // Clicking near the row's top lands at the text's end, near its foot at the start.
+    e.click(0u64, r.x + 10.0, r.y + 2.0, false, 1u32)
+    assert e.caret.at == 29u64
+    e.click(0u64, r.x + 10.0, r.y + r.height - 1.0, false, 1u32)
+    assert e.caret.at == 0u64
+    assert e.run("table.rowHeight", Args.none().with("points", "60")) is .Ok(_)
+    assert std.f32.abs(e.l.pages[0u64].rows[0u64].height - 60.0) < 0.5 && e.l.lines[e.caret.para].lines.len() > 1u64
+    assert e.run("insert.textBox", Args.none().with("text", "One two three four").with("width", "40").with("height", "150")) is .Ok(_)
+    let story = e.active.to_u64()
+    let many = e.l.lines[0u64].lines.len()
+    e.leave_box()
+    assert many > 1u64
+    assert e.run("shape.textDirection", Args.none().with("direction", "down")) is .Ok(_)
+    assert e.story_l[story].lines[0u64].lines.len() == 1u64
+    let d = again(mut e)
+    let (cell, box) = (false, false)
+    for c in d.cells { if c.turn == 3u32 { cell = true } }
+    for g in d.drawings { if g.text_turn == 1u32 { box = true } }
+    assert cell && box
+    e.undo_once()
+    assert e.story_l[story].lines[0u64].lines.len() == many
+}
+
+test "a section whose text runs down the page has lines as long as the page is tall" {
+    let e = start("one two three\n\nend")
+    let was = e.l.geos[0u64].width
+    assert e.run("layout.textDirection", Args.none().with("direction", "down")) is .Ok(_)
+    let g = e.l.geos[0u64]
+    assert g.turn == 1u32 && g.width > was && std.f32.abs(e.l.pages[0u64].height - was) < 0.1
+    let d = again(mut e)
+    assert d.section_at(0u64).turn == 1u32
+}

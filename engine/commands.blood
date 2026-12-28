@@ -168,6 +168,7 @@ layout.orientation|Layout|Page setup|Orientation||
 layout.size|Layout|Page setup|Paper size||name:Paper:c=Letter/A4/Legal/A3/A5/B5/Executive/Tabloid:A4
 layout.columns|Layout|Page setup|Columns||count:Columns:n:2;gap:Space between:n:36;line:Line between:b:no
 layout.break|Layout|Page setup|Break||kind:Kind:c=page/column/nextPage/continuous/evenPage/oddPage:nextPage
+layout.textDirection|Layout|Page|Text direction||direction:Text runs:c=across/down/up:down
 layout.verticalAlign|Layout|Page setup|Vertical alignment||place:Text sits at the:c=top/center/bottom:center
 layout.lineNumbers|Layout|Page setup|Line numbers||restart:Start again on each:c=page/section/never/none:page;every:Show every:n:1;from:Start at:n:1;gap:Distance from text (0 = usual):n:0
 design.theme|Design|Look|Theme||theme:Theme:c=Harbor/Meadow/Ember/Slate/Plum/Coast/Plain:Harbor
@@ -266,6 +267,7 @@ shape.fill|Shape|Look|Fill||color:Color (none takes it away):k:4A7EBB;clear:Tran
 shape.outline|Shape|Look|Outline||color:Color (none takes it away):k:000000;width:Width (points):n:1;dash:Line:c=solid/dots/dashes/long dashes:solid;arrows:Arrowheads:c=none/end/both ends:none
 shape.effects|Shape|Look|Shadow||shadow:Shadow:b:yes
 shape.change|Shape|Look|Change shape||kind:Shape:c=rectangle/rounded rectangle/ellipse/triangle/right triangle/diamond/pentagon/hexagon/octagon/parallelogram/trapezoid/cross/star 5/star 8/arrow right/arrow left/arrow up/arrow down/arrow both ways/chevron/line/line with arrow/heart/cloud/moon/ring/cylinder/cube/speech box/speech oval/brace left/brace right/folded page/smiling face:ellipse
+shape.textDirection|Shape|Text|Text direction||direction:Text runs:c=across/down/up:down
 shape.alignText|Shape|Text|Align text||place:Text sits at the:c=top/middle/bottom:middle
 wordArt.style|Shape|Lettering|Lettering style||style:Style:c=blue/outline/orange/dark with light edge:outline
 wordArt.textFill|Shape|Lettering|Letter color||color:Color:k:2E5FA3;clear:Transparency %:n:0
@@ -372,6 +374,7 @@ table.distributeColumns|Table|Size|Even columns||
 table.distributeRows|Table|Size|Even rows||
 table.autofit|Table|Size|Fit to page width||
 table.cellAlign|Table|Alignment|Cell alignment||vertical:Vertical:c=top/center/bottom:center
+table.textDirection|Table|Alignment|Text direction||direction:Text runs:c=across/down/up:down
 table.align|Table|Alignment|Table alignment||where:Where:c=left/center/right:center
 table.cellMargins|Table|Alignment|Cell margins||top:Top:n:0;bottom:Bottom:n:0;left:Left:n:5.4;right:Right:n:5.4
 table.shading|Table|Look|Cell shading||color:Colour:k:DEEAF6

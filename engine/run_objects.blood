@@ -148,7 +148,7 @@ priv fn Editor.new_shape(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             paras.push(move p)
         }
         if id == "insert.shape" { g.anchor = 1u32 }
-        g.story = e.add_box(move paras, w - g.inset[0u64] - g.inset[2u64])
+        g.story = e.add_box(move paras, g.line_room(w, h))
     }
     let o = doc.Object.plain(.Inline, "", if letters { "Lettering" } else { "Shape" })
     o.w = w
@@ -273,6 +273,29 @@ priv fn Editor.finish(mut e: Editor, id: str, a: Args, at: doc.Pos, move o: doc.
     done()
 }
 
+/// Gives the text of boxes in some paragraphs lines as long as their boxes are now.
+pub fn Editor.fit_boxes(mut e: Editor, from: u64, count: u64) {
+    let all: Vec<u32> = []
+    for i in from..from + count { for s in e.d.paras[i].spans { let o = e.d.formats[s.format.to_u64()].object; if o != 0u32 { all.push(o) } } }
+    let any = false
+    let i: u64 = 0u64
+    while i < all.len() {
+        let o = e.d.objects[all[i].to_u64()].clone()
+        i += 1u64
+        if o.group != 0u32 { for m in e.d.groups[o.group.to_u64()] { all.push(m.object) } }
+        let g: view doc.Drawing = e.d.drawings[o.drawing.to_u64()]
+        let k = g.story.to_u64()
+        if k == 0u64 { continue }
+        let w = g.line_room(o.w, o.h)
+        if std.f32.abs(e.d.stories[k].width - w) > 0.05 { e.d.stories[k].width = w; any = true }
+    }
+    if !any { return }
+    let (a, c) = (e.anchor, e.caret)
+    e.lay_stories()
+    e.anchor = a
+    e.caret = c
+}
+
 /// Colours, lines and text of a shape.
 priv fn Editor.restyle(mut e: Editor, id: str, a: Args, at: doc.Pos, move o: doc.Object) -> Result<str, str> {
     let g = e.d.drawings[o.drawing.to_u64()].clone()
@@ -287,6 +310,7 @@ priv fn Editor.restyle(mut e: Editor, id: str, a: Args, at: doc.Pos, move o: doc
             g.dash = match a.text("dash") { "dots" => 1u32, "dashes" => 2u32, "long dashes" => 3u32, _ => 0u32 }
             if a.has("arrows") { g.arrows = match a.text("arrows") { "end" => 1u32, "both ends" => 2u32, _ => 0u32 } }
         }
+        "shape.textDirection" => { if g.story == 0u32 { return .Err("This shape has no text") }; g.text_turn = turn_named(a.text("direction")) }
         "shape.effects" => g.shadow = a.yes("shadow")
         "shape.alignText" => g.anchor = match a.text("place") { "middle" => 1u32, "bottom" => 2u32, _ => 0u32 }
         "shape.change" => { for s in SHAPES { if s.0 == a.text("kind") { g.preset = s.1.clone(); g.strokes = [] } } }

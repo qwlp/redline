@@ -10,6 +10,7 @@ pub fn depth(l: layout.Layout) -> f32 {
     let h: f32 = 0.0
     for p in l.pages {
         for s in p.slices {
+            if s.turn != 0u32 { continue }
             let y = s.y
             for i in s.first..s.last { y += l.lines[s.para.to_u64()].lines[i.to_u64()].height }
             h = std.num.max(h, y)

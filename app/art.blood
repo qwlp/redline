@@ -27,8 +27,10 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
         a.y += y
         if !a.paths.is_empty() { v.art(move a) }
         if g.story != 0u32 {
-            let i = g.inset
-            paint_box(s, mut v, g.story, x + i[0u64] * k, y + s.box_top(g, h / k) * k, b)
+            let at = s.box_corner(g, w / k, h / k)
+            let m = v.mark()
+            paint_box(s, mut v, g.story, x + at.0 * k, y + at.1 * k, Brush { whole: b.whole || g.text_turn != 0u32, ..b })
+            if g.text_turn != 0u32 { finish_turn(s, mut v, m, g.text_turn, x + at.0 * k, y + at.1 * k) }
         }
         return
     }
@@ -54,10 +56,56 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
     v.run(o.label, paper.PLAIN, std.num.min(11.0 * k * 0.75, h), x + 6.0, y + std.num.min(h, 24.0 * k * 0.75) * 0.7, w, 0x4a4d52u32)
 }
 
-/// Distance from a box's top edge to its text, in points.
-pub fn State.box_top(s: State, g: doc.Drawing, h: f32) -> f32 {
-    let room = h - g.inset[1u64] - g.inset[3u64] - (if g.story == s.e.active { engine.depth(s.e.l) } else { s.story_height(g.story) })
-    g.inset[1u64] + (match g.anchor { 1u32 => std.num.max(room / 2.0, 0.0), 2u32 => std.num.max(room, 0.0), _ => 0.0 })
+/// Where a box's text starts, in points from its corner.
+pub fn State.box_corner(s: State, g: doc.Drawing, w: f32, h: f32) -> (f32, f32) {
+    let i = g.inset
+    match g.text_turn {
+        1u32 => (w - i[2u64] - s.box_shift(g, w - i[0u64] - i[2u64]), i[1u64])
+        3u32 => (i[0u64] + s.box_shift(g, w - i[0u64] - i[2u64]), h - i[3u64])
+        _ => (i[0u64], i[1u64] + s.box_shift(g, h - i[1u64] - i[3u64]))
+    }
+}
+
+/// How far a box's text stands from where it would start, with `deep` points for its lines.
+priv fn State.box_shift(s: State, g: doc.Drawing, deep: f32) -> f32 {
+    let room = deep - (if g.story == s.e.active { engine.depth(s.e.l) } else { s.story_height(g.story) })
+    match g.anchor { 1u32 => std.num.max(room / 2.0, 0.0), 2u32 => std.num.max(room, 0.0), _ => 0.0 }
+}
+
+/// Turns what was drawn since `m`. The toolkit can't turn letters, so the window gets outlines.
+pub fn finish_turn(s: State, mut v: paper.Ink, m: paper.Mark, turn: u32, x: f32, y: f32) {
+    v.turn_since(m, turn, x, y)
+    if !s.window { return }
+    let all = v.take_turned(m)
+    if all.is_empty() { return }
+    let art = paper.Art { x: 0.0, y: 0.0, w: 0.0, h: 0.0, paths: [] }
+    // One picture for each line's worth or so of letters, so typing redraws little.
+    let count: u64 = 0u64
+    for r in all {
+        let slot = if r.face == paper.PLAIN { 0u32 } else { r.face }
+        let ink = s.toned(r.color)
+        let n = art.paths.len()
+        if n == 0u64 || art.paths[n - 1u64].fill != ink { art.paths.push(paper.Path.new(ink, paper.NO_INK, 0.0)); n += 1u64 }
+        let pen: f32 = 0.0
+        for ch in v.text[r.from..r.to].clone().chars() {
+            let u: u32 = ch
+            let one = s.e.faces.having(s.e.book, slot, u)
+            let face: view font.Face = s.e.book.faces[one.to_u64()]
+            let z = r.size / face.units.to_f32()
+            if s.files.lookup(one) is .Some(data) {
+                let loops = font.outline(data.view_of(), face.index, face.glyph(u)) catch { _ => [] }
+                let q = paper.Path.new(ink, paper.NO_INK, 0.0)
+                for l in loops { trace(mut q, l, pen, z) }
+                for piece in mut q.pieces { for t in mut piece { let e = layout.turn_out(r.turn, t.x, t.y); t.x = r.x + e.0; t.y = r.base + e.1 } }
+                art.paths[n - 1u64].pieces.append_move(std.mem.take(mut q.pieces))
+            } else if !v.wants.contains(one) { v.wants.push(one) }
+            pen += face.advance(u).to_f32() * z
+        }
+        count += 1u64
+    }
+    if art.paths.is_empty() { return }
+    art.trim()
+    if art.w > 0.0 { v.letters(move art) }
 }
 
 priv fn paint_box(s: State, mut v: paper.Ink, story: u32, x: f32, y: f32, b: Brush) {
@@ -255,11 +303,11 @@ pub fn paint_wide(s: State, mut v: paper.Ink, text: str, slot: u32, size: f32, c
     if p.pieces.is_empty() { return }
     let a = paper.Art { x, y: base, w: pen, h: size, paths: [move p] }
     a.trim()
-    v.art(move a)
+    v.letters(move a)
 }
 
 /// Whether some text needs its letters' outlines.
-pub fn State.stretches(s: State) -> bool { for c in s.e.d.formats { if c.stretch != 0u32 && c.stretch != 100u32 { return true } }; for x in s.e.d.styles { if x.chars.stretch != 0u32 && x.chars.stretch != 100u32 { return true } }; false }
+pub fn State.stretches(s: State) -> bool { for c in s.e.d.cells { if c.turn != 0u32 { return true } }; for g in s.e.d.drawings { if g.text_turn != 0u32 { return true } }; for c in s.e.d.formats { if c.stretch != 0u32 && c.stretch != 100u32 { return true } }; for x in s.e.d.styles { if x.chars.stretch != 0u32 && x.chars.stretch != 100u32 { return true } }; false }
 
 /// Reads the font files whose outlines a drawing lacked. Returns whether there were any.
 pub fn State.fetch(mut s: State, slots: Vec<u32>) -> bool needs { std.sys.Fs } {

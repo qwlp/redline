@@ -173,6 +173,7 @@ pub fn Reader.section(mut r: Reader, raw: str) -> u32 fails { Error } {
                 }
                 s.frame = r.d.intern_borders(b)
             }
+            "textDirection" => s.turn = match c.attr("val") ?? "" { "tbRl" | "tbRlV" | "tb" => 1u32, "btLr" => 3u32, _ => 0u32 }
             "bidi" => s.rtl = tri(c) is .On
             "docGrid" => { let k = c.attr("type") ?? "default"; if k != "default" { s.pitch = std.num.clamp(int(c.attr("linePitch")), 0i32, 31680i32) } }
             "titlePg" => s.title = tri(c) is .On
@@ -453,7 +454,7 @@ pub fn section_xml(d: doc.Document, s: doc.Section, refs: Map<u32, str>) -> str 
     if !(s.rise is .Top) { out.push("<w:vAlign w:val=\"${match s.rise { .Center => "center", .Bottom => "bottom", _ => "both" }}\"/>") }
     for k in kids { if k.0 == "noEndnote" { out.push(k.1) } }
     if s.title { out.push("<w:titlePg/>") }
-    for k in kids { if k.0 == "textDirection" { out.push(k.1) } }
+    if s.turn != 0u32 { out.push("<w:textDirection w:val=\"${if s.turn == 1u32 { "tbRl" } else { "btLr" }}\"/>") } else { for k in kids { if k.0 == "textDirection" && !k.1.contains("\"tb") && !k.1.contains("\"btLr") { out.push(k.1) } } }
     if s.rtl { out.push("<w:bidi/>") }
     for k in kids { if k.0 == "rtlGutter" { out.push(k.1) } }
     if s.pitch > 0i32 { out.push("<w:docGrid w:type=\"lines\" w:linePitch=\"${s.pitch}\"/>") } else { for k in kids { if k.0 == "docGrid" && !k.1.contains("w:type=\"") { out.push(k.1) } } }

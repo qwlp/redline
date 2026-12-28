@@ -1,0 +1,58 @@
+/// Text that runs down or up the page in a cell or a box. It is laid out as if it ran across, with
+/// the corner it starts from at 0, 0, and turned when drawn or clicked.
+namespace layout
+
+/// Where a point of turned text is on the page. `turn` counts quarters clockwise.
+pub fn turn_out(turn: u32, x: f32, y: f32) -> (f32, f32) { match turn { 1u32 => (0.0 - y, x), 3u32 => (y, 0.0 - x), 2u32 => (0.0 - x, 0.0 - y), _ => (x, y) } }
+
+/// The other way: a point on the page, seen from the corner the text starts from.
+pub fn turn_back(turn: u32, x: f32, y: f32) -> (f32, f32) { turn_out((4u32 - turn) % 4u32, x, y) }
+
+/// A box once turned: left, top, width and height.
+pub fn turn_box(turn: u32, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+    let (a, b) = (turn_out(turn, x, y), turn_out(turn, x + w, y + h))
+    (std.num.min(a.0, b.0), std.num.min(a.1, b.1), std.f32.abs(b.0 - a.0), std.f32.abs(b.1 - a.1))
+}
+
+/// How long lines in a turned cell may be, if its rows have a height; otherwise the text decides.
+priv fn tall_room(d: doc.Document, cell: u32) -> Option<f32> {
+    let c: view doc.Cell = d.cells[cell.to_u64()]
+    let t: view doc.Table = d.tables[c.table.to_u64()]
+    let h: i32 = 0i32
+    for r in c.row.to_u64()..merged_to(d, cell) + 1u64 { if t.rows[r].height <= 0i32 { return .None }; h += t.rows[r].height }
+    let p = pads(d, cell)
+    .Some(std.num.max(twips(h - p.pad_top - p.pad_bottom), 12.0))
+}
+
+/// Longest line of a turned cell whose rows have no height.
+const LONGEST: f32 = 480.0
+
+fn turned_room(d: doc.Document, cell: u32) -> f32 { tall_room(d, cell) ?? LONGEST }
+
+/// Places all of a turned cell's lines, with the row's top at `y`. Returns where the row must end.
+fn Layout.pour_turned(l: Layout, d: doc.Document, mut out: Vec<Slice>, from: u32, end: u32, cell: u32, left: f32, y: f32) -> f32 {
+    let c: view doc.Cell = d.cells[cell.to_u64()]
+    let p = pads(d, cell)
+    let (cx, cw) = d.cell_extent(cell)
+    let down = c.turn == 1u32
+    let (start, side) = if down { (twips(p.pad_top), twips(p.pad_right)) } else { (twips(p.pad_bottom), twips(p.pad_left)) }
+    let room = tall_room(d, cell)
+    let n = out.len()
+    let (at, longest): (f32, f32) = (side, 0.0)
+    for para in from..end {
+        let q: view Lines = l.lines[para.to_u64()]
+        at += if para == from { q.before } else { l.gap_between(l.lines[para.to_u64() - 1u64], q) }
+        let (a, b): (f32, f32) = (1.0e9, 0.0)
+        for x in q.lines { a = std.num.min(a, x.x); b = std.num.max(b, x.x + x.width) }
+        // Lines that made their own room start at its edge, however they are aligned.
+        let shift = if room is .None && a < 1.0e8 { 0.0 - a } else { 0.0 }
+        longest = std.num.max(longest, b + shift)
+        out.push(Slice { para, first: 0u32, last: q.lines.len().to_u32(), x: start + shift, y: at, turn: c.turn, px: left + twips(if down { cx + cw } else { cx }), py: y })
+        for x in q.lines { at += x.height }
+    }
+    let free = twips(cw - p.pad_left - p.pad_right) - (at - side)
+    if free > 0.0 && c.anchor > 0.0 { for i in n..out.len() { out[i].y += free * c.anchor } }
+    let bottom = y + twips(p.pad_top + p.pad_bottom) + (room ?? longest)
+    if !down { for i in n..out.len() { out[i].py = bottom } }
+    bottom
+}

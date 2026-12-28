@@ -233,7 +233,7 @@ pub fn Editor.run_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             for r in mut x.plans { for p in mut r { p.cell.resized = true } }
             e.adopt(move x, .None)
         }
-        "table.cellAlign" | "table.shading" | "table.borders" | "table.cellMargins" => {
+        "table.textDirection" | "table.cellAlign" | "table.shading" | "table.borders" | "table.cellMargins" => {
             let x = e.draft()
             let ink = a.color("color")
             if id == "table.shading" && ink == 0u32 { return .Err("A colour is six hex digits, or none") }
@@ -244,6 +244,7 @@ pub fn Editor.run_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
                 if !inside(p.cell, r, b) { continue }
                 match id {
                     "table.cellAlign" => p.cell.anchor = match a.text("vertical") { "top" => 0.0, "bottom" => 1.0, _ => 0.5 }
+                    "table.textDirection" => p.cell.turn = turn_named(a.text("direction"))
                     "table.shading" => p.cell.fill = ink
                     "table.cellMargins" => {
                         p.cell.props.pad_top = std.num.max(a.twips("top", props.pad_top), 0i32)
@@ -317,6 +318,8 @@ priv fn Editor.select_paras(mut e: Editor, a: u64, b: u64) {
     e.anchor = doc.Pos { para: a, at: 0u64 }
     e.caret = doc.Pos { para: b - 1u64, at: e.d.paras[b - 1u64].text.len() }
 }
+
+pub fn turn_named(t: str) -> u32 { match t { "down" => 1u32, "up" => 3u32, _ => 0u32 } }
 
 priv fn row_markup(r: doc.Row) -> str {
     let out = "<w:trPr>"

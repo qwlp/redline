@@ -8,7 +8,9 @@ pub struct Shape { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub fill: u32
 /// Text `[from, to)` of `Ink.text` with its first letter's origin at `x`, `base`. A `face` of
 /// `PLAIN` is the window's own font.
 @derive(Copy)
-pub struct Run { pub from: u64, pub to: u64, pub face: u32, pub size: f32, pub x: f32, pub base: f32, pub w: f32, pub color: u32 }
+pub struct Run { pub from: u64, pub to: u64, pub face: u32, pub size: f32, pub x: f32, pub base: f32, pub w: f32, pub color: u32
+    /// Quarters clockwise it is turned about its first letter's origin.
+    pub turn: u32 = 0u32 }
 
 @derive(Copy)
 pub struct Pic { pub media: u32, pub x: f32, pub y: f32, pub w: f32, pub h: f32
@@ -26,8 +28,8 @@ pub enum Op { Shape(Shape), Run(Run) }
 
 pub const PLAIN: u32 = 0xffffu32
 
-/// Drawn drawings first, then pictures, then shapes and text.
-pub struct Layer { pub arts: Vec<Art>, pub pics: Vec<Pic>, pub ops: Vec<Op> }
+/// Drawn drawings first, then pictures, then shapes and text, then letters drawn as outlines.
+pub struct Layer { pub arts: Vec<Art>, pub pics: Vec<Pic>, pub ops: Vec<Op>, pub late: Vec<Art> }
 
 /// Layers from the bottom: the paper, what lies behind the text, the text, what lies before it.
 /// Where an object was drawn, for the mouse. `floats`: it isn't in a line of text.
@@ -41,7 +43,7 @@ pub struct Ink { pub spots: Vec<Spot>, pub sheet: Layer, pub behind: Vec<Layer>,
 @derive(Copy, Eq, Show)
 pub enum Depth { Sheet, Behind, Body, Front }
 
-pub fn Layer.new() -> Layer { Layer { arts: [], pics: [], ops: [] } }
+pub fn Layer.new() -> Layer { Layer { arts: [], pics: [], ops: [], late: [] } }
 
 pub fn Ink.new() -> Ink { Ink { spots: [], sheet: Layer.new(), behind: [], body: Layer.new(), front: [], text: "", at: .Body, wants: [] } }
 
@@ -113,8 +115,76 @@ pub fn Ink.rise(mut i: Ink, by: f32) {
 
 priv fn rise_layer(mut l: Layer, by: f32) {
     for a in mut l.arts { a.y -= by }
+    for a in mut l.late { a.y -= by }
     for p in mut l.pics { p.y -= by }
     let ops: Vec<Op> = []
     for o in move std.mem.take(mut l.ops) { ops.push(match move o { .Shape(r) => .Shape(Shape { y: r.y - by, ..r }), .Run(r) => .Run(Run { base: r.base - by, ..r }) }) }
     l.ops = move ops
+}
+
+/// How much a layer held at some moment, so that what came after can be changed.
+@derive(Copy)
+pub struct Mark { layer: u64, arts: u64, pics: u64, ops: u64, late: u64, spots: u64 }
+
+pub fn Ink.mark(i: Ink) -> Mark {
+    let b = i.behind.len()
+    let n = match i.at { .Sheet => 0u64, .Behind => b, .Body => b + 1u64, .Front => b + 1u64 + i.front.len() }
+    let l: view Layer = i.layer(n)
+    Mark { layer: match i.at { .Sheet => 0u64, .Body => 1u64, .Behind => b * 2u64, .Front => i.front.len() * 2u64 + 1u64 }, arts: l.arts.len(), pics: l.pics.len(), ops: l.ops.len(), late: l.late.len(), spots: i.spots.len() }
+}
+
+/// Letters drawn as outlines, over everything else in the layer.
+pub fn Ink.letters(mut i: Ink, move a: Art) {
+    match i.at {
+        .Body => i.body.late.push(move a)
+        .Sheet => i.sheet.late.push(move a)
+        .Behind => { let n = i.behind.len() - 1u64; i.behind[n].late.push(move a) }
+        .Front => { let n = i.front.len() - 1u64; i.front[n].late.push(move a) }
+    }
+}
+
+/// Turns what was drawn since `m`, around a point.
+pub fn Ink.turn_since(mut i: Ink, m: Mark, turn: u32, px: f32, py: f32) {
+    for k in m.spots..i.spots.len() { let s = i.spots[k]; let q = turned(turn, px, py, s.x, s.y, s.w, s.h); i.spots[k] = Spot { x: q.0, y: q.1, w: q.2, h: q.3, ..s } }
+    if m.layer == 0u64 { turn_layer(mut i.sheet, m, turn, px, py) } else if m.layer == 1u64 { turn_layer(mut i.body, m, turn, px, py) } else if m.layer % 2u64 == 0u64 { turn_layer(mut i.behind[m.layer / 2u64 - 1u64], m, turn, px, py) } else { turn_layer(mut i.front[m.layer / 2u64 - 1u64], m, turn, px, py) }
+}
+
+priv fn spin(turn: u32, x: f32, y: f32) -> (f32, f32) { match turn { 1u32 => (0.0 - y, x), 3u32 => (y, 0.0 - x), 2u32 => (0.0 - x, 0.0 - y), _ => (x, y) } }
+
+priv fn turned(turn: u32, px: f32, py: f32, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+    let (a, b) = (spin(turn, x - px, y - py), spin(turn, x - px + w, y - py + h))
+    (px + std.num.min(a.0, b.0), py + std.num.min(a.1, b.1), std.f32.abs(b.0 - a.0), std.f32.abs(b.1 - a.1))
+}
+
+priv fn turn_art(mut a: Art, turn: u32, px: f32, py: f32) {
+    let q = turned(turn, px, py, a.x, a.y, a.w, a.h)
+    for p in mut a.paths { for z in mut p.pieces { for t in mut z { let r = spin(turn, a.x + t.x - px, a.y + t.y - py); t.x = r.0 + px - q.0; t.y = r.1 + py - q.1 } } }
+    a.x = q.0; a.y = q.1; a.w = q.2; a.h = q.3
+}
+
+priv fn turn_layer(mut l: Layer, m: Mark, turn: u32, px: f32, py: f32) {
+    for i in m.arts..l.arts.len() { turn_art(mut l.arts[i], turn, px, py) }
+    for i in m.late..l.late.len() { turn_art(mut l.late[i], turn, px, py) }
+    // A picture stays upright, in the middle of where it would be.
+    for i in m.pics..l.pics.len() { let p = l.pics[i]; let q = turned(turn, px, py, p.x, p.y, p.w, p.h); l.pics[i] = Pic { x: q.0 + (q.2 - p.w) / 2.0, y: q.1 + (q.3 - p.h) / 2.0, ..p } }
+    for i in m.ops..l.ops.len() {
+        let op = l.ops[i]
+        l.ops[i] = match op {
+            .Shape(s) => { let q = turned(turn, px, py, s.x, s.y, s.w, s.h); .Shape(Shape { x: q.0, y: q.1, w: q.2, h: q.3, ..s }) }
+            .Run(r) => { let q = spin(turn, r.x - px, r.base - py); .Run(Run { x: px + q.0, base: py + q.1, turn: (r.turn + turn) % 4u32, ..r }) }
+        }
+    }
+}
+
+/// Takes the turned text drawn since `m` out again.
+pub fn Ink.take_turned(mut i: Ink, m: Mark) -> Vec<Run> {
+    if m.layer == 0u64 { lift(mut i.sheet, m) } else if m.layer == 1u64 { lift(mut i.body, m) } else if m.layer % 2u64 == 0u64 { lift(mut i.behind[m.layer / 2u64 - 1u64], m) } else { lift(mut i.front[m.layer / 2u64 - 1u64], m) }
+}
+
+priv fn lift(mut l: Layer, m: Mark) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let kept = m.ops
+    for i in m.ops..l.ops.len() { let op = l.ops[i]; if op is .Run(r) { if r.turn != 0u32 { out.push(r); continue } }; l.ops[kept] = op; kept += 1u64 }
+    l.ops.truncate(kept)
+    out
 }

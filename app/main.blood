@@ -382,9 +382,7 @@ priv fn State.click_object(mut s: State, x: f32, y: f32, clicks: u32) -> bool {
             s.story_page = p.page
             s.e.open_story(story)
             if s.e.active != story { return false }
-            let (_, bx, by) = s.find_box(story) ?? return false
-            s.e.click(0u64, (x - bx) / s.k(), (y - by) / s.k(), false, clicks)
-            return true
+            return s.click_box(x, y, false, clicks)
         }
         if s.e.active == story { s.e.leave_box() }
     }
@@ -399,7 +397,7 @@ priv fn State.click_object(mut s: State, x: f32, y: f32, clicks: u32) -> bool {
 pub fn drag(mut s: State, x: f32, y: f32) {
     let .Some(g) = s.grab else {
         if s.e.d.stories[s.e.active.to_u64()].kind is .Box && s.e.active != 0u32 {
-            if s.find_box(s.e.active) is .Some(b) { s.e.click(0u64, (x - b.1) / s.k(), (y - b.2) / s.k(), true, 1u32) }
+            let _ = s.click_box(x, y, true, 1u32)
         } else { click(mut s, x, y, true, 1u32) }
         if s.blocking && s.e.anchor != s.e.caret || s.e.has_block() { let t = s.sheet(s.page_at(x, y)); s.e.stretch_block((x - t.x) / s.k() - t.geo.left) }
         return
@@ -457,7 +455,11 @@ priv fn click(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) {
             s.story_page = page
         } else if s.e.active != 0u32 { return }
     }
-    if s.e.active == 0u32 { s.e.click(page, tx, inside - t.top, extend, clicks) } else {
+    if s.e.active == 0u32 && t.geo.turn != 0u32 {
+        let c = t.geo.corner()
+        let (a, b) = layout.turn_back(t.geo.turn, tx - c.0, inside - t.top - c.1)
+        s.e.click(page, a, b, extend, clicks)
+    } else if s.e.active == 0u32 { s.e.click(page, tx, inside - t.top, extend, clicks) } else {
         s.story_page = page
         s.e.click(0u64, tx, (y - top) / k, extend, clicks)
     }

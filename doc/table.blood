@@ -62,6 +62,8 @@ pub struct Cell {
     pub hidden: str
     /// The width or span changed since `raw` was read.
     pub resized: bool
+    /// Quarters clockwise its text is turned: 0, 1 (down) or 3 (up).
+    pub turn: u32 = 0u32
 }
 
 pub struct Row {

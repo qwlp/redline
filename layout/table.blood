@@ -29,6 +29,7 @@ priv fn pads(d: doc.Document, cell: u32) -> doc.TableProps {
 pub fn Layout.room(l: Layout, d: doc.Document, para: u64, width: f32) -> f32 {
     let cell = d.paras[para].cell
     if cell == 0u32 { return width }
+    if d.cells[cell.to_u64()].turn != 0u32 { return turned_room(d, cell) }
     let p = pads(d, cell)
     std.num.max(twips(d.cell_extent(cell).1 - p.pad_left - p.pad_right), 1.0)
 }
@@ -80,6 +81,7 @@ priv struct Held { from: u64, to: u64, bottom: f32, cell: u32, last: u64 }
 
 priv fn settle(d: doc.Document, mut out: Vec<Slice>, h: Held, floor: f32) {
     let c: view doc.Cell = d.cells[h.cell.to_u64()]
+    if c.turn != 0u32 { if c.turn == 3u32 { for i in h.from..h.to { out[i].py = floor } }; return }
     let by = (floor - h.bottom) * c.anchor
     if by > 0.0 { for i in h.from..h.to { out[i].y += by } }
 }
@@ -138,6 +140,14 @@ priv fn Layout.stack_rows(l: Layout, d: doc.Document, mut out: Vec<Slice>, mut b
         for r in runs {
             let p = pads(d, r.0)
             let from = out.len()
+            if d.cells[r.0.to_u64()].turn != 0u32 {
+                let bottom = l.pour_turned(d, mut out, r.1, r.2, r.0, left, y)
+                let last = merged_to(d, r.0)
+                end = std.num.max(end, last)
+                if last == row { h = std.num.max(h, bottom - y) }
+                open.push(Held { from, to: out.len(), bottom, cell: r.0, last })
+                continue
+            }
             let (b, _) = l.pour(mut out, (r.1, 0u32), r.2, left + cell_text_x(d, r.0), y + twips(p.pad_top), 1.0e9, false)
             let bottom = b + twips(p.pad_bottom)
             let last = merged_to(d, r.0)
@@ -208,6 +218,14 @@ pub fn Layout.place_rows(l: Layout, d: doc.Document, mut page: Page, g: Geo, x: 
         let at = if resume.is_empty() { (from, 0u32) } else { resume[i] }
         let n = slices.len()
         if at.0 < end {
+            if d.cells[cell.to_u64()].turn != 0u32 {
+                // Turned text is never split between pages.
+                let bottom = l.pour_turned(d, mut slices, at.0, end, cell, left, y)
+                h = std.num.max(h, bottom - y)
+                held.push(Held { from: n, to: slices.len(), bottom, cell, last: row })
+                rest.push((end, 0u32))
+                continue
+            }
             let (b, to) = l.pour(mut slices, at, end, left + cell_text_x(d, cell), y + twips(p.pad_top), limit - twips(p.pad_bottom), fresh)
             let bottom = b + twips(p.pad_bottom)
             h = std.num.max(h, bottom - y)

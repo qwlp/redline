@@ -31,6 +31,11 @@ priv fn Editor.break_section(mut e: Editor, begins: doc.Begins) -> Result<str, s
 
 pub fn Editor.run_layout(mut e: Editor, id: str, a: Args) -> Result<str, str> {
     let story = e.active
+    if id == "layout.textDirection" {
+        // Inside a cell or a box it is that text that turns.
+        if e.in_table() { return e.run_table("table.textDirection", a) }
+        if story != 0u32 && e.d.stories[story.to_u64()].kind is .Box || e.object_here() is .Some(_) { return e.run("shape.textDirection", a) }
+    }
     if story != 0u32 { e.open_story(0u32) }
     let r = e.page_setup(id, a)
     if story != 0u32 { e.open_story(story) }
@@ -76,6 +81,7 @@ priv fn Editor.page_setup(mut e: Editor, id: str, a: Args) -> Result<str, str> {
             s.gutter = std.num.max(a.twips("gutter", s.gutter), 0i32)
         }
         "layout.pageNumberFormat" => { s.numbers = docx.num_format(a.text("format")); s.start = if a.has("start") { std.num.clamp(a.int("start", 1i32), 0i32, 32767i32) } else { doc.UNSET } }
+        "layout.textDirection" => s.turn = turn_named(a.text("direction"))
         "layout.verticalAlign" => s.rise = match a.text("place") { "center" => .Center, "bottom" => .Bottom, _ => .Top }
         "layout.lineNumbers" => {
             s.count_by = if a.text("restart") == "none" { 0i32 } else { std.num.clamp(a.int("every", 1i32), 1i32, 100i32) }

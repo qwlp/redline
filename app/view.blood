@@ -132,14 +132,15 @@ priv fn sheet_of(l: layout.Layout, s: State, i: u64) -> Sheet {
     let g = l.geos[std.num.min(p.geo.to_u64(), l.geos.len() - 1u64)]
     let k = s.k()
     let base = Sheet { x: 0.0, y: 0.0, w: g.page_w * k, h: g.page_h * k, geo: g, top: p.top, height: p.height, area: p.top, tall: p.height, number: p.number, first: p.first }
+    if g.turn != 0u32 && !l.mode.seamless() { base.height = std.num.max(g.page_h - p.top - std.f32.abs(g.bottom), 12.0); base.tall = base.height }
     if l.mode.seamless() {
         let end = if i + 1u64 < l.pages.len() { l.pages[i + 1u64].offset } else { p.offset + l.depth_of(i) + 60.0 }
         return Sheet { y: 12.0 + p.offset * k - s.scroll, w: s.view_w, h: (end - p.offset) * k, ..base }
     }
     // Text not set from the top is moved down, which leaves the foot of the area where it was.
     let rise = s.e.d.sections[g.section.to_u64()].rise
-    let drop = if rise is .Center | .Bottom { std.num.max(p.height - l.depth_of(i), 0.0) * (if rise is .Center { 0.5 } else { 1.0 }) } else { 0.0 }
-    let put = Sheet { top: p.top + drop, height: p.height - drop, ..base }
+    let drop = if g.turn != 0u32 { 0.0 } else if rise is .Center | .Bottom { std.num.max(p.height - l.depth_of(i), 0.0) * (if rise is .Center { 0.5 } else { 1.0 }) } else { 0.0 }
+    let put = Sheet { top: p.top + drop, height: base.height - drop, ..base }
     let n = s.across()
     if s.panes.sideways {
         let (w, _) = s.largest()
@@ -152,7 +153,7 @@ priv fn sheet_of(l: layout.Layout, s: State, i: u64) -> Sheet {
     }
     Sheet {
         x: std.num.max((s.view_w - g.page_w * k) / 2.0, GAP), y: GAP + p.offset * k + i.to_f32() * GAP - s.scroll
-        w: g.page_w * k, h: g.page_h * k, geo: g, top: p.top + drop, height: p.height - drop, area: p.top, tall: p.height, number: p.number, first: p.first
+        w: g.page_w * k, h: g.page_h * k, geo: g, top: p.top + drop, height: base.height - drop, area: p.top, tall: base.tall, number: p.number, first: p.first
     }
 }
 
@@ -214,28 +215,39 @@ pub fn State.page_notes(s: State, i: u64) -> Vec<(u32, f32)> {
     let ids = if s.e.active == 0u32 { s.e.l.pages[i].notes.clone() } else { s.e.aside.l.pages[i].notes.clone() }
     let total: f32 = 0.0
     for n in ids { total += s.story_height(n) }
+    // Under turned text they are turned too, and only reached from their marks.
+    if t.geo.turn != 0u32 { return out }
     let y = t.y + (t.top + t.height - total) * s.k()
     for n in ids { out.push((n, y)); y += s.story_height(n) * s.k() }
     out
 }
 
 /// Page the caret is on, its left edge, top and height, in window points.
-pub fn State.caret_box(s: State) -> (u64, f32, f32, f32) {
+pub fn State.caret_box(s: State) -> (u64, f32, f32, f32) { let (n, r) = s.caret_rect(); (n, r.x, r.y, r.h) }
+
+/// The caret as a box in window points: a line down, or across in turned text.
+pub fn State.caret_rect(s: State) -> (u64, layout.Rect) {
     let (page, y, h) = s.e.caret_place()
     let k = s.k()
+    let (turn, px, py) = s.e.caret_turn()
+    let (cx, cy, cw, ch) = layout.turn_box(turn, s.e.caret_x(), y, 0.0, h)
+    cx += px
+    cy += py
     if s.e.active == 0u32 {
         let t = s.sheet(page)
-        return (page, t.x + (t.geo.left + s.e.caret_x()) * k, t.y + (t.top + y) * k, h * k)
+        if t.geo.turn != 0u32 { let (q, c) = (layout.turn_box(t.geo.turn, cx, cy, cw, ch), t.geo.corner()); cx = q.0 + c.0; cy = q.1 + c.1; cw = q.2; ch = q.3 }
+        return (page, layout.Rect { x: t.x + (t.geo.left + cx) * k, y: t.y + (t.top + cy) * k, w: cw * k, h: ch * k })
     }
     if s.e.d.stories[s.e.active.to_u64()].kind is .Box {
         let (n, bx, by) = s.find_box(s.e.active) ?? (0u64, 0.0, 0.0)
-        return (n, bx + s.e.caret_x() * k, by + y * k, h * k)
+        let q = layout.turn_box(s.box_turn(s.e.active), cx, cy, cw, ch)
+        return (n, layout.Rect { x: bx + q.0 * k, y: by + q.1 * k, w: q.2 * k, h: q.3 * k })
     }
     let i = std.num.min(s.story_page, s.page_count() - 1u64)
     let t = s.sheet(i)
     let kind = s.e.d.stories[s.e.active.to_u64()].kind
     let top = match kind { .Header => s.head_top(i, false), .Footer => s.head_top(i, true), _ => { let at = t.y; for n in s.page_notes(i) { if n.0 == s.e.active { at = n.1 } }; at } }
-    (i, t.x + (t.geo.left + s.e.caret_x()) * k, top + y * k, h * k)
+    (i, layout.Rect { x: t.x + (t.geo.left + cx) * k, y: top + cy * k, w: cw * k, h: ch * k })
 }
 
 /// Where the text of a box starts: its page, left edge and top in window points.
@@ -265,7 +277,8 @@ priv fn State.box_in(s: State, story: u32, l: layout.Layout, page: u64, t: Sheet
         let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
         if g.story != story { continue }
         let r = layout.place_of(s.e.d, t.geo, t.area, t.tall, top, f)
-        return .Some((t.x + (r.x + g.inset[0u64]) * k, t.y + (r.y + s.box_top(g, r.h)) * k))
+        let c = s.box_corner(g, r.w, r.h)
+        return .Some((t.x + (r.x + c.0) * k, t.y + (r.y + c.1) * k))
     }
     for sl in l.pages[page].slices {
         let q: view layout.Lines = l.lines[sl.para.to_u64()]
@@ -276,12 +289,27 @@ priv fn State.box_in(s: State, story: u32, l: layout.Layout, page: u64, t: Sheet
                 let fr = q.frags[j.to_u64()]
                 let o: view doc.Object = s.e.d.objects[s.e.d.formats[fr.format.to_u64()].object.to_u64()]
                 let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
-                if g.story == story && o.place == 0u32 { return .Some((t.x + (t.geo.left + sl.x + fr.x + g.inset[0u64]) * k, t.y + (top + y + ln.base - o.h + s.box_top(g, o.h)) * k)) }
+                if g.story == story && o.place == 0u32 { let c = s.box_corner(g, o.w, o.h); return .Some((t.x + (t.geo.left + sl.x + fr.x + c.0) * k, t.y + (top + y + ln.base - o.h + c.1) * k)) }
             }
             y += ln.height
         }
     }
     .None
+}
+
+/// How the text of a box is turned.
+pub fn State.box_turn(s: State, story: u32) -> u32 {
+    let i = s.e.d.drawings.len()
+    while i > 1u64 { i -= 1u64; if s.e.d.drawings[i].story == story { return s.e.d.drawings[i].text_turn } }
+    0u32
+}
+
+/// Puts the caret of a box under a point of the window.
+pub fn State.click_box(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) -> bool {
+    let (_, bx, by) = s.find_box(s.e.active) ?? return false
+    let (a, b) = layout.turn_back(s.box_turn(s.e.active), (x - bx) / s.k(), (y - by) / s.k())
+    s.e.click(0u64, a, b, extend, clicks)
+    true
 }
 
 /// Scrolls just enough to show the caret.

@@ -153,6 +153,7 @@ priv fn Reader.row(mut r: Reader, mut t: doc.Table, id: u32, at: u32, parts: Vec
                         "gridSpan" => c.span = std.num.clamp(int(own_attr(q.1, "val")?), 1i32, MAX_COLS).to_u32()
                         "vMerge" => c.merge = if (own_attr(q.1, "val")? ?? "") == "restart" { .Start } else { .Continue }
                         "shd" => c.fill = color(own_attr(q.1, "fill")?)
+                        "textDirection" => c.turn = match own_attr(q.1, "val")? ?? "" { "tbRl" | "tbRlV" | "tb" => 1u32, "btLr" => 3u32, _ => 0u32 }
                         "vAlign" => c.anchor = match own_attr(q.1, "val")? ?? "" { "center" => 0.5, "bottom" => 1.0, _ => 0.0 }
                         _ => {}
                     }
@@ -246,6 +247,7 @@ priv fn cell_props(d: doc.Document, ix: u32) -> str fails { Error } {
         let gaps = ""
         for g in pads { if g.1 != doc.UNSET { gaps.push("<w:${g.0} w:w=\"${g.1}\" w:type=\"dxa\"/>") } }
         if !gaps.is_empty() { out.push("<w:tcMar>$gaps</w:tcMar>") }
+        if c.turn != 0u32 { out.push("<w:textDirection w:val=\"${if c.turn == 1u32 { "tbRl" } else { "btLr" }}\"/>") }
         if c.anchor > 0.0 { out.push("<w:vAlign w:val=\"${if c.anchor > 0.75 { "bottom" } else { "center" }}\"/>") }
     }
     for k in kids { if !(k.0 == "cnfStyle" || k.0 == "tcW" || k.0 == "gridSpan" || k.0 == "vMerge") { out.push(k.1) } }

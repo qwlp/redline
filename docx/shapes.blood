@@ -226,6 +226,7 @@ pub fn Reader.read_shape(mut r: Reader, mut o: doc.Object, shape: str) fails { E
     let body = child(shape, "bodyPr")?
     for i in 0..4u64 { let n = ["lIns", "tIns", "rIns", "bIns"][i]; if !head_attr(body, n).is_empty() { a.inset[i] = std.num.clamp(own_int(body, n).to_f32() / 12700.0, 0.0, 400.0) } }
     a.anchor = match head_attr(body, "anchor") { "ctr" => 1u32, "b" => 2u32, _ => 0u32 }
+    a.text_turn = match head_attr(body, "vert") { "vert" | "eaVert" => 1u32, "vert270" => 3u32, _ => 0u32 }
     let content = child(child(shape, "txbx")?, "txbxContent")?
     if !content.is_empty() {
         let bend = head_attr(child(body, "prstTxWarp")?, "prst")
@@ -240,7 +241,7 @@ pub fn Reader.read_shape(mut r: Reader, mut o: doc.Object, shape: str) fails { E
             a.italic = c.italic is .On
             a.fill = if c.color & doc.COLOR_SET != 0u32 { c.color } else { doc.COLOR_SET }
         } else {
-            let w = std.num.max(o.w - a.inset[0u64] - a.inset[2u64], 1.0)
+            let w = a.line_room(o.w, o.h)
             r.d.stories.push(doc.Story { kind: .Box, paras: move paras, part: "", root: "", changed: false, id: 0i32, author: "", date: "", width: w, parent: 0u32, settled: false })
             a.story = (r.d.stories.len() - 1u64).to_u32()
         }
@@ -391,7 +392,7 @@ priv fn shape_graphic(a: doc.Drawing, w: f32, h: f32, n: u64) -> str {
     }
     let i = a.inset
     let warp = if letters { "<a:prstTxWarp prst=\"${a.preset}\"><a:avLst/></a:prstTxWarp>" } else { "" }
-    let body = "<wps:bodyPr lIns=\"${emu_of(i[0u64])}\" tIns=\"${emu_of(i[1u64])}\" rIns=\"${emu_of(i[2u64])}\" bIns=\"${emu_of(i[3u64])}\" anchor=\"${match a.anchor { 1u32 => "ctr", 2u32 => "b", _ => "t" }}\">$warp</wps:bodyPr>"
+    let body = "<wps:bodyPr${match a.text_turn { 1u32 => " vert=\"vert\"", 3u32 => " vert=\"vert270\"", _ => "" }} lIns=\"${emu_of(i[0u64])}\" tIns=\"${emu_of(i[1u64])}\" rIns=\"${emu_of(i[2u64])}\" bIns=\"${emu_of(i[3u64])}\" anchor=\"${match a.anchor { 1u32 => "ctr", 2u32 => "b", _ => "t" }}\">$warp</wps:bodyPr>"
     "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$WPS\"><wps:wsp><wps:cNvPr id=\"$n\" name=\"Shape $n\"/><wps:cNvSpPr${if a.story != 0u32 { " txBox=\"1\"" } else { "" }}/><wps:spPr>${form_xml(a.turn, a.flip_h, a.flip_v, w, h)}$geom${if letters { "<a:noFill/>" } else { fill_xml(a.fill, a.alpha) }}$line${if a.shadow { SHADOW } else { "" }}</wps:spPr>$text$body</wps:wsp></a:graphicData></a:graphic>"
 }
 

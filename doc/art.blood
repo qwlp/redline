@@ -94,6 +94,14 @@ pub struct Drawing {
     pub strokes: Vec<Vec<(f32, f32)>>
     /// Put behind the text of every page by the watermark command.
     pub watermark: bool
+    /// Quarters clockwise its text is turned: 0, 1 (down) or 3 (up).
+    pub text_turn: u32 = 0u32
+}
+
+/// How long the lines of its text may be in a box of this size.
+pub fn Drawing.line_room(a: Drawing, w: f32, h: f32) -> f32 {
+    let i = a.inset
+    std.num.max(if a.text_turn == 0u32 { w - i[0u64] - i[2u64] } else { h - i[1u64] - i[3u64] }, 1.0)
 }
 
 pub fn Drawing.new(kind: DrawKind, preset: str) -> Drawing {

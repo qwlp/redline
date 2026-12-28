@@ -135,11 +135,12 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
                         used[slot][g.to_u64()] = true
                         chars[slot].insert(g, u)
                     }
-                    c.push_str("1 0 0 -1 ${num(r.x - leaf.left)} ${num(r.base - leaf.top)} Tm <$glyphs> Tj\n")
+                    c.push_str("${match r.turn { 1u32 => "0 1 1 0", 2u32 => "-1 0 0 1", 3u32 => "0 -1 -1 0", _ => "1 0 0 -1" }} ${num(r.x - leaf.left)} ${num(r.base - leaf.top)} Tm <$glyphs> Tj\n")
                 }
             }
         }
         if writing { c.push_str("ET\n"); writing = false }
+        for a in layer.late { draw_art(mut c, a, leaf.left, leaf.top, mut clear); ink = std.u32.MAX }
         }
         pages.push((out.stream("", c.view_of()), leaf.w, leaf.h))
     }

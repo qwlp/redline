@@ -57,6 +57,8 @@ pub struct Section {
     pub rtl: bool = false
     /// Twips between the lines of a grid the text sits on; 0 for none.
     pub pitch: i32 = 0i32
+    /// Quarters clockwise the whole page of text is turned: 0, 1 (down) or 3 (up).
+    pub turn: u32 = 0u32
     /// How footnotes and endnotes are numbered: signs, first number, and whether each section starts over.
     pub feet: Notes = Notes {}
     pub ends: Notes = Notes { format: .LowerRoman }

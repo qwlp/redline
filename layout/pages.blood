@@ -3,7 +3,9 @@ namespace layout
 
 /// Lines `[first, last)` of paragraph `para`, with the first one's top at `y` in the text area.
 @derive(Copy, Eq, Show)
-pub struct Slice { pub para: u32, pub first: u32, pub last: u32, pub x: f32, pub y: f32 }
+pub struct Slice { pub para: u32, pub first: u32, pub last: u32, pub x: f32, pub y: f32
+    /// Turned text: quarters clockwise, around a corner of its cell from which `x` and `y` count.
+    pub turn: u32 = 0u32, pub px: f32 = 0.0, pub py: f32 = 0.0 }
 
 /// One table row, or the piece of it on this page. `x` is the table's left edge.
 @derive(Copy, Eq, Show)
@@ -54,7 +56,13 @@ pub struct Geo {
     pub heads: [u32; 6]
     pub start: i32, pub numbers: doc.NumFormat
     pub rtl: bool, pub pitch: f32
+    /// Turned text: quarters clockwise, and how wide and tall the paper's text area is. `width` is
+    /// then the length of its lines, and a page's `height` how far they reach across.
+    pub turn: u32 = 0u32, pub across: f32 = 0.0, pub down: f32 = 0.0
 }
+
+/// The corner turned text starts from, in points from the text area's.
+pub fn Geo.corner(g: Geo) -> (f32, f32) { match g.turn { 1u32 => (g.across, 0.0), 3u32 => (0.0, g.down), _ => (0.0, 0.0) } }
 
 pub struct Layout {
     pub lines: Vec<Lines>
@@ -99,13 +107,15 @@ priv fn geo_of(d: doc.Document, ix: u32, from: u32, to: u32, last: [u32; 6]) -> 
     for i in 0..6u64 { if heads[i] == 0u32 { heads[i] = last[i] } }
     let n = std.num.clamp(s.columns, 1u32, 45u32)
     let gap = twips(std.num.max(s.gap, 0i32))
-    let whole = twips(s.width - s.left - s.right - s.gutter)
+    let across = twips(s.width - s.left - s.right - s.gutter)
+    let down = std.num.max(twips(s.height) - std.f32.abs(twips(s.top)) - std.f32.abs(twips(s.bottom)), 12.0)
+    let whole = if s.turn == 0u32 { across } else { down }
     Geo {
         from, to, section: ix, page_w: twips(s.width), page_h: twips(s.height)
         left: twips(s.left + s.gutter), top: twips(s.top), bottom: twips(s.bottom)
         width: std.num.max((whole - gap * (n - 1u32).to_f32()) / n.to_f32(), 1.0), gap, columns: n
         rule: s.rule, begins: s.begins, title: s.title, header: twips(s.header), footer: twips(s.footer)
-        heads, start: s.start, numbers: s.numbers, rtl: s.rtl, pitch: twips(s.pitch)
+        heads, start: s.start, numbers: s.numbers, rtl: s.rtl, pitch: twips(s.pitch), turn: s.turn, across, down
     }
 }
 
@@ -480,7 +490,7 @@ priv fn Layout.flow(l: Layout, d: doc.Document, move at: Start) -> (Page, Start)
     let bottom = if f > 0.0 && g0.bottom >= 0.0 { std.num.max(g0.bottom, g0.footer + f) } else { std.f32.abs(g0.bottom) }
     let page = Page {
         start: at.clone(), slices: [], rows: [], repeat: [], notes: [], floats: [], geo: gi.to_u32(), first
-        top, height: std.num.max(g0.page_h - top - bottom, 12.0), number: 0i32, offset: 0.0
+        top, height: std.num.max(if g0.turn == 0u32 { g0.page_h - top - bottom } else { g0.across }, 12.0), number: 0i32, offset: 0.0
     }
     let next = move at
     let y: f32 = 0.0
@@ -495,7 +505,7 @@ priv fn Layout.flow(l: Layout, d: doc.Document, move at: Start) -> (Page, Start)
         gi += 1u64
         if gi >= l.geos.len() { break }
         let n = l.geos[gi]
-        if !(n.begins is .Continuous) || n.page_w != g0.page_w || n.page_h != g0.page_h || page.slices.is_empty() { break }
+        if !(n.begins is .Continuous) || n.page_w != g0.page_w || n.page_h != g0.page_h || n.turn != g0.turn || page.slices.is_empty() { break }
         if g.columns > 1u32 {
             // Columns end level when the section stops partway down a page.
             let lo = y
@@ -704,6 +714,7 @@ priv fn width_of(d: doc.Document, book: font.Book, para: u64, f: Frag, at: u64) 
 
 /// The text position nearest a point on a page's text area.
 pub fn Layout.hit(l: Layout, d: doc.Document, book: font.Book, page: u64, x: f32, y: f32) -> doc.Pos {
+    let x = x
     let pg: view Page = l.pages[std.num.min(page, l.pages.len() - 1u64)]
     // The column under the point: the last one starting left of it.
     let col: f32 = 0.0
@@ -722,6 +733,7 @@ pub fn Layout.hit(l: Layout, d: doc.Document, book: font.Book, page: u64, x: f32
     let line = at.first.to_u64()
     let any = false
     for s in pg.slices {
+        let y = if s.turn == 0u32 { y } else { turn_back(s.turn, x - s.px, y - s.py).1 }
         if d.paras[s.para.to_u64()].cell != cell || (cell == 0u32 && s.x != col) || (any && s.y > y) { continue }
         any = true
         at = s
@@ -733,6 +745,7 @@ pub fn Layout.hit(l: Layout, d: doc.Document, book: font.Book, page: u64, x: f32
         }
     }
     let para = at.para.to_u64()
+    if at.turn != 0u32 { x = turn_back(at.turn, x - at.px, y - at.py).0 }
     // Left of the text a dropped letter pushed aside is that letter.
     if l.lines[para].dropped && line < l.lines[para].lines.len() && x - at.x < l.lines[para].lines[line].x - 4.0 && l.lines[para].lines[line].x > l.lines[para].left + 1.0 { return doc.Pos { para: para - 1u64, at: l.near(d, book, para - 1u64, 0u64, x - at.x) } }
     // Of lines side by side, the one the point is over or the last one left of it.
