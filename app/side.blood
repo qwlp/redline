@@ -1,0 +1,86 @@
+/// The pane at the right: what was copied, styles, comments, descriptions of pictures, and shape settings.
+namespace app
+
+pub const SIDE_W: f32 = 240.0
+
+priv const SIDES: str = " edit.clipboardPane styles.pane view.altTextPane view.formatShapePane review.commentsPane "
+pub fn is_side(id: str) -> bool { SIDES.contains(" $id ") }
+
+/// One line of the pane.
+struct Row { key: str, text: str, on: bool, msg: Msg }
+
+priv fn cut_line(t: str, n: u64) -> str { let x = t.replace("\n", " ").replace("\u{fffc}", "").trim().clone(); if x.len() > n { "${x[0u64..x.floor_char_boundary(n)]}…" } else { x } }
+
+priv fn State.rows(s: State) -> (str, str, Vec<Row>) {
+    let out: Vec<Row> = []
+    match s.side {
+        "edit.clipboardPane" => {
+            for i in 0..s.clips.len() { let k = s.clips.len() - 1u64 - i; let t = cut_line(s.clips[k].text, 60u64); out.push(Row { key: "c$k", text: if t.is_empty() { "A picture or object" } else { t }, on: false, msg: .Clip { ix: k } }) }
+            ("Copied", "Nothing has been copied here yet", move out)
+        }
+        "styles.pane" => {
+            let here = s.e.d.para_style(s.e.d.paras[s.e.caret.para].props)
+            for i in 1..s.e.d.styles.len() {
+                let x: view doc.Style = s.e.d.styles[i]
+                if x.name.is_empty() || x.raw.contains("<w:semiHidden") { continue }
+                out.push(Row { key: "s$i", text: x.name.clone(), on: i.to_u32() == here, msg: .Run { id: "styles.apply", name: "name", value: x.name.clone() } })
+            }
+            ("Styles", "This document has no styles", move out)
+        }
+        "review.commentsPane" => {
+            for i in 1..s.e.d.stories.len() {
+                let c: view doc.Story = s.e.d.stories[i]
+                if !(c.kind is .Comment) { continue }
+                let at = s.e.comment_place(c.id) ?? continue
+                let t = ""
+                for p in c.paras { t.push(p.text); t.push(" ") }
+                out.push(Row { key: "m$i", text: "${if c.parent != 0u32 { "   " } else { "" }}${c.author}: ${cut_line(t, 70u64)}${if c.settled { " (settled)" } else { "" }}", on: at.para == s.e.caret.para, msg: .Go { para: at.para } })
+            }
+            ("Comments", "No comments", move out)
+        }
+        "view.altTextPane" => {
+            for i in 0..s.e.d.paras.len() { for sp in s.e.d.paras[i].spans {
+                let n = s.e.d.formats[sp.format.to_u64()].object
+                let o: view doc.Object = s.e.d.objects[n.to_u64()]
+                if n == 0u32 || !(o.kind is .Inline) || o.sum != 0u32 { continue }
+                let name = if o.name.is_empty() { o.label.clone() } else { o.name.clone() }
+                out.push(Row { key: "a$n", text: "$name: ${if o.alt.is_empty() { "no description" } else { cut_line(o.alt, 60u64) }}", on: false, msg: .Describe { object: n } })
+            } }
+            ("Descriptions", "No pictures or shapes", move out)
+        }
+        _ => {
+            for c in s.commands { if c.id.starts_with("shape.") || c.id == "arrange.wrap" || c.id == "arrange.position" || c.id == "arrange.rotation" || c.id == "picture.size" || c.id == "object.altText" { out.push(Row { key: c.id.clone(), text: c.label.clone(), on: false, msg: .Do { id: c.id.clone() } }) } }
+            ("Shape", "", move out)
+        }
+    }
+}
+
+pub fn side_pane(s: State, mut v: ui.View<Msg>) {
+    let look = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(8.0, 8.0) })
+    v.col("side", ui.Box { w: .Fixed { pt: SIDE_W }, h: .Fill, gap: 4.0, style: look }) { mut v =>
+        let (title, none, all) = s.rows()
+        let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+        v.row("top", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.text("title", title, small)
+            let st = s.tool_style(mut v, false)
+            v.button_styled("shut", "Close pane", st, .Side { id: "" })
+        }
+        if all.is_empty() { v.text("none", none, small); return }
+        v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..std.num.min(all.len(), 200u64) {
+                let st = s.tool_style(mut v, all[i].on)
+                v.button_styled(all[i].key, all[i].text, st, all[i].msg.clone())
+            }
+            if all.len() > 200u64 { v.text("rest", "${all.len() - 200u64} more aren't listed", small) }
+        }
+    }
+}
+
+/// Keeps what was copied, the newest last.
+pub fn State.keep_clip(mut s: State) {
+    if s.e.clip.text.is_empty() && s.e.clip.paras.is_empty() { return }
+    if s.clips.len() > 0u64 && s.clips[s.clips.len() - 1u64].text == s.e.clip.text { return }
+    if s.clips.len() >= 24u64 { s.clips.reverse(); let _ = s.clips.try_pop(); s.clips.reverse() }
+    s.clips.push(engine.Clip { text: s.e.clip.text.clone(), paras: s.e.clip.paras.clone() })
+}
+

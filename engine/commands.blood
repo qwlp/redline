@@ -191,6 +191,16 @@ references.updateAuthorities|References|Authorities|Update authorities||
 references.updateFields|References|Fields|Update fields|F9|
 fields.unlink|References|Fields|Turn field into text|Ctrl+Shift+F9|
 fields.setCode|References|Fields|Edit field code||code:Field code:t:
+view.fieldCodes|References|Fields|Show all field codes|Alt+F9|
+fields.toggleCode|References|Fields|Show field code|Shift+F9|
+fields.lock|References|Fields|Lock field|Ctrl+F11|
+fields.unlock|References|Fields|Unlock field|Ctrl+Shift+F11|
+references.noteOptions|References|Notes|Note numbers||kind:For:c=footnotes/endnotes:footnotes;numbers:Numbers:c=1, 2, 3/a, b, c/A, B, C/i, ii, iii/I, II, III:1, 2, 3;start:Start at:n:1;afresh:Start over in each section:b:no
+edit.undoTo|Home|Clipboard|Undo several||steps:How many steps:n:2
+edit.advancedFind|Home|Editing|Find by pattern or look||text:Text or pattern (? * [a-z] < > @ and 2,4 in curly brackets):t:;pattern:It is a pattern:b:no;case:Match capitals:b:no;word:Whole words:b:no;bold:Bold:c=any/yes/no:any;italic:Italic:c=any/yes/no:any;underline:Underlined:c=any/yes/no:any;style:Paragraph style:t:;do:Do:c=find/count/replace all:find;with:Replace with:t:
+format.phonetic|Home|Font|How it is said||guide:Small text above (blank takes it off):t:
+format.enclose|Home|Font|Put a shape round||shape:Shape:c=circle/square/triangle/diamond/none:circle
+outline.showFormatting|View|Outline|Show formatting||
 fields.next|References|Fields|Next field|F11|
 fields.previous|References|Fields|Previous field|Shift+F11|
 review.wordCount|Review|Proofing|Word count|Ctrl+Shift+G|

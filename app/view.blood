@@ -22,6 +22,14 @@ pub enum Msg {
     Submit
     Close
     CloseReport
+    /// Opens a pane at the side, or closes it when empty.
+    Side { id: str }
+    /// Pastes something copied earlier.
+    Clip { ix: u64 }
+    /// Runs a command with one setting.
+    Run { id: str, name: str, value: str }
+    /// Asks for an object's description.
+    Describe { object: u32 }
     Hunt { edit: ui.FieldChange }
 }
 
@@ -73,6 +81,13 @@ pub struct State {
     /// Whether this draws to the window rather than to paper.
     pub window: bool
     pub panes: Panes
+    /// The pane at the right, by its command, and what was copied, the newest last.
+    pub side: str
+    pub clips: Vec<engine.Clip>
+    /// The look copied is put on whatever is selected next: 1 once, 2 until Esc.
+    pub painter: u32
+    /// Tracked changes, their formatting and comments not shown.
+    pub quiet_notes: bool
     pub prefs: Prefs
     /// A longer answer, shown until closed.
     pub report: str
@@ -287,6 +302,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.on_input() { move e => route(e, s.pressed, s.panes.low) }
             if s.panes.split && !s.panes.low { other_pane(s, mut v, area) }
             }
+            if !s.side.is_empty() && !s.panes.focus { side_pane(s, mut v) }
             }
             if s.panes.focus { return }
             let foot = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(12.0, 4.0) })

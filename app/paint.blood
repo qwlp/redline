@@ -462,7 +462,34 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
         match o.kind {
             .Field | .Note => {
                 if s.e.mail.highlight && s.window && (o.code.starts_with("MERGEFIELD") || o.code.starts_with("ADDRESSBLOCK") || o.code.starts_with("GREETINGLINE")) { v.shape(paper.Shape { x, y: base - size, w, h: size * 1.25, fill: 0xd0d0d0u32 }) }
-                if o.code.starts_with("PAGE") && !o.code.starts_with("PAGEREF") { paint_run(s, mut v, b.numbers.show(b.number), f.face, size, c, ink, x, base - lift, w, k) } else if o.code.starts_with("NUMPAGES") { paint_run(s, mut v, "${b.pages}", f.face, size, c, ink, x, base - lift, w, k) } else { paint_run(s, mut v, o.label, f.face, size, c, ink, x, base - lift, w, k) }
+                if s.e.d.as_code(o) {
+                    if s.window { v.shape(paper.Shape { x, y: base - size, w, h: size * 1.25, fill: 0xe3e6ebu32 }) }
+                    paint_run(s, mut v, "{ ${o.code} }", f.face, size, c, ink, x, base - lift, w, k)
+                    return
+                }
+                if layout.over(o) is .Some(t) {
+                    let (tw, bw) = (layout.text_width(s.e.book, s.e.faces, f.face, size * 0.5, t), layout.text_width(s.e.book, s.e.faces, f.face, size, o.label))
+                    write_any(s, mut v, f.face, t, size * 0.5, x + (w - tw) / 2.0, base - lift - size * 0.92, ink)
+                    write_any(s, mut v, f.face, o.label, size, x + (w - bw) / 2.0, base - lift, ink)
+                    return
+                }
+                let ring = layout.ring(o)
+                if ring != 0u32 {
+                    // Several letters are made small enough to sit side by side in it.
+                    let z = size * 0.8
+                    let tw = layout.text_width(s.e.book, s.e.faces, f.face, z, o.label)
+                    if tw > w * 0.7 { z *= w * 0.7 / tw; tw = w * 0.7 }
+                    let side = size * 1.2
+                    let q = outline_of(match ring { 1u32 => "ellipse", 2u32 => "rect", 3u32 => "triangle", _ => "diamond" }, side, side)
+                    q.fill = paper.NO_INK
+                    q.stroke = ink
+                    q.width = std.num.max(size * 0.05, 0.5 * k)
+                    let top = base - lift - size * 0.93
+                    v.art(paper.Art { x: x + (w - side) / 2.0, y: top, w: side, h: side, paths: [move q] })
+                    write_any(s, mut v, f.face, o.label, z, x + (w - tw) / 2.0, top + side * (if ring == 3u32 { 0.86 } else { 0.5 }) + z * (if ring == 3u32 { 0.0 } else { 0.36 }), ink)
+                    return
+                }
+                if o.code.starts_with("PAGE") && !o.code.starts_with("PAGEREF") { paint_run(s, mut v, b.numbers.show(b.number), f.face, size, c, ink, x, base - lift, w, k) } else if o.code.starts_with("NUMPAGES") { paint_run(s, mut v, "${b.pages}", f.face, size, c, ink, x, base - lift, w, k) } else { if o.label.is_ascii() { paint_run(s, mut v, o.label, f.face, size, c, ink, x, base - lift, w, k) } else { write_any(s, mut v, f.face, o.label, size, x, base - lift, ink) } }
             }
             .Inline | .Block => {
                 if o.place != 0u32 { return }
@@ -492,6 +519,10 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
                 }
             }
             .Close if s.window && o.raw.is_empty() || s.window && o.raw.contains("sdtContent") => v.shape(paper.Shape { x, y: base - size * 0.95, w: 1.0, h: size * 1.25, fill: 0x9aa7bdu32 })
+            .Hidden if s.window && !s.quiet_notes && o.raw.contains("<w:commentReference") => {
+                v.shape(paper.Shape { x: x - size * 0.1, y: base - size * 1.2, w: size * 0.55, h: size * 0.4, fill: 0xf2c94cu32, radius: size * 0.08, border_w: 1.0, border: 0xb58900u32 })
+                v.shape(paper.Shape { x: x + size * 0.1, y: base - size * 0.8, w: size * 0.12, h: size * 0.14, fill: 0xb58900u32 })
+            }
             _ => {}
         }
         return

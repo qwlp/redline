@@ -42,6 +42,20 @@ picture.change|Picture|Adjust|Change picture||path:File:t:
 insert.picture|Insert|Illustrations|Picture||path:File:t:
 edit.paste|Home|Clipboard|Paste|Ctrl+V|
 edit.pasteText|Home|Clipboard|Paste text only|Ctrl+Alt+V|
+edit.pasteMerge|Home|Clipboard|Paste to fit here||
+edit.pasteSpecial|Home|Clipboard|Paste as||keep:Keep:c=everything/stress only/words only:everything
+edit.formatPainter|Home|Clipboard|Look brush||keep:Go on until Esc:b:no
+edit.clipboardPane|Home|Clipboard|Copied things||
+styles.pane|Home|Styles|Styles pane||
+review.commentsPane|Review|Comments|Comments pane||
+review.showMarkup|Review|Tracking|Show marks||what:What:c=all/changes/comments:all;on:Shown:b:yes
+view.altTextPane|Review|Proofing|Descriptions pane||
+view.formatShapePane|Shape|Style|Shape pane||
+picture.compress|Picture|Adjust|Make files smaller||which:Which:c=all pictures/this one:all pictures;dpi:Dots an inch:n:220
+picture.removeBackground|Picture|Adjust|Clear background||near:How near in colour (1 to 100):n:12
+mailings.printDocuments|Mailings|Finish|Print all||from:From record:n:1;to:To record, or empty for the last:t:;printer:Printer (blank for the usual one):t:
+insert.quickParts|Insert|Text|Saved pieces||name:Name (blank lists them):t:;do:Do:c=put in/keep selection/delete:put in
+insert.autoText|Insert|Text|Finish saved word|F3|
 edit.cut|Home|Clipboard|Cut|Ctrl+X|
 edit.copy|Home|Clipboard|Copy|Ctrl+C|
 view.marks|Home|Paragraph|Show marks|Ctrl+Shift+*|
@@ -332,7 +346,34 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
                 if s.e.caret.at >= h.from && s.e.caret.at <= h.to && s.e.control_in(h).kind is .Check { s.pressed = false; s.status = match s.perform("developer.toggleCheckBox", engine.Args.none(), host) { .Ok(m) => m, .Err(m) => m } }
             }
         }
-        .Up => { s.pressed = false; drop_object(mut s) }
+        .Up => {
+            s.pressed = false
+            drop_object(mut s)
+            if s.painter != 0u32 && s.e.has_selection() {
+                s.status = match s.perform("edit.pasteFormat", engine.Args.none(), host) { .Ok(m) => m, .Err(m) => m }
+                if s.painter == 1u32 { s.painter = 0u32 }
+            }
+        }
+        .Side { id } => { s.side = move id; cmds.focus(pages_id()) }
+        .Clip { ix } => {
+            if ix >= s.clips.len() { return }
+            let c = engine.Clip { text: s.clips[ix].text.clone(), paras: s.clips[ix].paras.clone() }
+            if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }
+            let t = c.text.clone()
+            s.e.clip = move c
+            s.e.paste(t, false)
+            s.typed.push(t)
+            s.reveal()
+            cmds.focus(pages_id())
+        }
+        .Run { id, name, value } => { s.status = match s.perform(id, engine.Args.none().with(name, value), host) { .Ok(m) => m, .Err(m) => m }; s.reveal(); cmds.focus(pages_id()) }
+        .Describe { object } => {
+            let at = s.e.find_object(object) ?? return
+            s.e.anchor = at
+            s.e.caret = doc.Pos { para: at.para, at: at.at + 3u64 }
+            s.reveal()
+            start_command(mut s, "object.altText", host, mut cmds)
+        }
         .Drag { x, y } => drag(mut s, x, y)
         .Wheel { dy, zoom, low } => if s.panes.split && low != s.panes.low { let was = std.mem.replace(mut s.scroll, s.panes.other); s.panes.other = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()); s.scroll = was } else if zoom { s.set_zoom(s.zoom + if dy < 0.0 { 0.1 } else { -0.1 }) } else { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()) }
         .Tab { name } => { s.tab = move name; cmds.focus(pages_id()) }
@@ -469,7 +510,7 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
             if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Press OK again to open the other one and lose the changes.") }
             s.want = .Some(("file.open", a.text("path").trim().clone()))
         }
-        "file.exportPdf" => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())) }
+        "file.exportPdf" => { if !a.has("path") && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())) }
         "file.print" => s.want = .Some((id.clone(), a.text("printer").trim().clone()))
         "file.protect" => { s.want = .Some(("review.restrict", "")); s.given = engine.Args { m: a.m.clone() } }
         x if needs_store(x) => { s.want = .Some((id.clone(), "")); s.given = engine.Args { m: a.m.clone() } }
@@ -477,7 +518,7 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
         "file.exportPng" => { if a.text("path").trim().is_empty() { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())); s.given = engine.Args { m: a.m.clone() } }
         "file.info" => return .Ok(s.about_file())
         "view.fullScreenView" => { let _ = ui.WindowHost.toggle_fullscreen(host) }
-        x if needs_files(x) => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())); s.given = engine.Args { m: a.m.clone() } }
+        x if needs_files(x) => { if !a.has("path") && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())); s.given = engine.Args { m: a.m.clone() } }
         "file.new" | "file.close" => {
             if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Choose New again to lose the changes.") }
             s.want = .Some(("file.new", ""))
@@ -489,15 +530,22 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
             // Never delete text the clipboard did not take.
             if !ok { return .Err("The clipboard didn't take the text") }
             s.e.clip = engine.Clip { text: t.clone(), paras: s.e.copied() }
+            s.keep_clip()
             if id == "edit.cut" { s.e.erase(false, false) }
         }
-        "edit.paste" | "edit.pasteText" => {
+        "edit.formatPainter" => {
+            match s.e.run("edit.copyFormat", engine.Args.none()) { .Err(m) => return .Err(m), .Ok(_) => {} }
+            s.painter = if a.yes("keep") { 2u32 } else { 1u32 }
+            return .Ok(if s.painter == 2u32 { "Drag over text to give it this look. Esc stops" } else { "Drag over text to give it this look" })
+        }
+        "edit.paste" | "edit.pasteText" | "edit.pasteMerge" | "edit.pasteSpecial" => {
             let buf = std.Vec.zeroed_u8(4194304u64)
             let n = ui.WindowHost.clipboard_read(host, mut buf.view_of_mut())
             buf.truncate(std.num.min(n, buf.len()))
             let t = buf.to_str() catch { std.Malformed { .. } => "" }
             if t.is_empty() { return .Err("There is no text to paste") }
-            s.e.paste(t, id == "edit.pasteText")
+            let fit = id == "edit.pasteMerge" || (id == "edit.pasteSpecial" && a.text("keep") == "stress only")
+            if fit { s.e.paste_fitting(t) } else { s.e.paste(t, id == "edit.pasteText" || (id == "edit.pasteSpecial" && a.text("keep") == "words only")) }
             s.typed.push(t)
         }
         "view.marks" => s.marks = !s.marks
@@ -554,6 +602,7 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: 
             .Space if !word => s.e.type_text(" ")
             .Escape if s.mode() is .Read => s.show_as(.Print)
             .Escape if s.panes.focus && s.e.active == 0u32 => s.panes.focus = false
+            .Escape if s.painter != 0u32 => { s.painter = 0u32; s.status = "" }
             .Escape if s.e.extending => { s.e.extending = false; s.status = "" }
             .Escape if s.e.active != 0u32 => if s.e.d.stories[s.e.active.to_u64()].kind is .Box { s.e.leave_box() } else { s.e.open_story(0u32) }
             _ => done = false

@@ -119,6 +119,7 @@ pub fn TableProps.changes(now: TableProps, was: TableProps, own: TableProps) -> 
 
 /// Run formatting in place: a table's style comes between the paragraph's style and the defaults.
 pub fn Document.resolve_text(d: Document, format: u32, p: Para) -> CharProps {
+    if d.plain { let c = d.resolve_chars(format, p.props); return CharProps { object: c.object, hidden: c.hidden, ..d.resolve_chars(0u32, ParaProps {}) } }
     if p.cell == 0u32 || d.tables[d.cells[p.cell.to_u64()].table.to_u64()].style == 0u32 { return d.resolve_chars(format, p.props) }
     let direct = d.formats[format.to_u64()]
     if (d.review is .Final && direct.del != 0u32) || (d.review is .Original && direct.ins != 0u32) { direct.hidden = .On }

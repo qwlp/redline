@@ -190,6 +190,17 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                         s.status = if w.0 == "file.copy" { "This is a copy. Save as gives it a name" } else { w.1.clone() }
                     }
                 }
+            } else if w.0 == "mailings.printDocuments" {
+                s.e.open_story(0u32)
+                let was = (s.e.caret, s.e.anchor, s.e.changed)
+                let given = std.mem.replace(mut s.given, engine.Args.none())
+                match s.e.put_merged(given) {
+                    .Err(m) => s.status = move m
+                    .Ok(n) => {
+                        s.status = match export(mut s, given.text("printer").trim().clone(), true) { .Ok(m) => "$n records. $m", .Err(m) => m }
+                        s.e.take_merged(was.0, was.1, was.2)
+                    }
+                }
             } else if w.0 == "file.printMarkup" {
                 let was = s.e.d.review
                 s.e.d.review = if s.given.yes("changes") { .All } else { .Final }
@@ -386,6 +397,9 @@ pub fn all_text(d: doc.Document) -> str {
     for s in d.stories { for p in s.paras { if !p.text.is_ascii() { out.push(p.text) } } }
     for l in d.lists { for v in l.levels { out.push(v.text) } }
     for i in 1..d.sums.len() { out.push(d.sums[i].node.drawn()) }
+    for o in d.objects { if !o.label.is_ascii() { out.push(o.label) }; if layout.over(o) is .Some(t) { out.push(t) } }
+    for c in d.charts { out.push(c.title); for n in c.names { out.push(n) }; for s in c.series { out.push(s.name) } }
+    for g in d.diagrams { for i in g.items { out.push(i.1) } }
     out
 }
 
@@ -401,7 +415,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", e: move e
+        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", e: move e
         scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }

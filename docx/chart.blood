@@ -26,7 +26,7 @@ priv fn words_in(raw: str) -> str {
 }
 
 /// The text up to the next tag, with its spaces.
-priv fn spaced(raw: str) -> str { let a = (try raw.find(">")).ok() ?? return ""; let b = a + 1u64; while b < raw.len() && raw.byte(b) != 60u8 { b += 1u64 }; xml.decode(std.bytes.of_str(raw[a + 1u64..b])) }
+pub fn spaced(raw: str) -> str { let a = (try raw.find(">")).ok() ?? return ""; let b = a + 1u64; while b < raw.len() && raw.byte(b) != 60u8 { b += 1u64 }; xml.decode(std.bytes.of_str(raw[a + 1u64..b])) }
 
 pub fn read_chart(t: str) -> Option<doc.Chart> {
     let kinds = [("c:barChart", doc.ChartKind.Column), ("c:lineChart", doc.ChartKind.Line), ("c:areaChart", doc.ChartKind.Area), ("c:pieChart", doc.ChartKind.Pie), ("c:doughnutChart", doc.ChartKind.Ring), ("c:scatterChart", doc.ChartKind.Scatter), ("c:bar3DChart", doc.ChartKind.Column), ("c:pie3DChart", doc.ChartKind.Pie), ("c:line3DChart", doc.ChartKind.Line), ("c:area3DChart", doc.ChartKind.Area)]

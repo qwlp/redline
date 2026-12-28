@@ -113,3 +113,21 @@ pub fn Editor.paste(mut e: Editor, text: str, plain: bool) {
     for p in e.clip.paras { all.push(p.clone()) }
     e.insert_paras(all)
 }
+
+/// Pastes with the look of the text around it, keeping only what was stressed: bold, italic and underlined.
+pub fn Editor.paste_fitting(mut e: Editor, text: str) {
+    if text != e.clip.text || e.clip.paras.is_empty() { e.paste(text, true); return }
+    let base = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }
+    let props = doc.ParaProps { section: 0u32, block: 0u32, ..e.d.paras[e.range().0.para].props }
+    let all: Vec<doc.Para> = []
+    for p in e.clip.paras {
+        let q = p.clone()
+        for s in mut q.spans {
+            let f = e.d.formats[s.format.to_u64()]
+            if f.object == 0u32 { s.format = e.d.intern(doc.CharProps { bold: f.bold, italic: f.italic, underline: f.underline, ..base }) }
+        }
+        if q.cell == 0u32 { q.props = props }
+        all.push(move q)
+    }
+    e.insert_paras(all)
+}

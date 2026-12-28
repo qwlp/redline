@@ -12,8 +12,8 @@ pub fn Editor.run(mut e: Editor, id: str, a: Args) -> Result<str, str> {
 
 pub fn Editor.run_as_is(mut e: Editor, id: str, a: Args) -> Result<str, str> {
     if e.locked(id) is .Some(why) { return .Err(why) }
-    let r = if is_figure(id) { e.run_figure(id, a) } else if is_control_command(id) { e.run_control(id, a) } else if is_math(id) { e.run_math(id, a) } else if is_proof(id) { e.run_proof(id, a) } else if is_mode(id) { e.run_modes(id, a) } else if is_text(id) { e.run_text(id, a) } else if is_more(id) { e.run_more(id, a) } else if id.starts_with("format.") { e.run_format(id, a) } else if id.starts_with("para.") || id.starts_with("outline.") { e.run_para(id, a) } else if id.starts_with("styles.") { e.run_styles(id, a) } else if is_table_look(id) { e.run_table_look(id, a) } else if id.starts_with("table.") { e.run_table(id, a) } else if id.starts_with("mailings.") { e.run_mail(id, a) } else if id.starts_with("design.theme") || id == "design.styleSet" || id == "design.paragraphSpacing" { e.run_design(id, a) } else if id.starts_with("layout.") || id.starts_with("design.") { e.run_layout(id, a) } else if id.starts_with("references.") || id.starts_with("fields.") || id.starts_with("review.") { e.run_references(id, a) } else if id.starts_with("arrange.") || id.starts_with("picture.") || id.starts_with("shape.") || id.starts_with("object.") || id.starts_with("wordArt.") || id == "select.objects" || id == "insert.shape" || id == "insert.textBox" || id == "insert.wordArt" { e.run_objects(id, a) } else if id.starts_with("insert.") { e.run_insert(id, a) } else { e.run_edit(id, a) }
-    if r is .Ok(_) && !(id == "edit.repeat" || id == "edit.undo" || id == "edit.redo" || id.starts_with("caret.") || id.starts_with("select.")) { e.last = .Some((id.clone(), a.m.clone())) }
+    let r = if is_extra(id) { e.run_extra(id, a) } else if is_figure(id) { e.run_figure(id, a) } else if is_control_command(id) { e.run_control(id, a) } else if is_math(id) { e.run_math(id, a) } else if is_proof(id) { e.run_proof(id, a) } else if is_mode(id) { e.run_modes(id, a) } else if is_text(id) { e.run_text(id, a) } else if is_more(id) { e.run_more(id, a) } else if id.starts_with("format.") { e.run_format(id, a) } else if id.starts_with("para.") || id.starts_with("outline.") { e.run_para(id, a) } else if id.starts_with("styles.") { e.run_styles(id, a) } else if is_table_look(id) { e.run_table_look(id, a) } else if id.starts_with("table.") { e.run_table(id, a) } else if id.starts_with("mailings.") { e.run_mail(id, a) } else if id.starts_with("design.theme") || id == "design.styleSet" || id == "design.paragraphSpacing" { e.run_design(id, a) } else if id.starts_with("layout.") || id.starts_with("design.") { e.run_layout(id, a) } else if id.starts_with("references.") || id.starts_with("fields.") || id.starts_with("review.") { e.run_references(id, a) } else if id.starts_with("arrange.") || id.starts_with("picture.") || id.starts_with("shape.") || id.starts_with("object.") || id.starts_with("wordArt.") || id == "select.objects" || id == "insert.shape" || id == "insert.textBox" || id == "insert.wordArt" { e.run_objects(id, a) } else if id.starts_with("insert.") { e.run_insert(id, a) } else { e.run_edit(id, a) }
+    if r is .Ok(_) && !(id == "edit.repeat" || id == "edit.undo" || id == "edit.redo" || id == "edit.undoTo" || id.starts_with("caret.") || id.starts_with("select.")) { e.last = .Some((id.clone(), a.m.clone())) }
     if r is .Ok(_) && !id.starts_with("tools.") { e.note(id, a) }
     r
 }
@@ -235,7 +235,7 @@ priv fn Editor.select_similar(mut e: Editor) -> Result<str, str> {
 }
 
 /// What Find is looking for.
-pub struct Query { pub text: str, pub case: bool, pub word: bool }
+pub struct Query { pub text: str, pub case: bool, pub word: bool, pub wild: bool = false, pub look: Wanted = Wanted {} }
 
 /// Where the query's match starting at byte `at` ends.
 pub fn Query.at(q: Query, t: str, at: u64) -> Option<u64> {
@@ -264,18 +264,19 @@ pub fn Query.all(q: Query, t: str) -> Vec<(u64, u64)> {
     out
 }
 
-priv fn Editor.find_next(mut e: Editor, back: bool) -> Result<str, str> {
-    if e.query.text.is_empty() { return .Err("Type something to find") }
+pub fn Editor.find_next(mut e: Editor, back: bool) -> Result<str, str> {
+    if e.query.text.is_empty() && e.query.look == (Wanted {}) { return .Err("Type something to find") }
     let (a, b) = e.range()
     let n = e.d.paras.len()
     for k in 0..n + 1u64 {
         let p = if back { (a.para + n - k % n) % n } else { (b.para + k) % n }
-        let hits = e.query.all(e.d.paras[p].text)
+        let hits = e.hits(p)
         let found: Option<(u64, u64)> = .None
         for h in hits {
-            if back { if k > 0u64 || h.1 <= a.at { found = .Some(h) } } else if found is .None && (k > 0u64 || h.0 >= b.at) { found = .Some(h) }
+            if back { if k > 0u64 || h.1 <= a.at { found = .Some((h.0, h.1)) } } else if found is .None && (k > 0u64 || h.0 >= b.at) { found = .Some((h.0, h.1)) }
         }
         if found is .Some(h) {
+            if e.d.paras[p].tucked { e.unfold(p) }
             e.anchor = doc.Pos { para: p, at: h.0 }
             e.caret = doc.Pos { para: p, at: h.1 }
             return done()
@@ -284,14 +285,14 @@ priv fn Editor.find_next(mut e: Editor, back: bool) -> Result<str, str> {
     .Err("\"${e.query.text}\" isn't in the document")
 }
 
-priv fn Editor.replace_all(mut e: Editor, with: str) -> Result<str, str> {
-    if e.query.text.is_empty() { return .Err("Type something to find") }
+pub fn Editor.replace_all(mut e: Editor, with: str) -> Result<str, str> {
+    if e.query.text.is_empty() && e.query.look == (Wanted {}) { return .Err("Type something to find") }
     let first: Option<u64> = .None
     let last: u64 = 0u64
     let count: u64 = 0u64
     let made: Vec<doc.Para> = []
     for i in 0..e.d.paras.len() {
-        let hits = e.query.all(e.d.paras[i].text)
+        let hits = e.hits(i)
         if hits.is_empty() {
             if first is .Some(_) { made.push(e.d.paras[i].clone()) }
             continue
@@ -305,7 +306,9 @@ priv fn Editor.replace_all(mut e: Editor, with: str) -> Result<str, str> {
         let from: u64 = 0u64
         for h in hits {
             doc.join(mut q, p.cut(from, h.0))
-            doc.join(mut q, doc.Para { text: with.clone(), spans: [doc.Span { end: with.len().to_u32(), format: p.format_at(h.0 + 1u64) }], props: p.props, cell: p.cell, rev: 0u64 })
+            let new = if e.query.wild { filled(with, p.text, h.2) } else { with.clone() }
+            let size = new.len().to_u32()
+            doc.join(mut q, doc.Para { text: move new, spans: [doc.Span { end: size, format: p.format_at(h.0 + 1u64) }], props: p.props, cell: p.cell, rev: 0u64 })
             from = h.1
         }
         doc.join(mut q, p.cut(from, p.text.len()))

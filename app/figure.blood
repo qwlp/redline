@@ -1,16 +1,29 @@
 /// Draws charts and diagrams.
 namespace app
 
-/// Writes in the document's own body font.
-struct Pen { slot: u32, k: f32 }
-
 priv fn body_slot(s: State) -> u32 { s.e.faces.slot(s.e.d.resolve_chars(0u32, doc.ParaProps {})) }
 
 /// One line of text; `at` 0 starts it at `x`, 0.5 centres it there and 1 ends it there.
 priv fn write_line(s: State, mut v: paper.Ink, slot: u32, t: str, size: f32, x: f32, base: f32, at: f32, ink: u32) -> f32 {
     let w = layout.text_width(s.e.book, s.e.faces, slot, size, t)
-    if !t.is_empty() && size > 0.5 { v.run(t, slot, size, x - w * at, base, w, ink) }
+    if !t.is_empty() && size > 0.5 { write_any(s, mut v, slot, t, size, x - w * at, base, ink) }
     w
+}
+
+/// Text with each letter from a font that has it.
+pub fn write_any(s: State, mut v: paper.Ink, slot: u32, t: str, size: f32, x: f32, base: f32, ink: u32) {
+    let pen = x
+    let from: u64 = 0u64
+    let at: u64 = 0u64
+    let face = slot
+    while at < t.len() {
+        let d = std.text.decode_char(t, at)
+        let f = s.e.faces.having(s.e.book, slot, layout.scalar(d))
+        if f != face && at > from { let w = layout.text_width(s.e.book, s.e.faces, face, size, t[from..at]); v.run(t[from..at], face, size, pen, base, w, ink); pen += w; from = at }
+        face = f
+        at += d.len
+    }
+    if at > from { v.run(t[from..at], face, size, pen, base, layout.text_width(s.e.book, s.e.faces, face, size, t[from..at]), ink) }
 }
 
 /// Text cut so it fits a width.

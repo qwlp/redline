@@ -86,10 +86,13 @@ pub struct Object {
     pub diagram: u32
     /// In `Document.groups`.
     pub group: u32
+    /// A field that isn't updated, and one shown as its rule.
+    pub locked: bool
+    pub bare: bool
 }
 
 pub fn Object.plain(kind: ObjectKind, move raw: str, label: str) -> Object {
-    Object { kind, raw: move raw, label: label.clone(), code: "", media: 0u32, story: 0u32, w: 90.0, h: 0.0, place: 0u32, drawing: 0u32, finish: 0u32, alt: "", name: "", sum: 0u32, chart: 0u32, diagram: 0u32, group: 0u32 }
+    Object { kind, raw: move raw, label: label.clone(), code: "", media: 0u32, story: 0u32, w: 90.0, h: 0.0, place: 0u32, drawing: 0u32, finish: 0u32, alt: "", name: "", sum: 0u32, chart: 0u32, diagram: 0u32, group: 0u32, locked: false, bare: false }
 }
 
 /// An image file: a part of the package, or bytes added here.
@@ -156,6 +159,10 @@ pub struct Document {
     pub blocks: Vec<Block>
     /// Equations; index 0 is unused.
     pub sums: Vec<math.Sum>
+    /// Which fields show their rules: 0 those marked, 1 all, 2 none, as on paper.
+    pub codes: u32
+    /// All text in one plain look, as an outline may show it.
+    pub plain: bool
     /// Index 0 of these is unused.
     pub charts: Vec<Chart>
     pub diagrams: Vec<Diagram>
@@ -213,7 +220,7 @@ pub fn Document.new() -> Document {
         media: [Media { part: "", bytes: [] }]
         even_heads: false, tab_width: 720i32
         objects: [Object.plain(.Hidden, "", "")]
-        places: [Place {}], drawings: [Drawing.new(.Shape, "")], finishes: [Finish {}], groups: [[]], charts: [Chart { kind: .Column, stacked: false, title: "", legend: 0u32, labels: false, names: [], series: [], fresh: false }], diagrams: [Diagram { kind: "", scheme: 0u32, items: [], fresh: false }], blocks: [Block { raw: "", up: 0u32, cell: 0u32 }], sums: [math.Sum { node: math.empty(), display: false, side: 0u32, number: "" }], page_color: 0u32, theme: Theme.none(), theme_now: Theme.none(), theme_changed: false, about: ["", "", "", "", "", ""], about_changed: false, divides: false, guard: .Open, guard_lock: "", sources: [], cite_style: "APA", sources_part: "", sources_changed: false
+        places: [Place {}], drawings: [Drawing.new(.Shape, "")], finishes: [Finish {}], codes: 0u32, plain: false, groups: [[]], charts: [Chart { kind: .Column, stacked: false, title: "", legend: 0u32, labels: false, names: [], series: [], fresh: false }], diagrams: [Diagram { kind: "", scheme: 0u32, items: [], fresh: false }], blocks: [Block { raw: "", up: 0u32, cell: 0u32 }], sums: [math.Sum { node: math.empty(), display: false, side: 0u32, number: "" }], page_color: 0u32, theme: Theme.none(), theme_now: Theme.none(), theme_changed: false, about: ["", "", "", "", "", ""], about_changed: false, divides: false, guard: .Open, guard_lock: "", sources: [], cite_style: "APA", sources_part: "", sources_changed: false
         cells: [Cell { table: 0u32, row: 0u32, col: 0u32, span: 1u32, merge: .None, props: TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: false }]
         tables: [Table { rows: [], grid: [], props: TABLE_BASE, style: 0u32, raw: "" }]
         modern: true, sum_gaps: false
@@ -313,6 +320,9 @@ priv fn Document.style_paras(d: Document, style: u32) -> ParaProps {
 pub fn Document.para_style(d: Document, p: ParaProps) -> u32 {
     if p.style != 0u32 { p.style } else { d.style_index("Normal") }
 }
+
+/// Whether a field stands as its rule rather than its result.
+pub fn Document.as_code(d: Document, o: Object) -> bool { o.kind is .Field && !o.code.is_empty() && !o.code.ends_with("noteRef") && (d.codes == 1u32 || (d.codes == 0u32 && o.bare)) }
 
 /// Run formatting: direct, then character style, then paragraph style, then defaults.
 pub fn Document.resolve_chars(d: Document, format: u32, p: ParaProps) -> CharProps {

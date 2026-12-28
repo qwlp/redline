@@ -10,7 +10,7 @@ pub struct Outcome { pub say: str
     /// A file to show, and whether as a copy with no name of its own yet.
     pub open: str, pub copy: bool }
 
-priv const STORE: str = " file.options tools.autocorrect tools.customizeKeyboard tools.customizeRibbon tools.recordMacro tools.macros tools.templates file.saveTemplate file.newFromTemplate file.listTemplates design.setDefault layout.setDefault styles.setDefault defaults.reset file.versions file.recover file.autosave file.share review.readAloud review.compare review.combine review.restrict "
+priv const STORE: str = " file.options tools.autocorrect tools.customizeKeyboard tools.customizeRibbon tools.recordMacro tools.macros tools.templates file.saveTemplate file.newFromTemplate file.listTemplates design.setDefault layout.setDefault styles.setDefault defaults.reset file.versions file.recover file.autosave file.share review.readAloud review.compare review.combine review.restrict insert.quickParts insert.autoText "
 
 pub fn needs_store(id: str) -> bool { STORE.contains(" $id ") }
 
@@ -292,6 +292,41 @@ pub fn store_command(mut p: Prefs, mut e: engine.Editor, id: str, a: engine.Args
             std.sys.Fs.remove(f) catch { std.sys.IoError { .. } => return .Err("The default can't be removed") }
             said("New documents start as they did at first")
         }
+        "insert.quickParts" | "insert.autoText" => {
+            let all = listed(config("pieces"), ".docx")
+            let name = a.text("name").trim().clone()
+            if id == "insert.autoText" {
+                // The word before the caret names the piece.
+                let (p, end) = (e.caret.para, e.caret.at)
+                let from = end
+                while from > 0u64 && e.d.paras[p].text.byte(from - 1u64) != 32u8 && e.d.paras[p].text.byte(from - 1u64) != 9u8 { from -= 1u64 }
+                let word = e.d.paras[p].text[from..end].lower()
+                let hit: Option<str> = .None
+                for n in all { if n.lower() == word { hit = .Some(n.clone()) } }
+                // Enough letters to tell it from the others will do.
+                if hit is .None && word.len() >= 2u64 { let n: u64 = 0u64; for x in all { if x.lower().starts_with(word) { hit = .Some(x.clone()); n += 1u64 } }; if n > 1u64 { return .Err("More than one saved piece starts with $word") } }
+                name = hit ?? return .Err(if word.is_empty() { "Type a saved piece's name first" } else { "No saved piece is called $word" })
+                e.anchor = doc.Pos { para: p, at: from }
+            }
+            if name.is_empty() {
+                if all.is_empty() { return said("No saved pieces yet. Select something and keep it under a name") }
+                let t = "Saved pieces"
+                for n in all { t.push("\n$n") }
+                return said(t)
+            }
+            let name = plain_name(name) ?? return .Err("That can't be a name")
+            let file = config("pieces/$name.docx")
+            if a.text("do") == "keep selection" {
+                if !e.has_selection() { return .Err("Select something first") }
+                if e.active != 0u32 { return .Err("Pieces are kept from the document's own text") }
+                let bytes = piece(mut e)
+                if bytes.is_empty() || !put(file, bytes.view_of()) { return .Err("The piece can't be written") }
+                return said("Kept $name. Type its name and press F3 to put it in")
+            }
+            if !all.contains(name) { return .Err("There is no saved piece called $name") }
+            if a.text("do") == "delete" { std.sys.Fs.remove(file) catch { std.sys.IoError { .. } => return .Err("The piece can't be deleted") }; return said("Deleted $name") }
+            match file_command(mut e, "insert.textFromFile", engine.Args.none().with("path", file)) { .Ok(_) => said(""), .Err(m) => .Err(m) }
+        }
         "file.listTemplates" => {
             let t = "Templates"
             for m in listed(config("templates"), ".docx") { t.push("\n$m") }
@@ -395,4 +430,18 @@ priv fn find_command(t: str) -> Option<str> {
 pub fn default_file() -> str needs { std.sys.Fs, std.sys.Env } {
     let f = config("templates/default.docx")
     if std.sys.Fs.exists(f) catch { std.sys.IoError { .. } => false } { f } else { "" }
+}
+
+/// The selection as a document of its own.
+priv fn piece(mut e: engine.Editor) -> Vec<u8> {
+    let last = e.d.paras.len() - 1u64
+    let end = doc.ParaProps { section: e.d.paras[last].props.section }
+    let some = e.copied()
+    let n = some.len()
+    if n == 0u64 { return [] }
+    if some[n - 1u64].cell != 0u32 { some.push(doc.Para { text: "", spans: [doc.Span { end: 0u32, format: 0u32 }], props: end, cell: 0u32, rev: 0u64 }) } else { some[n - 1u64].props.section = end.section }
+    let all = std.mem.replace(mut e.d.paras, move some)
+    let bytes = docx.write(mut e.d) catch { _ => [] }
+    e.d.paras = move all
+    bytes
 }

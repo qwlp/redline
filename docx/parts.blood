@@ -176,6 +176,11 @@ pub fn Reader.section(mut r: Reader, raw: str) -> u32 fails { Error } {
             "bidi" => s.rtl = tri(c) is .On
             "docGrid" => { let k = c.attr("type") ?? "default"; if k != "default" { s.pitch = std.num.clamp(int(c.attr("linePitch")), 0i32, 31680i32) } }
             "titlePg" => s.title = tri(c) is .On
+            "footnotePr" | "endnotePr" => {
+                let foot = c.name() == "footnotePr"
+                let n = notes_in(c.element()?, if foot { s.feet } else { s.ends })
+                if foot { s.feet = n } else { s.ends = n }
+            }
             "pgNumType" => { s.start = int(c.attr("start")); s.numbers = num_format(c.attr("fmt") ?? "") }
             _ => {}
         }
@@ -291,6 +296,7 @@ priv const FIELDS: [str; 38] = ["PAGE", "NUMPAGES", "SECTIONPAGES", "SECTION", "
 
 pub fn known_field(code: str) -> bool {
     let word = code.trim().split(" ")[0u64].upper()
+    if word == "EQ" { return code.contains("\\o\\ac(") && (code.contains("○") || code.contains("□") || code.contains("△") || code.contains("◇") || code.contains("◯")) }
     for f in FIELDS { if word == f { return true } }
     false
 }
@@ -340,6 +346,8 @@ pub fn Reader.fold_fields(mut r: Reader, mut b: Build) {
                 let f = r.d.intern(doc.CharProps { object: 0u32, ..format })
                 let x = doc.Object.plain(.Field, "", label)
                 x.code = code.trim().clone()
+                if label.is_empty() && layout.ring(x) != 0u32 { let q = x.code.split(","); if q.len() > 1u64 { x.label = q[1u64].replace(")", "").trim().clone() } }
+                x.locked = r.d.objects[o].raw.contains("w:fldLock=\"1\"") || r.d.objects[o].raw.contains("w:fldLock=\"true\"")
                 r.place(mut b, move x, f)
                 from = spans[end].end.to_u64()
                 i = end + 1u64
@@ -412,7 +420,14 @@ pub fn section_xml(d: doc.Document, s: doc.Section, refs: Map<u32, str>) -> str 
         if s.heads[i] == 0u32 { continue }
         for k in kids { if k.0 == "${tag}Reference" && attr_in(k.1, "w:type") == kind { out.push(k.1) } }
     }
-    for k in kids { if k.0 == "footnotePr" || k.0 == "endnotePr" { out.push(k.1) } }
+    for tag in ["footnotePr", "endnotePr"] {
+        let had = ""
+        for k in kids { if k.0 == tag { had = k.1.clone() } }
+        let now = if tag == "footnotePr" { s.feet } else { s.ends }
+        let usual = if tag == "footnotePr" { doc.Notes {} } else { doc.Notes { format: .LowerRoman } }
+        if notes_in(had, usual) == now { out.push(had); continue }
+        out.push("<w:$tag><w:numFmt w:val=\"${num_name(now.format)}\"/><w:numStart w:val=\"${now.start}\"/><w:numRestart w:val=\"${if now.afresh { "eachSect" } else { "continuous" }}\"/></w:$tag>")
+    }
     out.push(match s.begins { .Continuous => "<w:type w:val=\"continuous\"/>", .EvenPage => "<w:type w:val=\"evenPage\"/>", .OddPage => "<w:type w:val=\"oddPage\"/>", .NextColumn => "<w:type w:val=\"nextColumn\"/>", .NextPage => "" })
     let turn = if s.width > s.height { " w:orient=\"landscape\"" } else { "" }
     out.push("<w:pgSz w:w=\"${s.width}\" w:h=\"${s.height}\"$turn/>")
@@ -540,4 +555,16 @@ priv fn guard_xml(d: doc.Document) -> str {
     let p = d.guard_lock.split("|")
     let lock = if p.len() == 3u64 { " w:algorithmName=\"SHA-512\" w:hashValue=\"${p[0u64]}\" w:saltValue=\"${p[1u64]}\" w:spinCount=\"${p[2u64]}\"" } else { "" }
     "<w:documentProtection w:edit=\"$edit\" w:enforcement=\"1\"$lock/>"
+}
+
+/// How notes are numbered, where the markup says; the rest is as given.
+pub fn notes_in(raw: str, usual: doc.Notes) -> doc.Notes {
+    let n = usual
+    let f = head_attr(part_of(raw, "w:numFmt"), "w:val")
+    if !f.is_empty() { n.format = num_format(f) }
+    let from = (try std.num.parse_i64(head_attr(part_of(raw, "w:numStart"), "w:val"))).ok() ?? n.start.to_i64()
+    n.start = std.num.clamp(from, 1i64, 16383i64).to_i32()
+    let again = part_of(raw, "w:numRestart")
+    if !again.is_empty() { n.afresh = head_attr(again, "w:val") == "eachSect" }
+    n
 }

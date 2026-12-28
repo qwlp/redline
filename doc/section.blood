@@ -11,6 +11,10 @@ pub enum Recount { Page, Section, Never }
 @derive(Copy, Eq, Show)
 pub enum Begins { NextPage, Continuous, EvenPage, OddPage, NextColumn }
 
+/// How one kind of note is numbered.
+@derive(Copy, Eq, Show)
+pub struct Notes { pub format: NumFormat = .Decimal, pub start: i32 = 1i32, pub afresh: bool = false }
+
 /// Page setup for the paragraphs up to and including the one that names it. Lengths in twips.
 @derive(Copy, Eq, Show)
 pub struct Section {
@@ -53,6 +57,9 @@ pub struct Section {
     pub rtl: bool = false
     /// Twips between the lines of a grid the text sits on; 0 for none.
     pub pitch: i32 = 0i32
+    /// How footnotes and endnotes are numbered: signs, first number, and whether each section starts over.
+    pub feet: Notes = Notes {}
+    pub ends: Notes = Notes { format: .LowerRoman }
     /// Markup as read, in `Document.kept`, and whether a field above has changed since.
     pub kept: u32 = 0u32
     pub changed: bool = false
@@ -230,15 +237,16 @@ pub fn Document.intern_tabs(mut d: Document, move t: Vec<Tab>) -> u32 {
 
 /// Numbers footnotes and endnotes in the order their marks appear. True if any mark changed.
 pub fn Document.number_notes(mut d: Document) -> bool {
-    let feet: i32 = 0i32
-    let ends: i32 = 0i32
+    let sect = d.section_at(0u64)
+    let feet = sect.feet.start - 1i32
+    let ends = sect.ends.start - 1i32
     let changed = false
     for i in 0..d.paras.len() {
         for k in 0..d.paras[i].spans.len() {
             let o = d.formats[d.paras[i].spans[k].format.to_u64()].object.to_u64()
             if o == 0u64 || !(d.objects[o].kind is .Note) { continue }
             let story = d.objects[o].story.to_u64()
-            let label = if d.stories[story].kind is .Footnote { feet += 1i32; "$feet" } else { ends += 1i32; NumFormat.LowerRoman.show(ends) }
+            let label = if d.stories[story].kind is .Footnote { feet += 1i32; sect.feet.format.show(feet) } else { ends += 1i32; sect.ends.format.show(ends) }
             if d.objects[o].label == label { continue }
             changed = true
             d.paras[i].rev = 0u64
@@ -248,6 +256,12 @@ pub fn Document.number_notes(mut d: Document) -> bool {
                 if q != 0u64 && (d.objects[q].code == "footnoteRef" || d.objects[q].code == "endnoteRef") { d.objects[q].label = label.clone() }
             } }
             d.objects[o].label = move label
+        }
+        // A section's settings hang on its last paragraph.
+        if d.paras[i].props.section != 0u32 && i + 1u64 < d.paras.len() {
+            sect = d.section_at(i + 1u64)
+            if sect.feet.afresh { feet = sect.feet.start - 1i32 }
+            if sect.ends.afresh { ends = sect.ends.start - 1i32 }
         }
     }
     changed

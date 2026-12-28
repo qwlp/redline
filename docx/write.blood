@@ -318,8 +318,10 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
                 }
                 .Field => {
                     let x: view doc.Object = d.objects[o]
-                    if x.code == "footnoteRef" || x.code == "endnoteRef" { out.push_str("<w:r>$rpr<w:${x.code}/></w:r>") } else {
-                        out.push_str("<w:r>$rpr<w:fldChar w:fldCharType=\"begin\"/></w:r>${code_xml(x.code, rpr)}<w:r>$rpr<w:fldChar w:fldCharType=\"separate\"/></w:r>")
+                    if layout.over(x) is .Some(t) {
+                        out.push_str("<w:r>$rpr<w:ruby><w:rubyPr><w:rubyAlign w:val=\"center\"/><w:hps w:val=\"12\"/><w:hpsRaise w:val=\"22\"/><w:hpsBaseText w:val=\"24\"/><w:lid w:val=\"ja-JP\"/></w:rubyPr><w:rt><w:r>$rpr<w:t xml:space=\"preserve\">${esc(t)}</w:t></w:r></w:rt><w:rubyBase><w:r>$rpr<w:t xml:space=\"preserve\">${esc(x.label)}</w:t></w:r></w:rubyBase></w:ruby></w:r>")
+                    } else if x.code == "footnoteRef" || x.code == "endnoteRef" { out.push_str("<w:r>$rpr<w:${x.code}/></w:r>") } else {
+                        out.push_str("<w:r>$rpr<w:fldChar w:fldCharType=\"begin\"${if x.locked { " w:fldLock=\"1\"" } else { "" }}/></w:r>${code_xml(x.code, rpr)}<w:r>$rpr<w:fldChar w:fldCharType=\"separate\"/></w:r>")
                         write_text(mut out, x.label, rpr, f.del != 0u32)
                         out.push_str("<w:r>$rpr<w:fldChar w:fldCharType=\"end\"/></w:r>")
                     }

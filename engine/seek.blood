@@ -1,0 +1,192 @@
+/// Patterns for finding text: `?` any letter, `*` anything, `[a-z]` and `[!a-z]` one of a set,
+/// `<` and `>` the edges of a word, `@` one or more of what came before, `{2,4}` so many of it,
+/// `( )` a part to use again as `\1`, and a backslash before a sign that stands for itself.
+namespace engine
+
+@derive(Eq, Show)
+enum Piece { One { c: u32 }, Any, Set { not: bool, all: Vec<(u32, u32)> }, Starts, Ends, Open { n: u64 }, Shut { n: u64 } }
+
+/// What may repeat, and whether the shortest run is taken.
+@derive(Eq, Show)
+struct Bit { what: Piece, least: u64, most: u64, short: bool }
+
+pub struct Pattern { bits: Vec<Bit>, parts: u64, case: bool }
+
+pub fn read_pattern(t: str, case: bool) -> Result<Pattern, str> {
+    let c: Vec<u32> = []
+    for x in t.chars() { let u: u32 = x; c.push(u) }
+    let out: Vec<Bit> = []
+    let opened: Vec<u64> = []
+    let parts: u64 = 0u64
+    let i: u64 = 0u64
+    while i < c.len() {
+        let u = c[i]
+        i += 1u64
+        let what: Piece = .Any
+        if u == '?' { } else if u == '*' { out.push(Bit { what: .Any, least: 0u64, most: 100000u64, short: true }); continue } else if u == '<' { what = .Starts } else if u == '>' { what = .Ends } else if u == '(' {
+            parts += 1u64
+            opened.push(parts)
+            what = .Open { n: parts }
+        } else if u == ')' { let n = opened.try_pop() ?? return .Err("There is a ) with no ( before it"); what = .Shut { n } } else if u == '@' || u == '{' {
+            if out.is_empty() { return .Err("${if u == '@' { "@" } else { "{" }} needs something before it to repeat") }
+            let (least, most): (u64, u64) = (1u64, 100000u64)
+            if u == '{' {
+                let nums: Vec<u64> = [0u64]
+                let digits = false
+                let shut = false
+                while i < c.len() {
+                    let d = c[i]
+                    i += 1u64
+                    if d == '}' { shut = true; break }
+                    if d == ',' && nums.len() == 1u64 { nums.push(0u64); digits = false } else if d >= '0' && d <= '9' { let k = nums.len() - 1u64; nums[k] = std.num.min(nums[k] * 10u64 + (d - 48u32).to_u64(), 100000u64); digits = true } else { return .Err("Write how many between { and }, such as {2,4}") }
+                }
+                if !shut { return .Err("There is a { with no } after it") }
+                least = nums[0u64]
+                most = if nums.len() == 1u64 { least } else if digits { nums[1u64] } else { 100000u64 }
+                if most < least { return .Err("The second number in { } is smaller than the first") }
+            }
+            let k = out.len() - 1u64
+            if out[k].what is .Starts | .Ends | .Open { .. } | .Shut { .. } { return .Err("Only a letter or a set can be repeated") }
+            out[k].least = least
+            out[k].most = most
+            continue
+        } else if u == '[' {
+            let not = false
+            let all: Vec<(u32, u32)> = []
+            let shut = false
+            if i < c.len() && c[i] == '!' { not = true; i += 1u64 }
+            while i < c.len() {
+                if c[i] == ']' && !all.is_empty() { shut = true; i += 1u64; break }
+                if c[i] == 92u32 && i + 1u64 < c.len() { i += 1u64 }
+                let a = c[i]
+                let b = a
+                if i + 2u64 < c.len() && c[i + 1u64] == '-' && c[i + 2u64] != ']' { b = c[i + 2u64]; i += 2u64 }
+                if b < a { return .Err("A range runs backwards between [ and ]") }
+                all.push((a, b))
+                i += 1u64
+            }
+            if !shut { return .Err("There is a [ with no ] after it") }
+            what = .Set { not, all: move all }
+        } else if u == 92u32 && i < c.len() { what = .One { c: c[i] }; i += 1u64 } else if u == '^' && i < c.len() && (c[i] == 't' || c[i] == 'l' || c[i] == 's') {
+            what = .One { c: if c[i] == 't' { 9u32 } else if c[i] == 'l' { 11u32 } else { 0xa0u32 } }
+            i += 1u64
+        } else { what = .One { c: u } }
+        out.push(Bit { what: move what, least: 1u64, most: 1u64, short: false })
+    }
+    if !opened.is_empty() { return .Err("There is a ( with no ) after it") }
+    if out.is_empty() { return .Err("Type something to find") }
+    .Ok(Pattern { bits: move out, parts, case })
+}
+
+/// A letter of the text at `k`, and its length.
+priv fn letter(t: str, k: u64) -> (u32, u64) { let d = std.text.decode_char(t, k); (layout.scalar(d), d.len) }
+
+priv fn Piece.takes(p: Piece, u: u32, case: bool) -> bool {
+    match p {
+        .Any => true
+        .One { c } => c == u || (!case && layout.upper(c) == layout.upper(u))
+        .Set { not, all } => { let got = false; for r in all { if u >= r.0 && u <= r.1 { got = true } }; got != not }
+        _ => false
+    }
+}
+
+/// Where a match from `k` ends. `fuel` keeps a wild pattern from going on for ever.
+priv fn Pattern.from(p: Pattern, i: u64, t: str, k: u64, mut parts: Vec<(u64, u64)>, mut fuel: u64) -> Option<u64> {
+    if fuel == 0u64 { return .None }
+    fuel -= 1u64
+    if i == p.bits.len() { return .Some(k) }
+    let b: view Bit = p.bits[i]
+    let before = k > 0u64 && is_word(t.byte(k - 1u64))
+    let after = k < t.len() && is_word(t.byte(k))
+    match b.what {
+        .Starts => return if after && !before { p.from(i + 1u64, t, k, mut parts, mut fuel) } else { .None }
+        .Ends => return if before && !after { p.from(i + 1u64, t, k, mut parts, mut fuel) } else { .None }
+        .Open { n } => { let was = parts[n]; parts[n] = (k, k); let r = p.from(i + 1u64, t, k, mut parts, mut fuel); if r is .None { parts[n] = was }; return r }
+        .Shut { n } => { let was = parts[n]; parts[n] = (was.0, k); let r = p.from(i + 1u64, t, k, mut parts, mut fuel); if r is .None { parts[n] = was }; return r }
+        _ => {}
+    }
+    let at = k
+    let count: u64 = 0u64
+    let stops: Vec<u64> = []
+    loop {
+        if count >= b.least { if b.short { if p.from(i + 1u64, t, at, mut parts, mut fuel) is .Some(e) { return .Some(e) } } else { stops.push(at) } }
+        if count >= b.most || at >= t.len() || fuel == 0u64 { break }
+        let (u, n) = letter(t, at)
+        if !b.what.takes(u, p.case) { break }
+        at += n
+        count += 1u64
+    }
+    while stops.try_pop() is .Some(e) { if p.from(i + 1u64, t, e, mut parts, mut fuel) is .Some(z) { return .Some(z) } }
+    .None
+}
+
+/// Every match, left to right, with its numbered parts.
+pub fn Pattern.all(p: Pattern, t: str) -> Vec<(u64, u64, Vec<(u64, u64)>)> {
+    let out: Vec<(u64, u64, Vec<(u64, u64)>)> = []
+    let at: u64 = 0u64
+    while at < t.len() {
+        let parts: Vec<(u64, u64)> = []
+        for _ in 0..p.parts + 1u64 { parts.push((at, at)) }
+        let fuel: u64 = 20000u64
+        let got = p.from(0u64, t, at, mut parts, mut fuel)
+        if got is .Some(e) && e > at { parts[0u64] = (at, e); out.push((at, e, move parts)); at = e } else { at += std.text.decode_char(t, at).len }
+    }
+    out
+}
+
+/// What a replacement comes to: `\1` is the first part in round brackets, `\0` or `^&` all of it.
+pub fn filled(with: str, t: str, parts: Vec<(u64, u64)>) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while i < with.len() {
+        let b = with.byte(i)
+        if i + 1u64 < with.len() {
+            let n = with.byte(i + 1u64)
+            if b == 92u8 && n >= 48u8 && n <= 57u8 { let k = (n - 48u8).to_u64(); if k < parts.len() { out.push(t[parts[k].0..parts[k].1]) }; i += 2u64; continue }
+            if b == '^' && n == '&' && !parts.is_empty() { out.push(t[parts[0u64].0..parts[0u64].1]); i += 2u64; continue }
+            if b == '^' && n == 't' { out.push("\t"); i += 2u64; continue }
+        }
+        let d = std.text.decode_char(with, i)
+        out.push(with[i..i + d.len])
+        i += d.len
+    }
+    out
+}
+
+/// How text must look to be found; what is `Inherit` doesn't matter.
+@derive(Copy, Eq, Show)
+pub struct Wanted { pub bold: doc.Tri = .Inherit, pub italic: doc.Tri = .Inherit, pub underline: doc.Tri = .Inherit, pub style: u32 = 0u32 }
+
+/// The places in a paragraph that the last search is after.
+pub fn Editor.hits(e: Editor, para: u64) -> Vec<(u64, u64, Vec<(u64, u64)>)> {
+    let p: view doc.Para = e.d.paras[para]
+    let q: view Query = e.query
+    let found: Vec<(u64, u64, Vec<(u64, u64)>)> = []
+    if q.text.is_empty() {
+        // Looks alone: each stretch of text that has them.
+        let from: u64 = 0u64
+        for s in p.spans { let end = s.end.to_u64(); if end > from { found.push((from, end, [(from, end)])) }; from = end }
+    } else if q.wild { if read_pattern(q.text, q.case) is .Ok(x) { found = x.all(p.text) } } else { for h in q.all(p.text) { found.push((h.0, h.1, [(h.0, h.1)])) } }
+    if q.look == (Wanted {}) { return found }
+    let out: Vec<(u64, u64, Vec<(u64, u64)>)> = []
+    for h in found {
+        let fits = q.look.style == 0u32 || e.d.para_style(p.props) == q.look.style
+        let from: u64 = 0u64
+        for s in p.spans {
+            let end = s.end.to_u64()
+            if fits && end > h.0 && from < h.1 {
+                let c = e.d.resolve_text(s.format, p)
+                let line = !(c.underline is .Inherit | .None)
+                if !suits(q.look.bold, c.bold is .On) || !suits(q.look.italic, c.italic is .On) || !suits(q.look.underline, line) { fits = false }
+            }
+            from = end
+        }
+        if !fits { continue }
+        // Neighbours found by their looks are one place.
+        let n = out.len()
+        if q.text.is_empty() && n > 0u64 && out[n - 1u64].1 == h.0 { out[n - 1u64].1 = h.1; out[n - 1u64].2 = [(out[n - 1u64].0, h.1)] } else { out.push(h.clone()) }
+    }
+    out
+}
+
+priv fn suits(want: doc.Tri, has: bool) -> bool { match want { .On => has, .Off => !has, _ => true } }

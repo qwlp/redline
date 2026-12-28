@@ -1,0 +1,67 @@
+namespace engine
+
+priv fn found(p: str, t: str) -> str {
+    match read_pattern(p, false) { .Err(m) => "bad", .Ok(x) => { let out = ""; for h in x.all(t) { out.push("[${t[h.0..h.1]}]") }; out } }
+}
+
+test "patterns find what they say" {
+    assert found("b?t", "bat bit boat") == "[bat][bit]"
+    assert found("b*t", "boat tub bt") == "[boat][b bt]"
+    assert found("<[a-c]*>", "apple dog cat") == "[apple][cat]"
+    assert found("lo@t", "lot loot lt") == "[lot][loot]"
+    assert found("[0-9]{2,3}", "1 22 4444") == "[22][444]"
+    assert found("[!a-z ]", "ab É1") == "[É][1]"
+    assert found("\\?", "a?b") == "[?]"
+    for p in ["[ab", "(a", "a)", "{2}", "a{3,1}", "[z-a]"] { assert found(p, "a") == "bad" }
+}
+
+test "any pattern ends, on any text" (seed: u64, mut random: std.Tape) {
+    let signs: [str; 14] = ["?", "*", "[a-c]", "[!b]", "<", ">", "@", "{1,}", "(", ")", "\\", "a", "é", "{"]
+    let (p, t) = ("", "")
+    for _ in 0..random.pick(9u64) + 1u64 { p.push(signs[random.pick(14u64)]) }
+    for _ in 0..random.pick(60u64) { t.push(["a", "b", " ", "é", "漢"][random.pick(5u64)]) }
+    let _ = found(p, t)
+}
+
+test "parts of a pattern can be used again in what replaces it" {
+    let e = start("Smith, Ann; Jones, Bob")
+    assert e.run("edit.advancedFind", Args.none().with("text", "(<[A-Z][a-z]@), ([A-Z][a-z]@>)").with("pattern", "yes").with("case", "yes").with("do", "replace all").with("with", "\\2 \\1")) is .Ok(_)
+    assert e.d.paras[0u64].text == "Ann Smith; Bob Jones"
+}
+
+test "text is found by its look alone" {
+    let e = start("one two three")
+    e.anchor = doc.Pos { para: 0u64, at: 4u64 }
+    e.caret = doc.Pos { para: 0u64, at: 7u64 }
+    let _ = e.run("format.bold", Args.none())
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    assert e.run("edit.advancedFind", Args.none().with("bold", "yes")) is .Ok(_)
+    assert e.selected_text() == "two"
+}
+
+test "reading guides, ringed letters, locks and note numbers are kept in the file" {
+    let e = start("漢字 A tail")
+    e.anchor = doc.Pos { para: 0u64, at: 0u64 }
+    e.caret = doc.Pos { para: 0u64, at: 6u64 }
+    assert e.run("format.phonetic", Args.none().with("guide", "かんじ")) is .Ok(_)
+    let at = (try e.d.paras[0u64].text.find("A")).ok() ?? 0u64
+    e.set_caret(doc.Pos { para: 0u64, at }, false)
+    assert e.run("format.enclose", Args.none().with("shape", "square")) is .Ok(_)
+    e.set_caret(doc.Pos { para: 0u64, at: e.d.paras[0u64].text.len() }, false)
+    assert e.run("references.footnote", Args.none().with("text", "note")) is .Ok(_)
+    e.open_story(0u32)
+    assert e.run("references.noteOptions", Args.none().with("numbers", "A, B, C").with("start", "3")) is .Ok(_)
+    let _ = e.run("select.all", Args.none())
+    assert e.run("fields.lock", Args.none()) is .Ok(_)
+    let d = again(mut e)
+    let (guide, ring, note, locked) = (false, false, false, false)
+    for o in d.objects {
+        if o.code == "RUBY かんじ" && o.label == "漢字" { guide = true }
+        if layout.ring(o) == 2u32 && o.label == "A" { ring = true; locked = o.locked }
+        if o.kind is .Note && o.label == "C" { note = true }
+    }
+    assert guide
+    assert ring
+    assert note
+    assert locked
+}

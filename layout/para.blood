@@ -182,10 +182,11 @@ priv fn ink_of(d: doc.Document, book: font.Book, faces: Faces, p: doc.Para, form
         let o: view doc.Object = d.objects[c.object.to_u64()]
         k.object = match o.kind {
             .Inline | .Block => o.w
-            .Field | .Note => text_width(book, faces, slot, size, o.label)
+            .Field | .Note => if d.as_code(o) { text_width(book, faces, slot, size, "{ ${o.code} }") } else if over(o) is .Some(t) { std.num.max(text_width(book, faces, slot, size, o.label), text_width(book, faces, slot, size * 0.5, t)) } else if ring(o) != 0u32 { size * 1.3 } else { text_width(book, faces, slot, size, o.label) }
             _ => 0.0
         }
         k.note = o.kind is .Note
+        if !d.as_code(o) && over(o) is .Some(_) { k.ascent += size * 0.55; k.height += size * 0.55 } else if ring(o) != 0u32 { k.ascent += size * 0.15; k.height += size * 0.2 }
         k.block = o.kind is .Inline | .Block
         if o.sum != 0u32 {
             let g: view math.Sum = d.sums[o.sum.to_u64()]
@@ -608,4 +609,13 @@ priv fn place_line(
         from: from.to_u32(), to: to.to_u32(), first: first.to_u32(), count: (out.frags.len() - first).to_u32()
         height, base: height - below, x: indent + shift, width: ink_width, cut, notes, skip: 0.0, dash
     })
+}
+
+/// The small text over a field's own, showing how it is said.
+pub fn over(o: doc.Object) -> Option<str> { if o.code.starts_with("RUBY ") { .Some(o.code[5u64..o.code.len()].clone()) } else { .None } }
+
+/// The shape round a field's letters: 1 a circle, 2 a square, 3 a triangle, 4 a diamond.
+pub fn ring(o: doc.Object) -> u32 {
+    if !o.code.starts_with("EQ ") { return 0u32 }
+    if o.code.contains("○") || o.code.contains("◯") { 1u32 } else if o.code.contains("□") { 2u32 } else if o.code.contains("△") { 3u32 } else if o.code.contains("◇") { 4u32 } else { 0u32 }
 }

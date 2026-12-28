@@ -211,6 +211,7 @@ pub fn Editor.update_fields(mut e: Editor) -> u64 {
                 seq.insert(move name, n)
                 now = .Some("$n")
             } else if !code.starts_with("PAGE") || code.starts_with("PAGEREF") { now = e.field_value(code, i) }
+            if e.d.objects[o].locked { continue }
             if now is .Some(v) { if v != e.d.objects[o].label { e.d.objects[o].label = move v; changed += 1u64 } }
         }
     }
@@ -415,4 +416,10 @@ pub fn Editor.run_references(mut e: Editor, id: str, a: Args) -> Result<str, str
         _ => return unknown(id)
     }
     done()
+}
+
+/// Where a comment starts.
+pub fn Editor.comment_place(e: Editor, id: i32) -> Option<doc.Pos> {
+    let all = e.objects_where(.Hidden, "<w:commentRangeStart w:id=\"$id\"")
+    if all.is_empty() { .None } else { .Some(all[0u64].0) }
 }

@@ -11,6 +11,7 @@ pub fn Editor.set_mode(mut e: Editor, m: layout.Mode, wide: f32, tall: f32) {
     let (anchor, caret) = (e.anchor, e.caret)
     e.open_story(0u32)
     if e.l.mode == m && e.l.wide == wide && e.l.tall == tall { if was != 0u32 { e.open_story(was); e.anchor = anchor; e.caret = caret }; return }
+    if !(m is .Outline) { e.d.plain = false }
     e.l.mode = m
     e.l.wide = wide
     e.l.tall = tall
@@ -22,9 +23,15 @@ pub fn Editor.set_mode(mut e: Editor, m: layout.Mode, wide: f32, tall: f32) {
 /// Lays out as printed, with nothing hidden, and says how it was, for `back_to`.
 pub fn Editor.to_print(mut e: Editor) -> layout.Mode {
     let was = e.l.mode
+    // On paper fields show their results, and text its formatting.
+    let rules = e.d.codes == 1u32
+    for o in e.d.objects { if o.bare { rules = true } }
+    e.shown = (e.d.codes, e.d.plain)
+    e.d.codes = 2u32
+    e.d.plain = false
     let hid = false
     for p in e.d.paras { if p.tucked { hid = true } }
-    if was is .Print && !hid { return was }
+    if was is .Print && !hid && !rules { return was }
     e.l.mode = .Print
     e.l.all = true
     e.l.full(e.d, e.book, e.faces)
@@ -32,6 +39,8 @@ pub fn Editor.to_print(mut e: Editor) -> layout.Mode {
 }
 
 pub fn Editor.back_to(mut e: Editor, m: layout.Mode) {
+    e.d.codes = e.shown.0
+    e.d.plain = e.shown.1
     if e.l.mode == m && !e.l.all { return }
     e.l.mode = m
     e.l.all = false

@@ -20,6 +20,8 @@ pub struct Step {
 }
 
 pub struct Editor {
+    /// How fields and text showed before `to_print`.
+    pub shown: (u32, bool)
     pub d: doc.Document
     pub l: layout.Layout
     pub book: font.Book
@@ -68,7 +70,7 @@ pub struct Editor {
 pub fn Editor.new(move d: doc.Document, move book: font.Book, move faces: layout.Faces) -> Editor {
     let zero = doc.Pos { para: 0u64, at: 0u64 }
     let e = Editor {
-        d: move d, l: layout.Layout.empty(), book: move book, faces: move faces
+        shown: (0u32, false), d: move d, l: layout.Layout.empty(), book: move book, faces: move faces
         anchor: zero, caret: zero, goal: -1.0, pending: .None, group: 0u64, undo: [], redo: [], changed: false, path: "", author: "", query: Query { text: "", case: false, word: false }, today: Today { year: 2000i64, month: 1i64, day: 1i64, hour: 0i64, minute: 0i64 }, brush: .None, last: .None, mail: Mail.new(), clip: Clip { text: "", paras: [] }, spike: [], back: 0u64, spell: Spell.new(), habits: proof.Habits.usual(), recording: .None, extending: false
         active: 0u32, aside: Aside { paras: [], l: layout.Layout.empty() }, story_l: [], body_caret: zero
     }

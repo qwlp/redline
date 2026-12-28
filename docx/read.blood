@@ -445,6 +445,14 @@ priv fn Reader.run(mut r: Reader, mut c: Cursor, mut b: Build) fails { Error } {
                 o.code = name.clone()
                 r.place(mut b, move o, format)
             }
+            "ruby" => {
+                let raw = c.element()?
+                let (guide, base) = (run_words(part_of(raw, "w:rt")), run_words(part_of(raw, "w:rubyBase")))
+                if base.is_empty() || guide.is_empty() { b.add(base, format); continue }
+                let o = doc.Object.plain(.Field, "", base)
+                o.code = "RUBY $guide"
+                r.place(mut b, move o, format)
+            }
             "lastRenderedPageBreak" => { let _ = c.element()? }
             _ => {
                 let inner = c.element()?
@@ -680,3 +688,16 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
 
 /// Where a rule for East Asian text sits in `ParaProps.asian`.
 pub fn asian_at(name: str) -> u32 { match name { "kinsoku" => 0u32, "wordWrap" => 2u32, "overflowPunct" => 4u32, "autoSpaceDE" => 6u32, _ => 8u32 } }
+
+/// The text of all the runs in some markup.
+priv fn run_words(raw: str) -> str {
+    let out = ""
+    let from: u64 = 0u64
+    while (try raw[from..raw.len()].find("<w:t")).ok() is .Some(q) {
+        let a = from + q
+        let n = if a + 4u64 < raw.len() { raw.byte(a + 4u64) } else { 0u8 }
+        if n == 62u8 || n == 32u8 { out.push(spaced(raw[a..raw.len()])) }
+        from = a + 4u64
+    }
+    out
+}

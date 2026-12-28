@@ -36,7 +36,7 @@ pub fn State.body(s: State) -> view layout.Layout { if s.e.active == 0u32 { s.e.
 
 /// Works out the pages area from the window's size, and lays out again if the mode depends on it.
 pub fn State.measure(mut s: State, w: f32, h: f32) {
-    s.view_w = std.num.max(w - (if s.panes.nav && !s.panes.focus { NAV } else { 0.0 }), 1.0)
+    s.view_w = std.num.max(w - (if s.panes.nav && !s.panes.focus { NAV } else { 0.0 }) - (if !s.side.is_empty() && !s.panes.focus { SIDE_W } else { 0.0 }), 1.0)
     let tall = std.num.max(h - s.bar() - s.foot() - (if s.panes.ruler && !s.panes.focus { RULE } else { 0.0 }), 1.0)
     s.view_h = if s.panes.split { std.num.max((tall - 6.0) / 2.0, 1.0) } else { tall }
     let mode = s.mode()
@@ -81,7 +81,7 @@ pub fn State.show_as(mut s: State, m: layout.Mode) {
 }
 
 /// Commands that only look, which are all that reading allows.
-pub fn only_looks(id: str) -> bool { id.starts_with("view.") || id.starts_with("caret.") || id.starts_with("select.") || id == "edit.copy" || id == "edit.find" || id == "edit.findNext" || id == "edit.goto" || id == "file.print" || id == "file.exportPdf" || id == "file.save" || id == "file.saveAs" || id == "file.open" || id == "file.new" || id == "file.close" || id == "review.wordCount" || id == "tools.search" }
+pub fn only_looks(id: str) -> bool { id.starts_with("view.") || id.starts_with("caret.") || id.starts_with("select.") || id == "review.commentsPane" || id == "edit.copy" || id == "edit.find" || id == "edit.findNext" || id == "edit.goto" || id == "file.print" || id == "file.exportPdf" || id == "file.save" || id == "file.saveAs" || id == "file.open" || id == "file.new" || id == "file.close" || id == "review.wordCount" || id == "tools.search" }
 
 pub fn State.view_command(mut s: State, id: str, a: engine.Args) -> Option<Result<str, str>> {
     let g = s.sheet(s.page_under(0.0)).geo
@@ -94,6 +94,8 @@ pub fn State.view_command(mut s: State, id: str, a: engine.Args) -> Option<Resul
         "view.readColumnWidth" => { s.panes.column = match a.text("width") { "narrow" => 0u32, "wide" => 2u32, _ => 1u32 }; if s.mode() is .Read { s.show_as(.Read) } else { return .Some(.Ok("Used in reading view")) } }
         "view.readPageColor" => { s.panes.tone = match a.text("color") { "sepia" => 1u32, "dark" => 2u32, _ => 0u32 }; if !(s.mode() is .Read) { return .Some(.Ok("Used in reading view")) } }
         "view.readLayout" => { if a.text("layout") == "paper" { s.show_as(.Print) } else { s.show_as(.Read) } }
+        x if is_side(x) => s.side = if s.side == x { "" } else { x.clone() }
+        "review.showMarkup" => match a.text("what") { "comments" => s.quiet_notes = !a.yes("on"), "changes" => { s.e.d.review = if a.yes("on") { .All } else { .Final }; s.e.relayout() }, _ => { s.quiet_notes = !a.yes("on"); s.e.d.review = if a.yes("on") { .All } else { .Final }; s.e.relayout() } }
         "view.focus" => s.panes.focus = !s.panes.focus
         "view.ruler" => s.panes.ruler = !s.panes.ruler
         "view.gridlines" => s.panes.grid = !s.panes.grid

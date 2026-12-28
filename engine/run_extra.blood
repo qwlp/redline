@@ -1,0 +1,157 @@
+/// Finding by pattern, field rules, text set over or inside something, and how notes are numbered.
+namespace engine
+
+priv const EXTRA: str = " edit.undoTo edit.advancedFind view.fieldCodes fields.toggleCode fields.lock fields.unlock format.phonetic format.enclose references.noteOptions outline.showFormatting "
+pub fn is_extra(id: str) -> bool { EXTRA.contains(" $id ") }
+
+/// Changes the fields in the selection, or the one beside the caret. Returns how many.
+priv fn Editor.change_fields(mut e: Editor, id: str) -> u64 {
+    let (x, y) = e.range()
+    let (hits, steps): (u64, u64) = (0u64, 0u64)
+    for i in x.para..y.para + 1u64 {
+        let p = e.d.paras[i].clone()
+        let from: u64 = 0u64
+        let any = false
+        for s in mut p.spans {
+            let end = s.end.to_u64()
+            let f = e.d.formats[s.format.to_u64()]
+            let near = if x == y { from <= x.at && x.at <= end } else { (i > x.para || end > x.at) && (i < y.para || from < y.at) }
+            from = end
+            if !near || f.object == 0u32 || !(e.d.objects[f.object.to_u64()].kind is .Field) { continue }
+            let o = copy(e.d.objects[f.object.to_u64()])
+            if o.code.ends_with("noteRef") { continue }
+            hits += 1u64
+            match id { "fields.lock" => o.locked = true, "fields.unlock" => o.locked = false, _ => o.bare = !o.bare }
+            e.d.objects.push(move o)
+            s.format = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32(), ..f })
+            any = true
+        }
+        if any { p.rev = e.d.stamp(); e.put(i, 1u64, [move p]); steps += 1u64 }
+    }
+    e.join_steps(steps)
+    hits
+}
+
+/// Puts the chosen letters, or the one after the caret, into one object with a rule.
+priv fn Editor.set_inside(mut e: Editor, rule: str, base: str) {
+    let f = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }
+    let o = field(rule, base)
+    e.insert_object(move o, f)
+}
+
+priv fn Editor.some_letters(mut e: Editor, most: u64) -> Result<str, str> {
+    if !e.has_selection() {
+        let (p, at) = (e.caret.para, e.caret.at)
+        let t: view str = e.d.paras[p].text
+        if at >= t.len() { return .Err("Select some letters first") }
+        let n = std.text.decode_char(t, at).len
+        e.anchor = e.caret
+        e.caret = doc.Pos { para: p, at: at + n }
+    }
+    let t = e.selected_text()
+    let n: u64 = 0u64
+    for _ in t.chars() { n += 1u64 }
+    if t.contains("\n") || t.contains("\u{fffc}") || t.contains("\t") || n > most { return .Err("Select up to $most letters in one paragraph") }
+    .Ok(t)
+}
+
+pub fn Editor.run_extra(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    match id {
+        "edit.undoTo" => {
+            let n = std.num.max(a.int("steps", 1i32), 1i32).to_i64().to_u64()
+            let k: u64 = 0u64
+            while k < n && !e.undo.is_empty() { e.undo_once(); k += 1u64 }
+            return if k == 0u64 { .Err("Nothing to undo") } else { .Ok("Undid $k") }
+        }
+        "edit.advancedFind" => {
+            let look = Wanted {}
+            for w in ["bold", "italic", "underline"] {
+                let t: doc.Tri = match a.text(w) { "yes" => .On, "no" => .Off, _ => .Inherit }
+                match w { "bold" => look.bold = t, "italic" => look.italic = t, _ => look.underline = t }
+            }
+            let s = a.text("style").trim().lower()
+            if !s.is_empty() {
+                for i in 1..e.d.styles.len() { if e.d.styles[i].name.lower() == s { look.style = i.to_u32() } }
+                if look.style == 0u32 { return .Err("There is no style called ${a.text("style")}") }
+            }
+            let q = Query { text: a.text("text"), case: a.yes("case"), word: a.yes("word"), wild: a.yes("pattern"), look }
+            if q.wild && !q.text.is_empty() { if read_pattern(q.text, q.case) is .Err(m) { return .Err(m) } }
+            e.query = move q
+            if a.text("do") == "replace all" { return e.replace_all(a.text("with")) }
+            if a.text("do") == "count" { let n: u64 = 0u64; for i in 0..e.d.paras.len() { n += e.hits(i).len() }; return .Ok("Found $n") }
+            return e.find_next(false)
+        }
+        "view.fieldCodes" => { e.d.codes = if e.d.codes == 1u32 { 0u32 } else { 1u32 }; e.relayout() }
+        "fields.toggleCode" | "fields.lock" | "fields.unlock" => {
+            let n = e.change_fields(id)
+            if n == 0u64 { return .Err("There is no field here") }
+            return .Ok(match id { "fields.lock" => "Locked $n: updating leaves them as they are", "fields.unlock" => "Unlocked $n", _ => "" })
+        }
+        "format.phonetic" => {
+            let guide = a.text("guide").trim().clone()
+            if e.beside_rule("RUBY ") is .Some(f) {
+                // Chosen again, it is changed or taken off.
+                e.anchor = f.0
+                e.caret = doc.Pos { para: f.0.para, at: f.0.at + 3u64 }
+                if guide.is_empty() { e.insert(f.1) } else { e.set_inside("RUBY $guide", f.1) }
+                return done()
+            }
+            if guide.is_empty() { return .Err("Type how it is said") }
+            match e.some_letters(30u64) { .Err(m) => return .Err(m), .Ok(t) => e.set_inside("RUBY $guide", t) }
+        }
+        "format.enclose" => {
+            if a.text("shape") == "none" {
+                let f = e.beside_rule("EQ ") ?? return .Err("There is no enclosed letter here")
+                e.anchor = f.0
+                e.caret = doc.Pos { para: f.0.para, at: f.0.at + 3u64 }
+                e.insert(f.1)
+                return done()
+            }
+            let sign = match a.text("shape") { "square" => "□", "triangle" => "△", "diamond" => "◇", _ => "○" }
+            match e.some_letters(3u64) { .Err(m) => return .Err(m), .Ok(t) => e.set_inside("EQ \\o\\ac($sign,$t)", t) }
+        }
+        "references.noteOptions" => {
+            let ends = a.text("kind") == "endnotes"
+            let story = e.active
+            if story != 0u32 { e.open_story(0u32) }
+            let form: doc.NumFormat = match a.text("numbers") { "a, b, c" => .LowerLetter, "A, B, C" => .UpperLetter, "i, ii, iii" => .LowerRoman, "I, II, III" => .UpperRoman, _ => .Decimal }
+            let n = doc.Notes { format: form, start: std.num.clamp(a.int("start", 1i32), 1i32, 9999i32), afresh: a.yes("afresh") }
+            let keep = e.caret
+            let steps: u64 = 0u64
+            // Each section in turn; its settings hang on its last paragraph.
+            for i in 0..e.d.paras.len() {
+                if e.d.paras[i].props.section == 0u32 && i + 1u64 < e.d.paras.len() { continue }
+                let s = e.d.section_at(i)
+                if ends { s.ends = n } else { s.feet = n }
+                e.caret = doc.Pos { para: i, at: 0u64 }
+                e.set_section(s)
+                steps += 1u64
+            }
+            e.join_steps(steps)
+            e.set_caret(keep, false)
+            if e.d.number_notes() { e.relayout() }
+        }
+        "outline.showFormatting" => {
+            if !(e.l.mode is .Outline) { return .Err("Switch to the outline first") }
+            e.d.plain = !e.d.plain
+            e.relayout()
+            return .Ok(if e.d.plain { "Shown without its formatting, which is kept" } else { "" })
+        }
+        _ => return unknown(id)
+    }
+    done()
+}
+
+/// The field with a kind of rule that is chosen or beside the caret, and its text.
+priv fn Editor.beside_rule(e: Editor, starts: str) -> Option<(doc.Pos, str)> {
+    let (x, y) = e.range()
+    if x.para != y.para { return .None }
+    let from: u64 = 0u64
+    for s in e.d.paras[x.para].spans {
+        let end = s.end.to_u64()
+        let o: view doc.Object = e.d.objects[e.d.formats[s.format.to_u64()].object.to_u64()]
+        if o.kind is .Field && o.code.starts_with(starts) && from <= y.at && end >= x.at { return .Some((doc.Pos { para: x.para, at: from }, o.label.clone())) }
+        from = end
+    }
+    .None
+}
