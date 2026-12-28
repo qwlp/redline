@@ -1,0 +1,136 @@
+/// The outlines of ready-made shapes, drawn to fill a box.
+namespace app
+
+/// A shape made of straight sides, its corners given as parts of the box.
+priv fn corners(mut p: paper.Path, w: f32, h: f32, at: [f32]) {
+    let i: u64 = 0u64
+    while i + 1u64 < at.len() { if i == 0u64 { p.start(at[0u64] * w, at[1u64] * h) } else { p.to(at[i] * w, at[i + 1u64] * h) }; i += 2u64 }
+}
+
+/// A star with `n` points whose inner corners are `inner` of the way out.
+priv fn star(mut p: paper.Path, w: f32, h: f32, n: u32, inner: f32) {
+    for i in 0..n * 2u32 {
+        let a = i.to_f32() * 3.14159265 / n.to_f32() - 1.57079633
+        let r: f32 = if i % 2u32 == 0u32 { 1.0 } else { inner }
+        let (x, y) = (w / 2.0 * (1.0 + r * std.f32.cos(a)), h / 2.0 * (1.0 + r * std.f32.sin(a)))
+        if i == 0u32 { p.start(x, y) } else { p.to(x, y) }
+    }
+}
+
+priv fn regular(mut p: paper.Path, w: f32, h: f32, n: u32, turn: f32) {
+    for i in 0..n {
+        let a = i.to_f32() * 6.2831853 / n.to_f32() - 1.57079633 + turn
+        let (x, y) = (w / 2.0 * (1.0 + std.f32.cos(a)), h / 2.0 * (1.0 + std.f32.sin(a)))
+        if i == 0u32 { p.start(x, y) } else { p.to(x, y) }
+    }
+}
+
+pub fn round_box(mut p: paper.Path, x: f32, y: f32, w: f32, h: f32, r0: f32) {
+    let r = std.num.min(r0, std.num.min(w, h) / 2.0)
+    p.start(x + r, y)
+    p.to(x + w - r, y)
+    p.arc(x + w - r, y + r, r, r, -90.0, 90.0)
+    p.arc(x + w - r, y + h - r, r, r, 0.0, 90.0)
+    p.arc(x + r, y + h - r, r, r, 90.0, 90.0)
+    p.arc(x + r, y + r, r, r, 180.0, 90.0)
+}
+
+/// Whether a shape is a line rather than an area.
+pub fn is_line(preset: str) -> bool { preset == "line" || preset.contains("Connector") }
+
+/// The outline for a name from the file format; a plain box for one we have no drawing for.
+pub fn outline_of(preset: str, w: f32, h: f32) -> paper.Path {
+    let p = paper.Path.new(0u32, 0u32, 0.0)
+    let m = std.num.min(w, h)
+    match preset {
+        "line" | "straightConnector1" => { p.closed = false; p.start(0.0, 0.0); p.to(w, h) }
+        "bentConnector3" => { p.closed = false; p.start(0.0, 0.0); p.to(w / 2.0, 0.0); p.to(w / 2.0, h); p.to(w, h) }
+        "curvedConnector3" => { p.closed = false; p.start(0.0, 0.0); p.curve(w / 2.0, 0.0, w / 2.0, h, w, h) }
+        "roundRect" | "flowChartAlternateProcess" => round_box(mut p, 0.0, 0.0, w, h, m * 0.16667)
+        "flowChartTerminator" => round_box(mut p, 0.0, 0.0, w, h, m / 2.0)
+        "ellipse" | "flowChartConnector" => p.oval(0.0, 0.0, w, h)
+        "triangle" | "flowChartExtract" => corners(mut p, w, h, [0.5, 0.0, 1.0, 1.0, 0.0, 1.0])
+        "flowChartMerge" => corners(mut p, w, h, [0.0, 0.0, 1.0, 0.0, 0.5, 1.0])
+        "rtTriangle" => corners(mut p, w, h, [0.0, 0.0, 1.0, 1.0, 0.0, 1.0])
+        "parallelogram" => { let d = m * 0.25; p.start(d, 0.0); p.to(w, 0.0); p.to(w - d, h); p.to(0.0, h) }
+        "flowChartInputOutput" => corners(mut p, w, h, [0.2, 0.0, 1.0, 0.0, 0.8, 1.0, 0.0, 1.0])
+        "trapezoid" => { let d = m * 0.25; p.start(d, 0.0); p.to(w - d, 0.0); p.to(w, h); p.to(0.0, h) }
+        "flowChartManualOperation" => corners(mut p, w, h, [0.0, 0.0, 1.0, 0.0, 0.8, 1.0, 0.2, 1.0])
+        "flowChartManualInput" => corners(mut p, w, h, [0.0, 0.2, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0])
+        "diamond" | "flowChartDecision" => corners(mut p, w, h, [0.5, 0.0, 1.0, 0.5, 0.5, 1.0, 0.0, 0.5])
+        "pentagon" => regular(mut p, w, h, 5u32, 0.0)
+        "hexagon" | "flowChartPreparation" => corners(mut p, w, h, [0.2, 0.0, 0.8, 0.0, 1.0, 0.5, 0.8, 1.0, 0.2, 1.0, 0.0, 0.5])
+        "heptagon" => regular(mut p, w, h, 7u32, 0.0)
+        "octagon" => { let d = m * 0.29289; p.start(d, 0.0); p.to(w - d, 0.0); p.to(w, d); p.to(w, h - d); p.to(w - d, h); p.to(d, h); p.to(0.0, h - d); p.to(0.0, d) }
+        "decagon" => regular(mut p, w, h, 10u32, 0.314159)
+        "dodecagon" => regular(mut p, w, h, 12u32, 0.261799)
+        "star4" => star(mut p, w, h, 4u32, 0.38)
+        "star5" => star(mut p, w, h, 5u32, 0.382)
+        "star6" => star(mut p, w, h, 6u32, 0.577)
+        "star7" => star(mut p, w, h, 7u32, 0.69)
+        "star8" => star(mut p, w, h, 8u32, 0.75)
+        "star10" => star(mut p, w, h, 10u32, 0.85)
+        "star12" => star(mut p, w, h, 12u32, 0.75)
+        "star16" => star(mut p, w, h, 16u32, 0.75)
+        "star24" => star(mut p, w, h, 24u32, 0.75)
+        "star32" => star(mut p, w, h, 32u32, 0.75)
+        "irregularSeal1" => star(mut p, w, h, 11u32, 0.6)
+        "irregularSeal2" => star(mut p, w, h, 14u32, 0.62)
+        "plus" | "mathPlus" => { let d = m * 0.25; p.start(d, 0.0); p.to(w - d, 0.0); p.to(w - d, d); p.to(w, d); p.to(w, h - d); p.to(w - d, h - d); p.to(w - d, h); p.to(d, h); p.to(d, h - d); p.to(0.0, h - d); p.to(0.0, d); p.to(d, d) }
+        "mathMinus" => p.box(w * 0.13, h * 0.38, w * 0.74, h * 0.24)
+        "mathEqual" => { p.box(w * 0.13, h * 0.2, w * 0.74, h * 0.23); p.box(w * 0.13, h * 0.57, w * 0.74, h * 0.23) }
+        "rightArrow" => { let d = std.num.min(h * 0.5, w); p.start(0.0, h * 0.25); p.to(w - d, h * 0.25); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(w - d, h * 0.75); p.to(0.0, h * 0.75) }
+        "leftArrow" => { let d = std.num.min(h * 0.5, w); p.start(w, h * 0.25); p.to(d, h * 0.25); p.to(d, 0.0); p.to(0.0, h / 2.0); p.to(d, h); p.to(d, h * 0.75); p.to(w, h * 0.75) }
+        "downArrow" => { let d = std.num.min(w * 0.5, h); p.start(w * 0.25, 0.0); p.to(w * 0.25, h - d); p.to(0.0, h - d); p.to(w / 2.0, h); p.to(w, h - d); p.to(w * 0.75, h - d); p.to(w * 0.75, 0.0) }
+        "upArrow" => { let d = std.num.min(w * 0.5, h); p.start(w * 0.25, h); p.to(w * 0.25, d); p.to(0.0, d); p.to(w / 2.0, 0.0); p.to(w, d); p.to(w * 0.75, d); p.to(w * 0.75, h) }
+        "leftRightArrow" => { let d = std.num.min(h * 0.5, w / 2.0); p.start(0.0, h / 2.0); p.to(d, 0.0); p.to(d, h * 0.25); p.to(w - d, h * 0.25); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(w - d, h * 0.75); p.to(d, h * 0.75); p.to(d, h) }
+        "upDownArrow" => { let d = std.num.min(w * 0.5, h / 2.0); p.start(w / 2.0, 0.0); p.to(w, d); p.to(w * 0.75, d); p.to(w * 0.75, h - d); p.to(w, h - d); p.to(w / 2.0, h); p.to(0.0, h - d); p.to(w * 0.25, h - d); p.to(w * 0.25, d); p.to(0.0, d) }
+        "homePlate" => { let d = std.num.min(h * 0.5, w); p.start(0.0, 0.0); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(0.0, h) }
+        "chevron" => { let d = std.num.min(h * 0.5, w / 2.0); p.start(0.0, 0.0); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(0.0, h); p.to(d, h / 2.0) }
+        "lightningBolt" => corners(mut p, w, h, [0.39, 0.0, 0.6, 0.28, 0.51, 0.32, 0.77, 0.55, 0.67, 0.59, 1.0, 1.0, 0.46, 0.68, 0.57, 0.63, 0.23, 0.45, 0.35, 0.38, 0.0, 0.18])
+        "heart" => { p.start(w / 2.0, h * 0.25); p.curve(w * 0.62, 0.0 - h * 0.08, w * 1.08, 0.0 - h * 0.02, w, h * 0.32); p.curve(w * 0.95, h * 0.58, w * 0.68, h * 0.78, w / 2.0, h); p.curve(w * 0.32, h * 0.78, w * 0.05, h * 0.58, 0.0, h * 0.32); p.curve(0.0 - w * 0.08, 0.0 - h * 0.02, w * 0.38, 0.0 - h * 0.08, w / 2.0, h * 0.25) }
+        "cloud" | "cloudCallout" => {
+            // Bumps around an oval.
+            let n: u32 = 9u32
+            for i in 0..n {
+                let a = i.to_f32() * 6.2831853 / n.to_f32()
+                let b = (i + 1u32).to_f32() * 6.2831853 / n.to_f32()
+                let (x0, y0, x1, y1) = (w * (0.5 + 0.4 * std.f32.cos(a)), h * (0.5 + 0.38 * std.f32.sin(a)), w * (0.5 + 0.4 * std.f32.cos(b)), h * (0.5 + 0.38 * std.f32.sin(b)))
+                let c = (a + b) / 2.0
+                if i == 0u32 { p.start(x0, y0) }
+                p.curve(x0 + w * 0.17 * std.f32.cos(c), y0 + h * 0.19 * std.f32.sin(c), x1 + w * 0.17 * std.f32.cos(c), y1 + h * 0.19 * std.f32.sin(c), x1, y1)
+            }
+        }
+        "sun" => { star(mut p, w, h, 8u32, 0.72); p.start(w * 0.75, h / 2.0) }
+        "moon" => { p.start(w, 0.0); p.curve(0.0 - w * 0.33, h * 0.06, 0.0 - w * 0.33, h * 0.94, w, h); p.curve(w * 0.4, h * 0.75, w * 0.4, h * 0.25, w, 0.0) }
+        "donut" => { p.oval(0.0, 0.0, w, h); let d = m * 0.25; p.start(w - d, h / 2.0); p.arc(w / 2.0, h / 2.0, w / 2.0 - d, h / 2.0 - d, 0.0, -360.0) }
+        "frame" => { p.box(0.0, 0.0, w, h); let d = m * 0.125; p.start(d, d); p.to(d, h - d); p.to(w - d, h - d); p.to(w - d, d) }
+        "halfFrame" => { let d = m * 0.333; p.start(0.0, 0.0); p.to(w, 0.0); p.to(w - d, d); p.to(d, d); p.to(d, h - d); p.to(0.0, h) }
+        "corner" => { let d = m * 0.5; p.start(0.0, 0.0); p.to(d, 0.0); p.to(d, h - d); p.to(w, h - d); p.to(w, h); p.to(0.0, h) }
+        "can" | "flowChartMagneticDisk" => { let d = h * 0.125; p.start(0.0, d); p.arc(w / 2.0, d, w / 2.0, d, 180.0, 180.0); p.to(w, h - d); p.arc(w / 2.0, h - d, w / 2.0, d, 0.0, 180.0); p.to(0.0, d); p.start(0.0, d); p.arc(w / 2.0, d, w / 2.0, d, 180.0, -180.0); p.arc(w / 2.0, d, w / 2.0, d, 0.0, 180.0) }
+        "cube" => { let d = m * 0.25; p.start(0.0, d); p.to(d, 0.0); p.to(w, 0.0); p.to(w, h - d); p.to(w - d, h); p.to(0.0, h); p.start(0.0, d); p.to(w - d, d); p.to(w, 0.0); p.to(w - d, d); p.to(w - d, h); p.to(w - d, d) }
+        "wedgeRectCallout" => corners(mut p, w, h, [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.4167, 1.0, 0.2917, 1.125, 0.1667, 1.0, 0.0, 1.0])
+        "wedgeRoundRectCallout" => { let r = m * 0.16667; p.start(r, 0.0); p.to(w - r, 0.0); p.arc(w - r, r, r, r, -90.0, 90.0); p.arc(w - r, h - r, r, r, 0.0, 90.0); p.to(w * 0.4167, h); p.to(w * 0.2917, h * 1.125); p.to(std.num.max(w * 0.1667, r), h); p.arc(r, h - r, r, r, 90.0, 90.0); p.arc(r, r, r, r, 180.0, 90.0) }
+        "wedgeEllipseCallout" => { p.start(w * 0.2917, h * 1.125); p.arc(w / 2.0, h / 2.0, w / 2.0, h / 2.0, 119.5, 338.0) }
+        "pie" => { p.start(w / 2.0, h / 2.0); p.arc(w / 2.0, h / 2.0, w / 2.0, h / 2.0, 0.0, 270.0) }
+        "chord" => { p.start(w * 0.854, h * 0.854); p.arc(w / 2.0, h / 2.0, w / 2.0, h / 2.0, 45.0, 225.0) }
+        "teardrop" => { p.start(w, h / 2.0); p.arc(w / 2.0, h / 2.0, w / 2.0, h / 2.0, 0.0, 270.0); p.to(w, 0.0) }
+        "arc" => { p.closed = false; p.start(w / 2.0, 0.0); p.arc(w / 2.0, h / 2.0, w / 2.0, h / 2.0, -90.0, 90.0) }
+        "leftBracket" => { p.closed = false; p.start(w, 0.0); p.curve(0.0, 0.0, 0.0, 0.0, 0.0, h * 0.08); p.to(0.0, h * 0.92); p.curve(0.0, h, 0.0, h, w, h) }
+        "rightBracket" => { p.closed = false; p.start(0.0, 0.0); p.curve(w, 0.0, w, 0.0, w, h * 0.08); p.to(w, h * 0.92); p.curve(w, h, w, h, 0.0, h) }
+        "leftBrace" => { p.closed = false; let x = w / 2.0; p.start(w, 0.0); p.curve(x, 0.0, x, 0.0, x, h * 0.08); p.to(x, h * 0.42); p.curve(x, h / 2.0, x, h / 2.0, 0.0, h / 2.0); p.curve(x, h / 2.0, x, h / 2.0, x, h * 0.58); p.to(x, h * 0.92); p.curve(x, h, x, h, w, h) }
+        "rightBrace" => { p.closed = false; let x = w / 2.0; p.start(0.0, 0.0); p.curve(x, 0.0, x, 0.0, x, h * 0.08); p.to(x, h * 0.42); p.curve(x, h / 2.0, x, h / 2.0, w, h / 2.0); p.curve(x, h / 2.0, x, h / 2.0, x, h * 0.58); p.to(x, h * 0.92); p.curve(x, h, x, h, 0.0, h) }
+        "snip1Rect" => { let d = m * 0.16667; p.start(0.0, 0.0); p.to(w - d, 0.0); p.to(w, d); p.to(w, h); p.to(0.0, h) }
+        "snip2SameRect" => { let d = m * 0.16667; p.start(d, 0.0); p.to(w - d, 0.0); p.to(w, d); p.to(w, h); p.to(0.0, h); p.to(0.0, d) }
+        "round1Rect" => { let d = m * 0.16667; p.start(0.0, 0.0); p.to(w - d, 0.0); p.arc(w - d, d, d, d, -90.0, 90.0); p.to(w, h); p.to(0.0, h) }
+        "round2SameRect" => { let d = m * 0.16667; p.start(0.0, h); p.arc(d, d, d, d, 180.0, 90.0); p.arc(w - d, d, d, d, -90.0, 90.0); p.to(w, h) }
+        "foldedCorner" => { let d = m * 0.16667; p.start(0.0, 0.0); p.to(w, 0.0); p.to(w, h - d); p.to(w - d, h); p.to(0.0, h); p.start(w - d, h); p.to(w - d * 0.8, h - d * 0.8); p.to(w, h - d); p.to(w - d * 0.8, h - d * 0.8) }
+        "flowChartDocument" | "wave" => { p.start(0.0, 0.0); p.to(w, 0.0); p.to(w, h * 0.83); p.curve(w * 0.6, h * 0.7, w * 0.45, h * 1.12, 0.0, h * 0.93) }
+        "flowChartPredefinedProcess" => { p.box(0.0, 0.0, w, h); p.start(w * 0.125, 0.0); p.to(w * 0.125, h); p.start(w * 0.875, 0.0); p.to(w * 0.875, h) }
+        "flowChartDelay" => { p.start(0.0, 0.0); p.to(w / 2.0, 0.0); p.arc(w / 2.0, h / 2.0, w / 2.0, h / 2.0, -90.0, 180.0); p.to(0.0, h) }
+        "ribbon2" | "ribbon" => corners(mut p, w, h, [0.0, 0.15, 0.25, 0.15, 0.25, 0.0, 0.75, 0.0, 0.75, 0.15, 1.0, 0.15, 0.9, 0.55, 1.0, 1.0, 0.65, 1.0, 0.65, 0.85, 0.35, 0.85, 0.35, 1.0, 0.0, 1.0, 0.1, 0.55])
+        "smileyFace" => { p.oval(0.0, 0.0, w, h); p.start(w * 0.3, h * 0.33); p.arc(w * 0.33, h * 0.34, w * 0.05, h * 0.05, 0.0, 360.0); p.start(w * 0.7, h * 0.33); p.arc(w * 0.67, h * 0.34, w * 0.05, h * 0.05, 0.0, 360.0); p.start(w * 0.24, h * 0.66); p.curve(w * 0.38, h * 0.83, w * 0.62, h * 0.83, w * 0.76, h * 0.66); p.curve(w * 0.62, h * 0.88, w * 0.38, h * 0.88, w * 0.24, h * 0.66) }
+        _ => p.box(0.0, 0.0, w, h)
+    }
+    p
+}

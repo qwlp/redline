@@ -1,0 +1,382 @@
+/// Pictures and shapes in the file: DrawingML in, DrawingML out.
+namespace docx
+
+priv const WP: str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+priv const DML: str = "http://schemas.openxmlformats.org/drawingml/2006/main"
+priv const PIC: str = "http://schemas.openxmlformats.org/drawingml/2006/picture"
+priv const WPS: str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+priv const MC: str = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+
+/// The first child of an element with a name, or nothing.
+pub fn child(raw: str, name: str) -> str fails { Error } {
+    if raw.is_empty() { return "" }
+    for e in children(raw)? { if e.0 == name { return e.1.clone() } }
+    ""
+}
+
+/// The first element anywhere inside with this full name, such as `a:blip`.
+pub fn part_of(raw: str, tag: str) -> str {
+    let key = "<$tag"
+    let from: u64 = 0u64
+    loop {
+        let at = from + ((try raw[from..raw.len()].find(key)).ok() ?? return "")
+        let next = at + key.len()
+        if next >= raw.len() { return "" }
+        let b = raw.byte(next)
+        if b == 32u8 || b == 62u8 || b == 47u8 {
+            let c = Cursor.open(std.bytes.of_str(raw[at..raw.len()].clone()))
+            if (try c.next()).ok() ?? false { return (try c.element()).ok() ?? "" }
+            return ""
+        }
+        from = next
+    }
+}
+
+/// An attribute of the element itself, not of what is in it.
+pub fn head_attr(raw: str, name: str) -> str {
+    let end = (try raw.find(">")).ok() ?? raw.len()
+    xml.decode(std.bytes.of_str(attr_in(raw[0u64..end].clone(), name)))
+}
+
+priv fn own_int(raw: str, name: str) -> i64 {
+    let v = std.num.parse_f64(head_attr(raw, name)) catch { std.Malformed { .. } => return 0i64 }
+    std.num.clamp(v, -1.0e11, 1.0e11).to_i64()
+}
+
+priv fn text_in(raw: str) -> str {
+    let a = (try raw.find(">")).ok() ?? return ""
+    let b = a + 1u64
+    while b < raw.len() && raw.byte(b) != 60u8 { b += 1u64 }
+    raw[a + 1u64..b].trim().clone()
+}
+
+priv fn channel(c: f64) -> u32 { std.num.clamp(c + 0.5, 0.0, 255.0).to_u32() }
+
+/// The colour in a fill, and how solid it is; 0 when there is none.
+pub fn Reader.paint_in(r: Reader, raw: str) -> (u32, f32) fails { Error } {
+    if raw.is_empty() { return (0u32, 1.0) }
+    let kids = children(raw)?
+    // A gradient or pattern is shown in its first colour.
+    if raw.starts_with("<a:gradFill") { let stop = part_of(raw, "a:gs"); if stop.is_empty() { return (0u32, 1.0) }; return r.paint_in(stop)? }
+    for e in kids {
+        if e.0 == "fgClr" { return r.paint_in(e.1)? }
+        let c: u32 = 0u32
+        match e.0 {
+            "srgbClr" => c = color(.Some(head_attr(e.1, "val")))
+            "sysClr" => c = color(.Some(head_attr(e.1, "lastClr")))
+            "prstClr" => c = named_color(head_attr(e.1, "val"))
+            "schemeClr" => { let n = head_attr(e.1, "val"); c = r.theme.colors.lookup(match n { "bg1" => "lt1", "tx1" => "dk1", "bg2" => "lt2", "tx2" => "dk2", _ => n }) ?? 0u32 }
+            _ => continue
+        }
+        if c & doc.COLOR_SET == 0u32 { c = doc.COLOR_SET | 0x4472c4u32 }
+        let (x, y, z) = (((c >> 16u32) & 255u32).to_f64(), ((c >> 8u32) & 255u32).to_f64(), (c & 255u32).to_f64())
+        let solid: f32 = 1.0
+        for m in children(e.1)? {
+            let v = own_int(m.1, "val").to_f64() / 100000.0
+            match m.0 {
+                "lumMod" | "shade" => { x *= v; y *= v; z *= v }
+                "lumOff" => { x += v * 255.0; y += v * 255.0; z += v * 255.0 }
+                "tint" => { x = 255.0 - (255.0 - x) * v; y = 255.0 - (255.0 - y) * v; z = 255.0 - (255.0 - z) * v }
+                "alpha" => solid = std.num.clamp(v, 0.0, 1.0).to_f32()
+                _ => {}
+            }
+        }
+        return (doc.COLOR_SET | (channel(x) << 16u32) | (channel(y) << 8u32) | channel(z), solid)
+    }
+    (0u32, 1.0)
+}
+
+priv fn read_place(w: str) -> doc.Place fails { Error } {
+    let p = doc.Place { z: std.num.clamp(own_int(w, "relativeHeight"), 0i64, 2000000000i64).to_i32() }
+    let wrapped = false
+    let far = 31680i64
+    for i in 0..4u64 { p.pad[i] = std.num.clamp(own_int(w, ["distL", "distT", "distR", "distB"][i]) / 635i64, 0i64, far).to_i32() }
+    for e in children(w)? {
+        match e.0 {
+            "positionH" => {
+                p.across = match head_attr(e.1, "relativeFrom") { "page" => .Page, "margin" => .Margin, "leftMargin" | "insideMargin" => .LeftMargin, "rightMargin" | "outsideMargin" => .RightMargin, _ => .Column }
+                for k in children(e.1)? { if k.0 == "posOffset" { p.x = emus(k.1) } else if k.0 == "align" { p.snap_x = snap_named(text_in(k.1)) } }
+            }
+            "positionV" => {
+                p.down = match head_attr(e.1, "relativeFrom") { "page" => .Page, "margin" => .Margin, "topMargin" => .TopMargin, "bottomMargin" => .BottomMargin, "line" => .Line, _ => .Paragraph }
+                for k in children(e.1)? { if k.0 == "posOffset" { p.y = emus(k.1) } else if k.0 == "align" { p.snap_y = snap_named(text_in(k.1)) } }
+            }
+            "wrapSquare" | "wrapTight" | "wrapThrough" => { p.wrap = .Square; wrapped = true }
+            "wrapTopAndBottom" => { p.wrap = .TopBottom; wrapped = true }
+            _ => {}
+        }
+    }
+    if !wrapped { p.wrap = if head_attr(w, "behindDoc") == "1" { .Behind } else { .Front } }
+    p
+}
+
+/// A length in 635ths of a twip.
+priv fn emus(raw: str) -> i32 {
+    let v = std.num.parse_f64(text_in(raw)) catch { std.Malformed { .. } => return 0i32 }
+    std.num.clamp(v / 635.0, -31680.0, 31680.0).to_i32()
+}
+
+priv fn tenths(v: i64) -> i32 { std.num.clamp(v, -400000i64, 400000i64).to_i32() }
+
+/// A drawing or picture in a run. What we don't model shows as a labelled box and keeps its markup.
+pub fn Reader.drawn(mut r: Reader, raw: str, inner: str) -> doc.Object fails { Error } {
+    let o = doc.Object.plain(.Inline, raw.clone(), "Picture")
+    let whole = part_of(inner, "wp:anchor")
+    let floating = !whole.is_empty()
+    if !floating { whole = part_of(inner, "wp:inline") }
+    if whole.is_empty() { let (m, w, h) = r.picture(inner); o.media = m; o.w = w; o.h = h; return o }
+    let size = child(whole, "extent")?
+    o.w = std.num.max(emu(size, "cx"), 1.0)
+    o.h = std.num.max(emu(size, "cy"), 1.0)
+    let about = child(whole, "docPr")?
+    o.alt = head_attr(about, "descr")
+    o.name = head_attr(about, "name")
+    if floating { let p = read_place(whole)?; o.place = r.d.add_place(p) }
+    let data = child(child(whole, "graphic")?, "graphicData")?
+    let pic = child(data, "pic")?
+    if !pic.is_empty() { r.read_picture(mut o, pic)?; return o }
+    let shape = child(data, "wsp")?
+    if !shape.is_empty() { r.read_shape(mut o, shape)?; return o }
+    o.label = if data.contains("/chart") { "Chart" } else if data.contains("/diagram") { "Diagram" } else { "Drawing" }
+    o
+}
+
+priv fn Reader.read_picture(mut r: Reader, mut o: doc.Object, pic: str) fails { Error } {
+    let fill = child(pic, "blipFill")?
+    let blip = child(fill, "blip")?
+    let id = head_attr(blip, "r:embed")
+    let to = r.rels.lookup(id) ?? ""
+    if !to.is_empty() {
+        let at: u64 = 0u64
+        for i in 1..r.d.media.len() { if r.d.media[i].part == to { at = i } }
+        if at == 0u64 { r.d.media.push(doc.Media { part: move to, bytes: [] }); at = r.d.media.len() - 1u64 }
+        o.media = at.to_u32()
+        // The number is this part's own, so it is looked up again for whichever part this is saved in.
+        o.raw = o.raw.replace("r:embed=\"$id\"", "r:embed=\"wc-media-$at\"")
+    }
+    let f = doc.Finish {}
+    let cut = child(fill, "srcRect")?
+    for i in 0..4u64 { f.crop[i] = std.num.clamp(own_int(cut, ["l", "t", "r", "b"][i]), 0i64, 95000i64).to_i32() }
+    for e in children(blip)? {
+        match e.0 {
+            "lum" => { f.bright = tenths(own_int(e.1, "bright")) / 1000i32; f.contrast = tenths(own_int(e.1, "contrast")) / 1000i32 }
+            "grayscl" => f.tint = 1u32
+            "biLevel" => f.tint = 2u32
+            "duotone" => f.tint = 3u32
+            "alphaModFix" => if !head_attr(e.1, "amt").is_empty() { f.clear = std.num.clamp(100i64 - own_int(e.1, "amt") / 1000i64, 0i64, 100i64).to_i32() }
+            _ => {}
+        }
+    }
+    if f.bright == 70i32 && f.contrast == -70i32 { f.tint = 4u32; f.bright = 0i32; f.contrast = 0i32 }
+    let look = child(pic, "spPr")?
+    let form = child(look, "xfrm")?
+    f.turn = (own_int(form, "rot") / 60000i64 % 360i64).to_i32()
+    f.flip_h = head_attr(form, "flipH") == "1"
+    f.flip_v = head_attr(form, "flipV") == "1"
+    f.edge = match head_attr(child(look, "prstGeom")?, "prst") { "roundRect" => 1u32, "ellipse" => 2u32, _ => 0u32 }
+    let ln = child(look, "ln")?
+    if !ln.is_empty() {
+        let (c, _) = r.paint_in(child(ln, "solidFill")?)?
+        f.line = c
+        if c != 0u32 { f.width = std.num.clamp(own_int(ln, "w") * 8i64 / 12700i64, 1i64, 400i64).to_i32() }
+    }
+    f.shadow = look.contains("<a:outerShdw")
+    o.finish = r.d.add_finish(f)
+}
+
+priv fn Reader.read_shape(mut r: Reader, mut o: doc.Object, shape: str) fails { Error } {
+    let look = child(shape, "spPr")?
+    let style = child(shape, "style")?
+    let a = doc.Drawing.new(.Shape, "rect")
+    let form = child(look, "xfrm")?
+    a.turn = (own_int(form, "rot") % 21600000i64).to_f32() / 60000.0
+    a.flip_h = head_attr(form, "flipH") == "1"
+    a.flip_v = head_attr(form, "flipV") == "1"
+    let set = head_attr(child(look, "prstGeom")?, "prst")
+    if !set.is_empty() { a.preset = move set }
+    let custom = child(look, "custGeom")?
+    if !custom.is_empty() { a.preset = "custom"; a.strokes = read_outline(custom, o.w, o.h)? }
+    let filled = false
+    for e in children(look)? {
+        if e.0 == "solidFill" || e.0 == "gradFill" || e.0 == "pattFill" { let (c, s) = r.paint_in(e.1)?; a.fill = c; a.alpha = s; filled = true }
+        if e.0 == "noFill" { filled = true }
+    }
+    if !filled && !style.is_empty() { let f = child(style, "fillRef")?; if head_attr(f, "idx") != "0" { a.fill = r.paint_in(f)?.0 } }
+    let ln = child(look, "ln")?
+    if ln.contains("<a:noFill") {} else if !child(ln, "solidFill")?.is_empty() { a.line = r.paint_in(child(ln, "solidFill")?)?.0 } else if !style.is_empty() { let f = child(style, "lnRef")?; if head_attr(f, "idx") != "0" { a.line = r.paint_in(f)?.0 } }
+    a.width = if head_attr(ln, "w").is_empty() { 1.0 } else { std.num.clamp(own_int(ln, "w").to_f32() / 12700.0, 0.0, 200.0) }
+    a.dash = match head_attr(child(ln, "prstDash")?, "val") { "dot" | "sysDot" => 1u32, "dash" | "sysDash" | "dashDot" => 2u32, "lgDash" | "lgDashDot" => 3u32, _ => 0u32 }
+    let (head, tail) = (head_attr(child(ln, "headEnd")?, "type"), head_attr(child(ln, "tailEnd")?, "type"))
+    a.arrows = if !tail.is_empty() && tail != "none" { if !head.is_empty() && head != "none" { 2u32 } else { 1u32 } } else { 0u32 }
+    a.shadow = look.contains("<a:outerShdw")
+    let body = child(shape, "bodyPr")?
+    for i in 0..4u64 { let n = ["lIns", "tIns", "rIns", "bIns"][i]; if !head_attr(body, n).is_empty() { a.inset[i] = std.num.clamp(own_int(body, n).to_f32() / 12700.0, 0.0, 400.0) } }
+    a.anchor = match head_attr(body, "anchor") { "ctr" => 1u32, "b" => 2u32, _ => 0u32 }
+    let content = child(child(shape, "txbx")?, "txbxContent")?
+    if !content.is_empty() {
+        let bend = head_attr(child(body, "prstTxWarp")?, "prst")
+        let paras = r.box_paras(content)?
+        if !bend.is_empty() && bend != "textNoShape" {
+            a.kind = .Letters
+            a.preset = move bend
+            for p in paras { if !a.text.is_empty() && !p.text.is_empty() { a.text.push(" ") }; a.text.push(p.text) }
+            let c = r.d.resolve_chars(paras[0u64].spans[0u64].format, paras[0u64].props)
+            a.font = r.d.fonts[c.font.to_u64()].clone()
+            a.bold = c.bold is .On
+            a.italic = c.italic is .On
+            a.fill = if c.color & doc.COLOR_SET != 0u32 { c.color } else { doc.COLOR_SET }
+        } else {
+            let w = std.num.max(o.w - a.inset[0u64] - a.inset[2u64], 1.0)
+            r.d.stories.push(doc.Story { kind: .Box, paras: move paras, part: "", root: "", changed: false, id: 0i32, author: "", date: "", width: w })
+            a.story = (r.d.stories.len() - 1u64).to_u32()
+        }
+    }
+    o.label = "Shape"
+    o.drawing = r.d.add_drawing(move a)
+}
+
+/// Reads the paragraphs in a box, which stand outside the text around it.
+priv fn Reader.box_paras(mut r: Reader, content: str) -> Vec<doc.Para> fails { Error } {
+    let c = Cursor.open(std.bytes.of_str(content))
+    let _ = c.next()?
+    let (cell, ins, del) = (r.cell, r.ins, r.del)
+    r.cell = 0u32
+    r.ins = 0u32
+    r.del = 0u32
+    let paras = r.inside(mut c)?
+    r.cell = cell
+    r.ins = ins
+    r.del = del
+    paras
+}
+
+/// Straight and curved pieces of a custom outline, in points of a box this big.
+priv fn read_outline(raw: str, w: f32, h: f32) -> Vec<Vec<(f32, f32)>> fails { Error } {
+    let out: Vec<Vec<(f32, f32)>> = []
+    let path = child(child(raw, "pathLst")?, "path")?
+    if path.is_empty() { return out }
+    let (pw, ph) = (own_int(path, "w").to_f32(), own_int(path, "h").to_f32())
+    let kx = if pw > 0.0 { w / pw } else { 1.0 / 12700.0 }
+    let ky = if ph > 0.0 { h / ph } else { 1.0 / 12700.0 }
+    for e in children(path)? {
+        let pts: Vec<(f32, f32)> = []
+        for p in children(e.1)? { pts.push((own_int(p.1, "x").to_f32() * kx, own_int(p.1, "y").to_f32() * ky)) }
+        let n = out.len()
+        match e.0 {
+            "moveTo" => if !pts.is_empty() { out.push([pts[0u64]]) }
+            "lnTo" => if n > 0u64 && !pts.is_empty() { out[n - 1u64].push(pts[0u64]) }
+            "cubicBezTo" | "quadBezTo" => if n > 0u64 && pts.len() >= 2u64 {
+                let s = out[n - 1u64][out[n - 1u64].len() - 1u64]
+                let last = pts[pts.len() - 1u64]
+                let (a, b) = (pts[0u64], pts[pts.len() - 2u64])
+                for i in 1..13u32 {
+                    let t = i.to_f32() / 12.0
+                    let u = 1.0 - t
+                    let (c0, c1, c2, c3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+                    out[n - 1u64].push((c0 * s.0 + c1 * a.0 + c2 * b.0 + c3 * last.0, c0 * s.1 + c1 * a.1 + c2 * b.1 + c3 * last.1))
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn emu_of(p: f32) -> i64 { (p * 12700.0).to_i64() }
+
+priv fn fill_xml(c: u32, solid: f32) -> str {
+    if c & doc.COLOR_SET == 0u32 { return "<a:noFill/>" }
+    let a = if solid < 0.995 { "<a:alpha val=\"${(solid * 100000.0).to_i32()}\"/>" } else { "" }
+    "<a:solidFill><a:srgbClr val=\"${hex(c)}\">$a</a:srgbClr></a:solidFill>"
+}
+
+priv const SHADOW: str = "<a:effectLst><a:outerShdw blurRad=\"50800\" dist=\"38100\" dir=\"2700000\" algn=\"tl\" rotWithShape=\"0\"><a:srgbClr val=\"000000\"><a:alpha val=\"40000\"/></a:srgbClr></a:outerShdw></a:effectLst>"
+
+priv fn form_xml(turn: f32, flip_h: bool, flip_v: bool, w: f32, h: f32) -> str {
+    "<a:xfrm${if turn != 0.0 { " rot=\"${(turn * 60000.0).to_i64()}\"" } else { "" }}${if flip_h { " flipH=\"1\"" } else { "" }}${if flip_v { " flipV=\"1\"" } else { "" }}><a:off x=\"0\" y=\"0\"/><a:ext cx=\"${emu_of(w)}\" cy=\"${emu_of(h)}\"/></a:xfrm>"
+}
+
+priv fn snap_name(s: doc.Snap, down: bool) -> str { match s { .Middle => "center", .End => if down { "bottom" } else { "right" }, _ => if down { "top" } else { "left" } } }
+
+/// Markup for a picture or shape as it now is, as a whole run. `n` is a number no other object has.
+/// A shape's text goes in when the document is saved.
+pub fn object_xml(d: doc.Document, o: doc.Object, n: u64) -> str {
+    let title = if o.name.is_empty() { "$n" } else { o.name.clone() }
+    let graphic = ""
+    let shape = false
+    if o.media != 0u32 {
+        let f = d.finishes[o.finish.to_u64()]
+        let edits = ""
+        if f.clear > 0i32 { edits.push("<a:alphaModFix amt=\"${(100i32 - f.clear) * 1000i32}\"/>") }
+        match f.tint { 1u32 => edits.push("<a:grayscl/>"), 2u32 => edits.push("<a:biLevel thresh=\"50000\"/>"), 3u32 => edits.push("<a:duotone><a:srgbClr val=\"2B1B0E\"/><a:srgbClr val=\"F4E4C8\"/></a:duotone>"), _ => {} }
+        if f.tint == 4u32 { edits.push("<a:lum bright=\"70000\" contrast=\"-70000\"/>") } else if f.bright != 0i32 || f.contrast != 0i32 { edits.push("<a:lum bright=\"${f.bright * 1000i32}\" contrast=\"${f.contrast * 1000i32}\"/>") }
+        let c = f.crop
+        let cut = if c[0u64] + c[1u64] + c[2u64] + c[3u64] > 0i32 { "<a:srcRect l=\"${c[0u64]}\" t=\"${c[1u64]}\" r=\"${c[2u64]}\" b=\"${c[3u64]}\"/>" } else { "" }
+        let line = if f.line & doc.COLOR_SET != 0u32 && f.width > 0i32 { "<a:ln w=\"${f.width.to_i64() * 12700i64 / 8i64}\">${fill_xml(f.line, 1.0)}</a:ln>" } else { "" }
+        let form = match f.edge { 1u32 => "roundRect", 2u32 => "ellipse", _ => "rect" }
+        graphic = "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$PIC\"><pic:pic xmlns:pic=\"$PIC\"><pic:nvPicPr><pic:cNvPr id=\"$n\" name=\"${esc(title)}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:embed=\"wc-media-${o.media}\">$edits</a:blip>$cut<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>${form_xml(f.turn.to_f32(), f.flip_h, f.flip_v, o.w, o.h)}<a:prstGeom prst=\"$form\"><a:avLst/></a:prstGeom>$line${if f.shadow { SHADOW } else { "" }}</pic:spPr></pic:pic></a:graphicData></a:graphic>"
+    } else if o.drawing != 0u32 {
+        shape = true
+        graphic = shape_graphic(d.drawings[o.drawing.to_u64()], o.w, o.h, n)
+    } else {
+        // Something we only carry: its own content, in a new frame.
+        graphic = part_of(o.raw, "a:graphic")
+        shape = o.raw.contains("AlternateContent")
+    }
+    let about = "<wp:docPr id=\"$n\" name=\"${esc(title)}\"${if o.alt.is_empty() { "" } else { " descr=\"${esc(o.alt)}\"" }}/>"
+    let size = "<wp:extent cx=\"${emu_of(o.w)}\" cy=\"${emu_of(o.h)}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>"
+    let frame = if o.place == 0u32 { "<wp:inline xmlns:wp=\"$WP\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">$size$about$graphic</wp:inline>" } else {
+        let p = d.places[o.place.to_u64()]
+        let across = match p.across { .Page => "page", .Margin => "margin", .Column => "column", .LeftMargin => "leftMargin", .RightMargin => "rightMargin" }
+        let down = match p.down { .Page => "page", .Margin => "margin", .Paragraph => "paragraph", .Line => "line", .TopMargin => "topMargin", .BottomMargin => "bottomMargin" }
+        let h = if p.snap_x is .None { "<wp:posOffset>${p.x.to_i64() * 635i64}</wp:posOffset>" } else { "<wp:align>${snap_name(p.snap_x, false)}</wp:align>" }
+        let v = if p.snap_y is .None { "<wp:posOffset>${p.y.to_i64() * 635i64}</wp:posOffset>" } else { "<wp:align>${snap_name(p.snap_y, true)}</wp:align>" }
+        let wrap = match p.wrap { .Square => "<wp:wrapSquare wrapText=\"bothSides\"/>", .TopBottom => "<wp:wrapTopAndBottom/>", _ => "<wp:wrapNone/>" }
+        let pad = "distT=\"${p.pad[1u64].to_i64() * 635i64}\" distB=\"${p.pad[3u64].to_i64() * 635i64}\" distL=\"${p.pad[0u64].to_i64() * 635i64}\" distR=\"${p.pad[2u64].to_i64() * 635i64}\""
+        "<wp:anchor xmlns:wp=\"$WP\" $pad simplePos=\"0\" relativeHeight=\"${std.num.max(p.z, 0i32)}\" behindDoc=\"${if p.wrap is .Behind { "1" } else { "0" }}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"$across\">$h</wp:positionH><wp:positionV relativeFrom=\"$down\">$v</wp:positionV>$size$wrap$about$graphic</wp:anchor>"
+    }
+    if shape { "<w:r><mc:AlternateContent xmlns:mc=\"$MC\"><mc:Choice xmlns:wps=\"$WPS\" Requires=\"wps\"><w:drawing>$frame</w:drawing></mc:Choice></mc:AlternateContent></w:r>" } else { "<w:r><w:drawing>$frame</w:drawing></w:r>" }
+}
+
+priv fn shape_graphic(a: doc.Drawing, w: f32, h: f32, n: u64) -> str {
+    let geom = if a.strokes.is_empty() { "<a:prstGeom prst=\"${if a.kind is .Letters { "rect" } else { a.preset.clone() }}\"><a:avLst/></a:prstGeom>" } else {
+        let pts = ""
+        for s in a.strokes {
+            for i in 0..s.len() { let p = "<a:pt x=\"${emu_of(s[i].0)}\" y=\"${emu_of(s[i].1)}\"/>"; pts.push(if i == 0u64 { "<a:moveTo>$p</a:moveTo>" } else { "<a:lnTo>$p</a:lnTo>" }) }
+            if a.fill != 0u32 { pts.push("<a:close/>") }
+        }
+        "<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l=\"0\" t=\"0\" r=\"r\" b=\"b\"/><a:pathLst><a:path w=\"${emu_of(w)}\" h=\"${emu_of(h)}\"${if a.fill == 0u32 { " fill=\"none\"" } else { "" }}>$pts</a:path></a:pathLst></a:custGeom>"
+    }
+    let letters = a.kind is .Letters
+    let line = if a.line & doc.COLOR_SET == 0u32 || letters { "<a:ln><a:noFill/></a:ln>" } else {
+        let dash = match a.dash { 1u32 => "<a:prstDash val=\"sysDot\"/>", 2u32 => "<a:prstDash val=\"dash\"/>", 3u32 => "<a:prstDash val=\"lgDash\"/>", _ => "" }
+        "<a:ln w=\"${emu_of(a.width)}\">${fill_xml(a.line, 1.0)}$dash${if a.arrows == 2u32 { "<a:headEnd type=\"triangle\"/>" } else { "" }}${if a.arrows > 0u32 { "<a:tailEnd type=\"triangle\"/>" } else { "" }}</a:ln>"
+    }
+    let text = ""
+    if a.story != 0u32 { text = "<wps:txbx><w:txbxContent></w:txbxContent></wps:txbx>" } else if letters {
+        let size = std.num.clamp(h * 1.4, 8.0, 800.0).to_i32()
+        text = "<wps:txbx><w:txbxContent><w:p><w:r><w:rPr><w:rFonts w:ascii=\"${esc(a.font)}\" w:hAnsi=\"${esc(a.font)}\"/>${if a.bold { "<w:b/>" } else { "" }}${if a.italic { "<w:i/>" } else { "" }}<w:color w:val=\"${hex(a.fill)}\"/><w:sz w:val=\"$size\"/></w:rPr><w:t xml:space=\"preserve\">${esc(a.text)}</w:t></w:r></w:p></w:txbxContent></wps:txbx>"
+    }
+    let i = a.inset
+    let warp = if letters { "<a:prstTxWarp prst=\"${a.preset}\"><a:avLst/></a:prstTxWarp>" } else { "" }
+    let body = "<wps:bodyPr lIns=\"${emu_of(i[0u64])}\" tIns=\"${emu_of(i[1u64])}\" rIns=\"${emu_of(i[2u64])}\" bIns=\"${emu_of(i[3u64])}\" anchor=\"${match a.anchor { 1u32 => "ctr", 2u32 => "b", _ => "t" }}\">$warp</wps:bodyPr>"
+    "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$WPS\"><wps:wsp><wps:cNvPr id=\"$n\" name=\"Shape $n\"/><wps:cNvSpPr${if a.story != 0u32 { " txBox=\"1\"" } else { "" }}/><wps:spPr>${form_xml(a.turn, a.flip_h, a.flip_v, w, h)}$geom${if letters { "<a:noFill/>" } else { fill_xml(a.fill, a.alpha) }}$line${if a.shadow { SHADOW } else { "" }}</wps:spPr>$text$body</wps:wsp></a:graphicData></a:graphic>"
+}
+
+/// Puts a box's text, already markup, in place of what the box's markup has.
+pub fn with_text(raw: str, content: str) -> str {
+    let out = ""
+    let from: u64 = 0u64
+    let open = "<w:txbxContent>"
+    let close = "</w:txbxContent>"
+    loop {
+        let at = (try raw[from..raw.len()].find(open)).ok() ?? break
+        let a = from + at + open.len()
+        let end = (try raw[a..raw.len()].find(close)).ok() ?? break
+        out.push(raw[from..a])
+        out.push(content)
+        from = a + end
+    }
+    out.push(raw[from..raw.len()])
+    out
+}

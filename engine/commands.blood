@@ -149,6 +149,38 @@ review.acceptAll|Review|Changes|Accept all||
 review.rejectAll|Review|Changes|Reject all||
 review.nextChange|Review|Changes|Next change||
 review.previousChange|Review|Changes|Previous change||
+insert.shape|Insert|Illustrations|Shape||kind:Shape:c=rectangle/rounded rectangle/ellipse/triangle/right triangle/diamond/pentagon/hexagon/octagon/parallelogram/trapezoid/cross/star 5/star 8/arrow right/arrow left/arrow up/arrow down/arrow both ways/chevron/line/line with arrow/heart/cloud/moon/ring/cylinder/cube/speech box/speech oval/brace left/brace right/folded page/smiling face:rectangle;width:Width:n:144;height:Height:n:72;text:Text inside:t:;fill:Color:k:4A7EBB;line:Line color:k:2F4F7F;wrap:Text goes:c=around it/above and below/behind text/in front of text/in line with text:in front of text
+insert.textBox|Insert|Text|Text box||text:Text:t:;width:Width:n:180;height:Height:n:72;wrap:Text goes:c=around it/above and below/behind text/in front of text/in line with text:around it
+insert.wordArt|Insert|Text|Lettering||text:Text:t:Your text;font:Font:f:Calibri;width:Width:n:300;height:Height:n:60;fill:Color:k:2E5FA3;wrap:Text goes:c=around it/above and below/behind text/in front of text/in line with text:above and below
+select.objects|Home|Editing|Next object||
+arrange.position|Layout|Arrange|Position||x:From left:n:0;y:From top:n:0;across:Left is that of the:c=margin/page/column:margin;down:Top is that of the:c=margin/page/paragraph:margin
+arrange.wrap|Layout|Arrange|Text wrapping||wrap:Text goes:c=around it/above and below/behind text/in front of text/in line with text:around it
+arrange.align|Layout|Arrange|Align||side:Side:c=left/center/right/top/middle/bottom:center;to:Of the:c=margin/page:margin
+arrange.bringForward|Layout|Arrange|Bring forward||all:All the way:b:no
+arrange.sendBackward|Layout|Arrange|Send backward||all:All the way:b:no
+arrange.rotate|Layout|Arrange|Turn||way:Way:c=right 90/left 90/flip across/flip down:right 90
+arrange.rotation|Picture|Size|Angle||angle:Degrees:n:0
+arrange.selectionPane|Layout|Arrange|List objects||
+picture.size|Picture|Size|Size||width:Width (0 keeps proportions):n:0;height:Height:n:0
+picture.crop|Picture|Size|Crop||left:Left %:n:0;top:Top %:n:0;right:Right %:n:0;bottom:Bottom %:n:0
+picture.corrections|Picture|Adjust|Brightness and contrast||brightness:Brightness %:n:0;contrast:Contrast %:n:0
+picture.color|Picture|Adjust|Color||color:Color:c=as it is/greys/black and white/sepia/washed out:greys
+picture.transparency|Picture|Adjust|Transparency||percent:Percent:n:50
+picture.effects|Picture|Adjust|Effects||shadow:Shadow:b:yes
+picture.reset|Picture|Adjust|Reset||
+picture.style|Picture|Look|Picture style||style:Style:c=plain/thin frame/white frame/thick black frame/rounded/oval/shadow:white frame
+picture.border|Picture|Look|Border||color:Color (none takes it away):k:000000;width:Width (points):n:1
+object.altText|Picture|Look|Description||text:What it shows, for people who can't see it:t:
+picture.altText|Picture|Look|Picture description||text:What it shows, for people who can't see it:t:
+shape.fill|Shape|Look|Fill||color:Color (none takes it away):k:4A7EBB;clear:Transparency %:n:0
+shape.outline|Shape|Look|Outline||color:Color (none takes it away):k:000000;width:Width (points):n:1;dash:Line:c=solid/dots/dashes/long dashes:solid;arrows:Arrowheads:c=none/end/both ends:none
+shape.effects|Shape|Look|Shadow||shadow:Shadow:b:yes
+shape.change|Shape|Look|Change shape||kind:Shape:c=rectangle/rounded rectangle/ellipse/triangle/right triangle/diamond/pentagon/hexagon/octagon/parallelogram/trapezoid/cross/star 5/star 8/arrow right/arrow left/arrow up/arrow down/arrow both ways/chevron/line/line with arrow/heart/cloud/moon/ring/cylinder/cube/speech box/speech oval/brace left/brace right/folded page/smiling face:ellipse
+shape.alignText|Shape|Text|Align text||place:Text sits at the:c=top/middle/bottom:middle
+wordArt.style|Shape|Lettering|Lettering style||style:Style:c=blue/outline/orange/dark with light edge:outline
+wordArt.textFill|Shape|Lettering|Letter color||color:Color:k:2E5FA3;clear:Transparency %:n:0
+wordArt.textOutline|Shape|Lettering|Letter outline||color:Color:k:000000;width:Width (points):n:1
+wordArt.transform|Shape|Lettering|Bend||shape:Shape:c=straight/arch/wave/rising/bulge/fade right/triangle:arch
 outline.promote|View|Outline|Promote|Alt+Shift+Left|
 outline.demote|View|Outline|Demote|Alt+Shift+Right|
 outline.demoteToBody|View|Outline|To body text||

@@ -194,7 +194,7 @@ priv fn Reader.head(mut r: Reader, part: str, foot: bool) -> u32 fails { Error }
 }
 
 /// Runs `Reader.block` over every child of the current element, into a list of their own.
-priv fn Reader.inside(mut r: Reader, mut c: Cursor) -> Vec<doc.Para> fails { Error } {
+pub fn Reader.inside(mut r: Reader, mut c: Cursor) -> Vec<doc.Para> fails { Error } {
     let body = std.mem.take(mut r.d.paras)
     if c.kind() is .StartTag {
         while c.next()? {
@@ -219,7 +219,7 @@ priv fn Reader.story(mut r: Reader, move data: Vec<u8>, part: str, kind: doc.Sto
     let root = c.raw(c.from)
     let paras = r.inside(mut c)?
     r.rels = move rels
-    doc.Story { kind, paras: move paras, part: part.clone(), root: move root, changed: false, id: 0i32, author: "", date: "" }
+    doc.Story { kind, paras: move paras, part: part.clone(), root: move root, changed: false, id: 0i32, author: "", date: "", width: 0.0 }
 }
 
 pub fn Reader.rels_of(r: Reader, part: str) -> Map<str, str> fails { Error } {
@@ -242,11 +242,11 @@ pub fn Reader.notes(mut r: Reader, part: str, kind: doc.StoryKind) fails { Error
         if c.attr("type") is .Some(_) {
             // The separator lines, which aren't notes.
             let raw = c.element()?
-            r.d.stories.push(doc.Story { kind, paras: [], part: part.clone(), root: move raw, changed: false, id, author: "", date: "" })
+            r.d.stories.push(doc.Story { kind, paras: [], part: part.clone(), root: move raw, changed: false, id, author: "", date: "", width: 0.0 })
             continue
         }
         let paras = r.inside(mut c)?
-        r.d.stories.push(doc.Story { kind, paras: move paras, part: part.clone(), root: root.clone(), changed: false, id, author: move author, date: move date })
+        r.d.stories.push(doc.Story { kind, paras: move paras, part: part.clone(), root: root.clone(), changed: false, id, author: move author, date: move date, width: 0.0 })
     }
     r.rels = move rels
 }
@@ -380,6 +380,9 @@ pub fn Package.relate(mut p: Package, part: str, kind: str, target: str, outside
     let mode = if outside { " TargetMode=\"External\"" } else { "" }
     let to = if outside { esc(target) } else { "/${esc(target)}" }
     let line = "<Relationship Id=\"wc$n\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/$kind\" Target=\"$to\"$mode/>"
+    // Saving again finds what an earlier save related.
+    let tail = " Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/$kind\" Target=\"$to\"$mode/>"
+    if (try t.find(tail)).ok() is .Some(end) { let a = end - 1u64; while a > 0u64 && t.byte(a - 1u64) != 34u8 { a -= 1u64 }; if t.byte(end - 1u64) == 34u8 { return t[a..end - 1u64].clone() } }
     t = if t.contains("</Relationships>") { t.replace("</Relationships>", "$line</Relationships>") } else { "$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">$line</Relationships>" }
     p.put(path, std.bytes.of_str(t))?
     "wc$n"

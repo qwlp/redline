@@ -55,7 +55,7 @@ pub struct Section {
 }
 
 @derive(Copy, Eq, Show)
-pub enum StoryKind { Header, Footer, Footnote, Endnote, Comment }
+pub enum StoryKind { Header, Footer, Footnote, Endnote, Comment, Box }
 
 /// Text outside the body. Editing one swaps its paragraphs with the document's own.
 pub struct Story {
@@ -69,6 +69,8 @@ pub struct Story {
     pub id: i32
     pub author: str
     pub date: str
+    /// Width in points of a box's text; 0 for the page's.
+    pub width: f32
 }
 
 @derive(Copy, Eq, Show)

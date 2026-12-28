@@ -26,6 +26,8 @@ pub fn Layout.floats_of(l: Layout, d: doc.Document, p: Page) -> Vec<Float> {
             y += ln.height
         }
     }
+    // Drawn from the back.
+    if out.len() > 1u64 { out.sort_by_key() { f => d.places[d.objects[f.object.to_u64()].place.to_u64()].z } }
     out
 }
 

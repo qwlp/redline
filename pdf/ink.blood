@@ -11,7 +11,15 @@ pub struct Shape { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub fill: u32
 pub struct Run { pub from: u64, pub to: u64, pub face: u32, pub size: f32, pub x: f32, pub base: f32, pub w: f32, pub color: u32 }
 
 @derive(Copy)
-pub struct Pic { pub media: u32, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+pub struct Pic { pub media: u32, pub x: f32, pub y: f32, pub w: f32, pub h: f32
+    /// How it is changed, in `Document.finishes`, and its own size in points before that.
+    pub finish: u32 = 0u32, pub own_w: f32 = 0.0, pub own_h: f32 = 0.0 }
+
+/// Tells apart pictures whose pixels differ; those not changed are their file's number.
+pub fn Pic.key(p: Pic) -> u64 {
+    if p.finish == 0u32 { return p.media.to_u64() }
+    p.media.to_u64() + 100000u64 * (p.finish.to_u64() + 1000u64 * ((p.own_w * 4.0).to_u64() + 8000u64 * (p.own_h * 4.0).to_u64()))
+}
 
 @derive(Copy)
 pub enum Op { Shape(Shape), Run(Run) }
@@ -22,14 +30,18 @@ pub const PLAIN: u32 = 0xffffu32
 pub struct Layer { pub arts: Vec<Art>, pub pics: Vec<Pic>, pub ops: Vec<Op> }
 
 /// Layers from the bottom: the paper, what lies behind the text, the text, what lies before it.
-pub struct Ink { pub sheet: Layer, pub behind: Vec<Layer>, pub body: Layer, pub front: Vec<Layer>, pub text: str, pub at: Depth }
+/// Where an object was drawn, for the mouse. `floats`: it isn't in a line of text.
+@derive(Copy)
+pub struct Spot { pub object: u32, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub page: u64, pub floats: bool }
+
+pub struct Ink { pub spots: Vec<Spot>, pub sheet: Layer, pub behind: Vec<Layer>, pub body: Layer, pub front: Vec<Layer>, pub text: str, pub at: Depth }
 
 @derive(Copy, Eq, Show)
 pub enum Depth { Sheet, Behind, Body, Front }
 
 pub fn Layer.new() -> Layer { Layer { arts: [], pics: [], ops: [] } }
 
-pub fn Ink.new() -> Ink { Ink { sheet: Layer.new(), behind: [], body: Layer.new(), front: [], text: "", at: .Body } }
+pub fn Ink.new() -> Ink { Ink { spots: [], sheet: Layer.new(), behind: [], body: Layer.new(), front: [], text: "", at: .Body } }
 
 /// What is drawn next goes here, in a layer of its own if behind or before the text.
 pub fn Ink.go(mut i: Ink, d: Depth) {

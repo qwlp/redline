@@ -25,7 +25,7 @@ tools.search|||Search|Alt+Q|
 "
 
 /// What each group shows without opening its full list.
-priv const SHOWN: str = " file.new file.open file.save file.saveAs file.exportPdf file.print insert.picture edit.undo edit.redo edit.paste edit.cut edit.copy edit.copyFormat format.font format.size format.growFont format.shrinkFont format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.color format.highlight format.clear para.bullets para.numbering para.multilevel para.outdent para.indent para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.shading para.borders view.marks para.style para.normal para.heading1 para.heading2 edit.find edit.replace edit.goto insert.coverPage insert.blankPage insert.pageBreak insert.table insert.link insert.bookmark review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader insert.field insert.dateTime insert.symbol design.watermark design.pageColor design.pageBorders layout.margins layout.orientation layout.size layout.columns layout.break para.indents para.spacing references.toc references.updateToc references.footnote references.endnote references.nextFootnote references.caption references.tableOfFigures references.updateFields review.wordCount review.nextComment review.previousComment review.deleteComment review.trackChanges review.markup review.trackingOptions review.accept review.reject review.acceptAll review.rejectAll review.nextChange review.previousChange view.zoomIn view.zoomOut view.zoom100 view.onePage view.pageWidth view.darkMode outline.promote outline.demote outline.moveUp outline.moveDown table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.selectTable table.merge table.split table.columnWidth table.distributeColumns table.cellAlign table.align table.shading table.borders table.sort table.formula "
+priv const SHOWN: str = " file.new file.open file.save file.saveAs file.exportPdf file.print insert.picture edit.undo edit.redo edit.paste edit.cut edit.copy edit.copyFormat format.font format.size format.growFont format.shrinkFont format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.color format.highlight format.clear para.bullets para.numbering para.multilevel para.outdent para.indent para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.shading para.borders view.marks para.style para.normal para.heading1 para.heading2 edit.find edit.replace edit.goto insert.coverPage insert.blankPage insert.pageBreak insert.table insert.shape insert.textBox insert.wordArt select.objects arrange.position arrange.wrap arrange.align arrange.bringForward arrange.sendBackward arrange.rotate picture.size picture.crop picture.corrections picture.color picture.style picture.border object.altText shape.fill shape.outline shape.change insert.link insert.bookmark review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader insert.field insert.dateTime insert.symbol design.watermark design.pageColor design.pageBorders layout.margins layout.orientation layout.size layout.columns layout.break para.indents para.spacing references.toc references.updateToc references.footnote references.endnote references.nextFootnote references.caption references.tableOfFigures references.updateFields review.wordCount review.nextComment review.previousComment review.deleteComment review.trackChanges review.markup review.trackingOptions review.accept review.reject review.acceptAll review.rejectAll review.nextChange review.previousChange view.zoomIn view.zoomOut view.zoom100 view.onePage view.pageWidth view.darkMode outline.promote outline.demote outline.moveUp outline.moveDown table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.selectTable table.merge table.split table.columnWidth table.distributeColumns table.cellAlign table.align table.shading table.borders table.sort table.formula "
 
 pub fn all_commands() -> Vec<engine.Command> {
     let out = engine.commands()
@@ -70,6 +70,7 @@ pub fn ribbon(s: State, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(8.0, 3.0) })
     v.col("ribbon", ui.Box { h: .Fixed { pt: BAR }, style: bar, gap: 3.0 }) { mut v =>
         let tabs: Vec<str> = ["File", "Home", "Insert", "Design", "Layout", "References", "Review", "View"]
+        if s.e.d.stories[s.e.active.to_u64()].kind is .Box && s.e.active != 0u32 { tabs.push("Shape") } else if s.e.has_selection() && s.e.object_here() is .Some(o) { if s.e.d.objects[o.1.to_u64()].media != 0u32 { tabs.push("Picture") } else if s.e.d.objects[o.1.to_u64()].drawing != 0u32 { tabs.push("Shape") } }
         if s.e.in_table() { tabs.push("Table") }
         v.row("tabs", ui.Box { h: .Fixed { pt: 26.0 }, gap: 2.0, align: .Center }) { mut v =>
             for t in tabs { let st = s.tool_style(mut v, t == s.tab); v.button_styled(t, t, st, .Tab { name: t.clone() }) }
@@ -230,10 +231,10 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
         .Down { x, y, clicks, shift } => {
             click(mut s, x, y, shift, clicks)
             // Double and triple clicks keep the word or paragraph they chose.
-            s.pressed = clicks == 1u32
+            s.pressed = clicks == 1u32 || s.grab is .Some(_)
         }
-        .Up => s.pressed = false
-        .Drag { x, y } => click(mut s, x, y, true, 1u32)
+        .Up => { s.pressed = false; drop_object(mut s) }
+        .Drag { x, y } => drag(mut s, x, y)
         .Wheel { dy, zoom } => if zoom { s.set_zoom(s.zoom + if dy < 0.0 { 0.1 } else { -0.1 }) } else { s.scroll = std.num.clamp(s.scroll + dy, 0.0, s.max_scroll()) }
         .Tab { name } => { s.tab = move name; cmds.focus(pages_id()) }
         .More { group } => s.more = move group
@@ -404,6 +405,7 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: 
             .Enter if !word && !shift => s.e.new_paragraph()
             .Tab if !word => if s.e.in_table() { s.e.next_cell(shift) } else if s.e.caret.at == 0u64 && !s.e.has_selection() && s.e.d.level_of(s.e.d.resolve_at(s.e.caret.para)) is .Some(_) { let _ = s.e.run(if shift { "para.outdent" } else { "para.indent" }, engine.Args.none()) } else { s.e.insert("\t") }
             .Space if !word => s.e.insert(" ")
+            .Escape if s.e.active != 0u32 => if s.e.d.stories[s.e.active.to_u64()].kind is .Box { s.e.leave_box() } else { s.e.open_story(0u32) }
             _ => done = false
         }
         if done { return true }

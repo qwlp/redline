@@ -75,17 +75,21 @@ priv fn leaves(mut s: State) -> Vec<paper.Leaf> {
 }
 
 priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs } {
-    let photos: Map<u32, paper.Photo> = Map.new()
+    let photos: Map<u64, paper.Photo> = Map.new()
     let kept = s.drawable.clone()
     for m in 1..s.e.d.media.len() {
         if picture(s.e.d, m.to_u32()) is .Some(p) {
-            photos.insert(m.to_u32(), paper.Photo { w: p.w, h: p.h, pixels: p.pixels.clone() })
+            photos.insert(m, paper.Photo { w: p.w, h: p.h, pixels: p.pixels.clone() })
             if !s.drawable.contains(m.to_u32()) { s.drawable.push(m.to_u32()) }
         }
     }
     s.load_outlines()
     let pages = leaves(mut s)
     s.drawable = move kept
+    for p in pages { for n in 0..2u64 + p.ink.behind.len() + p.ink.front.len() { for q in p.ink.layer(n).pics {
+        if q.finish == 0u32 || photos.lookup(q.key()) is .Some(_) { continue }
+        if picture(s.e.d, q.media) is .Some(raw) { let x = finished(raw, s.e.d.finishes[q.finish.to_u64()], q.own_w, q.own_h); photos.insert(q.key(), paper.Photo { w: x.w, h: x.h, pixels: move x.pixels }) }
+    } } }
     let need: Vec<bool> = []
     for _ in s.e.book.faces { need.push(false) }
     for p in pages { for n in 0..2u64 + p.ink.behind.len() + p.ink.front.len() { for op in p.ink.layer(n).ops { if op is .Run(r) { need[if r.face == paper.PLAIN { 0u64 } else { r.face.to_u64() }] = true } } } }

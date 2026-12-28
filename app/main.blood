@@ -113,7 +113,16 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                 let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
             }
             if !id.is_none() { s.drawable.push(m) }
-            s.pics.insert(m, id)
+            s.pics.insert(m.to_u64(), id)
+            r.invalidate(ui.app.MAIN)
+        }
+        for p in s.missing_finished() {
+            let id = ui.ImageId.none()
+            if picture(s.e.d, p.media) is .Some(raw) {
+                let q = finished(raw, s.e.d.finishes[p.finish.to_u64()], p.own_w, p.own_h)
+                let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(q.pixels.view_of(), q.w.to_u64(), q.h.to_u64()) }
+            }
+            s.pics.insert(p.key(), id)
             r.invalidate(ui.app.MAIN)
         }
         if s.want is .Some(_) {
@@ -205,9 +214,91 @@ priv fn time_keys(mut e: engine.Editor, label: str, key: str) needs { std.sys.Ho
     std.sys.Stdio.eprintln("$label: median ${times[250u64] / 1000u64} us, 99% ${times[495u64] / 1000u64} us, worst ${times[499u64] / 1000u64} us")
 }
 
+/// A click on a picture or shape chooses it, ready to be dragged; one on a box's text edits that.
+priv fn State.click_object(mut s: State, x: f32, y: f32, clicks: u32) -> bool {
+    let ink = view_ink(s)
+    if s.chosen(ink) is .Some(p) {
+        for i in 0..8u32 {
+            let (hx, hy) = handle_at(p, i)
+            if std.f32.abs(x - hx) <= 6.0 && std.f32.abs(y - hy) <= 6.0 { s.grab = .Some(Grab { handle: i, x, y, from: p, now: p }); return true }
+        }
+    }
+    let best: Option<paper.Spot> = .None
+    let z: i32 = -1i32
+    for p in ink.spots {
+        // Thin lines need some room to be hit.
+        let (mx, my): (f32, f32) = (std.num.max(5.0 - p.w / 2.0, 0.0), std.num.max(5.0 - p.h / 2.0, 0.0))
+        if x < p.x - mx || x > p.x + p.w + mx || y < p.y - my || y > p.y + p.h + my { continue }
+        let place = s.e.d.places[s.e.d.objects[p.object.to_u64()].place.to_u64()]
+        // What lies behind the text is reached with the command for the next object.
+        if p.floats && place.wrap is .Behind { continue }
+        let here = if p.floats { place.z } else { 0i32 }
+        if here >= z { best = .Some(p); z = here }
+    }
+    let p = best ?? return false
+    let g: view doc.Drawing = s.e.d.drawings[s.e.d.objects[p.object.to_u64()].drawing.to_u64()]
+    let story = g.story
+    if g.watermark { return false }
+    if story != 0u32 {
+        let near = x < p.x + 5.0 || x > p.x + p.w - 5.0 || y < p.y + 5.0 || y > p.y + p.h - 5.0
+        if !near {
+            s.story_page = p.page
+            s.e.open_story(story)
+            if s.e.active != story { return false }
+            let (_, bx, by) = s.find_box(story) ?? return false
+            s.e.click(0u64, (x - bx) / s.k(), (y - by) / s.k(), false, clicks)
+            return true
+        }
+        if s.e.active == story { s.e.leave_box() }
+    }
+    if s.e.d.stories[s.e.active.to_u64()].kind is .Box { s.e.leave_box() }
+    let at = s.e.find_object(p.object) ?? return false
+    s.e.set_caret(at, false)
+    s.e.set_caret(doc.Pos { para: at.para, at: at.at + 3u64 }, true)
+    if p.floats { s.grab = .Some(Grab { handle: 8u32, x, y, from: p, now: p }) }
+    true
+}
+
+pub fn drag(mut s: State, x: f32, y: f32) {
+    let .Some(g) = s.grab else {
+        if s.e.d.stories[s.e.active.to_u64()].kind is .Box && s.e.active != 0u32 {
+            if s.find_box(s.e.active) is .Some(b) { s.e.click(0u64, (x - b.1) / s.k(), (y - b.2) / s.k(), true, 1u32) }
+        } else { click(mut s, x, y, true, 1u32) }
+        return
+    }
+    let (dx, dy) = (x - g.x, y - g.y)
+    let p = g.from
+    if g.handle == 8u32 { p.x += dx; p.y += dy } else {
+        let (left, right) = (g.handle == 0u32 || g.handle >= 6u32, g.handle >= 2u32 && g.handle <= 4u32)
+        let (up, down) = (g.handle <= 2u32, g.handle >= 4u32 && g.handle <= 6u32)
+        if left { p.w = std.num.max(p.w - dx, 4.0) } else if right { p.w = std.num.max(p.w + dx, 4.0) }
+        if up { p.h = std.num.max(p.h - dy, 4.0) } else if down { p.h = std.num.max(p.h + dy, 4.0) }
+        // Corners keep a picture's proportions.
+        if g.handle % 2u32 == 0u32 && s.e.d.objects[p.object.to_u64()].media != 0u32 {
+            let r = std.num.max(p.w / g.from.w, p.h / std.num.max(g.from.h, 1.0))
+            p.w = g.from.w * r
+            p.h = g.from.h * r
+        }
+        if left { p.x = g.from.x + g.from.w - p.w }
+        if up { p.y = g.from.y + g.from.h - p.h }
+    }
+    s.grab = .Some(Grab { now: p, ..g })
+}
+
+/// Lets go of an object being dragged, which makes the change.
+pub fn drop_object(mut s: State) {
+    let .Some(g) = std.mem.replace(mut s.grab, .None) else { return }
+    let (a, b) = (g.from, g.now)
+    if std.f32.abs(a.x - b.x) + std.f32.abs(a.y - b.y) + std.f32.abs(a.w - b.w) + std.f32.abs(a.h - b.h) < 2.0 { return }
+    let k = s.k()
+    let at = s.e.find_object(a.object) ?? return
+    s.e.shift_object(at, a.object, (b.x - a.x) / k, (b.y - a.y) / k, b.w / a.w, b.h / std.num.max(a.h, 1.0), a.x / k - s.sheet(a.page).x / k, a.y / k - s.sheet(a.page).y / k)
+}
+
 /// A click in the pages area. Double-clicking a header, footer or note edits it; double-clicking
 /// the body goes back, as does a single click there while a note is open.
 priv fn click(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) {
+    if !extend && s.click_object(x, y, clicks) { return }
     let page = s.page_under(y)
     let t = s.sheet(page)
     let k = s.k()
@@ -219,7 +310,7 @@ priv fn click(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) {
         for n in s.page_notes(page) { if y >= n.1 { over = n.0; top = n.1 } }
     }
     let body = over == 0u32 && inside >= t.top && inside <= t.top + t.height
-    let note = s.e.active != 0u32 && s.e.d.stories[s.e.active.to_u64()].kind is .Footnote
+    let note = s.e.active != 0u32 && s.e.d.stories[s.e.active.to_u64()].kind is .Footnote | .Box
     if over != s.e.active && !extend {
         let into_note = over != 0u32 && s.e.d.stories[over.to_u64()].kind is .Footnote
         if (over != 0u32 && (clicks == 2u32 || into_note)) || (over == 0u32 && s.e.active != 0u32 && body && (clicks == 2u32 || note)) {
@@ -254,7 +345,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 priv fn new_state(move e: engine.Editor) -> State {
     State {
         story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, typed: "", e: move e
-        scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, want: .None
+        scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None
         commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }
 }

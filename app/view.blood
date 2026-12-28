@@ -21,6 +21,10 @@ pub enum Msg {
     Hunt { edit: ui.FieldChange }
 }
 
+/// `from` is the object as it was, `now` where it would go. `handle` 8 moves it.
+@derive(Copy)
+pub struct Grab { pub handle: u32, pub x: f32, pub y: f32, pub from: paper.Spot, pub now: paper.Spot }
+
 pub struct State {
     pub e: engine.Editor
     pub scroll: f32
@@ -31,6 +35,8 @@ pub struct State {
     pub status: str
     /// The left button is held in the pages area.
     pub pressed: bool
+    /// An object being moved or resized with the mouse.
+    pub grab: Option<Grab>
     /// Work for the main loop, which has file access: a command and its file.
     pub want: Option<(str, str)>
     pub commands: Vec<engine.Command>
@@ -47,8 +53,8 @@ pub struct State {
     pub dark: bool
     /// Page showing the header or note being edited.
     pub story_page: u64
-    /// Uploaded pictures, by index in `Document.media`; 0 marks one that can't be shown.
-    pub pics: Map<u32, ui.ImageId>
+    /// Uploaded pictures, by `paper.Pic.key`; 0 marks one that can't be shown.
+    pub pics: Map<u64, ui.ImageId>
     pub hopeless: Vec<u32>
     /// Pictures that decoded, by index in `Document.media`.
     pub drawable: Vec<u32>
@@ -119,7 +125,7 @@ pub fn State.head_story(s: State, i: u64, footer: bool) -> u32 {
     t.geo.heads[base + slot]
 }
 
-priv fn State.story_height(s: State, ix: u32) -> f32 {
+pub fn State.story_height(s: State, ix: u32) -> f32 {
     let h: view Vec<f32> = if s.e.active == 0u32 { s.e.l.stories } else { s.e.aside.l.stories }
     if ix.to_u64() < h.len() { h[ix.to_u64()] } else { 0.0 }
 }
@@ -150,11 +156,61 @@ pub fn State.caret_box(s: State) -> (u64, f32, f32, f32) {
         let t = s.sheet(page)
         return (page, t.x + (t.geo.left + s.e.caret_x()) * k, t.y + (t.top + y) * k, h * k)
     }
+    if s.e.d.stories[s.e.active.to_u64()].kind is .Box {
+        let (n, bx, by) = s.find_box(s.e.active) ?? (0u64, 0.0, 0.0)
+        return (n, bx + s.e.caret_x() * k, by + y * k, h * k)
+    }
     let i = std.num.min(s.story_page, s.page_count() - 1u64)
     let t = s.sheet(i)
     let kind = s.e.d.stories[s.e.active.to_u64()].kind
     let top = match kind { .Header => s.head_top(i, false), .Footer => s.head_top(i, true), _ => { let at = t.y; for n in s.page_notes(i) { if n.0 == s.e.active { at = n.1 } }; at } }
     (i, t.x + (t.geo.left + s.e.caret_x()) * k, top + y * k, h * k)
+}
+
+/// Where the text of a box starts: its page, left edge and top in window points.
+pub fn State.find_box(s: State, story: u32) -> Option<(u64, f32, f32)> {
+    if s.box_on(story, std.num.min(s.story_page, s.page_count() - 1u64)) is .Some(p) { return .Some(p) }
+    for n in 0..s.page_count() { if s.box_on(story, n) is .Some(p) { return .Some(p) } }
+    .None
+}
+
+priv fn State.box_on(s: State, story: u32, n: u64) -> Option<(u64, f32, f32)> {
+    let t = s.sheet(n)
+    let k = s.k()
+    let body: view layout.Layout = if s.e.active == 0u32 { s.e.l } else { s.e.aside.l }
+    if s.box_in(story, body, n, t, t.top) is .Some(p) { return .Some((n, p.0, p.1)) }
+    for foot in [false, true] {
+        let i = s.head_story(n, foot)
+        if i == 0u32 || i == s.e.active || s.e.story_l[i.to_u64()].pages.is_empty() { continue }
+        if s.box_in(story, s.e.story_l[i.to_u64()], 0u64, t, (s.head_top(n, foot) - t.y) / k) is .Some(p) { return .Some((n, p.0, p.1)) }
+    }
+    .None
+}
+
+priv fn State.box_in(s: State, story: u32, l: layout.Layout, page: u64, t: Sheet, top: f32) -> Option<(f32, f32)> {
+    let k = s.k()
+    for f in l.pages[page].floats {
+        let o: view doc.Object = s.e.d.objects[f.object.to_u64()]
+        let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
+        if g.story != story { continue }
+        let r = layout.place_of(s.e.d, t.geo, t.area, t.tall, top, f)
+        return .Some((t.x + (r.x + g.inset[0u64]) * k, t.y + (r.y + s.box_top(g, r.h)) * k))
+    }
+    for sl in l.pages[page].slices {
+        let q: view layout.Lines = l.lines[sl.para.to_u64()]
+        let y = sl.y
+        for i in sl.first..sl.last {
+            let ln = q.lines[i.to_u64()]
+            for j in ln.first..ln.first + ln.count {
+                let fr = q.frags[j.to_u64()]
+                let o: view doc.Object = s.e.d.objects[s.e.d.formats[fr.format.to_u64()].object.to_u64()]
+                let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
+                if g.story == story && o.place == 0u32 { return .Some((t.x + (t.geo.left + sl.x + fr.x + g.inset[0u64]) * k, t.y + (top + y + ln.base - o.h + s.box_top(g, o.h)) * k)) }
+            }
+            y += ln.height
+        }
+    }
+    .None
 }
 
 /// Scrolls just enough to show the caret.
@@ -220,12 +276,12 @@ pub fn State.missing_pictures(s: State) -> Vec<u32> {
 }
 
 priv fn State.pictures_in(s: State, mut out: Vec<u32>, l: layout.Layout, page: u64) {
-    for f in l.pages[page].floats { let m = s.e.d.objects[f.object.to_u64()].media; if m != 0u32 && s.pics.lookup(m) is .None && !out.contains(m) { out.push(m) } }
+    for f in l.pages[page].floats { let m = s.e.d.objects[f.object.to_u64()].media; if m != 0u32 && s.pics.lookup(m.to_u64()) is .None && !out.contains(m) { out.push(m) } }
     for x in l.pages[page].slices {
         let q: view layout.Lines = l.lines[x.para.to_u64()]
         for i in x.first..x.last { let ln = q.lines[i.to_u64()]; for k in ln.first..ln.first + ln.count {
             let m = s.e.d.objects[s.e.d.formats[q.frags[k.to_u64()].format.to_u64()].object.to_u64()].media
-            if m != 0u32 && s.pics.lookup(m) is .None { let have = false; for o in out { if o == m { have = true } }; if !have { out.push(m) } }
+            if m != 0u32 && s.pics.lookup(m.to_u64()) is .None && !out.contains(m) { out.push(m) }
         } }
     }
 }

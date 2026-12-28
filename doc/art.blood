@@ -32,6 +32,35 @@ pub struct Place {
 @derive(Copy, Eq, Show)
 pub enum DrawKind { Shape, Letters, Pen }
 
+/// How a picture is shown: changes to its pixels and its edges. All of it is applied when drawn.
+@derive(Copy, Eq, Show)
+pub struct Finish {
+    /// Cut from the left, top, right and bottom, in 1000ths of a percent.
+    pub crop: [i32; 4] = [0i32, 0i32, 0i32, 0i32]
+    /// Percent, from -100 to 100.
+    pub bright: i32 = 0i32
+    pub contrast: i32 = 0i32
+    /// 0 as it is, 1 greys, 2 black and white, 3 sepia, 4 washed out.
+    pub tint: u32 = 0u32
+    /// Percent seen through.
+    pub clear: i32 = 0i32
+    pub turn: i32 = 0i32
+    pub flip_h: bool = false
+    pub flip_v: bool = false
+    /// 0 square corners, 1 rounded, 2 oval.
+    pub edge: u32 = 0u32
+    pub line: u32 = 0u32
+    /// Eighths of a point.
+    pub width: i32 = 0i32
+    pub shadow: bool = false
+}
+
+pub fn Document.add_finish(mut d: Document, f: Finish) -> u32 {
+    for i in 0..d.finishes.len() { if d.finishes[i] == f { return i.to_u32() } }
+    d.finishes.push(f)
+    (d.finishes.len() - 1u64).to_u32()
+}
+
 pub struct Drawing {
     pub kind: DrawKind
     /// The outline's name in the file format, such as `ellipse`.
@@ -53,8 +82,14 @@ pub struct Drawing {
     pub font: str
     pub bold: bool
     pub italic: bool
-    /// Text inside a shape: a story, or 0.
+    /// Text inside a shape: a story, or 0. `anchor`: 0 at the top, 1 middle, 2 bottom.
     pub story: u32
+    pub anchor: u32
+    /// Room between edge and text in points: left, top, right, bottom.
+    pub inset: [f32; 4]
+    /// Arrowheads on a line: 1 at its end, 2 at both.
+    pub arrows: u32
+    pub shadow: bool
     /// Freehand lines, in points from the box's corner.
     pub strokes: Vec<Vec<(f32, f32)>>
     /// Put behind the text of every page by the watermark command.
@@ -62,7 +97,7 @@ pub struct Drawing {
 }
 
 pub fn Drawing.new(kind: DrawKind, preset: str) -> Drawing {
-    Drawing { kind, preset: preset.clone(), fill: 0u32, line: 0u32, width: 0.75, dash: 0u32, alpha: 1.0, turn: 0.0, flip_h: false, flip_v: false, text: "", font: "", bold: false, italic: false, story: 0u32, strokes: [], watermark: false }
+    Drawing { kind, preset: preset.clone(), fill: 0u32, line: 0u32, width: 0.75, dash: 0u32, alpha: 1.0, turn: 0.0, flip_h: false, flip_v: false, text: "", font: "", bold: false, italic: false, story: 0u32, anchor: 0u32, inset: [7.2, 3.6, 7.2, 3.6], arrows: 0u32, shadow: false, strokes: [], watermark: false }
 }
 
 pub fn Document.add_place(mut d: Document, p: Place) -> u32 {

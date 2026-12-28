@@ -1,0 +1,66 @@
+namespace engine
+
+priv fn shaped(id: str, a: Args) -> Editor {
+    let e = start("one two three")
+    let _ = e.run(id, a)
+    e
+}
+
+priv fn again(mut e: Editor) -> doc.Document {
+    e.open_story(0u32)
+    let bytes = docx.write(mut e.d) catch { _ => return doc.Document.blank() }
+    docx.read(move bytes) catch { _ => doc.Document.blank() }
+}
+
+priv fn only(d: doc.Document) -> doc.Object {
+    for p in d.paras { for s in p.spans { let o: view doc.Object = d.objects[d.formats[s.format.to_u64()].object.to_u64()]; if o.kind is .Inline { return copy(o) } } }
+    doc.Object.plain(.Hidden, "", "")
+}
+
+test "a shape keeps its look, place and description through a file" {
+    let e = shaped("insert.shape", Args.none().with("kind", "star 5").with("fill", "FF0000").with("wrap", "behind text"))
+    let _ = e.run("arrange.rotation", Args.none().with("angle", "30"))
+    let _ = e.run("object.altText", Args.none().with("text", "A \"red\" <star>"))
+    let d = again(mut e)
+    let o = only(d)
+    let g: view doc.Drawing = d.drawings[o.drawing.to_u64()]
+    assert g.preset == "star5" && g.fill == (doc.COLOR_SET | 0xff0000u32) && g.turn == 30.0
+    assert d.places[o.place.to_u64()].wrap is .Behind
+    assert o.alt == "A \"red\" <star>"
+}
+
+test "text typed in a box is saved, and undo takes it back" {
+    let e = shaped("insert.textBox", Args.none().with("text", "inside"))
+    assert e.d.stories[e.active.to_u64()].kind is .Box
+    e.travel(.DocEnd, false)
+    e.insert(" more")
+    let d = again(mut e)
+    let k = d.drawings[only(d).drawing.to_u64()].story.to_u64()
+    assert k != 0u64 && d.stories[k].paras[0u64].text == "inside more"
+    // Text around the box is untouched by what is in it.
+    assert d.paras[0u64].text.starts_with("one two three")
+}
+
+test "undoing a change to a shape brings back the old one" {
+    let e = shaped("insert.shape", Args.none())
+    let before = only(e.d).drawing
+    let _ = e.run("shape.fill", Args.none().with("color", "00FF00"))
+    assert only(e.d).drawing != before
+    e.undo_once()
+    assert only(e.d).drawing == before
+    e.undo_once()
+    assert only(e.d).kind is .Hidden
+}
+
+test "bringing forward and sending backward trade places" {
+    let e = shaped("insert.shape", Args.none())
+    let _ = e.run("insert.shape", Args.none().with("kind", "ellipse"))
+    let (_, top) = e.object_here() ?? (doc.Pos { para: 0u64, at: 0u64 }, 0u32)
+    let name = e.d.objects[top.to_u64()].name.clone()
+    let _ = e.run("arrange.sendBackward", Args.none())
+    let low: i32 = 0i32
+    let other: i32 = 0i32
+    for p in e.d.paras { for s in p.spans { let o: view doc.Object = e.d.objects[e.d.formats[s.format.to_u64()].object.to_u64()]; if o.place != 0u32 { if o.name == name { low = e.d.places[o.place.to_u64()].z } else { other = e.d.places[o.place.to_u64()].z } } } }
+    assert low < other
+    assert e.run("arrange.sendBackward", Args.none()) is .Err(_)
+}

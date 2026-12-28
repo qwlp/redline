@@ -66,7 +66,7 @@ pub struct Pdf { pub bytes: Vec<u8>
     /// Some font couldn't be embedded, so its text is missing.
     pub lost: bool }
 
-pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: Map<u32, Photo>, title: str) -> Pdf {
+pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: Map<u64, Photo>, title: str) -> Pdf {
     let out = Out { b: std.bytes.Bytes.new(), at: [] }
     let rough = false
     let lost = false
@@ -75,9 +75,9 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
     let chars: Vec<Map<u32, u32>> = []
     for _ in 0..book.faces.len() { used.push([]); chars.push(Map.new()) }
     // Pictures.
-    let names: Map<u32, u64> = Map.new()
-    let wanted: Vec<u32> = []
-    for leaf in leaves { leaf.ink.each() { l => for p in l.pics { wanted.push(p.media) } } }
+    let names: Map<u64, u64> = Map.new()
+    let wanted: Vec<u64> = []
+    for leaf in leaves { leaf.ink.each() { l => for p in l.pics { wanted.push(p.key()) } } }
     for m in wanted {
         if names.lookup(m) is .Some(_) { continue }
         let .Some(f) = photos.lookup(m) else { continue }
@@ -108,7 +108,7 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
         let layer: view Layer = leaf.ink.layer(x)
         for a in layer.arts { draw_art(mut c, a, leaf.left, leaf.top, mut clear); ink = std.u32.MAX }
         for p in layer.pics {
-            if names.lookup(p.media) is .Some(_) { c.push_str("q ${num(p.w)} 0 0 -${num(p.h)} ${num(p.x - leaf.left)} ${num(p.y - leaf.top + p.h)} cm /P${p.media} Do Q\n") }
+            if names.lookup(p.key()) is .Some(_) { c.push_str("q ${num(p.w)} 0 0 -${num(p.h)} ${num(p.x - leaf.left)} ${num(p.y - leaf.top + p.h)} cm /P${p.key()} Do Q\n") }
         }
         for op in layer.ops {
             match op {

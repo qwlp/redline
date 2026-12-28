@@ -1,0 +1,90 @@
+/// Changes a picture's pixels: cropping, turning, edges, borders, shadow and colour.
+namespace app
+
+/// How far a finished picture reaches, from the corner of the plain one, in points.
+pub fn reach_of(f: doc.Finish, w: f32, h: f32) -> layout.Rect {
+    let a = f.turn.to_f32() * 0.01745329252
+    let (s, c) = (std.f32.abs(std.f32.sin(a)), std.f32.abs(std.f32.cos(a)))
+    let m = f.width.to_f32() / 16.0 + (if f.shadow { 8.0 } else { 0.0 }) + (if f.turn % 90i32 != 0i32 { 1.0 } else { 0.0 })
+    let (rw, rh) = (w * c + h * s + m * 2.0, w * s + h * c + m * 2.0)
+    layout.Rect { x: (w - rw) / 2.0, y: (h - rh) / 2.0, w: rw, h: rh }
+}
+
+/// Distance from a point to a picture's edge, negative inside. `x`, `y` from its middle.
+priv fn edge_at(kind: u32, x: f32, y: f32, w: f32, h: f32) -> f32 {
+    if kind == 2u32 {
+        let (a, b) = (w / 2.0, h / 2.0)
+        let q = std.f32.sqrt(x * x / (a * a) + y * y / (b * b))
+        let g = std.f32.sqrt(x * x / (a * a * a * a) + y * y / (b * b * b * b))
+        return if g < 1.0e-6 { 0.0 - std.num.min(a, b) } else { q * (q - 1.0) / g }
+    }
+    let r = if kind == 1u32 { std.num.min(w, h) * 0.16667 } else { 0.0 }
+    let (dx, dy) = (std.f32.abs(x) - w / 2.0 + r, std.f32.abs(y) - h / 2.0 + r)
+    let (ox, oy) = (std.num.max(dx, 0.0), std.num.max(dy, 0.0))
+    std.f32.sqrt(ox * ox + oy * oy) + std.num.min(std.num.max(dx, dy), 0.0) - r
+}
+
+priv fn toned(f: doc.Finish, r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let grey = 0.299 * r + 0.587 * g + 0.114 * b
+    let (x, y, z) = match f.tint { 1u32 => (grey, grey, grey), 2u32 => { let v: f32 = if grey < 128.0 { 0.0 } else { 255.0 }; (v, v, v) }, 3u32 => (43.0 + grey * 0.789, 27.0 + grey * 0.788, 14.0 + grey * 0.729), 4u32 => (178.0 + r * 0.3, 178.0 + g * 0.3, 178.0 + b * 0.3), _ => (r, g, b) }
+    if f.bright == 0i32 && f.contrast == 0i32 { return (x, y, z) }
+    let c = f.contrast.to_f32() / 100.0
+    let k = if c > 0.0 { 1.0 / std.num.max(1.0 - c, 0.01) } else { 1.0 + c }
+    let m = f.bright.to_f32() * 2.55
+    ((x - 127.5) * k + 127.5 + m, (y - 127.5) * k + 127.5 + m, (z - 127.5) * k + 127.5 + m)
+}
+
+priv fn byte(v: f32) -> u8 { std.num.clamp(v + 0.5, 0.0, 255.0).to_u8() }
+
+/// A picture as its finish says, `w` by `h` points before it is turned.
+pub fn finished(p: image.Image, f: doc.Finish, w: f32, h: f32) -> image.Image {
+    let (iw, ih) = (p.w.to_f32(), p.h.to_f32())
+    let (cl, ct) = (f.crop[0u64].to_f32() / 100000.0 * iw, f.crop[1u64].to_f32() / 100000.0 * ih)
+    let (cw, ch) = (iw * (1.0 - (f.crop[0u64] + f.crop[2u64]).to_f32() / 100000.0), ih * (1.0 - (f.crop[1u64] + f.crop[3u64]).to_f32() / 100000.0))
+    let to = reach_of(f, w, h)
+    // As fine as the picture is, within reason; small ones still need smooth edges.
+    let fine = std.num.clamp(std.num.max(cw / w, ch / h), 2.0, 3000.0 / std.num.max(to.w, to.h))
+    let (ow, oh) = (std.num.max((to.w * fine).to_u32(), 1u32), std.num.max((to.h * fine).to_u32(), 1u32))
+    let a = 0.0 - f.turn.to_f32() * 0.01745329252
+    let (s, c) = (std.f32.sin(a), std.f32.cos(a))
+    let half = f.width.to_f32() / 16.0
+    let solid = (100i32 - f.clear).to_f32() / 100.0
+    let (lr, lg, lb) = (((f.line >> 16u32) & 255u32).to_f32(), ((f.line >> 8u32) & 255u32).to_f32(), (f.line & 255u32).to_f32())
+    let out: Vec<u8> = Vec.with_capacity(ow.to_u64() * oh.to_u64() * 4u64)
+    for y in 0..oh { for x in 0..ow {
+        let (px, py) = ((x.to_f32() + 0.5) / fine - to.w / 2.0, (y.to_f32() + 0.5) / fine - to.h / 2.0)
+        let (qx, qy) = (px * c - py * s, px * s + py * c)
+        let d = edge_at(f.edge, qx, qy, w, h)
+        let (r, g, b, al): (f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0)
+        let inside = std.num.clamp(0.5 - d * fine, 0.0, 1.0)
+        if inside > 0.0 {
+            let u = (if f.flip_h { 0.5 - qx / w } else { 0.5 + qx / w }) * cw + cl - 0.5
+            let t = (if f.flip_v { 0.5 - qy / h } else { 0.5 + qy / h }) * ch + ct - 0.5
+            let (x0, y0) = (std.num.clamp(u, 0.0, iw - 1.0), std.num.clamp(t, 0.0, ih - 1.0))
+            let (xi, yi) = (x0.to_u64(), y0.to_u64())
+            let (fx, fy) = (x0 - xi.to_f32(), y0 - yi.to_f32())
+            let (xj, yj) = (std.num.min(xi + 1u64, p.w.to_u64() - 1u64), std.num.min(yi + 1u64, p.h.to_u64() - 1u64))
+            let row = p.w.to_u64()
+            let at = [(yi * row + xi) * 4u64, (yi * row + xj) * 4u64, (yj * row + xi) * 4u64, (yj * row + xj) * 4u64]
+            let share = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy]
+            for i in 0..4u64 {
+                let q = p.pixels[at[i] + 3u64].to_f32() * share[i]
+                r += p.pixels[at[i]].to_f32() * q; g += p.pixels[at[i] + 1u64].to_f32() * q; b += p.pixels[at[i] + 2u64].to_f32() * q; al += q
+            }
+            if al > 0.0 { let n = toned(f, r / al, g / al, b / al); r = n.0; g = n.1; b = n.2 }
+            al = al / 255.0 * inside * solid
+        }
+        if half > 0.0 && f.line != 0u32 {
+            let l = std.num.clamp(0.5 - (std.f32.abs(d) - half) * fine, 0.0, 1.0)
+            if l > 0.0 { let n = l + al * (1.0 - l); r = (lr * l + r * al * (1.0 - l)) / n; g = (lg * l + g * al * (1.0 - l)) / n; b = (lb * l + b * al * (1.0 - l)) / n; al = n }
+        }
+        if f.shadow && al < 1.0 {
+            // Falls down and to the right on the page, however the picture is turned.
+            let (sx, sy) = ((px - 2.5) * c - (py - 2.5) * s, (px - 2.5) * s + (py - 2.5) * c)
+            let q = 0.4 * std.num.clamp(0.5 - (edge_at(f.edge, sx, sy, w, h) - half) / 5.0, 0.0, 1.0) * (1.0 - al)
+            if q > 0.0 { let n = al + q; r = r * al / n; g = g * al / n; b = b * al / n; al = n }
+        }
+        out.push(byte(r)); out.push(byte(g)); out.push(byte(b)); out.push(byte(al * 255.0))
+    } }
+    image.Image { w: ow, h: oh, pixels: move out }
+}

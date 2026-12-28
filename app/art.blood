@@ -10,40 +10,112 @@ pub fn paint_float(s: State, mut v: paper.Ink, f: layout.Float, top: f32, b: Bru
     let at = layout.place_of(s.e.d, t.geo, t.area, t.tall, top, f)
     let was = v.at
     v.go(if s.e.d.places[o.place.to_u64()].wrap is .Behind { .Behind } else { .Front })
-    paint_object(s, mut v, o, t.x + at.x * b.k, t.y + at.y * b.k, at.w * b.k, at.h * b.k, b.k)
+    paint_object(s, mut v, f.object, t.x + at.x * b.k, t.y + at.y * b.k, at.w * b.k, at.h * b.k, b)
     v.at = was
 }
 
 /// Draws an object's picture or drawing in a box in window points.
-pub fn paint_object(s: State, mut v: paper.Ink, o: doc.Object, x: f32, y: f32, w: f32, h: f32, k: f32) {
+pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32, h: f32, b: Brush) {
+    let o: view doc.Object = s.e.d.objects[ix.to_u64()]
+    let k = b.k
+    if s.window { v.spots.push(paper.Spot { object: ix, x, y, w, h, page: b.page, floats: o.place != 0u32 }) }
     if o.drawing != 0u32 {
-        let a = art_of(s, s.e.d.drawings[o.drawing.to_u64()], w, h, k)
+        let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
+        let a = art_of(s, g, w, h, k)
         a.x += x
         a.y += y
         if !a.paths.is_empty() { v.art(move a) }
+        if g.story != 0u32 {
+            let i = g.inset
+            paint_box(s, mut v, g.story, x + i[0u64] * k, y + s.box_top(g, h / k) * k, b)
+        }
         return
     }
-    if s.drawable.contains(o.media) { v.pic(paper.Pic { media: o.media, x, y, w, h }); return }
-    v.shape(paper.Shape { x, y, w: std.num.max(w, 1.0), h, fill: 0xeef1f6u32, radius: 3.0, border_w: 1.0, border: 0xb8bfcau32 })
+    if s.drawable.contains(o.media) {
+        let p = paper.Pic { media: o.media, x, y, w, h }
+        if o.finish != 0u32 {
+            let q = reach_of(s.e.d.finishes[o.finish.to_u64()], o.w, o.h)
+            p = paper.Pic { media: o.media, x: x + q.x * k, y: y + q.y * k, w: q.w * k, h: q.h * k, finish: o.finish, own_w: o.w, own_h: o.h }
+        }
+        v.pic(p)
+        return
+    }
+    v.shape(paper.Shape { x: x + 1.0, y, w: std.num.max(w - 2.0, 1.0), h, fill: 0xeef1f6u32, radius: 3.0, border_w: 1.0, border: 0xb8bfcau32 })
     v.run(o.label, paper.PLAIN, std.num.min(11.0 * k * 0.75, h), x + 6.0, y + std.num.min(h, 24.0 * k * 0.75) * 0.7, w, 0x4a4d52u32)
+}
+
+/// Distance from a box's top edge to its text, in points.
+pub fn State.box_top(s: State, g: doc.Drawing, h: f32) -> f32 {
+    let room = h - g.inset[1u64] - g.inset[3u64] - (if g.story == s.e.active { engine.depth(s.e.l) } else { s.story_height(g.story) })
+    g.inset[1u64] + (match g.anchor { 1u32 => std.num.max(room / 2.0, 0.0), 2u32 => std.num.max(room, 0.0), _ => 0.0 })
+}
+
+priv fn paint_box(s: State, mut v: paper.Ink, story: u32, x: f32, y: f32, b: Brush) {
+    let k = story.to_u64()
+    let clear = Brush { faint: false, ..b }
+    if story == s.e.active { paint_page(s, mut v, s.e.d.paras, s.e.l, 0u64, x, y, b.page == s.story_page, clear) } else if k < s.e.story_l.len() && !s.e.story_l[k].pages.is_empty() { paint_page(s, mut v, s.e.d.stories[k].paras, s.e.story_l[k], 0u64, x, y, false, clear) }
 }
 
 /// A drawing at a size in window points, trimmed to what it covers once turned.
 pub fn art_of(s: State, a: doc.Drawing, w: f32, h: f32, k: f32) -> paper.Art {
     let out = paper.Art { x: 0.0, y: 0.0, w, h, paths: [] }
-    match a.kind {
-        .Letters => { let p = letters(s, a, w, h); if !p.pieces.is_empty() { out.paths.push(move p) } }
-        _ => {}
+    let p = match a.kind { .Letters => letters(s, a, w, h), _ => if a.strokes.is_empty() { outline_of(a.preset, w, h) } else { drawn(a, k) } }
+    if p.pieces.is_empty() { return out }
+    p.alpha = a.alpha
+    p.fill = ink_of(a.fill)
+    p.stroke = ink_of(a.line)
+    p.width = a.width * k
+    let extra: Vec<paper.Path> = []
+    if a.arrows > 0u32 && !p.closed { heads(mut extra, p, a.arrows, k) }
+    if a.dash > 0u32 && p.stroke != paper.NO_INK {
+        // Dashes go over the plain area, which is drawn without its line.
+        let d = p.clone()
+        let u = std.num.max(p.width, 0.75 * k)
+        match a.dash { 1u32 => d.dash(u, u * 2.0), 2u32 => d.dash(u * 4.0, u * 3.0), _ => d.dash(u * 8.0, u * 3.0) }
+        p.stroke = paper.NO_INK
+        extra.push(move d)
     }
-    for p in mut out.paths {
-        p.alpha = a.alpha
-        p.fill = ink_of(a.fill)
-        p.stroke = ink_of(a.line)
-        p.width = a.width * k
-        if a.turn != 0.0 || a.flip_h || a.flip_v { p.turn(w / 2.0, h / 2.0, a.turn, a.flip_h, a.flip_v) }
+    if a.shadow {
+        let d = p.clone()
+        for q in mut d.pieces { for t in mut q { t.x += 2.5 * k; t.y += 2.5 * k } }
+        d.alpha = 0.3
+        if d.fill != paper.NO_INK { d.fill = 0u32 }
+        if d.stroke != paper.NO_INK { d.stroke = 0u32 }
+        out.paths.push(move d)
     }
+    out.paths.push(move p)
+    for q in move extra { out.paths.push(move q) }
+    if a.turn != 0.0 || a.flip_h || a.flip_v { for q in mut out.paths { q.turn(w / 2.0, h / 2.0, a.turn, a.flip_h, a.flip_v) } }
     out.trim()
     out
+}
+
+/// Freehand lines, or a custom outline.
+priv fn drawn(a: doc.Drawing, k: f32) -> paper.Path {
+    let p = paper.Path.new(0u32, 0u32, 0.0)
+    p.closed = a.fill != 0u32
+    for s in a.strokes { for i in 0..s.len() { if i == 0u64 { p.start(s[0u64].0 * k, s[0u64].1 * k) } else { p.to(s[i].0 * k, s[i].1 * k) } } }
+    p
+}
+
+/// Arrowheads for a line's ends.
+priv fn heads(mut out: Vec<paper.Path>, p: paper.Path, ends: u32, k: f32) {
+    let q: view Vec<paper.Pt> = p.pieces[p.pieces.len() - 1u64]
+    let n = q.len()
+    if n < 2u64 { return }
+    for e in 0..ends {
+        let (tip, back) = if e == 0u32 { (q[n - 1u64], q[n - 2u64]) } else { (q[0u64], q[1u64]) }
+        let (dx, dy) = (tip.x - back.x, tip.y - back.y)
+        let len = std.f32.sqrt(dx * dx + dy * dy)
+        if len < 0.01 { continue }
+        let z = std.num.max(p.width * 3.0, 4.0 * k)
+        let (ux, uy) = (dx / len * z, dy / len * z)
+        let t = paper.Path.new(p.stroke, paper.NO_INK, 0.0)
+        t.start(tip.x + ux * 0.2, tip.y + uy * 0.2)
+        t.to(tip.x - ux - uy * 0.5, tip.y - uy + ux * 0.5)
+        t.to(tip.x - ux + uy * 0.5, tip.y - uy - ux * 0.5)
+        out.push(move t)
+    }
 }
 
 /// Reads the font files that lettered drawings need.
@@ -87,7 +159,13 @@ priv fn letters(s: State, a: doc.Drawing, w: f32, h: f32) -> paper.Path {
     // Fill the box with the letters themselves, whatever space the font leaves around them.
     let (x0, y0, x1, y1) = p.extent()
     if x1 <= x0 || y1 <= y0 { return paper.Path.new(0u32, paper.NO_INK, 0.0) }
-    for q in mut p.pieces { for t in mut q { t.x = (t.x - x0) / (x1 - x0) * w; t.y = (t.y - y0) / (y1 - y0) * h } }
+    let plain = a.preset == "textPlain"
+    if !plain { p.split((x1 - x0) / 60.0) }
+    for q in mut p.pieces { for t in mut q {
+        let u = (t.x - x0) / (x1 - x0)
+        t.x = u * w
+        t.y = bent(a.preset, u, (t.y - y0) / (y1 - y0)) * h
+    } }
     p
 }
 
@@ -128,4 +206,18 @@ priv fn trace(mut p: paper.Path, l: font.Loop, dx: f32, z: f32) {
         }
     }
     if off { p.quad(ox, oy, dx + sx * z, 0.0 - sy * z) }
+}
+
+/// Where a point `u` along and `v` down goes when letters are bent, `v` being a part of the height.
+priv fn bent(preset: str, u: f32, v: f32) -> f32 {
+    let hill = std.f32.sin(u * 3.14159265)
+    match preset {
+        "textArchUp" => 0.5 * v + 0.5 * (1.0 - hill)
+        "textWave1" => 0.75 * v + 0.125 + 0.125 * std.f32.sin(u * 6.2831853)
+        "textCascadeUp" => 0.5 * v + 0.5 * (1.0 - u)
+        "textInflate" => 0.5 + (v - 0.5) * (0.55 + 0.45 * hill)
+        "textFadeRight" => 0.5 + (v - 0.5) * (1.0 - 0.6 * u)
+        "textTriangle" => { let t = std.f32.abs(2.0 * u - 1.0) * 0.85; t + (1.0 - t) * v }
+        _ => v
+    }
 }

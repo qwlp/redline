@@ -185,9 +185,9 @@ pub fn paras_xml(mut d: doc.Document, p: doc.ParaProps) -> str fails { Error } {
 }
 
 priv fn source_theme(d: doc.Document) -> Theme fails { Error } {
-    if d.source.is_empty() { return Theme { major: "", minor: "" } }
-    let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return Theme { major: "", minor: "" } }
-    let data = z.bytes("word/theme/theme1.xml", zip.Options.default()) catch { _ => return Theme { major: "", minor: "" } }
+    if d.source.is_empty() { return Theme { major: "", minor: "", colors: Map.new() } }
+    let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return Theme { major: "", minor: "", colors: Map.new() } }
+    let data = z.bytes("word/theme/theme1.xml", zip.Options.default()) catch { _ => return Theme { major: "", minor: "", colors: Map.new() } }
     read_theme(move data)?
 }
 
@@ -266,7 +266,7 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
         if o == 0u64 { write_text(mut out, p.text[from..end], m.chars[s.format.to_u64()], f.del != 0u32) } else {
             let rpr: view str = m.chars[s.format.to_u64()]
             match d.objects[o].kind {
-                .Open => { out.push_str(d.objects[o].raw); open.push(tag_name(d.objects[o].raw)) }
+                .Open => { out.push_str(numbered(d.objects[o].raw, m)); open.push(tag_name(d.objects[o].raw)) }
                 .Close => if open.try_pop() is .Some(t) { out.push_str("</$t>") }
                 .Block => {}
                 .Note => {
@@ -281,7 +281,12 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
                         out.push_str("<w:r>$rpr<w:fldChar w:fldCharType=\"end\"/></w:r>")
                     }
                 }
-                _ => out.push_str(d.objects[o].raw)
+                _ => {
+                    let raw = numbered(d.objects[o].raw, m)
+                    let story = d.drawings[d.objects[o].drawing.to_u64()].story
+                    if m.boxes.lookup(story) is .Some(t) { raw = with_text(raw, t) }
+                    out.push_str(raw)
+                }
             }
         }
         if solid && f.del != 0u32 { out.push_str("</w:del>") }
@@ -293,10 +298,56 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
 }
 
 /// Markup worked out once for every kind of formatting in use.
-pub struct Markup { pub chars: Vec<str>, pub paras: Map<doc.ParaProps, str>, pub sections: Vec<str> }
+pub struct Markup { pub chars: Vec<str>, pub paras: Map<doc.ParaProps, str>, pub sections: Vec<str>
+    /// The part being written's numbers for files and links, by the stand-ins in the markup.
+    pub ids: Map<str, str>
+    /// Markup of the text in boxes, by story.
+    pub boxes: Map<u32, str> }
+
+/// Stand-ins for a part's own numbers in some markup: `wc-media-3`, `wc-link:address`.
+priv fn stand_ins(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for key in ["\"wc-media-", "\"wc-link:"] {
+        let from: u64 = 0u64
+        loop {
+            let at = from + ((try raw[from..raw.len()].find(key)).ok() ?? break) + 1u64
+            let to = at
+            while to < raw.len() && raw.byte(to) != 34u8 { to += 1u64 }
+            out.push(raw[at..to].clone())
+            from = to
+        }
+    }
+    out
+}
+
+priv fn numbered(raw: str, m: Markup) -> str {
+    if !raw.contains("\"wc-") { return raw.clone() }
+    let out = raw.clone()
+    for s in stand_ins(raw) { if m.ids.lookup(s) is .Some(id) { out = out.replace("\"$s\"", "\"$id\"") } }
+    out
+}
+
+/// Gives everything a story (0 is the body) refers to a number in the part it is written to.
+priv fn relate_all(d: doc.Document, mut p: Package, mut m: Markup, part: str, story: u32) fails { Error } {
+    let paras: view Vec<doc.Para> = if story == 0u32 { d.paras } else { d.stories[story.to_u64()].paras }
+    for q in paras { for s in q.spans {
+        let o = d.formats[s.format.to_u64()].object.to_u64()
+        if o == 0u64 { continue }
+        for x in stand_ins(d.objects[o].raw) {
+            if m.ids.lookup(x) is .Some(_) { continue }
+            let id = if x.starts_with("wc-media-") {
+                let n = std.num.parse_f64(x[9u64..x.len()]) catch { std.Malformed { .. } => 0.0 }
+                p.relate(part, "image", d.media[std.num.min(n.to_u64(), d.media.len() - 1u64)].part, false)?
+            } else { p.relate(part, "hyperlink", xml.decode(std.bytes.of_str(x[8u64..x.len()])), true)? }
+            m.ids.insert(x.clone(), move id)
+        }
+        let a = d.objects[o].drawing.to_u64()
+        if d.drawings[a].story != 0u32 { relate_all(d, mut p, mut m, part, d.drawings[a].story)? }
+    } }
+}
 
 priv fn markup(mut d: doc.Document, refs: Map<u32, str>) -> Markup fails { Error } {
-    let m = Markup { chars: [], paras: Map.new(), sections: [] }
+    let m = Markup { chars: [], paras: Map.new(), sections: [], ids: Map.new(), boxes: Map.new() }
     for i in 0..d.formats.len() { let f = d.formats[i]; m.chars.push(chars_xml(mut d, f)?) }
     let all: Vec<doc.ParaProps> = []
     for p in d.paras { all.push(p.props) }
@@ -375,7 +426,20 @@ priv fn styles_xml(mut d: doc.Document, old: str) -> str fails { Error } {
 priv fn story_name(k: doc.StoryKind) -> (str, str, str) {
     match k {
         .Header => ("header", "hdr", "header"), .Footer => ("footer", "ftr", "footer"), .Footnote => ("footnotes", "footnotes", "footnote")
-        .Endnote => ("endnotes", "endnotes", "endnote"), .Comment => ("comments", "comments", "comment")
+        .Endnote => ("endnotes", "endnotes", "endnote"), .Comment | .Box => ("comments", "comments", "comment")
+    }
+}
+
+/// Writes the changed text of the boxes a story holds, ready to go into their shapes.
+priv fn write_boxes(mut d: doc.Document, mut m: Markup, story: u32) fails { Error } {
+    if d.drawings.len() < 2u64 { return }
+    let all: Vec<u32> = []
+    let paras: view Vec<doc.Para> = if story == 0u32 { d.paras } else { d.stories[story.to_u64()].paras }
+    for q in paras { for s in q.spans { let k = d.drawings[d.objects[d.formats[s.format.to_u64()].object.to_u64()].drawing.to_u64()].story; if k != 0u32 && d.stories[k.to_u64()].changed { all.push(k) } } }
+    for k in all {
+        let out = std.bytes.Bytes.new()
+        story_blocks(mut d, k.to_u64(), mut out, m)?
+        m.boxes.insert(k, out.view_of().to_vec().to_str() catch { std.Malformed { .. } => "" })
     }
 }
 
@@ -424,21 +488,6 @@ pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
         p.put(d.media[i].part, d.media[i].bytes.view_of())?
         p.declare(d.media[i].part, "image/${if ext == "jpg" { "jpeg" } else { ext }}")?
     }
-    for o in mut d.objects {
-        // A picture placed here names its file until it has an id.
-        if o.raw.contains("wc-media-") {
-            let id = p.relate(MAIN, "image", d.media[o.media.to_u64()].part, false)?
-            o.raw = o.raw.replace("wc-media-${o.media}\"", "$id\"")
-        }
-        if o.raw.contains("wc-link:") {
-            let from = (o.raw.find("wc-link:") ?? 0u64) + 8u64
-            let to = from
-            while to < o.raw.len() && o.raw.byte(to) != 34u8 { to += 1u64 }
-            let link = xml.decode(std.bytes.of_str(o.raw[from..to]))
-            let id = p.relate(MAIN, "hyperlink", link, true)?
-            o.raw = "${o.raw[0u64..from - 8u64]}$id${o.raw[to..o.raw.len()]}"
-        }
-    }
     let m = markup(mut d, refs)?
     for i in 1..d.stories.len() {
         if !(d.stories[i].kind is .Header | .Footer) || (!d.stories[i].changed && refs.lookup(i.to_u32()) is .None) { continue }
@@ -446,6 +495,9 @@ pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
         let out = std.bytes.Bytes.new()
         out.push_str(HEAD)
         out.push_str(if d.stories[i].root.is_empty() { new_root(tag) } else { d.stories[i].root.clone() })
+        m.ids = Map.new()
+        relate_all(d, mut p, mut m, d.stories[i].part, i.to_u32())?
+        write_boxes(mut d, mut m, i.to_u32())?
         story_blocks(mut d, i, mut out, m)?
         out.push_str("</w:$tag>")
         p.put(d.stories[i].part.clone(), out.view_of())?
@@ -465,6 +517,8 @@ pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
             let _ = p.relate(MAIN, name, part, false)?
             if !(kind is .Comment) { out.push_str("<w:$one w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:$one><w:$one w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:$one>") }
         }
+        m.ids = Map.new()
+        for i in 1..d.stories.len() { if d.stories[i].kind == kind { relate_all(d, mut p, mut m, part, i.to_u32())? } }
         for i in 1..d.stories.len() {
             if d.stories[i].kind != kind { continue }
             if d.stories[i].paras.is_empty() { out.push_str(d.stories[i].root); continue }
@@ -481,6 +535,9 @@ pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
     out.push_str(if d.root.is_empty() { new_root("document") } else { d.root.clone() })
     if d.page_color & doc.COLOR_SET != 0u32 { out.push_str("<w:background w:color=\"${hex(d.page_color)}\"/>") }
     out.push_str("<w:body>")
+    m.ids = Map.new()
+    relate_all(d, mut p, mut m, MAIN, 0u32)?
+    write_boxes(mut d, mut m, 0u32)?
     write_blocks(d, mut out, m)?
     out.push_str(m.sections[d.paras[d.paras.len() - 1u64].props.section.to_u64()])
     out.push_str("</w:body></w:document>")

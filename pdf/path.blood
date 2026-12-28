@@ -265,3 +265,19 @@ pub fn Art.trim(mut a: Art) {
     a.w = std.f32.ceil(x1 - x0)
     a.h = std.f32.ceil(y1 - y0)
 }
+
+/// Adds points along straight sides longer than `most`, so they can be bent.
+pub fn Path.split(mut p: Path, most: f32) {
+    for q in mut p.pieces {
+        let old = std.mem.take(mut q)
+        let n = old.len()
+        for i in 0..n {
+            let (a, b) = (old[i], old[(i + 1u64) % n])
+            q.push(a)
+            if i + 1u64 == n && !p.closed { break }
+            let len = std.f32.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+            let k = std.num.min((len / most).to_u32(), 200u32)
+            for j in 1..k + 1u32 { let t = j.to_f32() / (k + 1u32).to_f32(); q.push(Pt { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }) }
+        }
+    }
+}

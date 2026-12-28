@@ -90,7 +90,9 @@ priv fn highlight(name: str) -> u32 {
 }
 
 /// Names from the theme that `rFonts` can refer to.
-pub struct Theme { pub major: str, pub minor: str }
+pub struct Theme { pub major: str, pub minor: str
+    /// By the names in the file: `dk1`, `accent1` and so on.
+    pub colors: Map<str, u32> }
 
 /// One child of `rPr` into `out`.
 priv fn char_prop(c: Cursor, name: str, mut d: doc.Document, theme: Theme, mut out: doc.CharProps) {
@@ -420,9 +422,10 @@ priv fn Reader.run(mut r: Reader, mut c: Cursor, mut b: Build) fails { Error } {
                 let inner = c.element()?
                 if name == "pict" && inner.contains("<v:textpath") { if r.letters(inner)? is .Some(o) { r.place(mut b, move o, format); continue } }
                 let shown = name == "drawing" || name == "pict" || name == "object" || name == "AlternateContent"
-                let o = doc.Object.plain(if shown { .Inline } else { .Hidden }, "", if shown { "Picture" } else { "" })
-                if shown { let (m, w, h) = r.picture(inner); o.media = m; o.w = w; o.h = h }
-                o.raw = "<w:r>${rpr}${inner}</w:r>"
+                let raw = "<w:r>${rpr}${inner}</w:r>"
+                if shown { let o = r.drawn(raw, inner)?; r.place(mut b, move o, format); continue }
+                let o = doc.Object.plain(.Hidden, "", "")
+                o.raw = move raw
                 r.place(mut b, move o, format)
             }
         }
@@ -487,12 +490,16 @@ priv fn first_val(raw: str) -> str fails { Error } {
 }
 
 priv fn read_theme(move data: Vec<u8>) -> Theme fails { Error } {
-    let t = Theme { major: "", minor: "" }
+    let t = Theme { major: "", minor: "", colors: Map.new() }
+    let slot = ""
     let c = Cursor.open(move data)
     let major = true
     while c.next()? {
         if !(c.kind() is .StartTag | .EmptyTag) { continue }
         match c.name() {
+            "dk1" | "lt1" | "dk2" | "lt2" | "accent1" | "accent2" | "accent3" | "accent4" | "accent5" | "accent6" | "hlink" | "folHlink" => slot = c.name()
+            "srgbClr" => if !slot.is_empty() { t.colors.insert(std.mem.take(mut slot), color(c.attr("val"))) }
+            "sysClr" => if !slot.is_empty() { t.colors.insert(std.mem.take(mut slot), color(c.attr("lastClr"))) }
             "majorFont" => major = true
             "minorFont" => major = false
             "latin" => { let f = c.attr("typeface") ?? ""; if major && t.major.is_empty() { t.major = move f } else if !major && t.minor.is_empty() { t.minor = move f } }
@@ -537,7 +544,7 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
     let zipped = zip.Archive.from_bytes(bytes.view_of()) catch { _ => fail .NotADocument { why: "it isn't a DOCX file, or it is damaged" } }
     let opts = zip.Options.default()
     let main = zipped.bytes(MAIN, opts) catch { _ => fail .NotADocument { why: "it has no readable main document part" } }
-    let theme = Theme { major: "", minor: "" }
+    let theme = Theme { major: "", minor: "", colors: Map.new() }
     if zipped.find("word/theme/theme1.xml") is .Some(i) {
         let data = zipped.bytes_at(i, opts) catch { _ => [] }
         theme = read_theme(move data)?

@@ -3,7 +3,7 @@ namespace app
 
 /// What every drawing function needs: where, and the page's numbers.
 @derive(Copy)
-priv struct Brush { k: f32, number: i32, pages: u64, numbers: doc.NumFormat, faint: bool, page: u64
+pub struct Brush { pub k: f32, number: i32, pages: u64, numbers: doc.NumFormat, faint: bool, pub page: u64
     /// Tracked changes are shown and there are some.
     review: bool }
 
@@ -45,6 +45,38 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>) {
         show_layer(s, mut v, ink, ink.body, 0u64)
     }
     for i in 0..ink.front.len() { show_layer(s, mut v, ink, ink.front[i], 1000u64 + i) }
+    let l = paper.Layer.new()
+    if s.chosen(ink) is .Some(p) { frame(mut l, p, true) }
+    if s.grab is .Some(g) { frame(mut l, g.now, false) }
+    // The caret of a box would be under the box.
+    if !s.e.has_selection() && s.e.active != 0u32 {
+        let (_, x, y, h) = s.caret_box()
+        l.ops.push(.Shape(paper.Shape { x: std.f32.floor(x), y, w: 1.5, h, fill: 0x111111u32 }))
+    }
+    if !l.ops.is_empty() { show_layer(s, mut v, ink, l, 5000u64) }
+}
+
+/// The selected object, if it is in view.
+pub fn State.chosen(s: State, ink: paper.Ink) -> Option<paper.Spot> {
+    if !s.e.has_selection() { return .None }
+    let (_, o) = s.e.object_here() ?? return .None
+    for p in ink.spots { if p.object == o { return .Some(p) } }
+    .None
+}
+
+/// A thin frame, with handles at its corners and sides.
+priv fn frame(mut l: paper.Layer, p: paper.Spot, handles: bool) {
+    let blue = 0x1a5fb4u32
+    let sides: [(f32, f32, f32, f32); 4] = [(p.x, p.y, p.w, 1.0), (p.x, p.y + p.h - 1.0, p.w, 1.0), (p.x, p.y, 1.0, p.h), (p.x + p.w - 1.0, p.y, 1.0, p.h)]
+    for r in sides { l.ops.push(.Shape(paper.Shape { x: r.0, y: r.1, w: r.2, h: r.3, fill: blue })) }
+    if !handles { return }
+    for i in 0..8u32 { let (x, y) = handle_at(p, i); l.ops.push(.Shape(paper.Shape { x: x - 4.0, y: y - 4.0, w: 8.0, h: 8.0, fill: 0xffffffu32, border_w: 1.0, border: blue })) }
+}
+
+/// Handles go round from the top left; the odd ones are in the middle of a side.
+pub fn handle_at(p: paper.Spot, i: u32) -> (f32, f32) {
+    let (u, t): (f32, f32) = match i { 0u32 => (0.0, 0.0), 1u32 => (0.5, 0.0), 2u32 => (1.0, 0.0), 3u32 => (1.0, 0.5), 4u32 => (1.0, 1.0), 5u32 => (0.5, 1.0), 6u32 => (0.0, 1.0), _ => (0.0, 0.5) }
+    (p.x + p.w * u, p.y + p.h * t)
 }
 
 priv fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer, n: u64) {
@@ -71,7 +103,7 @@ priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
     }
     for i in 0..l.pics.len() {
         let p = l.pics[i]
-        if s.pics.lookup(p.media) is .Some(id) { show_image(mut v, n * 10000u64 + 5000u64 + i, p.x, p.y, p.w, p.h, id) }
+        if s.pics.lookup(p.key()) is .Some(id) { show_image(mut v, n * 10000u64 + 5000u64 + i, p.x, p.y, p.w, p.h, id) }
     }
 }
 
@@ -79,6 +111,15 @@ priv fn show_image(mut v: ui.View<Msg>, n: u64, x: f32, y: f32, w: f32, h: f32, 
     let g = v.open_stack_at("pic", n, ui.Box { pad: ui.Insets { left: x, top: y }, w: .Hug, h: .Hug })
     v.image("i", ui.Size { w, h }, id)
     v.end(move g)
+}
+
+/// Changed pictures on the pages in view that aren't in the window yet.
+pub fn State.missing_finished(s: State) -> Vec<paper.Pic> {
+    let out: Vec<paper.Pic> = []
+    if s.e.d.finishes.len() < 2u64 { return out }
+    let ink = view_ink(s)
+    for n in 0..2u64 + ink.behind.len() + ink.front.len() { for p in ink.layer(n).pics { if p.finish != 0u32 && s.pics.lookup(p.key()) is .None { out.push(p) } } }
+    out
 }
 
 /// Drawings on the pages in view whose pixels aren't in the window yet, with their keys.
@@ -139,7 +180,7 @@ priv fn paint_story(s: State, mut v: paper.Ink, ix: u32, page: u64, ox: f32, top
     } else if k < s.e.story_l.len() && !s.e.story_l[k].pages.is_empty() { paint_page(s, mut v, s.e.d.stories[k].paras, s.e.story_l[k], 0u64, ox, top, false, b) }
 }
 
-priv fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.Layout, page: u64, ox: f32, oy: f32, live: bool, b: Brush) {
+pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.Layout, page: u64, ox: f32, oy: f32, live: bool, b: Brush) {
     let k = b.k
     let (from, to) = s.e.range()
     let selecting = live && from != to
@@ -337,10 +378,7 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
             .Inline | .Block => {
                 if o.place != 0u32 { return }
                 let h = if o.h > 0.0 { o.h * k } else { size * 1.3 }
-                let y = if o.h > 0.0 { base - h } else { base - size }
-                if s.drawable.contains(o.media) { v.pic(paper.Pic { media: o.media, x, y, w, h }); return }
-                v.shape(paper.Shape { x: x + 1.0, y: y, w: std.num.max(w - 2.0, 1.0), h: h, fill: (0xeef1f6u32), radius: 3.0, border_w: 1.0, border: (0xb8bfcau32) })
-                v.run(o.label, paper.PLAIN, std.num.min(11.0 * k * 0.75, h), x + 6.0, y + std.num.min(h, 24.0 * k * 0.75) * 0.7, w, 0x4a4d52u32)
+                paint_object(s, mut v, c.object, x, if o.h > 0.0 { base - h } else { base - size }, w, h, b)
             }
             _ => {}
         }

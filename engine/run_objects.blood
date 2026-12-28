@@ -1,0 +1,366 @@
+/// Pictures, shapes and boxes: putting them in, choosing them and changing them.
+namespace engine
+
+/// Where the chosen object is and its number: the one selected, else the one beside the caret.
+pub fn Editor.object_here(e: Editor) -> Option<(doc.Pos, u32)> {
+    let (a, b) = e.range()
+    if a.para != b.para { return .None }
+    let p: view doc.Para = e.d.paras[a.para]
+    let from: u64 = 0u64
+    let near: Option<(doc.Pos, u32)> = .None
+    for s in p.spans {
+        let end = s.end.to_u64()
+        let o = e.d.formats[s.format.to_u64()].object
+        if o != 0u32 && e.d.objects[o.to_u64()].kind is .Inline {
+            if from >= a.at && end <= b.at { return .Some((doc.Pos { para: a.para, at: from }, o)) }
+            if a == b && (end == a.at || (from == a.at && near is .None)) { near = .Some((doc.Pos { para: a.para, at: from }, o)) }
+        }
+        from = end
+    }
+    near
+}
+
+/// Goes from inside a box to the box itself, so commands about shapes work while typing in one.
+pub fn Editor.leave_box(mut e: Editor) {
+    let k = e.active
+    if k == 0u32 || !(e.d.stories[k.to_u64()].kind is .Box) { return }
+    e.open_story(0u32)
+    for i in 0..e.d.paras.len() {
+        let from: u64 = 0u64
+        for s in e.d.paras[i].spans {
+            if e.d.drawings[e.d.objects[e.d.formats[s.format.to_u64()].object.to_u64()].drawing.to_u64()].story == k { e.anchor = doc.Pos { para: i, at: from }; e.caret = doc.Pos { para: i, at: s.end.to_u64() }; return }
+            from = s.end.to_u64()
+        }
+    }
+}
+
+/// A copy of an object to change. Text is not copied: both share it until one is given its own.
+priv fn copy(o: doc.Object) -> doc.Object { doc.Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: o.media, story: o.story, w: o.w, h: o.h, place: o.place, drawing: o.drawing, finish: o.finish, alt: o.alt.clone(), name: o.name.clone() } }
+
+/// Puts a changed object where the old one was and keeps it chosen.
+pub fn Editor.change_object(mut e: Editor, at: doc.Pos, move o: doc.Object) {
+    let n = e.d.objects.len()
+    if !(o.kind is .Inline) { return }
+    if !e.d.drawings[o.drawing.to_u64()].watermark { o.raw = docx.object_xml(e.d, o, 10000u64 + n) }
+    e.d.objects.push(move o)
+    let p = e.d.paras[at.para].clone()
+    let from: u64 = 0u64
+    for s in mut p.spans {
+        if from == at.at { let c = e.d.formats[s.format.to_u64()]; s.format = e.d.intern(doc.CharProps { object: n.to_u32(), ..c }) }
+        from = s.end.to_u64()
+    }
+    e.put(at.para, 1u64, [move p])
+    e.anchor = at
+    e.caret = doc.Pos { para: at.para, at: at.at + 3u64 }
+}
+
+priv fn Editor.add_object(mut e: Editor, move o: doc.Object) {
+    let n = 10000u64 + e.d.objects.len()
+    o.raw = docx.object_xml(e.d, o, n)
+    let base = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }
+    e.insert_object(move o, base)
+    let at = e.caret
+    e.anchor = doc.Pos { para: at.para, at: at.at - 3u64 }
+}
+
+/// The next number up for stacking.
+priv fn Editor.top_z(e: Editor) -> i32 { let z: i32 = 0i32; for p in e.d.places { z = std.num.max(z, p.z) }; std.num.min(z, 1999999000i32) + 1024i32 }
+
+priv fn wrap_named(t: str) -> doc.Wrap { match t { "above and below" => .TopBottom, "behind text" => .Behind, "in front of text" => .Front, _ => .Square } }
+
+priv const SHAPES: [(str, str); 34] = [("rectangle", "rect"), ("rounded rectangle", "roundRect"), ("ellipse", "ellipse"), ("triangle", "triangle"), ("right triangle", "rtTriangle"), ("diamond", "diamond"), ("pentagon", "pentagon"), ("hexagon", "hexagon"), ("octagon", "octagon"), ("parallelogram", "parallelogram"), ("trapezoid", "trapezoid"), ("cross", "plus"), ("star 5", "star5"), ("star 8", "star8"), ("arrow right", "rightArrow"), ("arrow left", "leftArrow"), ("arrow up", "upArrow"), ("arrow down", "downArrow"), ("arrow both ways", "leftRightArrow"), ("chevron", "chevron"), ("line", "line"), ("line with arrow", "line"), ("heart", "heart"), ("cloud", "cloud"), ("moon", "moon"), ("ring", "donut"), ("cylinder", "can"), ("cube", "cube"), ("speech box", "wedgeRectCallout"), ("speech oval", "wedgeEllipseCallout"), ("brace left", "leftBrace"), ("brace right", "rightBrace"), ("folded page", "foldedCorner"), ("smiling face", "smileyFace")]
+
+pub fn Editor.run_objects(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    match id {
+        "insert.shape" | "insert.textBox" | "insert.wordArt" => return e.new_shape(id, a)
+        "select.objects" => return e.next_object()
+        "arrange.selectionPane" => return e.list_objects()
+        _ => {}
+    }
+    e.leave_box()
+    let (at, ix) = e.object_here() ?? return .Err("Choose a picture or shape first")
+    let o = copy(e.d.objects[ix.to_u64()])
+    if o.media == 0u32 && o.drawing == 0u32 && !o.raw.contains("<a:graphic") { return .Err("This object can't be changed here") }
+    if id.starts_with("arrange.") { return e.arrange(id, a, at, move o) }
+    if id == "object.altText" || id == "picture.altText" { o.alt = a.text("text").clone(); e.change_object(at, move o); return done() }
+    if id == "picture.size" {
+        let (w, h) = (a.num("width", 0.0).to_f32(), a.num("height", 0.0).to_f32())
+        if w <= 0.0 && h <= 0.0 { return .Err("Give a width or a height") }
+        // One alone keeps the proportions.
+        if w <= 0.0 { w = o.w * h / o.h }
+        if h <= 0.0 { h = o.h * w / o.w }
+        e.resize(at, move o, w, h)
+        return done()
+    }
+    if id.starts_with("picture.") { return e.finish(id, a, at, move o) }
+    if o.drawing == 0u32 { return .Err("That is a picture, not a shape") }
+    e.restyle(id, a, at, move o)
+}
+
+/// Gives an object a new size; a box's text is laid out again to fit it.
+pub fn Editor.resize(mut e: Editor, at: doc.Pos, move o: doc.Object, w: f32, h: f32) {
+    let (kx, ky) = (std.num.clamp(w, 1.0, 1584.0) / o.w, std.num.clamp(h, 1.0, 1584.0) / std.num.max(o.h, 1.0))
+    o.w *= kx
+    o.h = std.num.max(o.h, 1.0) * ky
+    if o.drawing != 0u32 {
+        let g = e.d.drawings[o.drawing.to_u64()].clone()
+        for s in mut g.strokes { for p in mut s { p.0 *= kx; p.1 *= ky } }
+        if g.story != 0u32 {
+            let k = g.story.to_u64()
+            let paras: Vec<doc.Para> = []
+            for p in e.d.stories[k].paras { paras.push(p.clone()) }
+            g.story = e.add_box(move paras, o.w - g.inset[0u64] - g.inset[2u64])
+        }
+        o.drawing = e.d.add_drawing(move g)
+    }
+    e.change_object(at, move o)
+}
+
+/// A box's text as a story of its own.
+priv fn Editor.add_box(mut e: Editor, move paras: Vec<doc.Para>, width: f32) -> u32 {
+    let k = e.add_story(.Box, move paras, "", "")
+    e.d.stories[k.to_u64()].width = std.num.max(width, 1.0)
+    e.lay_stories()
+    k
+}
+
+priv fn Editor.new_shape(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    e.leave_box()
+    if e.active != 0u32 && e.d.stories[e.active.to_u64()].kind is .Footnote | .Endnote | .Comment { return .Err("Shapes can't go in a note or comment") }
+    // A new shape joins a chosen one instead of replacing it.
+    if e.has_selection() && e.object_here() is .Some(_) { let (_, z) = e.range(); e.set_caret(z, false) }
+    let kind = a.text("kind")
+    let letters = id == "insert.wordArt"
+    let g = doc.Drawing.new(if letters { .Letters } else { .Shape }, if letters { "textPlain" } else { "rect" })
+    for s in SHAPES { if s.0 == kind { g.preset = s.1.clone() } }
+    let w = std.num.clamp(a.num("width", if letters { 300.0 } else { 144.0 }), 1.0, 1584.0).to_f32()
+    let h = std.num.clamp(a.num("height", if letters { 60.0 } else { 72.0 }), 1.0, 1584.0).to_f32()
+    g.fill = if a.has("fill") { a.color("fill") } else if letters { doc.COLOR_SET | 0x2e5fa3u32 } else if id == "insert.textBox" { doc.COLOR_SET | 0xffffffu32 } else { doc.COLOR_SET | 0x4a7ebbu32 }
+    g.line = if a.has("line") { a.color("line") } else if letters { 0u32 } else if id == "insert.textBox" { doc.COLOR_SET } else { doc.COLOR_SET | 0x2f4f7fu32 }
+    if g.fill == doc.COLOR_AUTO { g.fill = 0u32 }
+    if g.line == doc.COLOR_AUTO { g.line = 0u32 }
+    if g.preset == "line" { g.fill = 0u32; g.width = 1.5; g.arrows = if kind == "line with arrow" { 1u32 } else { 0u32 } }
+    let text = a.text("text")
+    if letters {
+        if text.trim().is_empty() { return .Err("Type the text to show") }
+        g.text = text.clone()
+        g.font = if a.has("font") { a.text("font") } else { "Calibri" }
+        g.bold = true
+        let _ = e.d.font_index(g.font)
+    } else if id == "insert.textBox" || (!text.is_empty() && g.preset != "line") {
+        let paras: Vec<doc.Para> = []
+        for line in text.split("\n") {
+            let p = new_para(line, 0u32, 0u32)
+            if id == "insert.shape" { p.props.align = .Center; p.spans[0u64].format = e.d.intern(doc.CharProps { color: doc.COLOR_SET | 0xffffffu32 }) }
+            paras.push(move p)
+        }
+        if id == "insert.shape" { g.anchor = 1u32 }
+        g.story = e.add_box(move paras, w - g.inset[0u64] - g.inset[2u64])
+    }
+    let o = doc.Object.plain(.Inline, "", if letters { "Lettering" } else { "Shape" })
+    o.w = w
+    o.h = if g.preset == "line" && !a.has("height") { 1.0 } else { h }
+    if a.text("wrap") != "in line with text" { o.place = e.d.add_place(doc.Place { wrap: wrap_named(a.text("wrap")), snap_x: if letters { .Middle } else { .None }, z: e.top_z() }) }
+    o.name = "${if letters { "Lettering" } else if id == "insert.textBox" { "Text box" } else { "Shape" }} ${e.d.objects.len()}"
+    let story = g.story
+    o.drawing = e.d.add_drawing(move g)
+    e.add_object(move o)
+    if id == "insert.textBox" { e.open_story(story) }
+    done()
+}
+
+priv fn Editor.arrange(mut e: Editor, id: str, a: Args, at: doc.Pos, move o: doc.Object) -> Result<str, str> {
+    let p = e.d.places[o.place.to_u64()]
+    let floating = o.place != 0u32
+    match id {
+        "arrange.wrap" => {
+            if a.text("wrap") == "in line with text" { o.place = 0u32; e.change_object(at, move o); return done() }
+            p.wrap = wrap_named(a.text("wrap"))
+            if !floating { p.z = e.top_z() }
+        }
+        "arrange.position" => {
+            if !floating { p.z = e.top_z() }
+            p.across = match a.text("across") { "page" => .Page, "column" => .Column, _ => .Margin }
+            p.down = match a.text("down") { "page" => .Page, "paragraph" => .Paragraph, _ => .Margin }
+            p.snap_x = .None
+            p.snap_y = .None
+            p.x = a.twips("x", 0i32)
+            p.y = a.twips("y", 0i32)
+        }
+        "arrange.align" => {
+            if !floating { p.z = e.top_z(); p.down = .Paragraph }
+            let page = a.text("to") == "page"
+            let side = a.text("side")
+            if side == "left" || side == "center" || side == "right" { p.across = if page { .Page } else { .Margin }; p.snap_x = match side { "left" => .Start, "center" => .Middle, _ => .End } } else { p.down = if page { .Page } else { .Margin }; p.snap_y = match side { "top" => .Start, "middle" => .Middle, _ => .End } }
+        }
+        "arrange.bringForward" | "arrange.sendBackward" => {
+            if !floating { return .Err("An object in the line of text has no others before or behind it") }
+            // Trade places with the nearest one that way.
+            let forward = id == "arrange.bringForward"
+            let all = a.yes("all")
+            let best: Option<i32> = .None
+            for q in e.d.paras { for s in q.spans {
+                let k = e.d.formats[s.format.to_u64()].object.to_u64()
+                if k == 0u64 || e.d.objects[k].place == 0u32 || k == e.object_index(at) { continue }
+                let z = e.d.places[e.d.objects[k].place.to_u64()].z
+                if (if forward { z < p.z } else { z > p.z }) { continue }
+                let nearer = if best is .Some(b) { if forward == all { z > b } else { z < b } } else { true }
+                if nearer { best = .Some(z) }
+            } }
+            let to = best ?? return .Err(if forward { "It is already in front" } else { "It is already at the back" })
+            p.z = std.num.clamp(if forward { to + 1i32 } else { to - 1i32 }, 0i32, 2000000000i32)
+        }
+        "arrange.rotate" | "arrange.rotation" => {
+            let way = a.text("way")
+            let more: f32 = if id == "arrange.rotation" { 0.0 } else if way == "right 90" { 90.0 } else if way == "left 90" { 270.0 } else { 0.0 }
+            let (h, v) = (id == "arrange.rotate" && way == "flip across", id == "arrange.rotate" && way == "flip down")
+            if o.drawing != 0u32 {
+                let g = e.d.drawings[o.drawing.to_u64()].clone()
+                g.turn = if id == "arrange.rotation" { wheel(a.num("angle", 0.0)) } else { wheel((g.turn + more).to_f64()) }
+                if h { g.flip_h = !g.flip_h }
+                if v { g.flip_v = !g.flip_v }
+                o.drawing = e.d.add_drawing(move g)
+            } else if o.media != 0u32 {
+                let f = e.d.finishes[o.finish.to_u64()]
+                f.turn = if id == "arrange.rotation" { wheel(a.num("angle", 0.0)).to_i32() } else { (f.turn + more.to_i32()) % 360i32 }
+                if h { f.flip_h = !f.flip_h }
+                if v { f.flip_v = !f.flip_v }
+                o.finish = e.d.add_finish(f)
+            } else { return .Err("This object can't be turned") }
+            e.change_object(at, move o)
+            return done()
+        }
+        _ => return unknown(id)
+    }
+    o.place = e.d.add_place(p)
+    e.change_object(at, move o)
+    done()
+}
+
+/// An angle from 0 up to 360.
+priv fn wheel(d: f64) -> f32 { let r = d - std.f64.floor(d / 360.0) * 360.0; r.to_f32() }
+
+priv fn Editor.object_index(e: Editor, at: doc.Pos) -> u64 { e.d.formats[e.d.paras[at.para].format_at(at.at + 1u64).to_u64()].object.to_u64() }
+
+priv fn Editor.finish(mut e: Editor, id: str, a: Args, at: doc.Pos, move o: doc.Object) -> Result<str, str> {
+    if o.media == 0u32 { return .Err("Choose a picture first") }
+    let f = e.d.finishes[o.finish.to_u64()]
+    match id {
+        "picture.corrections" => { f.bright = std.num.clamp(a.int("brightness", 0i32), -100i32, 100i32); f.contrast = std.num.clamp(a.int("contrast", 0i32), -100i32, 100i32) }
+        "picture.color" => f.tint = match a.text("color") { "greys" => 1u32, "black and white" => 2u32, "sepia" => 3u32, "washed out" => 4u32, _ => 0u32 }
+        "picture.transparency" => f.clear = std.num.clamp(a.int("percent", 0i32), 0i32, 100i32)
+        "picture.effects" => f.shadow = a.yes("shadow")
+        "picture.border" => { let c = a.color("color"); f.line = if c & doc.COLOR_SET != 0u32 { c } else { 0u32 }; f.width = if f.line == 0u32 { 0i32 } else { std.num.clamp((a.num("width", 1.0) * 8.0).to_i32(), 1i32, 400i32) } }
+        "picture.style" => {
+            let (edge, line, width, shadow) = match a.text("style") {
+                "thin frame" => (0u32, doc.COLOR_SET, 6i32, false), "white frame" => (0u32, doc.COLOR_SET | 0xffffffu32, 56i32, true), "rounded" => (1u32, 0u32, 0i32, false)
+                "oval" => (2u32, 0u32, 0i32, false), "shadow" => (0u32, 0u32, 0i32, true), "thick black frame" => (0u32, doc.COLOR_SET, 48i32, false), _ => (0u32, 0u32, 0i32, false)
+            }
+            f.edge = edge; f.line = line; f.width = width; f.shadow = shadow
+        }
+        "picture.reset" => f = doc.Finish {}
+        "picture.crop" => {
+            let old = f.crop
+            let sides = ["left", "top", "right", "bottom"]
+            for i in 0..4u64 { f.crop[i] = (std.num.clamp(a.num(sides[i], old[i].to_f64() / 1000.0), 0.0, 95.0) * 1000.0).to_i32() }
+            if f.crop[0u64] + f.crop[2u64] > 95000i32 || f.crop[1u64] + f.crop[3u64] > 95000i32 { return .Err("That would cut the whole picture away") }
+            // What is left keeps its scale.
+            o.w = o.w * (100000i32 - f.crop[0u64] - f.crop[2u64]).to_f32() / (100000i32 - old[0u64] - old[2u64]).to_f32()
+            o.h = o.h * (100000i32 - f.crop[1u64] - f.crop[3u64]).to_f32() / (100000i32 - old[1u64] - old[3u64]).to_f32()
+        }
+        _ => return unknown(id)
+    }
+    o.finish = e.d.add_finish(f)
+    e.change_object(at, move o)
+    done()
+}
+
+/// Colours, lines and text of a shape.
+priv fn Editor.restyle(mut e: Editor, id: str, a: Args, at: doc.Pos, move o: doc.Object) -> Result<str, str> {
+    let g = e.d.drawings[o.drawing.to_u64()].clone()
+    let letters = g.kind is .Letters
+    if id.starts_with("wordArt.") && !letters { return .Err("Choose lettering first") }
+    match id {
+        "shape.fill" | "wordArt.textFill" => { let c = a.color("color"); g.fill = if c & doc.COLOR_SET != 0u32 { c } else { 0u32 }; g.alpha = 1.0 - std.num.clamp(a.num("clear", 0.0), 0.0, 100.0).to_f32() / 100.0 }
+        "shape.outline" | "wordArt.textOutline" => {
+            let c = a.color("color")
+            g.line = if c & doc.COLOR_SET != 0u32 { c } else { 0u32 }
+            g.width = std.num.clamp(a.num("width", 1.0), 0.25, 100.0).to_f32()
+            g.dash = match a.text("dash") { "dots" => 1u32, "dashes" => 2u32, "long dashes" => 3u32, _ => 0u32 }
+            if a.has("arrows") { g.arrows = match a.text("arrows") { "end" => 1u32, "both ends" => 2u32, _ => 0u32 } }
+        }
+        "shape.effects" => g.shadow = a.yes("shadow")
+        "shape.alignText" => g.anchor = match a.text("place") { "middle" => 1u32, "bottom" => 2u32, _ => 0u32 }
+        "shape.change" => { for s in SHAPES { if s.0 == a.text("kind") { g.preset = s.1.clone(); g.strokes = [] } } }
+        "wordArt.style" => {
+            let (fill, line, width): (u32, u32, f32) = match a.text("style") { "outline" => (doc.COLOR_SET | 0xffffffu32, doc.COLOR_SET | 0x2e5fa3u32, 1.25), "orange" => (doc.COLOR_SET | 0xe07b2au32, 0u32, 1.0), "dark with light edge" => (doc.COLOR_SET | 0x2b2b2bu32, doc.COLOR_SET | 0xc9a227u32, 1.0), _ => (doc.COLOR_SET | 0x2e5fa3u32, 0u32, 1.0) }
+            g.fill = fill; g.line = line; g.width = width
+        }
+        "wordArt.transform" => g.preset = match a.text("shape") { "arch" => "textArchUp", "wave" => "textWave1", "rising" => "textCascadeUp", "bulge" => "textInflate", "fade right" => "textFadeRight", "triangle" => "textTriangle", _ => "textPlain" }
+        _ => return unknown(id)
+    }
+    o.drawing = e.d.add_drawing(move g)
+    e.change_object(at, move o)
+    done()
+}
+
+/// Chooses the next picture or shape after the caret, going round at the end.
+priv fn Editor.next_object(mut e: Editor) -> Result<str, str> {
+    e.leave_box()
+    let (_, b) = e.range()
+    let first: Option<(doc.Pos, u32)> = .None
+    let found: Option<(doc.Pos, u32)> = .None
+    for i in 0..e.d.paras.len() {
+        let from: u64 = 0u64
+        for s in e.d.paras[i].spans {
+            let o = e.d.formats[s.format.to_u64()].object
+            let at = doc.Pos { para: i, at: from }
+            if o != 0u32 && e.d.objects[o.to_u64()].kind is .Inline {
+                if first is .None { first = .Some((at, o)) }
+                if found is .None && !at.before(b) { found = .Some((at, o)) }
+            }
+            from = s.end.to_u64()
+        }
+    }
+    if found is .None { found = first }
+    let (at, o) = found ?? return .Err("There are no pictures or shapes")
+    e.anchor = at
+    e.caret = doc.Pos { para: at.para, at: at.at + 3u64 }
+    let x: view doc.Object = e.d.objects[o.to_u64()]
+    .Ok("Chose ${if x.name.is_empty() { x.label.clone() } else { x.name.clone() }}${if x.alt.is_empty() { "" } else { ": ${x.alt}" }}")
+}
+
+priv fn Editor.list_objects(e: Editor) -> Result<str, str> {
+    let out = ""
+    for p in e.d.paras { for s in p.spans {
+        let o: view doc.Object = e.d.objects[e.d.formats[s.format.to_u64()].object.to_u64()]
+        if o.kind is .Inline { out.push("${if out.is_empty() { "" } else { ", " }}${if o.name.is_empty() { o.label.clone() } else { o.name.clone() }}") }
+    } }
+    if out.is_empty() { .Err("There are no pictures or shapes") } else { .Ok(move out) }
+}
+
+/// Where an object is in the text being edited.
+pub fn Editor.find_object(e: Editor, o: u32) -> Option<doc.Pos> {
+    for i in 0..e.d.paras.len() {
+        let from: u64 = 0u64
+        for s in e.d.paras[i].spans {
+            if e.d.formats[s.format.to_u64()].object == o { return .Some(doc.Pos { para: i, at: from }) }
+            from = s.end.to_u64()
+        }
+    }
+    .None
+}
+
+/// Moves an object by `dx`, `dy` points and scales it, as one step. `x`, `y` is where it was on its page.
+pub fn Editor.shift_object(mut e: Editor, at: doc.Pos, ix: u32, dx: f32, dy: f32, kx: f32, ky: f32, x: f32, y: f32) {
+    let o = copy(e.d.objects[ix.to_u64()])
+    if o.place != 0u32 && (dx != 0.0 || dy != 0.0) {
+        let p = e.d.places[o.place.to_u64()]
+        let far: f32 = 31680.0
+        // One that was lined up with something now has a place of its own.
+        if p.snap_x is .None { p.x = std.num.clamp(p.x.to_f32() + dx * 20.0, 0.0 - far, far).to_i32() } else if dx != 0.0 { p.snap_x = .None; p.across = .Page; p.x = std.num.clamp((x + dx) * 20.0, 0.0 - far, far).to_i32() }
+        if p.snap_y is .None { p.y = std.num.clamp(p.y.to_f32() + dy * 20.0, 0.0 - far, far).to_i32() } else if dy != 0.0 { p.snap_y = .None; p.down = .Page; p.y = std.num.clamp((y + dy) * 20.0, 0.0 - far, far).to_i32() }
+        o.place = e.d.add_place(p)
+    }
+    if kx != 1.0 || ky != 1.0 { let (w, h) = (o.w * kx, std.num.max(o.h, 1.0) * ky); e.resize(at, move o, w, h) } else { e.change_object(at, move o) }
+}

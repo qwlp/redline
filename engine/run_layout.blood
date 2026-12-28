@@ -301,6 +301,7 @@ pub fn Editor.plain_text(e: Editor, para: u64) -> str { e.d.paras[para].text.rep
 
 /// Puts a picture at the caret at 96 dots an inch, or smaller to fit the column.
 pub fn Editor.insert_picture(mut e: Editor, move bytes: Vec<u8>, kind: str, w: u32, h: u32, name: str) {
+    if e.has_selection() && e.object_here() is .Some(_) { let (_, z) = e.range(); e.set_caret(z, false) }
     let s = e.d.section_at(if e.active == 0u32 { e.caret.para } else { 0u64 })
     let room = ((s.width - s.left - s.right - s.gutter - s.gap * (s.columns.to_i32() - 1i32)) / s.columns.to_i32()).to_f32() / 20.0
     let (pw, ph) = (std.num.max(w.to_f32() * 0.75, 1.0), std.num.max(h.to_f32() * 0.75, 1.0))
