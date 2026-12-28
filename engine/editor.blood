@@ -70,6 +70,8 @@ pub struct Editor {
     pub active: u32
     pub aside: Aside
     pub story_l: Vec<layout.Layout>
+    /// Text boxes whose text goes on in others.
+    pub chains: Vec<Chain> = []
     body_caret: doc.Pos
 }
 
@@ -143,7 +145,13 @@ priv fn Editor.after_change(mut e: Editor, p: doc.Patch) {
     for q in p.old { for s in q.spans { if e.d.is_note(s.format) { notes = true } } }
     for i in p.at..p.at + p.now { for s in e.d.paras[i].spans { if e.d.is_note(s.format) { notes = true } } }
     if notes && e.d.number_notes() { e.relayout() }
-    if e.d.drawings.len() > 1u64 { e.fit_boxes(p.at, p.now) }
+    if e.d.drawings.len() > 1u64 {
+        e.fit_boxes(p.at, p.now)
+        let boxes = false
+        for q in p.old { for s in q.spans { if e.d.formats[s.format.to_u64()].object != 0u32 { boxes = true } } }
+        for i in p.at..p.at + p.now { for s in e.d.paras[i].spans { if e.d.formats[s.format.to_u64()].object != 0u32 { boxes = true } } }
+        if boxes { e.find_chains() }
+    }
 }
 
 pub fn Editor.insert(mut e: Editor, text: str) {

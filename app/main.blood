@@ -374,7 +374,7 @@ priv fn State.click_object(mut s: State, x: f32, y: f32, clicks: u32) -> bool {
     }
     let p = best ?? return false
     let g: view doc.Drawing = s.e.d.drawings[s.e.d.objects[p.object.to_u64()].drawing.to_u64()]
-    let story = g.story
+    let story = s.e.shows(g).0
     if g.watermark { return false }
     if story != 0u32 {
         let near = x < p.x + 5.0 || x > p.x + p.w - 5.0 || y < p.y + 5.0 || y > p.y + p.h - 5.0

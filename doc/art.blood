@@ -96,6 +96,9 @@ pub struct Drawing {
     pub watermark: bool
     /// Quarters clockwise its text is turned: 0, 1 (down) or 3 (up).
     pub text_turn: u32 = 0u32
+    /// Boxes sharing one story have the same number here, and `seq` counts them from 0, the one with the story.
+    pub chain: u32 = 0u32
+    pub seq: u32 = 0u32
 }
 
 /// How long the lines of its text may be in a box of this size.

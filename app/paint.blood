@@ -9,7 +9,11 @@ pub struct Brush { pub k: f32, number: i32, pages: u64, numbers: doc.NumFormat, 
     /// Everything is drawn, for where it lands in the window isn't known yet.
     pub whole: bool = false
     /// Quarters the page's text is turned.
-    turn: u32 = 0u32 }
+    turn: u32 = 0u32
+    /// Only lines between these heights show.
+    pub part: (f32, f32) = WHOLE }
+
+priv const WHOLE: (f32, f32) = (0.0f32, 1.0e9f32)
 
 priv fn has_change(d: doc.Document, p: doc.Para) -> bool {
     if p.props.ins != 0u32 || p.props.del != 0u32 { return true }
@@ -247,7 +251,7 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
     let (ox, oy) = (ox, oy)
     if turned != 0u32 { let c = s.sheet(b.page).geo.corner(); ox += c.0 * k; oy += c.1 * k }
     let b = Brush { turn: 0u32, ..b }
-    for r in l.pages[page].rows { paint_row(s, mut v, r, ox, oy, k, b.whole) }
+    for r in l.pages[page].rows { if r.y < b.part.0 - 0.01 || r.y >= b.part.1 - 0.01 { continue }; paint_row(s, mut v, r, ox, oy, k, b.whole) }
     for sl in l.pages[page].repeat {
         let q: view layout.Lines = l.lines[sl.para.to_u64()]
         let y = sl.y
@@ -268,15 +272,17 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
         let q: view layout.Lines = l.lines[para]
         let y = sl.y
         if q.shade & doc.COLOR_SET != 0u32 {
-            let h: f32 = 0.0
-            for li in sl.first..sl.last { h += q.lines[li.to_u64()].height }
-            v.shape(paper.Shape { x: ox + q.left * k, y: oy + y * k, w: (q.width - q.left - q.right) * k, h: h * k, fill: (q.shade) })
+            let (h, at): (f32, f32) = (0.0, y)
+            let y = y
+            for li in sl.first..sl.last { let z = q.lines[li.to_u64()].height; if at >= b.part.0 - 0.01 && at < b.part.1 - 0.01 { if h == 0.0 { y = at }; h += z }; at += z }
+            if h > 0.0 { v.shape(paper.Shape { x: ox + q.left * k, y: oy + y * k, w: (q.width - q.left - q.right) * k, h: h * k, fill: (q.shade) }) }
         }
-        if q.borders != 0u32 { paint_frame(s, mut v, paras, l, sl, ox, oy, k) }
+        if q.borders != 0u32 && y >= b.part.0 - 0.01 && y < b.part.1 - 0.01 { paint_frame(s, mut v, paras, l, sl, ox, oy, k) }
         // A bar in the margin beside changed paragraphs.
         if b.review && has_change(s.e.d, paras[para]) { let h: f32 = 0.0; for li in sl.first..sl.last { h += q.lines[li.to_u64()].height }; v.shape(paper.Shape { x: margin - 14.0 * k, y: oy + sl.y * k, w: std.num.max(k, 1.0), h: h * k, fill: 0x808080u32 }) }
         for li in sl.first..sl.last {
             let ln = q.lines[li.to_u64()]
+            if y < b.part.0 - 0.01 || y >= b.part.1 - 0.01 { y += ln.height; continue }
             if s.marks && li.to_u64() + 1u64 == q.lines.len() && li < q.shown { v.run("¶", paper.PLAIN, 10.0 * k, ox + (ln.x + ln.width) * k + 1.0, oy + (y + ln.base) * k, 16.0 * k, 0x7a869au32) }
             let top = oy + y * k
             y += ln.height

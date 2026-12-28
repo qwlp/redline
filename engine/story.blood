@@ -40,6 +40,7 @@ pub fn Editor.lay_stories(mut e: Editor) {
         e.l.stories.push(depth(l))
         e.story_l.push(move l)
     }
+    e.find_chains()
     e.open_story(was)
 }
 

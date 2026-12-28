@@ -64,3 +64,30 @@ test "bringing forward and sending backward trade places" {
     assert low < other
     assert e.run("arrange.sendBackward", Args.none()) is .Err(_)
 }
+
+test "a box's text goes on in the next box, in the file too, until the link is broken" {
+    let e = start("body")
+    assert e.run("insert.textBox", Args.none().with("text", "one\ntwo\nthree\nfour\nfive\nsix").with("width", "100").with("height", "50")) is .Ok(_)
+    let story = e.active
+    e.leave_box()
+    e.set_caret(doc.Pos { para: 0u64, at: e.d.paras[0u64].text.len() }, false)
+    assert e.run("insert.textBox", Args.none().with("width", "100").with("height", "200")) is .Ok(_)
+    e.leave_box()
+    // Nothing comes after the second one.
+    assert e.run("shape.link", Args.none()) is .Err(_)
+    e.open_story(story)
+    assert e.parts_of(story).len() == 1u64
+    assert e.run("shape.link", Args.none()) is .Ok(_)
+    let p = e.parts_of(story)
+    assert p.len() == 2u64 && p[0u64].1 == p[1u64].0 && p[0u64].1 > 10.0
+    let d = again(mut e)
+    let (first, next) = (false, false)
+    for g in d.drawings { if g.chain != 0u32 { if g.story != 0u32 && g.seq == 0u32 { first = true }; if g.story == 0u32 && g.seq == 1u32 { next = true } } }
+    assert first && next
+    assert e.run("shape.link", Args.none().with("do", "break the link")) is .Ok(_)
+    assert e.parts_of(story).len() == 1u64
+    e.undo_once()
+    assert e.parts_of(story).len() == 2u64
+    e.undo_once()
+    assert e.parts_of(story).len() == 1u64
+}

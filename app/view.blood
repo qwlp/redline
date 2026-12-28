@@ -239,7 +239,8 @@ pub fn State.caret_rect(s: State) -> (u64, layout.Rect) {
         return (page, layout.Rect { x: t.x + (t.geo.left + cx) * k, y: t.y + (t.top + cy) * k, w: cw * k, h: ch * k })
     }
     if s.e.d.stories[s.e.active.to_u64()].kind is .Box {
-        let (n, bx, by) = s.find_box(s.e.active) ?? (0u64, 0.0, 0.0)
+        let (n, bx, by) = s.find_box(s.e.active, s.caret_part()) ?? (0u64, 0.0, 0.0)
+        cy -= s.e.parts_of(s.e.active)[s.caret_part()].0
         let q = layout.turn_box(s.box_turn(s.e.active), cx, cy, cw, ch)
         return (n, layout.Rect { x: bx + q.0 * k, y: by + q.1 * k, w: q.2 * k, h: q.3 * k })
     }
@@ -251,31 +252,31 @@ pub fn State.caret_rect(s: State) -> (u64, layout.Rect) {
 }
 
 /// Where the text of a box starts: its page, left edge and top in window points.
-pub fn State.find_box(s: State, story: u32) -> Option<(u64, f32, f32)> {
-    if s.box_on(story, std.num.min(s.story_page, s.page_count() - 1u64)) is .Some(p) { return .Some(p) }
-    for n in 0..s.page_count() { if s.box_on(story, n) is .Some(p) { return .Some(p) } }
+pub fn State.find_box(s: State, story: u32, part: u64) -> Option<(u64, f32, f32)> {
+    if s.box_on(story, part, std.num.min(s.story_page, s.page_count() - 1u64)) is .Some(p) { return .Some(p) }
+    for n in 0..s.page_count() { if s.box_on(story, part, n) is .Some(p) { return .Some(p) } }
     .None
 }
 
-priv fn State.box_on(s: State, story: u32, n: u64) -> Option<(u64, f32, f32)> {
+priv fn State.box_on(s: State, story: u32, part: u64, n: u64) -> Option<(u64, f32, f32)> {
     let t = s.sheet(n)
     let k = s.k()
     let body: view layout.Layout = if s.e.active == 0u32 { s.e.l } else { s.e.aside.l }
-    if s.box_in(story, body, n, t, t.top) is .Some(p) { return .Some((n, p.0, p.1)) }
+    if s.box_in(story, part, body, n, t, t.top) is .Some(p) { return .Some((n, p.0, p.1)) }
     for foot in [false, true] {
         let i = s.head_story(n, foot)
         if i == 0u32 || i == s.e.active || s.e.story_l[i.to_u64()].pages.is_empty() { continue }
-        if s.box_in(story, s.e.story_l[i.to_u64()], 0u64, t, (s.head_top(n, foot) - t.y) / k) is .Some(p) { return .Some((n, p.0, p.1)) }
+        if s.box_in(story, part, s.e.story_l[i.to_u64()], 0u64, t, (s.head_top(n, foot) - t.y) / k) is .Some(p) { return .Some((n, p.0, p.1)) }
     }
     .None
 }
 
-priv fn State.box_in(s: State, story: u32, l: layout.Layout, page: u64, t: Sheet, top: f32) -> Option<(f32, f32)> {
+priv fn State.box_in(s: State, story: u32, part: u64, l: layout.Layout, page: u64, t: Sheet, top: f32) -> Option<(f32, f32)> {
     let k = s.k()
     for f in l.pages[page].floats {
         let o: view doc.Object = s.e.d.objects[f.object.to_u64()]
         let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
-        if g.story != story { continue }
+        if s.e.shows(g) != (story, part) { continue }
         let r = layout.place_of(s.e.d, t.geo, t.area, t.tall, top, f)
         let c = s.box_corner(g, r.w, r.h)
         return .Some((t.x + (r.x + c.0) * k, t.y + (r.y + c.1) * k))
@@ -289,7 +290,7 @@ priv fn State.box_in(s: State, story: u32, l: layout.Layout, page: u64, t: Sheet
                 let fr = q.frags[j.to_u64()]
                 let o: view doc.Object = s.e.d.objects[s.e.d.formats[fr.format.to_u64()].object.to_u64()]
                 let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
-                if g.story == story && o.place == 0u32 { let c = s.box_corner(g, o.w, o.h); return .Some((t.x + (t.geo.left + sl.x + fr.x + c.0) * k, t.y + (top + y + ln.base - o.h + c.1) * k)) }
+                if o.drawing != 0u32 && o.place == 0u32 && s.e.shows(g) == (story, part) { let c = s.box_corner(g, o.w, o.h); return .Some((t.x + (t.geo.left + sl.x + fr.x + c.0) * k, t.y + (top + y + ln.base - o.h + c.1) * k)) }
             }
             y += ln.height
         }
@@ -304,11 +305,32 @@ pub fn State.box_turn(s: State, story: u32) -> u32 {
     0u32
 }
 
+/// Which of the active box's linked boxes the caret is in.
+pub fn State.caret_part(s: State) -> u64 {
+    if s.e.chains.is_empty() { return 0u64 }
+    let y = s.e.caret_place().1
+    let p = s.e.parts_of(s.e.active)
+    for i in 0..p.len() { if y < p[i].1 - 0.01 { return i } }
+    p.len() - 1u64
+}
+
 /// Puts the caret of a box under a point of the window.
 pub fn State.click_box(mut s: State, x: f32, y: f32, extend: bool, clicks: u32) -> bool {
-    let (_, bx, by) = s.find_box(s.e.active) ?? return false
+    let part: u64 = 0u64
+    if s.e.chain_of(s.e.active) is .Some(_) {
+        // The linked box under the point, or else the one the caret is in.
+        part = s.caret_part()
+        for p in view_ink(s).spots {
+            if x < p.x || x > p.x + p.w || y < p.y || y > p.y + p.h { continue }
+            let (k, n) = s.e.shows(s.e.d.drawings[s.e.d.objects[p.object.to_u64()].drawing.to_u64()])
+            if k == s.e.active { part = n }
+        }
+    }
+    let (_, bx, by) = s.find_box(s.e.active, part) ?? return false
     let (a, b) = layout.turn_back(s.box_turn(s.e.active), (x - bx) / s.k(), (y - by) / s.k())
-    s.e.click(0u64, a, b, extend, clicks)
+    let parts = s.e.parts_of(s.e.active)
+    if part >= parts.len() { part = parts.len() - 1u64 }
+    s.e.click(0u64, a, std.num.min(b + parts[part].0, parts[part].1 - 1.0), extend, clicks)
     true
 }
 

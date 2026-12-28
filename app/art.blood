@@ -26,10 +26,15 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
         a.x += x
         a.y += y
         if !a.paths.is_empty() { v.art(move a) }
-        if g.story != 0u32 {
+        let (story, n) = s.e.shows(g)
+        if story != 0u32 {
             let at = s.box_corner(g, w / k, h / k)
             let m = v.mark()
-            paint_box(s, mut v, g.story, x + at.0 * k, y + at.1 * k, Brush { whole: b.whole || g.text_turn != 0u32, ..b })
+            let parts = s.e.parts_of(story)
+            let part = if n < parts.len() { parts[n] } else { (0.0f32, 0.0f32) }
+            let up = layout.turn_out(g.text_turn, 0.0, part.0)
+            let at = (at.0 - up.0, at.1 - up.1)
+            paint_box(s, mut v, story, part, x + at.0 * k, y + at.1 * k, Brush { whole: b.whole || g.text_turn != 0u32, ..b })
             if g.text_turn != 0u32 { finish_turn(s, mut v, m, g.text_turn, x + at.0 * k, y + at.1 * k) }
         }
         return
@@ -68,7 +73,10 @@ pub fn State.box_corner(s: State, g: doc.Drawing, w: f32, h: f32) -> (f32, f32) 
 
 /// How far a box's text stands from where it would start, with `deep` points for its lines.
 priv fn State.box_shift(s: State, g: doc.Drawing, deep: f32) -> f32 {
-    let room = deep - (if g.story == s.e.active { engine.depth(s.e.l) } else { s.story_height(g.story) })
+    let (story, n) = s.e.shows(g)
+    let tall = if story == s.e.active { engine.depth(s.e.l) } else { s.story_height(story) }
+    let room = deep - tall
+    if g.chain != 0u32 { let p = s.e.parts_of(story); if n < p.len() { room = deep - std.num.max(std.num.min(p[n].1, tall) - p[n].0, 0.0) } }
     match g.anchor { 1u32 => std.num.max(room / 2.0, 0.0), 2u32 => std.num.max(room, 0.0), _ => 0.0 }
 }
 
@@ -108,10 +116,10 @@ pub fn finish_turn(s: State, mut v: paper.Ink, m: paper.Mark, turn: u32, x: f32,
     if art.w > 0.0 { v.letters(move art) }
 }
 
-priv fn paint_box(s: State, mut v: paper.Ink, story: u32, x: f32, y: f32, b: Brush) {
+priv fn paint_box(s: State, mut v: paper.Ink, story: u32, part: (f32, f32), x: f32, y: f32, b: Brush) {
     let k = story.to_u64()
-    let clear = Brush { faint: false, ..b }
-    if story == s.e.active { paint_page(s, mut v, s.e.d.paras, s.e.l, 0u64, x, y, b.page == s.story_page, clear) } else if k < s.e.story_l.len() && !s.e.story_l[k].pages.is_empty() { paint_page(s, mut v, s.e.d.stories[k].paras, s.e.story_l[k], 0u64, x, y, false, clear) }
+    let clear = Brush { faint: false, part, ..b }
+    if story == s.e.active { paint_page(s, mut v, s.e.d.paras, s.e.l, 0u64, x, y, b.page == s.story_page || s.e.chain_of(story) is .Some(_), clear) } else if k < s.e.story_l.len() && !s.e.story_l[k].pages.is_empty() { paint_page(s, mut v, s.e.d.stories[k].paras, s.e.story_l[k], 0u64, x, y, false, clear) }
 }
 
 /// A drawing at a size in window points, trimmed to what it covers once turned.

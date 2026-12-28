@@ -1,0 +1,147 @@
+/// Text boxes whose text goes on in the next one. The first box holds all the text, broken into lines
+/// as long as its own; the others show the lines that didn't fit before them.
+namespace engine
+
+pub struct Chain { pub id: u32, pub story: u32
+    /// The boxes' objects, and how much of the text each has room for, in points.
+    pub boxes: Vec<(u32, f32)> }
+
+/// Every box in the document whose text goes on elsewhere, in the order they are filled.
+priv fn Editor.linked(e: Editor) -> Vec<Chain> {
+    let all: Vec<(u32, u32, u32, u32, f32)> = []
+    let any = false
+    for g in e.d.drawings { if g.chain != 0u32 { any = true } }
+    if !any { return [] }
+    e.each_box() { o => {
+        let x: view doc.Object = e.d.objects[o.to_u64()]
+        let g: view doc.Drawing = e.d.drawings[x.drawing.to_u64()]
+        let i = g.inset
+        let deep = if g.text_turn == 0u32 { x.h - i[1u64] - i[3u64] } else { x.w - i[0u64] - i[2u64] }
+        if g.chain != 0u32 { all.push((g.chain, g.seq, g.story, o, std.num.max(deep, 1.0))) }
+    } }
+    all.sort_by_key() { x => x.0.to_u64() * 100000u64 + x.1.to_u64() }
+    let out: Vec<Chain> = []
+    for x in all {
+        let n = out.len()
+        if x.2 != 0u32 { out.push(Chain { id: x.0, story: x.2, boxes: [(x.3, x.4)] }) } else if n > 0u64 && out[n - 1u64].id == x.0 { out[n - 1u64].boxes.push((x.3, x.4)) }
+    }
+    out
+}
+
+priv fn objects_of(d: doc.Document, p: doc.Para, mut out: Vec<u32>) { for s in p.spans { let o = d.formats[s.format.to_u64()].object; if o != 0u32 { out.push(o) } } }
+
+/// Every object in the text that is a drawing, also in headers and groups.
+priv fn Editor.each_box(e: Editor, f: (u32) -> ()) {
+    let all: Vec<u32> = []
+    for p in e.d.paras { objects_of(e.d, p, mut all) }
+    if e.active != 0u32 { for p in e.aside.paras { objects_of(e.d, p, mut all) } }
+    for s in e.d.stories { for p in s.paras { objects_of(e.d, p, mut all) } }
+    let i: u64 = 0u64
+    while i < all.len() {
+        let x: view doc.Object = e.d.objects[all[i].to_u64()]
+        if x.group != 0u32 { for m in e.d.groups[x.group.to_u64()] { all.push(m.object) } }
+        if x.drawing != 0u32 { f(all[i]) }
+        i += 1u64
+    }
+}
+
+pub fn Editor.find_chains(mut e: Editor) { e.chains = e.linked() }
+
+pub fn Editor.chain_of(e: Editor, story: u32) -> Option<u64> { for i in 0..e.chains.len() { if e.chains[i].story == story { return .Some(i) } }; .None }
+
+/// The part of a story each of its boxes shows, from and to, in points from the text's top.
+pub fn Editor.parts_of(e: Editor, story: u32) -> Vec<(f32, f32)> {
+    let c = e.chain_of(story) ?? return [(0.0f32, 1.0e9f32)]
+    let l: view layout.Layout = if story == e.active { e.l } else { e.story_l[story.to_u64()] }
+    if l.pages.is_empty() { return [(0.0f32, 1.0e9f32)] }
+    let lines: Vec<(f32, f32)> = []
+    for s in l.pages[0u64].slices {
+        if s.turn != 0u32 { continue }
+        let y = s.y
+        for i in s.first..s.last { let h = l.lines[s.para.to_u64()].lines[i.to_u64()].height; lines.push((y, y + h)); y += h }
+    }
+    for r in l.pages[0u64].rows { lines.push((r.y, r.y + r.height)) }
+    lines.sort_by_key() { x => (x.0 * 100.0).to_i64() }
+    let out: Vec<(f32, f32)> = []
+    let from: f32 = 0.0
+    let boxes: view Vec<(u32, f32)> = e.chains[c].boxes
+    for x in lines {
+        let n = out.len()
+        if n + 1u64 >= boxes.len() { break }
+        if x.1 <= from + boxes[n].1 + 0.01 || x.0 <= from { continue }
+        out.push((from, x.0))
+        from = x.0
+    }
+    out.push((from, 1.0e9f32))
+    out
+}
+
+/// The story a box shows and which of the story's boxes it is.
+pub fn Editor.shows(e: Editor, g: doc.Drawing) -> (u32, u64) {
+    if g.story != 0u32 || g.chain == 0u32 { return (g.story, 0u64) }
+    for c in e.chains { if c.id != g.chain { continue }; for i in 1..c.boxes.len() { if e.d.drawings[e.d.objects[c.boxes[i].0.to_u64()].drawing.to_u64()].seq == g.seq { return (c.story, i) } } }
+    (0u32, 0u64)
+}
+
+pub fn Editor.link_boxes(mut e: Editor, a: Args) -> Result<str, str> {
+    if e.active != 0u32 && e.d.stories[e.active.to_u64()].kind is .Box { e.leave_box() }
+    let (at, ix) = e.object_here() ?? return .Err("Choose a text box first")
+    let g = e.d.drawings[e.d.objects[ix.to_u64()].drawing.to_u64()].clone()
+    if g.story == 0u32 && g.chain == 0u32 { return .Err("Choose a text box first") }
+    let n = e.undo.len()
+    if a.text("do") == "break the link" {
+        let any = false
+        for c in e.linked() { if c.id != g.chain { continue }; for b in c.boxes {
+            let o = copy(e.d.objects[b.0.to_u64()])
+            let x = e.d.drawings[o.drawing.to_u64()].clone()
+            if x.seq <= g.seq { continue }
+            any = true
+            let to = e.find_object(b.0) ?? continue
+            x.chain = 0u32
+            x.seq = 0u32
+            x.story = e.add_box([new_para("", 0u32, 0u32)], x.line_room(o.w, o.h))
+            o.drawing = e.d.add_drawing(move x)
+            e.change_object(to, move o)
+        } }
+        if !any { return .Err("This box's text doesn't go on in another one") }
+    } else {
+        for c in e.linked() { if c.id == g.chain { for b in c.boxes { if e.d.drawings[e.d.objects[b.0.to_u64()].drawing.to_u64()].seq > g.seq { return .Err("This box's text already goes on in another one") } } } }
+        let name = a.text("to")
+        let target: Option<u32> = .None
+        let past = false
+        let full = false
+        e.each_box() { o => {
+            if o == ix { past = true; return }
+            let x: view doc.Object = e.d.objects[o.to_u64()]
+            let y: view doc.Drawing = e.d.drawings[x.drawing.to_u64()]
+            if y.story == 0u32 || y.chain != 0u32 || y.watermark || (if name.is_empty() { !past } else { x.name != name }) { return }
+            let p: view Vec<doc.Para> = e.d.stories[y.story.to_u64()].paras
+            if p.len() != 1u64 || !p[0u64].text.is_empty() { full = true; return }
+            if target is .None { target = .Some(o) }
+        } }
+        let to = target ?? return .Err(if full && !name.is_empty() { "The text can only go on in an empty box" } else if name.is_empty() { "Put an empty text box after this one first" } else { "There is no text box with that name" })
+        let place = e.find_object(to) ?? return .Err("That box is in another part of the document")
+        let id = g.chain
+        if id == 0u32 {
+            for x in e.d.drawings { id = std.num.max(id, x.chain) }
+            id += 1u32
+            let o = copy(e.d.objects[ix.to_u64()])
+            let x = g.clone()
+            x.chain = id
+            o.drawing = e.d.add_drawing(move x)
+            e.change_object(at, move o)
+        }
+        let o = copy(e.d.objects[to.to_u64()])
+        let x = e.d.drawings[o.drawing.to_u64()].clone()
+        x.story = 0u32
+        x.chain = id
+        x.seq = g.seq + 1u32
+        o.drawing = e.d.add_drawing(move x)
+        e.change_object(place, move o)
+        e.set_caret(at, false)
+        e.set_caret(doc.Pos { para: at.para, at: at.at + 3u64 }, true)
+    }
+    if e.undo.len() > n + 1u64 { e.join_steps(e.undo.len() - n) }
+    e.find_chains()
+    done()
+}

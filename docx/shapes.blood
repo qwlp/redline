@@ -227,6 +227,10 @@ pub fn Reader.read_shape(mut r: Reader, mut o: doc.Object, shape: str) fails { E
     for i in 0..4u64 { let n = ["lIns", "tIns", "rIns", "bIns"][i]; if !head_attr(body, n).is_empty() { a.inset[i] = std.num.clamp(own_int(body, n).to_f32() / 12700.0, 0.0, 400.0) } }
     a.anchor = match head_attr(body, "anchor") { "ctr" => 1u32, "b" => 2u32, _ => 0u32 }
     a.text_turn = match head_attr(body, "vert") { "vert" | "eaVert" => 1u32, "vert270" => 3u32, _ => 0u32 }
+    let more = child(shape, "linkedTxbx")?
+    let part = if more.is_empty() { child(shape, "txbx")? } else { more.clone() }
+    a.chain = std.num.max(own_int(part, "id"), 0i64).to_u32()
+    a.seq = if more.is_empty() { 0u32 } else { std.num.clamp(own_int(more, "seq"), 1i64, 10000i64).to_u32() }
     let content = child(child(shape, "txbx")?, "txbxContent")?
     if !content.is_empty() {
         let bend = head_attr(child(body, "prstTxWarp")?, "prst")
@@ -386,14 +390,14 @@ priv fn shape_graphic(a: doc.Drawing, w: f32, h: f32, n: u64) -> str {
         "<a:ln w=\"${emu_of(a.width)}\"${if a.kind is .Pen { " cap=\"rnd\"" } else { "" }}>${fill_xml(a.line, if a.fill == 0u32 { a.alpha } else { 1.0 })}$dash${if a.arrows == 2u32 { "<a:headEnd type=\"triangle\"/>" } else { "" }}${if a.arrows > 0u32 { "<a:tailEnd type=\"triangle\"/>" } else { "" }}</a:ln>"
     }
     let text = ""
-    if a.story != 0u32 { text = "<wps:txbx><w:txbxContent></w:txbxContent></wps:txbx>" } else if letters {
+    if a.story == 0u32 && a.chain != 0u32 { text = "<wps:linkedTxbx id=\"${a.chain}\" seq=\"${a.seq}\"/>" } else if a.story != 0u32 { text = "<wps:txbx${if a.chain != 0u32 { " id=\"${a.chain}\"" } else { "" }}><w:txbxContent></w:txbxContent></wps:txbx>" } else if letters {
         let size = std.num.clamp(h * 1.4, 8.0, 800.0).to_i32()
         text = "<wps:txbx><w:txbxContent><w:p><w:r><w:rPr><w:rFonts w:ascii=\"${esc(a.font)}\" w:hAnsi=\"${esc(a.font)}\"/>${if a.bold { "<w:b/>" } else { "" }}${if a.italic { "<w:i/>" } else { "" }}<w:color w:val=\"${hex(a.fill)}\"/><w:sz w:val=\"$size\"/></w:rPr><w:t xml:space=\"preserve\">${esc(a.text)}</w:t></w:r></w:p></w:txbxContent></wps:txbx>"
     }
     let i = a.inset
     let warp = if letters { "<a:prstTxWarp prst=\"${a.preset}\"><a:avLst/></a:prstTxWarp>" } else { "" }
     let body = "<wps:bodyPr${match a.text_turn { 1u32 => " vert=\"vert\"", 3u32 => " vert=\"vert270\"", _ => "" }} lIns=\"${emu_of(i[0u64])}\" tIns=\"${emu_of(i[1u64])}\" rIns=\"${emu_of(i[2u64])}\" bIns=\"${emu_of(i[3u64])}\" anchor=\"${match a.anchor { 1u32 => "ctr", 2u32 => "b", _ => "t" }}\">$warp</wps:bodyPr>"
-    "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$WPS\"><wps:wsp><wps:cNvPr id=\"$n\" name=\"Shape $n\"/><wps:cNvSpPr${if a.story != 0u32 { " txBox=\"1\"" } else { "" }}/><wps:spPr>${form_xml(a.turn, a.flip_h, a.flip_v, w, h)}$geom${if letters { "<a:noFill/>" } else { fill_xml(a.fill, a.alpha) }}$line${if a.shadow { SHADOW } else { "" }}</wps:spPr>$text$body</wps:wsp></a:graphicData></a:graphic>"
+    "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$WPS\"><wps:wsp><wps:cNvPr id=\"$n\" name=\"Shape $n\"/><wps:cNvSpPr${if a.story != 0u32 || a.chain != 0u32 { " txBox=\"1\"" } else { "" }}/><wps:spPr>${form_xml(a.turn, a.flip_h, a.flip_v, w, h)}$geom${if letters { "<a:noFill/>" } else { fill_xml(a.fill, a.alpha) }}$line${if a.shadow { SHADOW } else { "" }}</wps:spPr>$text$body</wps:wsp></a:graphicData></a:graphic>"
 }
 
 /// Puts a box's text, already markup, in place of what the box's markup has.

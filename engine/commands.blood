@@ -268,6 +268,7 @@ shape.outline|Shape|Look|Outline||color:Color (none takes it away):k:000000;widt
 shape.effects|Shape|Look|Shadow||shadow:Shadow:b:yes
 shape.change|Shape|Look|Change shape||kind:Shape:c=rectangle/rounded rectangle/ellipse/triangle/right triangle/diamond/pentagon/hexagon/octagon/parallelogram/trapezoid/cross/star 5/star 8/arrow right/arrow left/arrow up/arrow down/arrow both ways/chevron/line/line with arrow/heart/cloud/moon/ring/cylinder/cube/speech box/speech oval/brace left/brace right/folded page/smiling face:ellipse
 shape.textDirection|Shape|Text|Text direction||direction:Text runs:c=across/down/up:down
+shape.link|Shape|Text|Link text boxes||do:Do:c=let the text go on/break the link:let the text go on;to:Name of the empty box, or blank for the next one:t:
 shape.alignText|Shape|Text|Align text||place:Text sits at the:c=top/middle/bottom:middle
 wordArt.style|Shape|Lettering|Lettering style||style:Style:c=blue/outline/orange/dark with light edge:outline
 wordArt.textFill|Shape|Lettering|Letter color||color:Color:k:2E5FA3;clear:Transparency %:n:0
