@@ -74,6 +74,8 @@ pub struct Layout {
     pub stories: Vec<f32>
     /// Set when this lays out a story: one endless page this wide.
     pub strip: f32
+    /// The width and depth of each box a story's text goes through; empty if it is in just one.
+    pub boxes: Vec<(f32, f32)>
     pub mode: Mode
     /// Room the window has, in points, for the modes that fill it.
     pub wide: f32
@@ -90,7 +92,7 @@ pub struct Layout {
     reach: u32
 }
 
-pub fn Layout.empty() -> Layout { Layout { lines: [], pages: [], geos: [], stories: [], strip: 0.0, mode: .Print, wide: 600.0, tall: 800.0, all: false, brief: false, sums: false, hold: std.u32.MAX, reach: 0u32 } }
+pub fn Layout.empty() -> Layout { Layout { lines: [], pages: [], geos: [], stories: [], strip: 0.0, boxes: [], mode: .Print, wide: 600.0, tall: 800.0, all: false, brief: false, sums: false, hold: std.u32.MAX, reach: 0u32 } }
 
 /// Space above footnotes, with the line that separates them.
 pub const NOTE_GAP: f32 = 10.0
@@ -451,7 +453,7 @@ priv enum Stop { Done, Full, Page, Column }
 /// Fills one page from `at` and returns where the next one starts.
 priv fn Layout.fill(mut l: Layout, d: doc.Document, book: font.Book, faces: Faces, move at: Start) -> Start {
     l.reach = 0u32
-    if d.places.len() > 1u64 { l.straighten(d, book, faces, at) }
+    if d.places.len() > 1u64 || !l.boxes.is_empty() { l.straighten(d, book, faces, at) }
     let (page, next) = l.flow(d, at.clone())
     // Text goes around what floats on the page, which moves the text after it, so this repeats
     // until nothing changes. Each round settles one more paragraph.
@@ -498,10 +500,33 @@ priv fn Layout.straighten(mut l: Layout, d: doc.Document, book: font.Book, faces
     }
 }
 
+/// The part of the text each of its boxes shows, from and to, in points from the text's top.
+pub fn Layout.parts(l: Layout, page: Page) -> Vec<(f32, f32)> {
+    let lines: Vec<(f32, f32)> = []
+    for s in page.slices {
+        if s.turn != 0u32 { continue }
+        let y = s.y
+        for i in s.first..s.last { let h = l.lines[s.para.to_u64()].lines[i.to_u64()].height; lines.push((y, y + h)); y += h }
+    }
+    for r in page.rows { lines.push((r.y, r.y + r.height)) }
+    lines.sort_by_key() { x => (x.0 * 100.0).to_i64() }
+    let out: Vec<(f32, f32)> = []
+    let from: f32 = 0.0
+    for x in lines {
+        let n = out.len()
+        if n + 1u64 >= l.boxes.len() { break }
+        if x.1 <= from + l.boxes[n].1 + 0.01 || x.0 <= from { continue }
+        out.push((from, x.0))
+        from = x.0
+    }
+    out.push((from, 1.0e9f32))
+    out
+}
+
 /// Breaks the first paragraph on a page whose lines don't suit the objects around them again.
 /// Returns whether there was one.
 priv fn Layout.bend(mut l: Layout, d: doc.Document, book: font.Book, faces: Faces, page: Page) -> bool {
-    let any = !page.floats.is_empty()
+    let any = !page.floats.is_empty() || !l.boxes.is_empty()
     if !any { for s in page.slices { if l.lines[s.para.to_u64()].bent { any = true } } }
     if !any { return false }
     let g = l.geos[page.geo.to_u64()]
@@ -512,6 +537,14 @@ priv fn Layout.bend(mut l: Layout, d: doc.Document, book: font.Book, faces: Face
         let r = place_of(d, g, page.top, page.height, page.top, f)
         let (a, b, c, e) = (twips(p.pad[0u64]), twips(p.pad[1u64]), twips(p.pad[2u64]), twips(p.pad[3u64]))
         if p.wrap is .TopBottom { zones.push(Rect { x: -1.0e5, y: r.y - page.top - b, w: 2.0e5, h: r.h + b + e }) } else { zones.push(Rect { x: r.x - g.left - a, y: r.y - page.top - b, w: r.w + a + c, h: r.h + b + e }) }
+    }
+    if !l.boxes.is_empty() {
+        // Beside a box narrower than the widest there is no room.
+        let parts = l.parts(page)
+        for n in 0..parts.len() {
+            let w = std.num.max(l.boxes[n].0, LEAST)
+            if w + 0.05 < l.strip { zones.push(Rect { x: w, y: parts[n].0, w: l.strip - w + 1.0, h: parts[n].1 - parts[n].0 - 0.05 }) }
+        }
     }
     zones.sort_by_key() { z => (z.x * 100.0).to_i64() }
     for s in page.slices {

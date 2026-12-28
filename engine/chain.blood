@@ -1,14 +1,14 @@
-/// Text boxes whose text goes on in the next one. The first box holds all the text, broken into lines
-/// as long as its own; the others show the lines that didn't fit before them.
+/// Text boxes whose text goes on in the next one. The first box holds all the text, laid
+/// out as wide as the widest; the others show the lines that didn't fit before them.
 namespace engine
 
 pub struct Chain { pub id: u32, pub story: u32
-    /// The boxes' objects, and how much of the text each has room for, in points.
-    pub boxes: Vec<(u32, f32)> }
+    /// The boxes' objects, and how deep and wide each one's room for text is, in points.
+    pub boxes: Vec<(u32, f32, f32)> }
 
 /// Every box in the document whose text goes on elsewhere, in the order they are filled.
-priv fn Editor.linked(e: Editor) -> Vec<Chain> {
-    let all: Vec<(u32, u32, u32, u32, f32)> = []
+fn Editor.linked(e: Editor) -> Vec<Chain> {
+    let all: Vec<(u32, u32, u32, u32, f32, f32)> = []
     let any = false
     for g in e.d.drawings { if g.chain != 0u32 { any = true } }
     if !any { return [] }
@@ -17,13 +17,13 @@ priv fn Editor.linked(e: Editor) -> Vec<Chain> {
         let g: view doc.Drawing = e.d.drawings[x.drawing.to_u64()]
         let i = g.inset
         let deep = if g.text_turn == 0u32 { x.h - i[1u64] - i[3u64] } else { x.w - i[0u64] - i[2u64] }
-        if g.chain != 0u32 { all.push((g.chain, g.seq, g.story, o, std.num.max(deep, 1.0))) }
+        if g.chain != 0u32 { all.push((g.chain, g.seq, g.story, o, std.num.max(deep, 1.0), g.line_room(x.w, x.h))) }
     } }
     all.sort_by_key() { x => x.0.to_u64() * 100000u64 + x.1.to_u64() }
     let out: Vec<Chain> = []
     for x in all {
         let n = out.len()
-        if x.2 != 0u32 { out.push(Chain { id: x.0, story: x.2, boxes: [(x.3, x.4)] }) } else if n > 0u64 && out[n - 1u64].id == x.0 { out[n - 1u64].boxes.push((x.3, x.4)) }
+        if x.2 != 0u32 { out.push(Chain { id: x.0, story: x.2, boxes: [(x.3, x.4, x.5)] }) } else if n > 0u64 && out[n - 1u64].id == x.0 { out[n - 1u64].boxes.push((x.3, x.4, x.5)) }
     }
     out
 }
@@ -45,35 +45,33 @@ priv fn Editor.each_box(e: Editor, f: (u32) -> ()) {
     }
 }
 
-pub fn Editor.find_chains(mut e: Editor) { e.chains = e.linked() }
+/// Finds the linked boxes again, and lays their text out anew if they or their sizes changed.
+pub fn Editor.find_chains(mut e: Editor) {
+    let now = e.linked()
+    let same = now.len() == e.chains.len()
+    if same { for i in 0..now.len() { if now[i].story != e.chains[i].story || now[i].boxes != e.chains[i].boxes { same = false } } }
+    if same { return }
+    let (a, c) = (e.anchor, e.caret)
+    e.lay_stories()
+    e.anchor = a
+    e.caret = c
+}
+
+/// The width and depth of the boxes a story goes through, if there are several.
+fn Editor.boxes_of(e: Editor, story: u32) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    if e.chain_of(story) is .Some(i) { if e.chains[i].boxes.len() > 1u64 { for b in e.chains[i].boxes { out.push((b.2, b.1)) } } }
+    out
+}
 
 pub fn Editor.chain_of(e: Editor, story: u32) -> Option<u64> { for i in 0..e.chains.len() { if e.chains[i].story == story { return .Some(i) } }; .None }
 
 /// The part of a story each of its boxes shows, from and to, in points from the text's top.
 pub fn Editor.parts_of(e: Editor, story: u32) -> Vec<(f32, f32)> {
-    let c = e.chain_of(story) ?? return [(0.0f32, 1.0e9f32)]
+    if e.chain_of(story) is .None { return [(0.0f32, 1.0e9f32)] }
     let l: view layout.Layout = if story == e.active { e.l } else { e.story_l[story.to_u64()] }
     if l.pages.is_empty() { return [(0.0f32, 1.0e9f32)] }
-    let lines: Vec<(f32, f32)> = []
-    for s in l.pages[0u64].slices {
-        if s.turn != 0u32 { continue }
-        let y = s.y
-        for i in s.first..s.last { let h = l.lines[s.para.to_u64()].lines[i.to_u64()].height; lines.push((y, y + h)); y += h }
-    }
-    for r in l.pages[0u64].rows { lines.push((r.y, r.y + r.height)) }
-    lines.sort_by_key() { x => (x.0 * 100.0).to_i64() }
-    let out: Vec<(f32, f32)> = []
-    let from: f32 = 0.0
-    let boxes: view Vec<(u32, f32)> = e.chains[c].boxes
-    for x in lines {
-        let n = out.len()
-        if n + 1u64 >= boxes.len() { break }
-        if x.1 <= from + boxes[n].1 + 0.01 || x.0 <= from { continue }
-        out.push((from, x.0))
-        from = x.0
-    }
-    out.push((from, 1.0e9f32))
-    out
+    l.parts(l.pages[0u64])
 }
 
 /// The story a box shows and which of the story's boxes it is.

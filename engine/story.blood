@@ -24,6 +24,7 @@ pub fn depth(l: layout.Layout) -> f32 {
 pub fn Editor.lay_stories(mut e: Editor) {
     let was = e.active
     e.open_story(0u32)
+    e.chains = e.linked()
     e.story_l.clear()
     e.l.stories.clear()
     for i in 0..e.d.stories.len() {
@@ -32,6 +33,8 @@ pub fn Editor.lay_stories(mut e: Editor) {
             let s = e.d.sections[e.d.paras[e.d.paras.len() - 1u64].props.section.to_u64()]
             let own = e.d.stories[i].width
             l.strip = if own > 0.0 { own } else { std.num.max(layout.twips(s.width - s.left - s.right - s.gutter), 1.0) }
+            l.boxes = e.boxes_of(i.to_u32())
+            for b in l.boxes { l.strip = std.num.max(l.strip, b.0) }
             let body = std.mem.take(mut e.d.paras)
             e.d.paras = std.mem.take(mut e.d.stories[i].paras)
             l.full(e.d, e.book, e.faces)
@@ -41,7 +44,6 @@ pub fn Editor.lay_stories(mut e: Editor) {
         e.fit_table(i, l)
         e.story_l.push(move l)
     }
-    e.find_chains()
     e.open_story(was)
 }
 

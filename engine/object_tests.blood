@@ -91,3 +91,23 @@ test "a box's text goes on in the next box, in the file too, until the link is b
     e.undo_once()
     assert e.parts_of(story).len() == 1u64
 }
+
+test "text in linked boxes is broken to each box's own width" {
+    let e = start("body")
+    let words = "some words to fill the boxes with that go on and on and on and on and on and on for a good many lines"
+    assert e.run("insert.textBox", Args.none().with("text", words).with("width", "80").with("height", "50")) is .Ok(_)
+    let story = e.active
+    e.leave_box()
+    e.set_caret(doc.Pos { para: 0u64, at: e.d.paras[0u64].text.len() }, false)
+    assert e.run("insert.textBox", Args.none().with("width", "240").with("height", "300")) is .Ok(_)
+    e.leave_box()
+    e.open_story(story)
+    assert e.run("shape.link", Args.none()) is .Ok(_)
+    let (split, lines) = (e.parts_of(story)[0u64].1, e.story_l[story.to_u64()].lines[0u64].clone())
+    let (y, narrow, wide): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    for x in lines.lines { if y + 0.01 < split { narrow = std.num.max(narrow, x.x + x.width) } else { wide = std.num.max(wide, x.x + x.width) }; y += x.height }
+    assert narrow > 0.0 && narrow <= 80.0 && wide > 80.0 && wide <= 240.0
+    e.undo_once()
+    assert e.parts_of(story).len() == 1u64
+    for x in e.story_l[story.to_u64()].lines[0u64].lines { assert x.x + x.width <= 80.0 }
+}
