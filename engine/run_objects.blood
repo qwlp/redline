@@ -66,7 +66,7 @@ pub fn Editor.add_object(mut e: Editor, move o: doc.Object) {
 }
 
 /// The next number up for stacking.
-priv fn Editor.top_z(e: Editor) -> i32 { let z: i32 = 0i32; for p in e.d.places { z = std.num.max(z, p.z) }; std.num.min(z, 1999999000i32) + 1024i32 }
+pub fn Editor.top_z(e: Editor) -> i32 { let z: i32 = 0i32; for p in e.d.places { z = std.num.max(z, p.z) }; std.num.min(z, 1999999000i32) + 1024i32 }
 
 priv fn wrap_named(t: str) -> doc.Wrap { match t { "above and below" => .TopBottom, "behind text" => .Behind, "in front of text" => .Front, _ => .Square } }
 

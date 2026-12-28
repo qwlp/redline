@@ -1,0 +1,330 @@
+/// Lines drawn by hand on the page, which are floating drawings called "Ink".
+namespace engine
+
+priv const INK: str = " draw.stroke draw.inkToShape draw.inkToMath insert.inkEquation insert.canvas "
+pub fn is_ink_command(id: str) -> bool { INK.contains(" $id ") }
+
+@derive(Copy, Eq, Show)
+pub struct Pen { pub color: u32, pub width: f32, pub alpha: f32 }
+
+pub fn is_ink(o: doc.Object) -> bool { o.name.starts_with("Ink ") || o.name == "Ink" }
+
+/// Ink on a page: where in the text, its number, and its box on the page.
+@derive(Copy)
+pub struct Inked { pub at: doc.Pos, pub object: u32, pub box: layout.Rect, pub canvas: bool }
+
+/// Distance from a point to a line between two others.
+priv fn off_line(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    let l = dx * dx + dy * dy
+    let t = if l > 0.0 { std.num.clamp(((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l, 0.0, 1.0) } else { 0.0 }
+    let (x, y) = (p.0 - a.0 - dx * t, p.1 - a.1 - dy * t)
+    std.f32.sqrt(x * x + y * y)
+}
+
+/// The points that matter: the rest are within `slack` of the line through these.
+pub fn thinned(p: Vec<(f32, f32)>, slack: f32) -> Vec<(f32, f32)> {
+    if p.len() < 3u64 { return p.clone() }
+    let keep: Vec<bool> = []
+    for _ in 0..p.len() { keep.push(false) }
+    keep[0u64] = true
+    keep[p.len() - 1u64] = true
+    let todo: Vec<(u64, u64)> = [(0u64, p.len() - 1u64)]
+    while todo.try_pop() is .Some(r) {
+        let best: (f32, u64) = (slack, 0u64)
+        for i in r.0 + 1u64..r.1 { let d = off_line(p[i], p[r.0], p[r.1]); if d > best.0 { best = (d, i) } }
+        if best.1 != 0u64 { keep[best.1] = true; todo.push((r.0, best.1)); todo.push((best.1, r.1)) }
+    }
+    let out: Vec<(f32, f32)> = []
+    for i in 0..p.len() { if keep[i] { out.push(p[i]) } }
+    out
+}
+
+/// Ink on a page, the lowest first.
+pub fn Editor.ink_on(e: Editor, page: u64) -> Vec<Inked> {
+    let out: Vec<Inked> = []
+    if e.active != 0u32 || page >= e.l.pages.len() { return out }
+    let p: view layout.Page = e.l.pages[page]
+    for f in p.floats {
+        let o: view doc.Object = e.d.objects[f.object.to_u64()]
+        let canvas = o.group != 0u32 && o.name.starts_with("Canvas")
+        if !is_ink(o) && !canvas { continue }
+        let i = f.para.to_u64()
+        let from: u64 = 0u64
+        for s in e.d.paras[i].spans { if e.d.formats[s.format.to_u64()].object == f.object { out.push(Inked { at: doc.Pos { para: i, at: from }, object: f.object, box: layout.place_of(e.d, e.l.geos[p.geo.to_u64()], p.top, p.height, p.top, f), canvas }) }; from = s.end.to_u64() }
+    }
+    out.sort_by_key() { x => e.d.places[e.d.objects[x.object.to_u64()].place.to_u64()].z }
+    out
+}
+
+/// A drawing made of lines, with its box.
+priv fn Editor.inked(mut e: Editor, strokes: Vec<Vec<(f32, f32)>>, pen: Pen) -> (doc.Object, f32, f32) {
+    let b = math.bounds(strokes)
+    let g = doc.Drawing.new(.Pen, "custom")
+    g.line = doc.COLOR_SET | pen.color
+    g.width = pen.width
+    g.alpha = pen.alpha
+    for s in strokes { let one: Vec<(f32, f32)> = []; for p in s { one.push((p.0 - b.0, p.1 - b.1)) }; g.strokes.push(move one) }
+    let o = doc.Object.plain(.Inline, "", "Ink")
+    o.w = std.num.max(b.2 - b.0, 1.0)
+    o.h = std.num.max(b.3 - b.1, 1.0)
+    o.name = "Ink ${e.d.objects.len()}"
+    o.drawing = e.d.add_drawing(move g)
+    (move o, b.0, b.1)
+}
+
+/// Puts a line drawn on a page there, in points from the page's corner. On a canvas it becomes part of that.
+pub fn Editor.add_stroke(mut e: Editor, page: u64, points: Vec<(f32, f32)>, pen: Pen) -> Result<str, str> {
+    if e.active != 0u32 { e.leave_box(); e.open_story(0u32) }
+    if !(e.l.mode is .Print) { return .Err("Ink goes on pages. Switch to the print layout first") }
+    if page >= e.l.pages.len() || points.is_empty() { return .Err("There is nowhere to draw that") }
+    let line = thinned(points, 0.3)
+    // A tap leaves a dot.
+    if line.len() == 1u64 { line.push((line[0u64].0 + 0.1, line[0u64].1)) }
+    let (o, x, y) = e.inked([move line], pen)
+    for c in e.ink_on(page) {
+        if !c.canvas || x < c.box.x || y < c.box.y || x + o.w > c.box.x + c.box.w || y + o.h > c.box.y + c.box.h { continue }
+        let n = copy(e.d.objects[c.object.to_u64()])
+        let all = e.d.groups[n.group.to_u64()].clone()
+        e.d.objects.push(move o)
+        all.push(doc.Member { object: (e.d.objects.len() - 1u64).to_u32(), x: x - c.box.x, y: y - c.box.y })
+        e.d.groups.push(move all)
+        n.group = (e.d.groups.len() - 1u64).to_u32()
+        e.keep_caret(c.at, move n)
+        return done()
+    }
+    o.place = e.d.add_place(doc.Place { wrap: .Front, across: .Page, down: .Page, x: (x * 20.0).to_i32(), y: (y * 20.0).to_i32(), z: e.top_z() })
+    e.float_on(page, move o)
+    done()
+}
+
+/// Fixes a new floating object to a page's first paragraph, leaving the caret where it is.
+priv fn Editor.float_on(mut e: Editor, page: u64, move o: doc.Object) {
+    let first = e.l.pages[page].slices
+    let para: u64 = if first.is_empty() { 0u64 } else { first[0u64].para.to_u64() }
+    // A paragraph that began on the page before would take the ink there.
+    for s in first { if s.first == 0u32 { para = s.para.to_u64(); break } }
+    let (a, c) = (e.anchor, e.caret)
+    e.touch_boxes(o)
+    o.raw = docx.object_xml(e.d, o, 10000u64 + e.d.objects.len())
+    let base = doc.CharProps { object: 0u32, ..e.d.formats[e.d.paras[para].format_at(0u64).to_u64()] }
+    e.set_caret(doc.Pos { para, at: 0u64 }, false)
+    e.insert_object(move o, base)
+    e.pending = .None
+    if a.para == para { a.at += 3u64 }
+    if c.para == para { c.at += 3u64 }
+    e.anchor = a
+    e.caret = c
+}
+
+/// Changes an object without choosing it.
+priv fn Editor.keep_caret(mut e: Editor, at: doc.Pos, move o: doc.Object) { let (a, c) = (e.anchor, e.caret); e.change_object(at, move o); e.anchor = a; e.caret = c }
+
+/// Takes away the ink that passes within `near` of a point. Returns whether there was any.
+pub fn Editor.erase_ink(mut e: Editor, page: u64, x: f32, y: f32, near: f32) -> bool {
+    let all = e.ink_on(page)
+    let i = all.len()
+    while i > 0u64 {
+        i -= 1u64
+        let k = all[i]
+        let o = copy(e.d.objects[k.object.to_u64()])
+        if !k.canvas {
+            if !e.touches(o, x - k.box.x, y - k.box.y, near) { continue }
+            let at = k.at
+            e.drop_objects([at])
+            return true
+        }
+        let was = e.d.groups[o.group.to_u64()].clone()
+        for j in 0..was.len() {
+            let m = was[j]
+            if !is_ink(e.d.objects[m.object.to_u64()]) || !e.touches(e.d.objects[m.object.to_u64()], x - k.box.x - m.x, y - k.box.y - m.y, near) { continue }
+            let kept: Vec<doc.Member> = []
+            for q in 0..was.len() { if q != j { kept.push(was[q]) } }
+            let n = copy(o)
+            let at = k.at
+            e.d.groups.push(move kept)
+            n.group = (e.d.groups.len() - 1u64).to_u32()
+            e.keep_caret(at, move n)
+            return true
+        }
+    }
+    false
+}
+
+priv fn Editor.touches(e: Editor, o: doc.Object, x: f32, y: f32, near: f32) -> bool {
+    let g: view doc.Drawing = e.d.drawings[o.drawing.to_u64()]
+    let far = near + g.width / 2.0
+    for s in g.strokes { for i in 1..s.len() { if off_line((x, y), s[i - 1u64], s[i]) <= far { return true } } }
+    false
+}
+
+/// Removes objects from the text, as one step, keeping the caret by its words.
+priv fn Editor.drop_objects(mut e: Editor, move all: Vec<doc.Pos>) {
+    all.sort_by_key() { p => (p.para, p.at) }
+    let (a, c) = (e.anchor, e.caret)
+    let n = all.len()
+    let k = n
+    while k > 0u64 {
+        k -= 1u64
+        let at = all[k]
+        let p = e.d.paras[at.para].cut(0u64, at.at)
+        doc.join(mut p, e.d.paras[at.para].cut(at.at + 3u64, e.d.paras[at.para].text.len()))
+        p.rev = e.d.stamp()
+        e.put(at.para, 1u64, [move p])
+        if a.para == at.para && a.at > at.at { a.at -= std.num.min(3u64, a.at - at.at) }
+        if c.para == at.para && c.at > at.at { c.at -= std.num.min(3u64, c.at - at.at) }
+    }
+    e.join_steps(n)
+    e.anchor = a
+    e.caret = c
+}
+
+/// Chooses the ink inside a loop drawn round it; several lines become one drawing.
+pub fn Editor.lasso(mut e: Editor, page: u64, loop_: Vec<(f32, f32)>) -> Result<str, str> {
+    let got: Vec<Inked> = []
+    for k in e.ink_on(page) { if !k.canvas && within(loop_, k.box.x + k.box.w / 2.0, k.box.y + k.box.h / 2.0) { got.push(k) } }
+    if got.is_empty() { return .Err("There is no ink inside that") }
+    if got.len() == 1u64 { e.anchor = got[0u64].at; e.caret = doc.Pos { para: got[0u64].at.para, at: got[0u64].at.at + 3u64 }; return done() }
+    // Put together as a group, which moves, turns and scales as one.
+    let names = ""
+    for k in got { names.push("${e.d.objects[k.object.to_u64()].name};") }
+    e.group_up(Args.none().with("names", names))
+}
+
+priv fn within(p: Vec<(f32, f32)>, x: f32, y: f32) -> bool {
+    let odd = false
+    if p.len() < 3u64 { return false }
+    let j = p.len() - 1u64
+    for i in 0..p.len() {
+        if (p[i].1 > y) != (p[j].1 > y) && x < (p[j].0 - p[i].0) * (y - p[i].1) / (p[j].1 - p[i].1) + p[i].0 { odd = !odd }
+        j = i
+    }
+    odd
+}
+
+/// The strokes of the chosen ink, from the corner of its box, or of all ink on the caret's page.
+priv fn Editor.ink_strokes(e: Editor) -> (Vec<Vec<(f32, f32)>>, Vec<doc.Pos>) {
+    let out: Vec<Vec<(f32, f32)>> = []
+    if e.object_here() is .Some(x) {
+        let o: view doc.Object = e.d.objects[x.1.to_u64()]
+        if is_ink(o) { for s in e.d.drawings[o.drawing.to_u64()].strokes { out.push(s.clone()) } }
+        if o.group != 0u32 { for m in e.d.groups[o.group.to_u64()] { let q: view doc.Object = e.d.objects[m.object.to_u64()]; if is_ink(q) { for s in e.d.drawings[q.drawing.to_u64()].strokes { let one: Vec<(f32, f32)> = []; for p in s { one.push((p.0 + m.x, p.1 + m.y)) }; out.push(move one) } } } }
+        if !out.is_empty() { return (move out, [x.0]) }
+    }
+    let at: Vec<doc.Pos> = []
+    if e.active == 0u32 { for k in e.ink_on(e.caret_place().0) {
+        if k.canvas { continue }
+        for s in e.d.drawings[e.d.objects[k.object.to_u64()].drawing.to_u64()].strokes { let one: Vec<(f32, f32)> = []; for p in s { one.push((p.0 + k.box.x, p.1 + k.box.y)) }; out.push(move one) }
+        at.push(k.at)
+    } }
+    (move out, move at)
+}
+
+/// The plain shape some strokes are closest to.
+pub fn neat(strokes: Vec<Vec<(f32, f32)>>) -> Option<str> {
+    if strokes.len() != 1u64 || strokes[0u64].len() < 2u64 { return .None }
+    let s: view Vec<(f32, f32)> = strokes[0u64]
+    let b = math.bounds(strokes)
+    let size = std.num.max(b.2 - b.0, b.3 - b.1)
+    if size < 6.0 { return .None }
+    let (first, last) = (s[0u64], s[s.len() - 1u64])
+    let gap = std.f32.sqrt((first.0 - last.0) * (first.0 - last.0) + (first.1 - last.1) * (first.1 - last.1))
+    if gap > size * 0.3 { return if thinned(s, size * 0.08).len() == 2u64 { .Some("line") } else { .None } }
+    let corners = thinned_ring(s, size * 0.09)
+    // How much of its box it fills tells round shapes from cornered ones.
+    let area: f32 = 0.0
+    let j = s.len() - 1u64
+    for i in 0..s.len() { area += s[j].0 * s[i].1 - s[i].0 * s[j].1; j = i }
+    let full = std.f32.abs(area) / 2.0 / std.num.max((b.2 - b.0) * (b.3 - b.1), 1.0)
+    if corners == 3u64 { return .Some("triangle") }
+    if full > 0.87 { .Some("rect") } else if full > 0.68 { .Some("ellipse") } else if corners <= 5u64 && full > 0.4 { .Some(if corners == 4u64 { "diamond" } else { "triangle" }) } else { .None }
+}
+
+/// How many corners a closed line has.
+priv fn thinned_ring(s: Vec<(f32, f32)>, slack: f32) -> u64 {
+    // Starting from the point farthest from the start puts a cut where a corner is likely.
+    let far: (f32, u64) = (0.0, 0u64)
+    for i in 0..s.len() { let d = (s[i].0 - s[0u64].0) * (s[i].0 - s[0u64].0) + (s[i].1 - s[0u64].1) * (s[i].1 - s[0u64].1); if d > far.0 { far = (d, i) } }
+    let q: Vec<(f32, f32)> = []
+    for i in far.1..s.len() { q.push(s[i]) }
+    for i in 0..far.1 + 1u64 { q.push(s[i]) }
+    thinned(q, slack).len() - 1u64
+}
+
+pub fn Editor.run_ink(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    match id {
+        "draw.stroke" => {
+            let pts: Vec<(f32, f32)> = []
+            for w in a.text("points").split(" ") {
+                if w.is_empty() { continue }
+                let q = w.split(",")
+                let (x, y): (Option<f64>, Option<f64>) = if q.len() == 2u64 { ((try std.num.parse_f64(q[0u64])).ok(), (try std.num.parse_f64(q[1u64])).ok()) } else { (.None, .None) }
+                if x is .Some(u) { if y is .Some(v) { pts.push((std.num.clamp(u, -1584.0, 1584.0).to_f32(), std.num.clamp(v, -1584.0, 1584.0).to_f32())); continue } }
+                return .Err("Write points as 72,72 100,90")
+            }
+            let c = a.color("color")
+            let pen = Pen { color: c & 0xffffffu32, width: std.num.clamp(a.num("width", 1.5), 0.25, 72.0).to_f32(), alpha: 1.0 - std.num.clamp(a.num("clear", 0.0), 0.0, 95.0).to_f32() / 100.0 }
+            return e.add_stroke(std.num.max(a.int("page", 1i32), 1i32).to_i64().to_u64() - 1u64, pts, pen)
+        }
+        "insert.canvas" => {
+            e.leave_box()
+            if e.active != 0u32 { return .Err("A canvas goes in the document's own text") }
+            let (w, h) = (std.num.clamp(a.num("width", 432.0), 20.0, 1584.0).to_f32(), std.num.clamp(a.num("height", 252.0), 20.0, 1584.0).to_f32())
+            let g = doc.Drawing.new(.Shape, "rect")
+            g.fill = doc.COLOR_SET | 0xffffffu32
+            g.line = doc.COLOR_SET | 0xbfbfbfu32
+            let ground = doc.Object.plain(.Inline, "", "Shape")
+            ground.w = w
+            ground.h = h
+            ground.name = "Ground"
+            ground.drawing = e.d.add_drawing(move g)
+            e.d.objects.push(move ground)
+            e.d.groups.push([doc.Member { object: (e.d.objects.len() - 1u64).to_u32(), x: 0.0, y: 0.0 }])
+            let o = doc.Object.plain(.Inline, "", "Canvas")
+            o.group = (e.d.groups.len() - 1u64).to_u32()
+            o.w = w
+            o.h = h
+            o.name = "Canvas ${e.d.objects.len()}"
+            o.place = e.d.add_place(doc.Place { wrap: .TopBottom, z: e.top_z() })
+            if e.has_selection() && e.object_here() is .Some(_) { let (_, z) = e.range(); e.set_caret(z, false) }
+            e.add_object(move o)
+            return .Ok("What you draw on it with a pen stays part of it")
+        }
+        "draw.inkToShape" => {
+            let (at, ix) = e.object_here() ?? return .Err("Choose some ink first")
+            let o = copy(e.d.objects[ix.to_u64()])
+            if !is_ink(o) { return .Err("Choose some ink first") }
+            let old = e.d.drawings[o.drawing.to_u64()].clone()
+            let kind = neat(old.strokes) ?? return .Err("That isn't close to a line, circle, rectangle, triangle or diamond")
+            let g = doc.Drawing.new(.Shape, kind)
+            g.line = old.line
+            g.width = old.width
+            g.alpha = old.alpha
+            if kind == "line" {
+                // Which way it slopes.
+                let s = old.strokes[0u64].clone()
+                let (p, q) = (s[0u64], s[s.len() - 1u64])
+                g.flip_v = (q.0 - p.0) * (q.1 - p.1) < 0.0
+                if o.h < o.w * 0.08 { o.h = 1.0; g.flip_v = false }
+                if o.w < o.h * 0.08 { o.w = 1.0; g.flip_v = false }
+            }
+            o.name = "Shape ${e.d.objects.len()}"
+            o.label = "Shape"
+            o.drawing = e.d.add_drawing(move g)
+            e.change_object(at, move o)
+        }
+        "draw.inkToMath" | "insert.inkEquation" => {
+            let (strokes, at) = e.ink_strokes()
+            if strokes.is_empty() { return .Err("Write the equation with a pen first, then choose this again") }
+            let t = match math.read_hand(strokes) { .Err(m) => return .Err(m), .Ok(t) => t.clone() }
+            if t.is_empty() { return .Err("Nothing there could be read") }
+            e.drop_objects(at)
+            if e.has_selection() { let c = e.caret; e.set_caret(c, false) }
+            match e.run_math("insert.equation", Args.none().with("text", t).with("as", "unicode")) { .Err(m) => return .Err(m), .Ok(_) => {} }
+            e.join_steps(2u64)
+            return .Ok("Read as $t. Change it with Equation if that is wrong")
+        }
+        _ => return unknown(id)
+    }
+    done()
+}

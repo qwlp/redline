@@ -136,6 +136,11 @@ developer.control|Insert|Controls|About this field||
 developer.removeControl|Insert|Controls|Remove field, keep text||
 developer.designMode|Insert|Controls|Design mode||
 insert.chart|Insert|Illustrations|Chart||kind:Kind:c=column/stacked column/bar/stacked bar/line/area/stacked area/pie/ring/dots:column;title:Title:t:;names:Names along the bottom, with a semicolon between:t:;values:Numbers, such as Sales=1,2,3 (blank for an example or the table here):t:
+draw.stroke|||Draw a line||points:Points on the page, such as 72,72 100,90:t:;page:Page:n:1;color:Colour:k:111111;width:Width:n:1.5;clear:How clear (percent):n:0
+insert.canvas|Draw|Turn into|Canvas to draw on||width:Width:n:432;height:Height:n:252
+draw.inkToShape|Draw|Turn into|Ink to shape||
+draw.inkToMath|Draw|Turn into|Ink to equation||
+insert.inkEquation|Insert|Equations|Written equation||
 chart.type|Insert|Chart|Chart kind||kind:Kind:c=column/stacked column/bar/stacked bar/line/area/stacked area/pie/ring/dots:column
 chart.editData|Insert|Chart|Chart numbers||names:Names, with a semicolon between:t:;values:Numbers, such as Sales=1,2,3:t:
 chart.title|Insert|Chart|Chart title||title:Title (blank for none):t:

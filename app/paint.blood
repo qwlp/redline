@@ -64,6 +64,7 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>) {
         let (_, x, y, h) = s.caret_box()
         l.ops.push(.Shape(paper.Shape { x: std.f32.floor(x), y, w: 1.5, h, fill: 0x111111u32 }))
     }
+    s.fresh_ink(mut l)
     if !l.ops.is_empty() { show_layer(s, mut v, ink, l, 5000u64) }
 }
 

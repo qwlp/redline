@@ -57,3 +57,33 @@ test "a sum's subject keeps its scripts and what it is over" {
     assert n == row([read("∑_(i=1)^n▒〖x_i/2〗", false), run("+1", false)]).tidy()
     assert read("{}_{1}^{2}X", true).kids.is_empty() == false && read("{}_{1}^{2}X", true).kids[0u64].kind is .Pre
 }
+
+/// The next of a fixed run of numbers under nine.
+priv fn shake(mut n: u32) -> f32 { n = (n * 1103u32 + 12345u32) % 1000003u32; (n / 7u32 % 9u32).to_f32() }
+
+/// Writes a sign at a place and size, not quite steadily.
+priv fn pen_down(mut out: Vec<Vec<(f32, f32)>>, mut n: u32, t: str, x: f32, y: f32, z: f32) {
+    for s in drawn_sign(t) { let one: Vec<(f32, f32)> = []; for p in s { one.push((x + p.0 * z / 10.0 + shake(mut n) * z * 0.006, y + p.1 * z / 10.0 + shake(mut n) * z * 0.006)) }; out.push(move one) }
+}
+
+test "handwriting with a little shake is read as what was meant" {
+    let (two, x, plus, one, is, five) = ("1,2 3,0 6,0 8,2 7,5 4,7 1,10 8,10", "0,0 8,10|8,0 0,10", "5,0 5,10|0,5 10,5", "5,0 5,10", "0,3 10,3|0,7 10,7", "8,0 2,0 2,4 5,4 8,6 7,9 4,10 1,9")
+    let n: u32 = 1u32
+    let right: u64 = 0u64
+    for _ in 0..40 {
+        let all: Vec<Vec<(f32, f32)>> = []
+        pen_down(mut all, mut n, x, 0.0, 40.0, 30.0)
+        pen_down(mut all, mut n, two, 32.0, 25.0, 15.0)
+        pen_down(mut all, mut n, plus, 60.0, 40.0, 30.0)
+        pen_down(mut all, mut n, five, 110.0, 40.0, 30.0)
+        pen_down(mut all, mut n, is, 150.0, 40.0, 30.0)
+        // One over two.
+        pen_down(mut all, mut n, one, 200.0, 0.0, 30.0)
+        all.push([(190.0, 45.0), (240.0, 46.0)])
+        pen_down(mut all, mut n, two, 200.0, 60.0, 30.0)
+        let got = read_hand(all)
+        assert (match got { .Ok(t) => t.clone(), .Err(m) => m.clone() }) == "x^(2)+5=(1)/(2)"
+        right += 1u64
+    }
+    assert right == 40u64
+}

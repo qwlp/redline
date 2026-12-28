@@ -42,6 +42,15 @@ picture.change|Picture|Adjust|Change picture||path:File:t:
 insert.picture|Insert|Illustrations|Picture||path:File:t:
 edit.paste|Home|Clipboard|Paste|Ctrl+V|
 edit.pasteText|Home|Clipboard|Paste text only|Ctrl+Alt+V|
+draw.select|Draw|Tools|Text pointer||
+draw.lasso|Draw|Tools|Choose ink||
+draw.eraser|Draw|Tools|Eraser||
+draw.pen|Draw|Tools|Pen||color:Colour:k:111111;width:Width:n:1.5;name:Or a pen kept as:t:
+draw.pencil|Draw|Tools|Pencil||
+draw.highlighter|Draw|Tools|Marker||color:Colour:k:FFE600;width:Width:n:12
+draw.addPen|Draw|Tools|Keep a pen||name:Name:t:;color:Colour:k:1A5FB4;width:Width:n:2;kind:Kind:c=pen/highlighter:pen
+draw.replay|Draw|Look|Replay ink||
+review.hideInk|Draw|Look|Hide ink||
 edit.pasteMerge|Home|Clipboard|Paste to fit here||
 edit.pasteSpecial|Home|Clipboard|Paste as||keep:Keep:c=everything/stress only/words only:everything
 edit.formatPainter|Home|Clipboard|Look brush||keep:Go on until Esc:b:no
@@ -137,7 +146,7 @@ pub fn ribbon(s: State, mut v: ui.View<Msg>) {
     let p = s.e.d.resolve_at(s.e.caret.para)
     let bar = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(8.0, 3.0) })
     v.col("ribbon", ui.Box { h: .Fixed { pt: BAR }, style: bar, gap: 3.0 }) { mut v =>
-        let tabs: Vec<str> = ["File", "Home", "Insert", "Design", "Layout", "References", "Mailings", "Review", "View"]
+        let tabs: Vec<str> = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View"]
         if s.e.d.stories[s.e.active.to_u64()].kind is .Box && s.e.active != 0u32 { tabs.push("Shape") } else if s.e.has_selection() && s.e.object_here() is .Some(o) { if s.e.d.objects[o.1.to_u64()].media != 0u32 { tabs.push("Picture") } else if s.e.d.objects[o.1.to_u64()].drawing != 0u32 { tabs.push("Shape") } }
         if s.e.in_table() { tabs.push("Table") }
         v.row("tabs", ui.Box { h: .Fixed { pt: 26.0 }, gap: 2.0, align: .Center }) { mut v =>
@@ -336,6 +345,10 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Go { para } => { s.e.open_story(0u32); s.e.set_caret(doc.Pos { para, at: 0u64 }, false); let (_, _, y, _) = s.caret_box(); s.scroll = std.num.clamp(s.scroll + y - 40.0, 0.0, s.max_scroll()); if s.panes.sideways { s.reveal() }; cmds.focus(pages_id()) }
         .Text { text } => { if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }; if s.e.held_shut() is .Some(why) { s.status = move why; return }; s.e.type_text(text); s.typed.push(text); s.reveal() }
         .Key { key, mods } => if on_key(mut s, key, mods, host, mut cmds) { s.reveal() }
+        .Replay => if s.replay_step() { cmds.after(std.time.millis(160i64), .Replay) }
+        .Down { x, y, clicks, shift, low } if !(s.hand.tool is .Text) => { let _ = (clicks, shift); s.use_pane(low); s.pressed = true; s.hand_down(x, y) }
+        .Drag { x, y } if !(s.hand.tool is .Text) => s.hand_move(x, y)
+        .Up if !(s.hand.tool is .Text) => { s.pressed = false; match s.hand_up() { .Err(m) => s.status = move m, .Ok(m) => if !m.is_empty() { s.status = move m } } }
         .Down { x, y, clicks, shift, low } => {
             s.use_pane(low)
             click(mut s, x, y, shift, clicks)
@@ -513,6 +526,7 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
         "file.exportPdf" => { if !a.has("path") && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())) }
         "file.print" => s.want = .Some((id.clone(), a.text("printer").trim().clone()))
         "file.protect" => { s.want = .Some(("review.restrict", "")); s.given = engine.Args { m: a.m.clone() } }
+        x if is_pen(x) => { s.want = .Some((id.clone(), "")); s.given = engine.Args { m: a.m.clone() } }
         x if needs_store(x) => { s.want = .Some((id.clone(), "")); s.given = engine.Args { m: a.m.clone() } }
         "file.printMarkup" => { s.want = .Some((id.clone(), "")); s.given = engine.Args { m: a.m.clone() } }
         "file.exportPng" => { if a.text("path").trim().is_empty() { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())); s.given = engine.Args { m: a.m.clone() } }
@@ -602,6 +616,7 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: 
             .Space if !word => s.e.type_text(" ")
             .Escape if s.mode() is .Read => s.show_as(.Print)
             .Escape if s.panes.focus && s.e.active == 0u32 => s.panes.focus = false
+            .Escape if !(s.hand.tool is .Text) => { s.hand.tool = .Text; s.hand.line = []; s.status = "" }
             .Escape if s.painter != 0u32 => { s.painter = 0u32; s.status = "" }
             .Escape if s.e.extending => { s.e.extending = false; s.status = "" }
             .Escape if s.e.active != 0u32 => if s.e.d.stories[s.e.active.to_u64()].kind is .Box { s.e.leave_box() } else { s.e.open_story(0u32) }

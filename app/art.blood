@@ -18,6 +18,7 @@ pub fn paint_float(s: State, mut v: paper.Ink, f: layout.Float, top: f32, b: Bru
 pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32, h: f32, b: Brush) {
     let o: view doc.Object = s.e.d.objects[ix.to_u64()]
     let k = b.k
+    if s.unseen(ix) { return }
     if s.window { v.spots.push(paper.Spot { object: ix, x, y, w, h, page: b.page, floats: o.place != 0u32 }) }
     if o.drawing != 0u32 {
         let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]

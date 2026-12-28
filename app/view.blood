@@ -22,6 +22,8 @@ pub enum Msg {
     Submit
     Close
     CloseReport
+    /// Shows the next line of a replay.
+    Replay
     /// Opens a pane at the side, or closes it when empty.
     Side { id: str }
     /// Pastes something copied earlier.
@@ -81,6 +83,7 @@ pub struct State {
     /// Whether this draws to the window rather than to paper.
     pub window: bool
     pub panes: Panes
+    pub hand: Hand
     /// The pane at the right, by its command, and what was copied, the newest last.
     pub side: str
     pub clips: Vec<engine.Clip>

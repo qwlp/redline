@@ -1,0 +1,146 @@
+/// Drawing with the mouse or a pen: the tools of the Draw tab.
+namespace app
+
+/// What the pointer does on the pages when it isn't editing text.
+@derive(Copy, Eq, Show)
+pub enum Tool { Text, Ink, Erase, Lasso }
+
+pub struct Hand {
+    pub tool: Tool
+    pub pen: engine.Pen
+    /// The line being drawn, in points on its page.
+    pub page: u64
+    pub line: Vec<(f32, f32)>
+    /// Ink isn't shown, or only what was drawn before this object, while it is replayed.
+    pub hide: bool
+    pub until: Option<u32>
+}
+
+pub fn Hand.new() -> Hand { Hand { tool: .Text, pen: engine.Pen { color: 0x111111u32, width: 1.5, alpha: 1.0 }, page: 0u64, line: [], hide: false, until: .None } }
+
+priv const PENS: str = " draw.select draw.lasso draw.eraser draw.pen draw.pencil draw.highlighter draw.addPen draw.replay review.hideInk "
+pub fn is_pen(id: str) -> bool { PENS.contains(" $id ") }
+
+/// Whether an object is ink that isn't to be seen just now.
+pub fn State.unseen(s: State, ix: u32) -> bool {
+    if !s.window || !engine.is_ink(s.e.d.objects[ix.to_u64()]) { return false }
+    s.hand.hide || (match s.hand.until { .Some(n) => ix >= n, .None => false })
+}
+
+pub fn State.pen_command(mut s: State, id: str, a: engine.Args) -> Result<str, str> needs { std.sys.Fs, std.sys.Env } {
+    let ink = id == "draw.pen" || id == "draw.pencil" || id == "draw.highlighter"
+    if (ink || id == "draw.eraser" || id == "draw.lasso") && !(s.mode() is .Print) { s.show_as(.Print) }
+    match id {
+        "draw.select" => { s.hand.tool = .Text; return .Ok("") }
+        "draw.lasso" => { s.hand.tool = .Lasso; return .Ok("Draw a loop round some ink. Esc stops") }
+        "draw.eraser" => { s.hand.tool = .Erase; return .Ok("Drag over ink to rub it out. Esc stops") }
+        "draw.pen" | "draw.pencil" | "draw.highlighter" => {
+            let p = match id {
+                "draw.pencil" => engine.Pen { color: 0x4a4a4au32, width: 0.75, alpha: 0.8 }, "draw.highlighter" => engine.Pen { color: 0xffe600u32, width: 12.0, alpha: 0.4 }, _ => engine.Pen { color: 0x111111u32, width: 1.5, alpha: 1.0 }
+            }
+            let name = a.text("name").trim().clone()
+            if !name.is_empty() {
+                let kept = s.prefs.get("pen $name")
+                let q = kept.split(" ")
+                if q.len() != 3u64 { return .Err("There is no pen called $name. Keep a pen makes one") }
+                p = engine.Pen { color: engine.Args.none().with("c", q[0u64]).color("c") & 0xffffffu32, width: ((try std.num.parse_f64(q[1u64])).ok() ?? 1.5).to_f32(), alpha: ((try std.num.parse_f64(q[2u64])).ok() ?? 1.0).to_f32() }
+            }
+            if a.has("color") { p.color = a.color("color") & 0xffffffu32 }
+            if a.has("width") { p.width = std.num.clamp(a.num("width", 1.5), 0.25, 72.0).to_f32() }
+            s.hand.pen = p
+            s.hand.tool = .Ink
+            s.hand.hide = false
+            return .Ok("Draw on the page. Esc puts the pen down")
+        }
+        "draw.addPen" => {
+            let name = a.text("name").trim().clone()
+            if name.is_empty() { return .Err("Give the pen a name") }
+            let c = a.color("color") & 0xffffffu32
+            s.prefs.set("pen $name", "${hex6(c)} ${std.num.clamp(a.num("width", 1.5), 0.25, 72.0)} ${if a.text("kind") == "highlighter" { 0.4f64 } else { 1.0f64 }}")
+            return .Ok("Kept the pen $name")
+        }
+        "draw.replay" => {
+            let all = s.inks()
+            if all.is_empty() { return .Err("There is no ink to replay") }
+            s.hand.hide = false
+            s.hand.until = .Some(all[0u64])
+            return .Ok("")
+        }
+        _ => { s.hand.hide = !s.hand.hide; return .Ok(if s.hand.hide { "Ink isn't shown. It is still in the document" } else { "" }) }
+    }
+}
+
+priv fn hex6(c: u32) -> str { let out = ""; for k in [20u32, 16u32, 12u32, 8u32, 4u32, 0u32] { let d = (c >> k) & 15u32; out.push(math.sign(if d < 10u32 { 48u32 + d } else { 55u32 + d })) }; out }
+
+/// Every ink object in the text, the oldest first.
+priv fn State.inks(s: State) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for p in s.e.d.paras { for q in p.spans {
+        let n = s.e.d.formats[q.format.to_u64()].object
+        if n == 0u32 { continue }
+        let o: view doc.Object = s.e.d.objects[n.to_u64()]
+        if engine.is_ink(o) { out.push(n) }
+        if o.group != 0u32 { for m in s.e.d.groups[o.group.to_u64()] { if engine.is_ink(s.e.d.objects[m.object.to_u64()]) { out.push(m.object) } } }
+    } }
+    out.sort()
+    out
+}
+
+/// Shows one more line of a replay. Returns whether there are more to come.
+pub fn State.replay_step(mut s: State) -> bool {
+    let .Some(n) = s.hand.until else { return false }
+    for x in s.inks() { if x > n { s.hand.until = .Some(x); return true } }
+    s.hand.until = .None
+    false
+}
+
+/// The pointer goes down on the pages with a tool other than the text one.
+pub fn State.hand_down(mut s: State, x: f32, y: f32) {
+    s.hand.page = s.page_at(x, y)
+    s.hand.line = []
+    s.hand_move(x, y)
+}
+
+pub fn State.hand_move(mut s: State, x: f32, y: f32) {
+    let t = s.sheet(s.hand.page)
+    let k = s.k()
+    let p = ((x - t.x) / k, (y - t.y) / k)
+    if s.hand.tool is .Erase { let _ = s.e.erase_ink(s.hand.page, p.0, p.1, 4.0 / k); return }
+    let n = s.hand.line.len()
+    if n > 0u64 { let q = s.hand.line[n - 1u64]; if std.f32.abs(q.0 - p.0) + std.f32.abs(q.1 - p.1) < 0.4 / k { return } }
+    if n < 20000u64 { s.hand.line.push(p) }
+}
+
+pub fn State.hand_up(mut s: State) -> Result<str, str> {
+    let line = std.mem.take(mut s.hand.line)
+    if line.is_empty() { return .Ok("") }
+    if s.e.locked("insert.shape") is .Some(why) { return .Err(why) }
+    match s.hand.tool { .Ink => s.e.add_stroke(s.hand.page, line, s.hand.pen), .Lasso => { let r = s.e.lasso(s.hand.page, line); if r is .Ok(_) { s.hand.tool = .Text }; r }, _ => .Ok("") }
+}
+
+/// The line being drawn, as it goes: discs laid along it, which costs nothing to keep changing.
+pub fn State.fresh_ink(s: State, mut l: paper.Layer) {
+    if s.hand.line.is_empty() { return }
+    let t = s.sheet(s.hand.page)
+    let k = s.k()
+    let lasso = s.hand.tool is .Lasso
+    let w = if lasso { 1.5 } else { std.num.max(s.hand.pen.width * k, 1.0) }
+    let color = if lasso { 0x1a5fb4u32 } else { let c = s.hand.pen.color; doc.mix(0xffffffu32, c, s.hand.pen.alpha) }
+    let step = std.num.max(w * (if lasso { 3.0 } else { 0.3 }), 0.7)
+    let left: f32 = 0.0
+    let count: u64 = 0u64
+    let line: view Vec<(f32, f32)> = s.hand.line
+    for i in 0..line.len() {
+        let (x, y) = (t.x + line[i].0 * k, t.y + line[i].1 * k)
+        let (px, py) = if i == 0u64 { (x, y) } else { (t.x + line[i - 1u64].0 * k, t.y + line[i - 1u64].1 * k) }
+        let d = std.f32.sqrt((x - px) * (x - px) + (y - py) * (y - py))
+        while left <= d {
+            if count > 12000u64 { return }
+            let u = if d > 0.0 { left / d } else { 0.0 }
+            l.ops.push(.Shape(paper.Shape { x: px + (x - px) * u - w / 2.0, y: py + (y - py) * u - w / 2.0, w, h: w, fill: color, radius: w / 2.0 }))
+            count += 1u64
+            left += step
+        }
+        left -= d
+    }
+}

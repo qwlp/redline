@@ -1,0 +1,189 @@
+/// Reads handwritten sums. Each sign is compared, as a cloud of points, with ones drawn here.
+namespace math
+
+
+/// The signs known, as lines through points in a box of ten; `|` starts another line.
+priv const SIGNS: [(str, str); 42] = [
+    ("0", "5,0 2,2 1,5 2,8 5,10 8,8 9,5 8,2 5,0"), ("1", "5,0 5,10"), ("1", "3,3 5,0 5,10"), ("2", "1,2 3,0 6,0 8,2 7,5 4,7 1,10 8,10")
+    ("3", "1,1 4,0 7,1 7,3 4,5 7,6 8,8 5,10 1,9"), ("4", "6,0 1,7 9,7|6,0 6,10"), ("4", "2,0 1,5 8,5|7,0 6,10"), ("5", "2,0 2,4 5,4 8,6 7,9 4,10 1,9|2,0 8,0"), ("5", "8,0 2,0 2,4 5,4 8,6 7,9 4,10 1,9")
+    ("6", "7,0 3,3 1,7 3,10 6,10 8,8 6,6 2,6"), ("7", "1,0 8,0 4,10"), ("7", "1,0 8,0 4,10|3,5 7,5"), ("8", "7,2 5,0 2,2 4,4 7,7 5,10 2,8 4,5 7,2"), ("9", "8,3 5,0 2,2 3,5 7,4 8,1 8,5 6,10"), ("9", "8,1 4,0 2,3 4,5 8,3 8,1 8,10")
+    ("+", "5,0 5,10|0,5 10,5"), ("-", "0,5 10,5"), ("=", "0,3 10,3|0,7 10,7"), ("x", "0,0 8,10|8,0 0,10"), ("x", "0,1 3,1 5,9 8,9|8,0 0,10"), ("y", "0,0 4,5|8,0 1,10"), ("y", "0,0 1,5 5,5 7,0 7,8 4,10 1,9")
+    ("(", "6,0 3,3 3,7 6,10"), (")", "3,0 6,3 6,7 3,10"), ("/", "7,0 2,10"), ("√", "0,6 2,5 4,10 8,0 16,0"), ("a", "8,2 4,1 1,4 2,8 5,8 8,3 8,9"), ("b", "2,0 2,10 6,9 8,6 5,4 2,6")
+    ("n", "1,3 1,10 1,5 4,3 7,4 7,10"), ("z", "1,0 8,0 1,10 8,10"), ("π", "0,2 10,2|3,2 3,10|7,2 7,10"), ("∫", "8,1 6,0 5,3 5,7 4,10 2,9"), ("∑", "8,0 1,0 5,5 1,10 8,10"), ("∞", "5,5 2,2 0,5 2,8 5,5 8,2 10,5 8,8 5,5")
+    (">", "1,0 8,5 1,10"), ("<", "8,0 1,5 8,10"), ("c", "7,2 4,0 1,3 1,7 4,10 7,8"), ("k", "2,0 2,10|7,3 2,6 7,10"), ("t", "4,0 4,9 6,10|1,3 7,3"), ("θ", "5,0 2,2 1,5 2,8 5,10 8,8 9,5 8,2 5,0|1,5 9,5"), ("α", "9,2 6,8 3,9 1,6 3,2 6,3 9,9"), ("±", "5,0 5,7|1,3 9,3|1,10 9,10")
+]
+
+priv const DOTS: u64 = 24u64
+
+/// Points spread evenly along the strokes, moved to the middle and made one size.
+priv fn cloud(all: Vec<Vec<(f32, f32)>>) -> Vec<(f32, f32)> {
+    let long: f32 = 0.0
+    for s in all { for i in 1..s.len() { long += far(s[i - 1u64], s[i]) } }
+    let out: Vec<(f32, f32)> = []
+    let step = std.num.max(long / DOTS.to_f32(), 0.0001)
+    for s in all {
+        let left = step / 2.0
+        for i in 1..s.len() {
+            let (a, b) = (s[i - 1u64], s[i])
+            let d = far(a, b)
+            let at = left
+            while at <= d && out.len() < DOTS { let t = at / std.num.max(d, 0.00001); out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)); at += step }
+            left = at - d
+        }
+    }
+    let end: (f32, f32) = if all.is_empty() || all[all.len() - 1u64].is_empty() { (0.0, 0.0) } else { let s: view Vec<(f32, f32)> = all[all.len() - 1u64]; s[s.len() - 1u64] }
+    while out.len() < DOTS { out.push(end) }
+    let b = bounds(all)
+    let size = std.num.max(std.num.max(b.2 - b.0, b.3 - b.1), 0.0001)
+    let (mx, my): (f32, f32) = (0.0, 0.0)
+    for p in out { mx += p.0; my += p.1 }
+    let n = out.len().to_f32()
+    for p in mut out { p.0 = (p.0 - mx / n) / size; p.1 = (p.1 - my / n) / size }
+    out
+}
+
+priv fn far(a: (f32, f32), b: (f32, f32)) -> f32 { let (x, y) = (a.0 - b.0, a.1 - b.1); std.f32.sqrt(x * x + y * y) }
+
+/// Left, top, right and bottom.
+pub fn bounds(all: Vec<Vec<(f32, f32)>>) -> (f32, f32, f32, f32) {
+    let b: (f32, f32, f32, f32) = (1.0e9, 1.0e9, -1.0e9, -1.0e9)
+    for s in all { for p in s { b = (std.num.min(b.0, p.0), std.num.min(b.1, p.1), std.num.max(b.2, p.0), std.num.max(b.3, p.1)) } }
+    b
+}
+
+/// How far apart two clouds are, matching each point with the nearest one still free.
+priv fn apart(a: Vec<(f32, f32)>, b: Vec<(f32, f32)>, from: u64) -> f32 {
+    let used: Vec<bool> = []
+    for _ in 0..DOTS { used.push(false) }
+    let sum: f32 = 0.0
+    for k in 0..DOTS {
+        let i = (from + k) % DOTS
+        let best: (f32, u64) = (1.0e9, 0u64)
+        for j in 0..DOTS { if !used[j] { let d = far(a[i], b[j]); if d < best.0 { best = (d, j) } } }
+        used[best.1] = true
+        // The first matches are the freest, so they weigh the most.
+        sum += best.0 * (1.0 - k.to_f32() / DOTS.to_f32())
+    }
+    sum
+}
+
+pub fn drawn_sign(t: str) -> Vec<Vec<(f32, f32)>> {
+    let out: Vec<Vec<(f32, f32)>> = []
+    for s in t.split("|") {
+        let one: Vec<(f32, f32)> = []
+        for p in s.split(" ") { let q = p.split(","); if q.len() == 2u64 { one.push((((try std.num.parse_f64(q[0u64])).ok() ?? 0.0).to_f32(), ((try std.num.parse_f64(q[1u64])).ok() ?? 0.0).to_f32())) } }
+        out.push(move one)
+    }
+    out
+}
+
+/// The sign some strokes look most like, or nothing when they look like none.
+pub fn sign_of(all: Vec<Vec<(f32, f32)>>) -> Option<str> {
+    let mine = cloud(all)
+    let best: (f32, u64) = (1.0e9, 0u64)
+    for i in 0..SIGNS.len() {
+        let drawn = drawn_sign(SIGNS[i].1)
+        // A tall thin sign is never a wide flat one.
+        if std.f32.abs(lean(drawn) - lean(all)) > 0.3 { continue }
+        let other = cloud(drawn)
+        for from in [0u64, 12u64] { let d = std.num.min(apart(mine, other, from), apart(other, mine, from)); if d < best.0 { best = (d, i) } }
+    }
+    if best.0 > 2.6 { .None } else { .Some(SIGNS[best.1].0.clone()) }
+}
+
+/// How wide strokes are for their size: 0 upright, 1 flat.
+priv fn lean(all: Vec<Vec<(f32, f32)>>) -> f32 { let b = bounds(all); (b.2 - b.0) / std.num.max(b.2 - b.0 + b.3 - b.1, 0.0001) }
+
+/// Strokes that make up one sign, with their box.
+struct Mark { all: Vec<Vec<(f32, f32)>>, x0: f32, y0: f32, x1: f32, y1: f32 }
+
+priv fn mark(move all: Vec<Vec<(f32, f32)>>) -> Mark { let b = bounds(all); Mark { all: move all, x0: b.0, y0: b.1, x1: b.2, y1: b.3 } }
+
+priv fn flat(m: Mark) -> bool { m.all.len() == 1u64 && m.x1 - m.x0 > (m.y1 - m.y0) * 4.0 }
+
+/// Everything written, as a line the equation reader understands. Fails on a sign that isn't known.
+pub fn read_hand(strokes: Vec<Vec<(f32, f32)>>) -> Result<str, str> { read_marks(strokes, 0u32) }
+
+priv fn read_marks(strokes: Vec<Vec<(f32, f32)>>, deep: u32) -> Result<str, str> {
+    if deep > 6u32 || strokes.is_empty() { return .Ok("") }
+    let whole = bounds(strokes)
+    let tall = std.num.max(whole.3 - whole.1, 1.0)
+    let ones: Vec<Mark> = []
+    for s in strokes { if !s.is_empty() { ones.push(mark([s.clone()])) } }
+    // The longest bar with something over and under it is a fraction's.
+    let bar: Option<u64> = .None
+    for i in 0..ones.len() {
+        if !flat(ones[i]) { continue }
+        let (up, down) = (false, false)
+        for j in 0..ones.len() {
+            let mid = (ones[j].x0 + ones[j].x1) / 2.0
+            if j == i || mid < ones[i].x0 || mid > ones[i].x1 { continue }
+            // An equals sign is two bars, not a fraction.
+            if flat(ones[j]) && ones[j].x1 - ones[j].x0 > (ones[i].x1 - ones[i].x0) * 0.6 { continue }
+            if ones[j].y1 <= ones[i].y1 + 1.0 { up = true } else if ones[j].y0 >= ones[i].y0 - 1.0 { down = true }
+        }
+        if up && down { if bar is .Some(k) { if ones[i].x1 - ones[i].x0 > ones[k].x1 - ones[k].x0 { bar = .Some(i) } } else { bar = .Some(i) } }
+    }
+    if bar is .Some(k) {
+        let (left, right, over, under): (Vec<Vec<(f32, f32)>>, Vec<Vec<(f32, f32)>>, Vec<Vec<(f32, f32)>>, Vec<Vec<(f32, f32)>>) = ([], [], [], [])
+        for j in 0..ones.len() {
+            if j == k { continue }
+            let mid = (ones[j].x0 + ones[j].x1) / 2.0
+            let s = ones[j].all[0u64].clone()
+            if mid < ones[k].x0 { left.push(move s) } else if mid > ones[k].x1 { right.push(move s) } else if (ones[j].y0 + ones[j].y1) / 2.0 < (ones[k].y0 + ones[k].y1) / 2.0 { over.push(move s) } else { under.push(move s) }
+        }
+        let parts: Vec<str> = []
+        for q in [left, over, under, right] { match read_marks(q, deep + 1u32) { .Err(m) => return .Err(m), .Ok(t) => parts.push(move t) } }
+        return .Ok("${parts[0u64]}(${parts[1u64]})/(${parts[2u64]})${parts[3u64]}")
+    }
+    ones.sort_by_key() { m => (m.x0 * 16.0).to_i64() }
+    // Strokes that cross or stand over one another belong together.
+    let marks: Vec<Mark> = []
+    for m in ones {
+        let n = marks.len()
+        let joins = false
+        if n > 0u64 {
+            let p: view Mark = marks[n - 1u64]
+            // The narrower one's middle falls within the wider one.
+            let (thin, wide) = if m.x1 - m.x0 < p.x1 - p.x0 { ((m.x0 + m.x1) / 2.0, (p.x0, p.x1)) } else { ((p.x0 + p.x1) / 2.0, (m.x0, m.x1)) }
+            let gap = std.num.max(p.y0, m.y0) - std.num.min(p.y1, m.y1)
+            let size = std.num.max(std.num.max(p.y1 - p.y0, m.y1 - m.y0), std.num.max(p.x1 - p.x0, m.x1 - m.x0) * 0.6)
+            joins = thin > wide.0 && thin < wide.1 && gap < size * 0.7 && !(p.all.len() == 1u64 && sign_of(p.all) == .Some("√"))
+        }
+        if joins { let p = marks.try_pop() ?? break; let Mark { all, .. } = move p; all.push(m.all[0u64].clone()); marks.push(mark(move all)) } else { marks.push(mark([m.all[0u64].clone()])) }
+    }
+    let out = ""
+    // The line the main signs stand on, for telling what is raised or lowered.
+    let base: Option<(f32, f32)> = .None
+    let i: u64 = 0u64
+    while i < marks.len() {
+        let m: view Mark = marks[i]
+        let (w, h) = (m.x1 - m.x0, m.y1 - m.y0)
+        i += 1u64
+        if std.num.max(w, h) < tall * 0.08 { out.push("."); continue }
+        let t = sign_of(m.all) ?? return .Err("Part of the writing can't be read")
+        if t == "√" {
+            let under: Vec<Vec<(f32, f32)>> = []
+            while i < marks.len() && marks[i].x0 < m.x1 { for s in marks[i].all { under.push(s.clone()) }; i += 1u64 }
+            match read_marks(under, deep + 1u32) { .Err(e) => return .Err(e), .Ok(x) => out.push("√($x)") }
+            base = .None
+            continue
+        }
+        if base is .Some(b) {
+            let mid = (m.y0 + m.y1) / 2.0
+            let high = b.1 - b.0
+            if h < high * 0.8 && !flat(m) && t != "=" && (mid < b.0 + high * 0.22 || mid > b.1 - high * 0.05) {
+                // All that is raised by as much goes together.
+                let up = mid < b.0 + high * 0.22
+                let some: Vec<Vec<(f32, f32)>> = []
+                for s in m.all { some.push(s.clone()) }
+                while i < marks.len() { let q = (marks[i].y0 + marks[i].y1) / 2.0; if (if up { q < b.0 + high * 0.22 } else { q > b.1 - high * 0.05 }) { for s in marks[i].all { some.push(s.clone()) }; i += 1u64 } else { break } }
+                match read_marks(some, deep + 1u32) { .Err(e) => return .Err(e), .Ok(x) => out.push("${if up { "^" } else { "_" }}($x)") }
+                continue
+            }
+        }
+        out.push(t)
+        if t != "-" && t != "+" && t != "=" && t != "<" && t != ">" && t != "±" { base = .Some((m.y0, m.y1)) }
+    }
+    .Ok(move out)
+}

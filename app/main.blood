@@ -146,7 +146,11 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
         }
         if s.want is .Some(_) {
             let .Some(w) = std.mem.replace(mut s.want, .None) else { continue }
-            if needs_store(w.0) {
+            if is_pen(w.0) {
+                let given = std.mem.replace(mut s.given, engine.Args.none())
+                s.status = match s.pen_command(w.0, given) { .Ok(m) => m, .Err(m) => m }
+                if s.hand.until is .Some(_) { let _ = r.send(mut s, ui.app.MAIN, .Replay, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
+            } else if needs_store(w.0) {
                 let given = std.mem.replace(mut s.given, engine.Args.none())
                 match store_command(mut s.prefs, mut s.e, w.0, given) {
                     .Err(m) => s.status = move m
@@ -415,7 +419,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", e: move e
+        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", e: move e
         scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }
