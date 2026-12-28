@@ -21,6 +21,8 @@ view.zoom|View|Zoom|Zoom to||percent:Percent:n:100
 view.onePage|View|Zoom|One page||
 view.pageWidth|View|Zoom|Page width||
 view.darkMode|View|Window|Dark window||
+mailings.recipients|Mailings|Start|Choose recipients||path:List (CSV or tab-separated text):t:
+mailings.finish|Mailings|Finish|Merge to a file||path:New file:t:merged.docx;from:From record:n:1;to:To record, or empty for the last:t:
 tools.search|||Search|Alt+Q|
 "
 
@@ -69,7 +71,7 @@ pub fn ribbon(s: State, mut v: ui.View<Msg>) {
     let p = s.e.d.resolve_at(s.e.caret.para)
     let bar = v.style(ui.Style { bg: .Some(s.surface()), pad: ui.Insets.xy(8.0, 3.0) })
     v.col("ribbon", ui.Box { h: .Fixed { pt: BAR }, style: bar, gap: 3.0 }) { mut v =>
-        let tabs: Vec<str> = ["File", "Home", "Insert", "Design", "Layout", "References", "Review", "View"]
+        let tabs: Vec<str> = ["File", "Home", "Insert", "Design", "Layout", "References", "Mailings", "Review", "View"]
         if s.e.d.stories[s.e.active.to_u64()].kind is .Box && s.e.active != 0u32 { tabs.push("Shape") } else if s.e.has_selection() && s.e.object_here() is .Some(o) { if s.e.d.objects[o.1.to_u64()].media != 0u32 { tabs.push("Picture") } else if s.e.d.objects[o.1.to_u64()].drawing != 0u32 { tabs.push("Shape") } }
         if s.e.in_table() { tabs.push("Table") }
         v.row("tabs", ui.Box { h: .Fixed { pt: 26.0 }, gap: 2.0, align: .Center }) { mut v =>
@@ -332,7 +334,7 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
         }
         "file.exportPdf" => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())) }
         "file.print" => s.want = .Some((id.clone(), a.text("printer").trim().clone()))
-        "insert.picture" => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())) }
+        x if needs_files(x) => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())); s.given = engine.Args { m: a.m.clone() } }
         "file.new" => {
             if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Choose New again to lose the changes.") }
             s.want = .Some(("file.new", ""))

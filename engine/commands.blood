@@ -197,6 +197,26 @@ wordArt.style|Shape|Lettering|Lettering style||style:Style:c=blue/outline/orange
 wordArt.textFill|Shape|Lettering|Letter color||color:Color:k:2E5FA3;clear:Transparency %:n:0
 wordArt.textOutline|Shape|Lettering|Letter outline||color:Color:k:000000;width:Width (points):n:1
 wordArt.transform|Shape|Lettering|Bend||shape:Shape:c=straight/arch/wave/rising/bulge/fade right/triangle:arch
+mailings.start|Mailings|Start|Kind of mailing||kind:Kind:c=letters/labels/list:letters
+mailings.editRecipients|Mailings|Start|Edit recipients||do:Do:c=show/change/add/remove:show;record:Record:n:1;field:Column:t:;value:New value:t:
+mailings.filterRecipients|Mailings|Start|Filter||field:Column (empty uses all):t:;test:Test:c=is/is not/is less than/is more than/contains/is empty/is not empty:is;value:Value:t:
+mailings.sortRecipients|Mailings|Start|Sort||field:Column:t:;descending:Last first:b:no
+mailings.insertField|Mailings|Fields|Insert field||field:Column:t:
+mailings.addressBlock|Mailings|Fields|Address block||
+mailings.greetingLine|Mailings|Fields|Greeting line||
+mailings.rules|Mailings|Fields|Rules||rule:Rule:c=if then else/skip record if/next record if/next record/record number:if then else;field:Column:t:;test:Test:c=is/is not/is less than/is more than/is empty/is not empty:is;value:Value:t:;then:Then show:t:;else:Otherwise show:t:
+mailings.matchFields|Mailings|Fields|Match columns||part:Part:c=title/first name/last name/full name/company/address 1/address 2/city/region/postcode/country:first name;field:Column (empty forgets all):t:
+mailings.highlightFields|Mailings|Fields|Highlight fields||
+mailings.preview|Mailings|Preview|Preview||
+mailings.first|Mailings|Preview|First record||
+mailings.previous|Mailings|Preview|Previous record||
+mailings.next|Mailings|Preview|Next record||
+mailings.last|Mailings|Preview|Last record||
+mailings.goToRecord|Mailings|Preview|Go to record||record:Record:n:1
+mailings.findRecipient|Mailings|Preview|Find recipient||text:Find:t:
+mailings.checkErrors|Mailings|Preview|Check for errors||
+mailings.envelopes|Mailings|Create|Envelope||to:Address (/ starts a new line):t:;from:Return address:t:;size:Size:c=DL/C5/C6/10:DL
+mailings.labels|Mailings|Create|Labels||text:Text (empty uses the list):t:;columns:Across:n:3;rows:Down:n:7;width:Width (points):n:180;height:Height (points):n:108
 outline.promote|View|Outline|Promote|Alt+Shift+Left|
 outline.demote|View|Outline|Demote|Alt+Shift+Right|
 outline.demoteToBody|View|Outline|To body text||

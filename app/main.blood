@@ -151,8 +151,9 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                 }
             } else if w.0 == "file.exportPdf" || w.0 == "file.print" {
                 s.status = match export(mut s, w.1, w.0 == "file.print") { .Ok(m) => m, .Err(m) => m }
-            } else if w.0 == "insert.picture" {
-                s.status = match put_picture(mut s.e, w.1) { .Ok(m) => m, .Err(m) => m }
+            } else if needs_files(w.0) {
+                let given = std.mem.replace(mut s.given, engine.Args.none())
+                s.status = match file_command(mut s.e, w.0, given) { .Ok(m) => m, .Err(m) => m }
                 s.reveal()
             } else {
                 let story = s.e.active
@@ -345,7 +346,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 priv fn new_state(move e: engine.Editor) -> State {
     State {
         story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, typed: "", e: move e
-        scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None
+        scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }
 }

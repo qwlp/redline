@@ -43,6 +43,7 @@ pub struct Editor {
     pub brush: Option<(doc.CharProps, doc.ParaProps)>
     /// The last command, for Repeat.
     pub last: Option<(str, Map<str, str>)>
+    pub mail: Mail
     /// Story being edited; 0 is the body.
     pub active: u32
     pub aside: Aside
@@ -54,7 +55,7 @@ pub fn Editor.new(move d: doc.Document, move book: font.Book, move faces: layout
     let zero = doc.Pos { para: 0u64, at: 0u64 }
     let e = Editor {
         d: move d, l: layout.Layout.empty(), book: move book, faces: move faces
-        anchor: zero, caret: zero, goal: -1.0, pending: .None, group: 0u64, undo: [], redo: [], changed: false, path: "", author: "", query: Query { text: "", case: false, word: false }, today: Today { year: 2000i64, month: 1i64, day: 1i64, hour: 0i64, minute: 0i64 }, brush: .None, last: .None
+        anchor: zero, caret: zero, goal: -1.0, pending: .None, group: 0u64, undo: [], redo: [], changed: false, path: "", author: "", query: Query { text: "", case: false, word: false }, today: Today { year: 2000i64, month: 1i64, day: 1i64, hour: 0i64, minute: 0i64 }, brush: .None, last: .None, mail: Mail.new()
         active: 0u32, aside: Aside { paras: [], l: layout.Layout.empty() }, story_l: [], body_caret: zero
     }
     e.relayout()

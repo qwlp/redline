@@ -373,6 +373,7 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
         let o: view doc.Object = s.e.d.objects[c.object.to_u64()]
         match o.kind {
             .Field | .Note => {
+                if s.e.mail.highlight && s.window && (o.code.starts_with("MERGEFIELD") || o.code.starts_with("ADDRESSBLOCK") || o.code.starts_with("GREETINGLINE")) { v.shape(paper.Shape { x, y: base - size, w, h: size * 1.25, fill: 0xd0d0d0u32 }) }
                 if o.code.starts_with("PAGE") && !o.code.starts_with("PAGEREF") { paint_run(s, mut v, b.numbers.show(b.number), f.face, size, c, ink, x, base - lift, w, k) } else if o.code.starts_with("NUMPAGES") { paint_run(s, mut v, "${b.pages}", f.face, size, c, ink, x, base - lift, w, k) } else { paint_run(s, mut v, o.label, f.face, size, c, ink, x, base - lift, w, k) }
             }
             .Inline | .Block => {

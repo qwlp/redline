@@ -212,6 +212,17 @@ priv fn Package.theme(mut p: Package, d: doc.Document) fails { Error } {
     p.put(part, std.bytes.of_str(t))?
 }
 
+/// A field's code; what stands between braces is a field of its own.
+priv fn code_xml(code: str, rpr: str) -> str {
+    let out = ""
+    let parts = code.replace("}", "{").split("{")
+    for i in 0..parts.len() {
+        let one = "<w:r>$rpr<w:instrText xml:space=\"preserve\"> ${esc(parts[i].trim())} </w:instrText></w:r>"
+        out.push(if i % 2u64 == 0u64 { one } else { "<w:r>$rpr<w:fldChar w:fldCharType=\"begin\"/></w:r>$one<w:r>$rpr<w:fldChar w:fldCharType=\"end\"/></w:r>" })
+    }
+    out
+}
+
 /// `gone` marks text a tracked change deleted.
 priv fn write_text(mut out: std.bytes.Bytes, text: str, rpr: str, gone: bool) {
     let part = std.bytes.Bytes.new()
@@ -297,7 +308,7 @@ pub fn write_para(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, i: u64) 
                 .Field => {
                     let x: view doc.Object = d.objects[o]
                     if x.code == "footnoteRef" || x.code == "endnoteRef" { out.push_str("<w:r>$rpr<w:${x.code}/></w:r>") } else {
-                        out.push_str("<w:r>$rpr<w:fldChar w:fldCharType=\"begin\"/></w:r><w:r>$rpr<w:instrText xml:space=\"preserve\"> ${esc(x.code)} </w:instrText></w:r><w:r>$rpr<w:fldChar w:fldCharType=\"separate\"/></w:r>")
+                        out.push_str("<w:r>$rpr<w:fldChar w:fldCharType=\"begin\"/></w:r>${code_xml(x.code, rpr)}<w:r>$rpr<w:fldChar w:fldCharType=\"separate\"/></w:r>")
                         write_text(mut out, x.label, rpr, f.del != 0u32)
                         out.push_str("<w:r>$rpr<w:fldChar w:fldCharType=\"end\"/></w:r>")
                     }

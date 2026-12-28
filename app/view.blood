@@ -39,6 +39,8 @@ pub struct State {
     pub grab: Option<Grab>
     /// Work for the main loop, which has file access: a command and its file.
     pub want: Option<(str, str)>
+    /// What else that command was given.
+    pub given: engine.Args
     pub commands: Vec<engine.Command>
     pub keys: Map<str, str>
     pub tab: str

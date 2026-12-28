@@ -25,8 +25,8 @@ priv fn run_commands(args: Vec<str>) -> u8 needs { std.sys.Host } {
     for i in 3..args.len() {
         let (id, a) = parse_call(args[i])
         let fonts = e.d.fonts.len()
-        if id == "insert.picture" {
-            if put_picture(mut e, a.text("path")) is .Err(m) { std.sys.Stdio.eprintln("$id: $m"); return 1u8 }
+        if needs_files(id) {
+            match file_command(mut e, id, a) { .Err(m) => { std.sys.Stdio.eprintln("$id: $m"); return 1u8 }, .Ok(m) => if !m.is_empty() { say("$id: $m") } }
             continue
         }
         match e.run(id, a) {

@@ -1,0 +1,33 @@
+/// Copies of paragraphs with tables of their own.
+namespace doc
+
+/// The same paragraphs again. Tables among them are made anew, so changing one copy leaves the other.
+pub fn Document.copy_paras(mut d: Document, paras: Vec<Para>) -> Vec<Para> {
+    let tables: Map<u32, u32> = Map.new()
+    let cells: Map<u32, u32> = Map.new()
+    let out: Vec<Para> = []
+    for p in paras {
+        let q = p.clone()
+        q.rev = d.stamp()
+        if p.cell != 0u32 {
+            let t = d.cells[p.cell.to_u64()].table
+            if tables.lookup(t) is .None {
+                let n = d.tables.len().to_u32()
+                tables.insert(t, n)
+                let c = d.tables[t.to_u64()].clone()
+                for r in mut c.rows { for k in mut r.cells {
+                    let one = d.cells[k.to_u64()].duplicate()
+                    one.table = n
+                    d.cells.push(move one)
+                    let to = (d.cells.len() - 1u64).to_u32()
+                    cells.insert(k, to)
+                    k = to
+                } }
+                d.tables.push(move c)
+            }
+            q.cell = cells.lookup(p.cell) ?? 0u32
+        }
+        out.push(move q)
+    }
+    out
+}

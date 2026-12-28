@@ -13,7 +13,11 @@ pub fn Editor.insert_table(mut e: Editor, rows: u64, cols: u64) {
     let s = e.d.section_at(at)
     let p = e.d.new_table(at, std.num.clamp(rows, 1u64, 500u64), std.num.clamp(cols, 1u64, 63u64), std.num.max(s.width - s.left - s.right, 1440i32))
     e.did(move p)
-    e.set_caret(doc.Pos { para: at + 1u64, at: 0u64 }, false)
+    // The table takes an empty line's place when another line follows it.
+    let end = e.d.table_range(at + 1u64).1
+    let spare = e.d.paras[at].text.is_empty() && e.d.paras[at].props.section == 0u32 && end < e.d.paras.len() && e.d.paras[end].cell == 0u32
+    if spare { e.put(at, 1u64, []); e.join_steps(2u64) }
+    e.set_caret(doc.Pos { para: if spare { at } else { at + 1u64 }, at: 0u64 }, false)
 }
 
 priv fn empty_like(c: doc.Cell) -> doc.Cell {

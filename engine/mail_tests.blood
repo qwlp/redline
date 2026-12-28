@@ -1,0 +1,25 @@
+namespace engine
+
+test "a list's quotes, separators and blank lines are read as spreadsheets write them" {
+    let r = read_rows("Name;Note\r\n\"Ann \"\"A\"\" Lee\";\"one; two\nthree\"\r\n\r\n;x\n")
+    assert r.len() == 3u64
+    assert r[1u64][0u64] == "Ann \"A\" Lee" && r[1u64][1u64] == "one; two\nthree"
+    assert r[2u64][0u64].is_empty() && r[2u64][1u64] == "x"
+}
+
+test "merging fills every record, follows rules, and leaves the document as it was" {
+    let e = start("Dear ")
+    let _ = e.run("mailings.recipients", Args.none().with("data", "First Name,City,Age\nAnn,Oslo,30\nBo,Rome,9\nCy,Oslo,41\n"))
+    let _ = e.run("mailings.insertField", Args.none().with("field", "first name"))
+    let _ = e.run("mailings.rules", Args.none().with("rule", "if then else").with("field", "City").with("value", "oslo").with("then", " NORTH").with("else", " SOUTH"))
+    let _ = e.run("mailings.rules", Args.none().with("rule", "skip record if").with("field", "Age").with("test", "is less than").with("value", "10"))
+    let _ = e.run("mailings.sortRecipients", Args.none().with("field", "Age").with("descending", "yes"))
+    let made = e.merged(0u64, 3u64)
+    assert made.len() == 2u64
+    assert made[0u64].text == "Dear Cy NORTH" && made[1u64].text == "Dear Ann NORTH"
+    // The rule's inner field is still one after a file.
+    let d = again(mut e)
+    let rules: u64 = 0u64
+    for o in d.objects { if o.code.starts_with("IF {MERGEFIELD City}") { rules += 1u64 } }
+    assert rules == 1u64
+}

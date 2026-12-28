@@ -285,7 +285,7 @@ pub fn Reader.picture(mut r: Reader, raw: str) -> (u32, f32, f32) {
 }
 
 /// Fields whose result we work out or show as one piece.
-priv const FIELDS: [str; 29] = ["PAGE", "NUMPAGES", "SECTIONPAGES", "SECTION", "DATE", "TIME", "CREATEDATE", "SAVEDATE", "PRINTDATE", "FILENAME", "AUTHOR", "TITLE", "SUBJECT", "KEYWORDS", "SEQ", "PAGEREF", "STYLEREF", "MERGEFIELD", "DOCPROPERTY", "NUMWORDS", "NUMCHARS", "USERNAME", "COMMENTS", "LASTSAVEDBY", "EDITTIME", "QUOTE", "XE", "TA", "CITATION"]
+priv const FIELDS: [str; 38] = ["PAGE", "NUMPAGES", "SECTIONPAGES", "SECTION", "DATE", "TIME", "CREATEDATE", "SAVEDATE", "PRINTDATE", "FILENAME", "AUTHOR", "TITLE", "SUBJECT", "KEYWORDS", "SEQ", "PAGEREF", "STYLEREF", "MERGEFIELD", "DOCPROPERTY", "NUMWORDS", "NUMCHARS", "USERNAME", "COMMENTS", "LASTSAVEDBY", "EDITTIME", "QUOTE", "XE", "TA", "CITATION", "IF", "NEXT", "NEXTIF", "SKIPIF", "MERGEREC", "MERGESEQ", "ADDRESSBLOCK", "GREETINGLINE", "ASK"]
 
 pub fn known_field(code: str) -> bool {
     let word = code.trim().split(" ")[0u64].upper()
@@ -309,6 +309,9 @@ pub fn Reader.fold_fields(mut r: Reader, mut b: Build) {
             let code = ""
             let label = ""
             let shown = false
+            // Fields inside a rule are written into its code between braces.
+            let depth: u64 = 0u64
+            let hush = false
             let format = r.d.formats[s.format.to_u64()]
             let k = i + 1u64
             let at = s.end.to_u64()
@@ -317,10 +320,11 @@ pub fn Reader.fold_fields(mut r: Reader, mut b: Build) {
                 let f = r.d.formats[spans[k].format.to_u64()]
                 let q: view doc.Object = r.d.objects[f.object.to_u64()]
                 if f.object == 0u32 {
+                    if hush { at = spans[k].end.to_u64(); k += 1u64; continue }
                     if !shown { break }
                     if label.is_empty() { format = f }
                     label.push(old[at..spans[k].end.to_u64()])
-                } else if q.raw.contains("w:fldCharType=\"end\"") { end = k; break } else if q.raw.contains("w:fldCharType=\"separate\"") { shown = true } else if q.raw.contains("<w:instrText") {
+                } else if q.raw.contains("w:fldCharType=\"begin\"") && !shown { depth += 1u64; code.push("{") } else if q.raw.contains("w:fldCharType=\"end\"") && depth > 0u64 { depth -= 1u64; hush = false; code = "${code.replace("{ ", "{").trim()}}" } else if q.raw.contains("w:fldCharType=\"separate\"") && depth > 0u64 { hush = true } else if q.raw.contains("w:fldCharType=\"end\"") { end = k; break } else if q.raw.contains("w:fldCharType=\"separate\"") { shown = true } else if q.raw.contains("<w:instrText") {
                     let .Some(p) = (try q.raw.find("<w:instrText")).ok() else { break }
                     let t = q.raw[p..q.raw.len()].clone()
                     let a = (t.find(">") ?? 0u64) + 1u64

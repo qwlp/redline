@@ -1,0 +1,428 @@
+/// Letters, envelopes and labels made from a list of people.
+namespace engine
+
+pub struct Mail {
+    pub kind: str
+    /// The list's file, columns and rows.
+    pub path: str
+    pub fields: Vec<str>
+    pub rows: Vec<Vec<str>>
+    /// Rows that are used, in order.
+    pub order: Vec<u64>
+    pub filter: (str, str, str)
+    pub sort: (str, bool)
+    /// Record shown, from 0, while previewing.
+    pub at: u64
+    pub preview: bool
+    pub highlight: bool
+    /// Columns chosen by hand for parts of an address.
+    pub matched: Map<str, str>
+}
+
+pub fn Mail.new() -> Mail { Mail { kind: "letters", path: "", fields: [], rows: [], order: [], filter: ("", "", ""), sort: ("", false), at: 0u64, preview: false, highlight: false, matched: Map.new() } }
+
+/// Reads a table of text with commas, semicolons or tabs between its columns.
+pub fn read_rows(text: str) -> Vec<Vec<str>> {
+    let t = if text.starts_with("\u{feff}") { text[3u64..text.len()].clone() } else { text.clone() }
+    let head = (try t.find("\n")).ok() ?? t.len()
+    let gap: u8 = 44u8
+    let most: u64 = 0u64
+    for c in [9u8, 44u8, 59u8] { let n: u64 = 0u64; for i in 0..head { if t.byte(i) == c { n += 1u64 } }; if n > most { most = n; gap = c } }
+    let out: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let cell = ""
+    let quoted = false
+    let from: u64 = 0u64
+    let i: u64 = 0u64
+    while i < t.len() {
+        let b = t.byte(i)
+        if quoted {
+            if b == 34u8 {
+                cell.push(t[from..i])
+                if i + 1u64 < t.len() && t.byte(i + 1u64) == 34u8 { cell.push("\""); i += 1u64 } else { quoted = false }
+                from = i + 1u64
+            }
+        } else if b == 34u8 && from == i && cell.is_empty() { quoted = true; from = i + 1u64 } else if b == gap || b == 10u8 {
+            cell.push(t[from..i])
+            row.push(cell.replace("\r", "").trim().clone())
+            cell = ""
+            from = i + 1u64
+            if b == 10u8 { out.push(std.mem.take(mut row)) }
+        }
+        i += 1u64
+    }
+    if from < t.len() { cell.push(t[from..t.len()]) }
+    if !cell.is_empty() || !row.is_empty() { row.push(cell.replace("\r", "").trim().clone()); out.push(move row) }
+    let kept: Vec<Vec<str>> = []
+    for r in move out { let any = false; for c in r { if !c.is_empty() { any = true } }; if any { kept.push(move r) } }
+    kept
+}
+
+priv fn Mail.column(m: Mail, name: str) -> Option<u64> {
+    let want = name.trim().lower().replace("_", " ")
+    for i in 0..m.fields.len() { if m.fields[i].lower().replace("_", " ") == want { return .Some(i) } }
+    .None
+}
+
+pub fn Mail.value(m: Mail, name: str, record: u64) -> str {
+    if record >= m.order.len() { return "" }
+    let i = m.column(name) ?? return ""
+    let r: view Vec<str> = m.rows[m.order[record]]
+    if i < r.len() { r[i].clone() } else { "" }
+}
+
+priv const PARTS: [(str, str); 11] = [("title", "title|courtesy title|prefix|salutation"), ("first name", "first name|firstname|first|given name|forename"), ("last name", "last name|lastname|last|surname|family name"), ("full name", "name|full name|contact"), ("company", "company|company name|organisation|organization"), ("address 1", "address 1|address1|address|street|address line 1"), ("address 2", "address 2|address2|address line 2"), ("city", "city|town"), ("region", "state|region|county|province"), ("postcode", "zip|zip code|postal code|postcode|post code"), ("country", "country|country or region")]
+
+/// A part of an address, from the column chosen for it or one with a usual name.
+priv fn Mail.part(m: Mail, part: str, record: u64) -> str {
+    if m.matched.lookup(part) is .Some(c) { return m.value(c, record) }
+    for p in PARTS { if p.0 == part { for n in p.1.split("|") { if m.column(n) is .Some(_) { return m.value(n, record) } } } }
+    ""
+}
+
+priv fn spaced(parts: Vec<str>, gap: str) -> str { let t = ""; for p in parts { if !p.is_empty() { t.push(if t.is_empty() { "" } else { gap }); t.push(p) } }; t }
+
+priv fn Mail.person(m: Mail, i: u64) -> str {
+    let n = spaced([m.part("title", i), m.part("first name", i), m.part("last name", i)], " ")
+    if n.is_empty() { m.part("full name", i) } else { n }
+}
+
+/// What a merge field becomes for a record, or `None` for a field that isn't one.
+priv fn Mail.shows(m: Mail, code: str, i: u64) -> Option<str> {
+    let w = code.trim().split(" ")
+    match w[0u64].upper() {
+        "MERGEFIELD" => .Some(m.value(field_name(code), i))
+        "ADDRESSBLOCK" => {
+            let town = spaced([m.part("city", i), spaced([m.part("region", i), m.part("postcode", i)], " ")], ", ")
+            .Some(spaced([m.person(i), m.part("company", i), m.part("address 1", i), m.part("address 2", i), town, m.part("country", i)], "\u{b}"))
+        }
+        "GREETINGLINE" => {
+            let last = spaced([m.part("title", i), if m.part("title", i).is_empty() { m.part("first name", i) } else { m.part("last name", i) }], " ")
+            let who = if last.is_empty() { m.part("full name", i) } else { last }
+            .Some(if who.is_empty() { "Dear Sir or Madam," } else { "Dear $who," })
+        }
+        "MERGEREC" => .Some("${i + 1u64}")
+        "IF" => .Some(if m.holds(code, i) { quoted_part(code, 1u64) } else { quoted_part(code, 2u64) })
+        "NEXT" | "NEXTIF" | "SKIPIF" => .Some("")
+        _ => .None
+    }
+}
+
+priv fn field_name(code: str) -> str {
+    let t = code.trim()[10u64..code.trim().len()].trim().clone()
+    if t.starts_with("\"") { return quoted(t, "") }
+    let end = (try t.find(" \\")).ok() ?? t.len()
+    t[0u64..end].trim().clone()
+}
+
+/// The `n`th quoted piece of a rule: what it compares with, then what each answer shows.
+priv fn quoted_part(code: str, n: u64) -> str {
+    let after = (try code.find("}")).ok() ?? 0u64
+    let tail = code[after..code.len()].clone()
+    let p = tail.split("\"")
+    let k = n * 2u64 + 1u64
+    if k < p.len() { p[k].clone() } else { "" }
+}
+
+/// Whether a rule such as `IF {MERGEFIELD City} = "Oslo" "a" "b"` holds.
+priv fn Mail.holds(m: Mail, code: str, i: u64) -> bool {
+    let (a, z) = ((try code.find("{")).ok() ?? return false, (try code.find("}")).ok() ?? return false)
+    let left = m.shows(code[a + 1u64..z], i) ?? ""
+    let rest = code[z + 1u64..code.len()].trim().clone()
+    let sign = rest[0u64..(try rest.find("\"")).ok() ?? rest.len()].trim().clone()
+    compares(left, sign, quoted_part(code, 0u64))
+}
+
+priv fn compares(a: str, sign: str, b: str) -> bool {
+    let (x, y) = (a.trim().lower(), b.trim().lower())
+    let n = std.num.parse_f64(x) catch { std.Malformed { .. } => 0.0 / 0.0 }
+    let k = std.num.parse_f64(y) catch { std.Malformed { .. } => 0.0 / 0.0 }
+    let numbers = n == n && k == k
+    let less = if numbers { n < k } else { x < y }
+    let same = if numbers { n == k } else { x == y }
+    match sign { "=" => same, "<>" => !same, "<" => less, ">" => !less && !same, "<=" => less || same, ">=" => !less, "contains" => x.contains(y), "is empty" => x.is_empty(), "is not empty" => !x.is_empty(), _ => false }
+}
+
+priv fn sign_named(t: str) -> str { match t { "is not" => "<>", "is less than" => "<", "is more than" => ">", "contains" | "is empty" | "is not empty" => t.clone(), _ => "=" } }
+
+/// Works out which rows are used, and in what order.
+priv fn Mail.arrange(mut m: Mail) {
+    let out: Vec<u64> = []
+    let by = m.column(m.filter.0)
+    for i in 0..m.rows.len() {
+        let v = if by is .Some(c) { if c < m.rows[i].len() { m.rows[i][c].clone() } else { "" } } else { "" }
+        if by is .None || compares(v, m.filter.1, m.filter.2) { out.push(i) }
+    }
+    if m.column(m.sort.0) is .Some(c) {
+        let keys: Vec<(str, u64)> = []
+        for i in out { let v = if c < m.rows[i].len() { m.rows[i][c].clone() } else { "" }; let n = std.num.parse_u64(v) ?? 0u64; keys.push((if n > 0u64 { "${1000000000000u64 + n}" } else { v.lower() }, i)) }
+        keys.sort_by_key() { k => k.0.clone() }
+        out.clear()
+        for k in keys { out.push(k.1) }
+        if m.sort.1 { out.reverse() }
+    }
+    m.order = move out
+    m.at = 0u64
+}
+
+/// Sets what merge fields show: names, or the previewed record.
+pub fn Editor.show_record(mut e: Editor) {
+    for i in 1..e.d.objects.len() {
+        if !(e.d.objects[i].kind is .Field) { continue }
+        let code = e.d.objects[i].code.clone()
+        if e.mail.shows(code, 0u64) is .None { continue }
+        let word = code.trim().split(" ")[0u64].upper()
+        let now = if e.mail.preview { (e.mail.shows(code, e.mail.at) ?? "").replace("\u{b}", ", ") } else { match word { "MERGEFIELD" => "\u{ab}${field_name(code)}\u{bb}", "ADDRESSBLOCK" => "\u{ab}Address block\u{bb}", "GREETINGLINE" => "\u{ab}Greeting line\u{bb}", "MERGEREC" => "\u{ab}Record number\u{bb}", _ => "\u{ab}${word.lower()}\u{bb}" } }
+        e.d.objects[i].label = move now
+    }
+    e.relayout()
+}
+
+/// One copy of the body with its fields filled in. `i` moves on at each "next record" rule.
+/// `None` when a rule leaves this record out.
+priv fn Editor.fill(mut e: Editor, body: Vec<doc.Para>, mut i: u64) -> Option<Vec<doc.Para>> {
+    let copy = e.d.copy_paras(body)
+    let out: Vec<doc.Para> = []
+    for p in copy {
+        let q = p.cut(0u64, 0u64)
+        q.spans.clear()
+        let from: u64 = 0u64
+        for s in p.spans {
+            let end = s.end.to_u64()
+            let f = e.d.formats[s.format.to_u64()]
+            let o = f.object.to_u64()
+            let v: Option<str> = if o != 0u64 && e.d.objects[o].kind is .Field { e.mail.shows(e.d.objects[o].code, i) } else { .None }
+            if v is .Some(t) {
+                let code = e.d.objects[o].code.trim().upper()
+                if code.starts_with("SKIPIF") && e.mail.holds(e.d.objects[o].code, i) { return .None }
+                if code == "NEXT" || (code.starts_with("NEXTIF") && e.mail.holds(e.d.objects[o].code, i)) { i += 1u64 }
+                let k = e.d.intern(doc.CharProps { object: 0u32, ..f })
+                if !t.is_empty() { doc.join(mut q, new_para(t.replace("\n", "\u{b}"), 0u32, k)) }
+            } else { doc.join(mut q, p.cut(from, end)) }
+            from = end
+        }
+        if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: 0u32 }) }
+        out.push(move q)
+    }
+    .Some(move out)
+}
+
+/// Every record's copy, one after another. A section each, unless they make a list.
+pub fn Editor.merged(mut e: Editor, from: u64, to: u64) -> Vec<doc.Para> {
+    let body: Vec<doc.Para> = []
+    for p in e.d.paras { body.push(p.clone()) }
+    // Each copy is a section that starts a page of its own, even if the first one would run on.
+    let list = e.mail.kind == "list"
+    let end = body.len() - 1u64
+    let whole = body[end].props.section
+    if !list {
+        if whole == 0u32 { let k = doc.Section { changed: true, ..e.d.section_at(end) }; e.d.sections.push(k); whole = (e.d.sections.len() - 1u64).to_u32(); body[end].props.section = whole }
+        let first = whole
+        for p in body { if p.props.section != 0u32 { first = p.props.section; break } }
+        let k = e.d.sections[first.to_u64()]
+        if k.begins != .NextPage {
+            e.d.sections.push(doc.Section { begins: .NextPage, changed: true, ..k })
+            let n = (e.d.sections.len() - 1u64).to_u32()
+            for p in mut body { if p.props.section == first { p.props.section = n } }
+        }
+    }
+    let out: Vec<doc.Para> = []
+    let i = from
+    while i < to {
+        let at = i
+        if e.fill(body, mut i) is .Some(made) {
+            if list && at + 1u64 < to { let n = made.len(); made[n - 1u64].props.section = 0u32 }
+            for p in move made { out.push(move p) }
+        }
+        i += 1u64
+    }
+    out
+}
+
+pub fn Editor.run_mail(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let base = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }
+    let some = !e.mail.fields.is_empty()
+    match id {
+        "mailings.start" => { e.mail.kind = a.text("kind").clone(); return done() }
+        "mailings.envelopes" => return e.envelope(a)
+        "mailings.labels" => return e.labels(a)
+        "mailings.highlightFields" => { e.mail.highlight = !e.mail.highlight; return done() }
+        "mailings.recipients" => {
+            // The window reads the file and passes on what is in it.
+            let rows = read_rows(a.text("data"))
+            if rows.len() < 2u64 { return .Err("That list needs a first row of names and at least one more row") }
+            let fields = rows[0u64].clone()
+            for i in 0..fields.len() { if fields[i].is_empty() { fields[i] = "Column ${i + 1u64}" } }
+            let keep = std.mem.replace(mut e.mail, Mail.new())
+            e.mail.kind = keep.kind.clone()
+            e.mail.path = a.text("path").clone()
+            e.mail.fields = move fields
+            for i in 1..rows.len() { e.mail.rows.push(rows[i].clone()) }
+            e.mail.arrange()
+            e.show_record()
+            return .Ok("${e.mail.rows.len()} records, with ${spaced(e.mail.fields, ", ")}")
+        }
+        _ => {}
+    }
+    if !some { return .Err("Choose a list of recipients first") }
+    match id {
+        "mailings.insertField" | "mailings.addressBlock" | "mailings.greetingLine" | "mailings.rules" => {
+            let code = "ADDRESSBLOCK \\f \"<<_TITLE0_ >><<_FIRST0_>><< _LAST0_>>\""
+            if id == "mailings.greetingLine" { code = "GREETINGLINE \\f \"<<_BEFORE_ Dear >><<_TITLE0_ >><<_LAST0_>><<_AFTER_ ,>>\"" }
+            if id == "mailings.insertField" || id == "mailings.rules" && a.text("rule") != "next record" && a.text("rule") != "record number" {
+                let n = e.mail.column(a.text("field")) ?? return .Err("The list has no column called ${a.text("field")}. It has ${spaced(e.mail.fields, ", ")}")
+                let name = e.mail.fields[n].clone()
+                code = "MERGEFIELD ${if name.contains(" ") { "\"$name\"" } else { name }}"
+            }
+            if id == "mailings.rules" {
+                let rule = "{$code} ${match sign_named(a.text("test")) { "contains" | "is empty" | "is not empty" => "=", x => x }} \"${if a.text("test") == "is empty" { "" } else { a.text("value").replace("\"", "'") }}\""
+                if a.text("test") == "is not empty" { rule = "{$code} <> \"\"" }
+                if a.text("test") == "contains" { return .Err("Rules in the text can't use contains") }
+                code = match a.text("rule") { "next record" => "NEXT", "record number" => "MERGEREC", "skip record if" => "SKIPIF $rule", "next record if" => "NEXTIF $rule", _ => "IF $rule \"${a.text("then").replace("\"", "'")}\" \"${a.text("else").replace("\"", "'")}\"" }
+            }
+            e.insert_object(field(code, ""), base)
+            e.show_record()
+        }
+        "mailings.editRecipients" => {
+            let n = std.num.max(a.int("record", 1i32), 1i32).to_i64().to_u64()
+            match a.text("do") {
+                "add" => { let r: Vec<str> = []; for _ in e.mail.fields { r.push("") }; e.mail.rows.push(move r); e.mail.arrange(); return .Ok("Added record ${e.mail.rows.len()}") }
+                "remove" => { if n > e.mail.rows.len() { return .Err("There is no record $n") }; let kept: Vec<Vec<str>> = []; for i in 0..e.mail.rows.len() { if i + 1u64 != n { kept.push(e.mail.rows[i].clone()) } }; e.mail.rows = move kept }
+                "change" => {
+                    if n > e.mail.rows.len() { return .Err("There is no record $n") }
+                    let c = e.mail.column(a.text("field")) ?? return .Err("The list has no column called ${a.text("field")}")
+                    while e.mail.rows[n - 1u64].len() <= c { e.mail.rows[n - 1u64].push("") }
+                    e.mail.rows[n - 1u64][c] = a.text("value").clone()
+                }
+                _ => { if n > e.mail.rows.len() { return .Err("There is no record $n") }; return .Ok(spaced(e.mail.rows[n - 1u64], " | ")) }
+            }
+            e.mail.arrange()
+            e.show_record()
+        }
+        "mailings.filterRecipients" => {
+            if a.has("field") && e.mail.column(a.text("field")) is .None { return .Err("The list has no column called ${a.text("field")}") }
+            e.mail.filter = (a.text("field").trim().clone(), sign_named(a.text("test")), a.text("value").clone())
+            e.mail.arrange()
+            e.show_record()
+            return .Ok("${e.mail.order.len()} of ${e.mail.rows.len()} records are used")
+        }
+        "mailings.sortRecipients" => {
+            if e.mail.column(a.text("field")) is .None { return .Err("The list has no column called ${a.text("field")}") }
+            e.mail.sort = (a.text("field").trim().clone(), a.yes("descending"))
+            e.mail.arrange()
+            e.show_record()
+        }
+        "mailings.matchFields" => {
+            let c = a.text("field").trim().clone()
+            if c.is_empty() { e.mail.matched = Map.new() } else if e.mail.column(c) is .None { return .Err("The list has no column called $c") } else { e.mail.matched.insert(a.text("part").clone(), move c) }
+            e.show_record()
+        }
+        "mailings.preview" => { e.mail.preview = !e.mail.preview; e.show_record() }
+        "mailings.next" | "mailings.previous" | "mailings.first" | "mailings.last" | "mailings.goToRecord" => {
+            if e.mail.order.is_empty() { return .Err("No records are used") }
+            let top = e.mail.order.len() - 1u64
+            e.mail.at = match id { "mailings.next" => std.num.min(e.mail.at + 1u64, top), "mailings.previous" => if e.mail.at > 0u64 { e.mail.at - 1u64 } else { 0u64 }, "mailings.first" => 0u64, "mailings.last" => top, _ => std.num.min((std.num.max(a.int("record", 1i32), 1i32) - 1i32).to_i64().to_u64(), top) }
+            e.mail.preview = true
+            e.show_record()
+            return .Ok("Record ${e.mail.at + 1u64} of ${top + 1u64}")
+        }
+        "mailings.findRecipient" => {
+            let want = a.text("text").trim().lower()
+            if want.is_empty() { return .Err("Type something to find") }
+            for k in 1..e.mail.order.len() + 1u64 {
+                let i = (e.mail.at + k) % e.mail.order.len()
+                for c in e.mail.rows[e.mail.order[i]] { if c.lower().contains(want) { e.mail.at = i; e.mail.preview = true; e.show_record(); return .Ok("Record ${i + 1u64}") } }
+            }
+            return .Err("No record has ${a.text("text")}")
+        }
+        "mailings.checkErrors" => {
+            let bad: Vec<str> = []
+            let any = false
+            for x in e.objects_where(.Field, "") {
+                let code = e.d.objects[x.1].code.clone()
+                if e.mail.shows(code, 0u64) is .Some(_) { any = true }
+                let at = (try code.upper().find("MERGEFIELD")).ok() ?? continue
+                let end = (try code.find("}")).ok() ?? code.len()
+                let n = field_name(code[at..end])
+                if e.mail.column(n) is .None && !bad.contains(n) { bad.push(move n) }
+            }
+            if !bad.is_empty() { return .Err("The list has no column for ${spaced(bad, ", ")}") }
+            if !any { return .Err("The document has no merge fields") }
+            return .Ok("No errors found")
+        }
+        _ => return unknown(id)
+    }
+    done()
+}
+
+/// Puts an envelope before the document, as a section of its own.
+priv fn Editor.envelope(mut e: Editor, a: Args) -> Result<str, str> {
+    if !a.has("to") { return .Err("Type the address") }
+    e.open_story(0u32)
+    if e.d.paras[0u64].cell != 0u32 { return .Err("The document starts with a table. Put a line before it first") }
+    let (w, h): (i32, i32) = match a.text("size") { "C5" => (12984i32, 9184i32), "C6" => (9184i32, 6463i32), "10" => (13680i32, 5940i32), _ => (12472i32, 6236i32) }
+    let s = doc.Section { width: w, height: h, left: 720i32, right: 720i32, top: 720i32, bottom: 720i32, changed: true }
+    e.d.sections.push(s)
+    let made: Vec<doc.Para> = []
+    let tight = doc.ParaProps { after: 0i32, line: 240i32, rule: .Multiple }
+    for l in a.text("from").replace("\\n", "\n").replace(" / ", "\n").split("\n") { let p = new_para(l.trim(), 0u32, 0u32); p.props = tight; made.push(move p) }
+    let first = true
+    for l in a.text("to").replace("\\n", "\n").replace(" / ", "\n").split("\n") {
+        let p = new_para(l.trim(), 0u32, 0u32)
+        p.props = doc.ParaProps { left: w * 9i32 / 20i32, before: if first { h / 5i32 } else { doc.UNSET }, ..tight }
+        first = false
+        made.push(move p)
+    }
+    let n = made.len()
+    made[n - 1u64].props.section = (e.d.sections.len() - 1u64).to_u32()
+    made.push(e.d.paras[0u64].clone())
+    e.put(0u64, 1u64, move made)
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    done()
+}
+
+/// Fills an empty document with a sheet of labels.
+priv fn Editor.labels(mut e: Editor, a: Args) -> Result<str, str> {
+    if e.d.paras.len() > 1u64 || !e.d.paras[0u64].text.is_empty() { return .Err("Labels need an empty document. Choose New first") }
+    let cols = std.num.clamp(a.int("columns", 3i32), 1i32, 10i32)
+    let rows = std.num.clamp(a.int("rows", 7i32), 1i32, 40i32)
+    let s = e.d.section_at(0u64)
+    let (w, h) = (a.twips("width", 3600i32), a.twips("height", 2160i32))
+    if w < 400i32 || h < 200i32 { return .Err("Labels that small can't hold text") }
+    let side = (s.width - w * cols) / 2i32
+    let top = (s.height - h * rows) / 2i32
+    if side < 0i32 || top < 0i32 { return .Err("That many labels don't fit on the page") }
+    let steps: u64 = 0u64
+    let was = e.undo.len()
+    let _ = e.run_layout("layout.margins", Args.none().with("left", "${side.to_f64() / 20.0}").with("right", "${side.to_f64() / 20.0}").with("top", "${top.to_f64() / 20.0}").with("bottom", "0"))
+    e.insert_table(rows.to_i64().to_u64(), cols.to_i64().to_u64())
+    let _ = e.run_table("table.selectTable", Args.none())
+    let _ = e.run_table("table.rowHeight", Args.none().with("points", "${h.to_f64() / 20.0}").with("exact", "yes"))
+    let _ = e.run_table("table.selectTable", Args.none())
+    let _ = e.run_table("table.borders", Args.none().with("which", "none"))
+    let text = a.text("text").replace("\\n", "\n").replace(" / ", "\n")
+    let each = a.text("text").is_empty() && !e.mail.fields.is_empty()
+    let first = true
+    let i: u64 = 0u64
+    while i < e.d.paras.len() {
+        if e.d.paras[i].cell != 0u32 {
+            e.set_caret(doc.Pos { para: i, at: 0u64 }, false)
+            if each {
+                if !first { e.insert_object(field("NEXT", ""), doc.CharProps {}) }
+                e.insert_object(field("ADDRESSBLOCK \\f \"<<_FIRST0_>><< _LAST0_>>\"", ""), doc.CharProps {})
+            } else if !text.is_empty() { e.insert(text); i = e.caret.para }
+            first = false
+        }
+        i += 1u64
+    }
+    // The line every table is followed by must not start a page.
+    let last = e.d.paras.len() - 1u64
+    let p = e.d.paras[last].clone()
+    p.props = doc.ParaProps { before: 0i32, after: 0i32, line: 20i32, rule: .Exact, section: p.props.section }
+    e.put(last, 1u64, [move p])
+    if each { e.mail.kind = "labels"; e.show_record() }
+    steps = (e.undo.len() - was)
+    e.join_steps(steps)
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    done()
+}
