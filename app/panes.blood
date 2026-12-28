@@ -93,6 +93,9 @@ pub fn State.view_command(mut s: State, id: str, a: engine.Args) -> Option<Resul
         "view.webLayout" => s.show_as(.Web)
         "view.draft" => s.show_as(.Draft)
         "view.outline" => s.show_as(.Outline)
+        "view.immersive" => {
+            if s.mode() is .Read { s.show_as(.Print) } else { s.panes.split = false; s.panes.column = 0u32; s.panes.tone = 1u32; s.show_as(.Read); s.set_zoom(std.num.max(s.zoom, 1.5)); return .Some(.Ok("Narrow lines, large letters and soft paper. Esc goes back. Read aloud works here too")) }
+        }
         "view.readMode" => { if s.mode() is .Read { s.show_as(.Print) } else { s.panes.split = false; s.show_as(.Read); return .Some(.Ok("Reading. Esc goes back to editing")) } }
         "view.readColumnWidth" => { s.panes.column = match a.text("width") { "narrow" => 0u32, "wide" => 2u32, _ => 1u32 }; if s.mode() is .Read { s.show_as(.Read) } else { return .Some(.Ok("Used in reading view")) } }
         "view.readPageColor" => { s.panes.tone = match a.text("color") { "sepia" => 1u32, "dark" => 2u32, _ => 0u32 }; if !(s.mode() is .Read) { return .Some(.Ok("Used in reading view")) } }

@@ -693,7 +693,7 @@ priv fn width_of(d: doc.Document, book: font.Book, para: u64, f: Frag, at: u64) 
     let n: f32 = 0.0
     while i < at {
         let dec = std.text.decode_char(d.paras[para].text, i)
-        let (u, part) = shown(joined_by(d.paras[para].text, i, scalar(dec), { u => face.glyph(u) != 0u32 }), c.caps is .On, c.small_caps is .On)
+        let (u, part) = shown(digit(book, d.paras[para].text, i, joined_by(d.paras[para].text, i, scalar(dec), { u => face.glyph(u) != 0u32 })), c.caps is .On, c.small_caps is .On)
         if u != 0xadu32 { x += face.advance(u).to_f32() * scale * part * (if c.stretch == 0u32 { 1.0 } else { c.stretch.to_f32() / 100.0 }) }
         n += 1.0
         i += dec.len

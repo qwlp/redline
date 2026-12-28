@@ -1,7 +1,7 @@
 /// Commands that read or write files, shared by the window and the command line.
 namespace app
 
-priv const FILE_IDS: str = " insert.picture insert.textFromFile picture.change mailings.recipients mailings.finish mailings.printDocuments picture.compress picture.removeBackground "
+priv const FILE_IDS: str = " insert.picture insert.textFromFile picture.change mailings.recipients mailings.finish mailings.printDocuments picture.compress picture.removeBackground insert.spreadsheet insert.object insert.onlinePicture insert.screenshot "
 
 pub fn needs_files(id: str) -> bool { FILE_IDS.contains(" $id ") }
 
@@ -11,9 +11,25 @@ priv fn read_text_file(path: str) -> Result<str, str> needs { std.sys.Fs } {
     .Ok(move t)
 }
 
+priv fn ending(path: str) -> str { let p = path.split("."); p[p.len() - 1u64].lower() }
+
+/// Has another program make a picture file, puts that in the text and removes the file.
+priv fn shot_by(mut e: engine.Editor, first: Vec<str>, last: Vec<str>, bad: str) -> Result<str, str> needs { std.sys.Host } {
+    let file = std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "wordcraft-bl-${std.sys.Process.pid()}.picture")
+    let cmd = std.sys.command(first[0u64])
+    for i in 1..first.len() { std.sys.arg(mut cmd, first[i]) }
+    std.sys.arg(mut cmd, file)
+    for x in last { std.sys.arg(mut cmd, x) }
+    let _ = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+    if !(std.sys.Fs.exists(file) catch { std.sys.IoError { .. } => false }) { return .Err(bad.clone()) }
+    let r = put_picture(mut e, file)
+    std.sys.Fs.remove(file) catch { std.sys.IoError { .. } => {} }
+    r
+}
+
 pub fn file_command(mut e: engine.Editor, id: str, a: engine.Args) -> Result<str, str> needs { std.sys.Host } {
     let path = a.text("path").trim().clone()
-    if path.is_empty() && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground") { return .Err("Type a file name") }
+    if path.is_empty() && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground" || id == "insert.screenshot") { return .Err("Type a file name") }
     match id {
         "insert.picture" => put_picture(mut e, path)
         "insert.textFromFile" => match open_file(path) {
@@ -26,6 +42,28 @@ pub fn file_command(mut e: engine.Editor, id: str, a: engine.Args) -> Result<str
                 e.insert_paras(paras)
                 .Ok("")
             }
+        }
+        "insert.object" => match ending(path) {
+            "png" | "jpg" | "jpeg" | "gif" | "bmp" => put_picture(mut e, path)
+            "csv" | "tsv" | "xlsx" => file_command(mut e, "insert.spreadsheet", a)
+            _ => file_command(mut e, "insert.textFromFile", a)
+        }
+        "insert.spreadsheet" => {
+            if ending(path) != "xlsx" { return match read_text_file(path) { .Err(m) => .Err(m), .Ok(t) => e.insert_rows(engine.read_rows(t)) } }
+            let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
+            match docx.read_sheet(move bytes) { .Err(m) => .Err(m), .Ok(rows) => e.insert_rows(rows) }
+        }
+        "insert.onlinePicture" => {
+            if !(path.starts_with("https://") || path.starts_with("http://")) { return .Err("Type the picture's whole address, starting with https://") }
+            shot_by(mut e, ["curl", "-fsSL", "--proto", "=http,https", "--max-time", "30", "--max-filesize", "50000000", "-o"], [path], "That picture can't be fetched")
+        }
+        "insert.screenshot" => {
+            if a.text("area") != "part" { return shot_by(mut e, ["grim"], [], "Taking a picture of the screen needs grim installed") }
+            let cmd = std.sys.command("slurp")
+            let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+            let box = if got.is_empty() { "" } else { got[0u64].stdout.trim().clone() }
+            if box.is_empty() { return .Err("No part of the screen was chosen. Choosing one needs slurp installed") }
+            shot_by(mut e, ["grim", "-g", box], [], "Taking a picture of the screen needs grim installed")
         }
         "picture.change" => {
             let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
@@ -43,7 +81,7 @@ pub fn file_command(mut e: engine.Editor, id: str, a: engine.Args) -> Result<str
 }
 
 /// Puts the merged copies in the document's place just long enough to save them.
-priv fn engine.Editor.finish_mail(mut e: engine.Editor, a: engine.Args, path: str) -> Result<str, str> needs { std.sys.Fs } {
+priv fn engine.Editor.finish_mail(mut e: engine.Editor, a: engine.Args, path: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Random } {
     if path == e.path { return .Err("Choose another name, or the merged letters would replace this document") }
     let was = (e.caret, e.anchor, e.changed)
     let n = match e.put_merged(a) { .Err(m) => return .Err(m), .Ok(n) => n }

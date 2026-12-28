@@ -13,7 +13,7 @@ pub fn kind_of(path: str) -> str {
 pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", _ => " This format doesn't keep pictures, headers, footers, notes or comments." } }
 
 /// Saves in the format the name asks for. Returns what went wrong.
-pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.Fs } {
+pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
     let labels: Vec<str> = []
     for l in e.l.lines { labels.push(l.label.clone()) }
     let text = match kind_of(path) {
@@ -145,6 +145,7 @@ pub fn put_picture(mut e: engine.Editor, path: str) -> Result<str, str> needs { 
 
 /// `convert IN OUT.pdf`, without a window.
 priv fn convert(from: str, to: str) -> u8 needs { std.sys.Host } {
+    if !(std.sys.Fs.exists(from) catch { std.sys.IoError { .. } => false }) { std.sys.Stdio.eprintln("There is no file called $from"); return 1u8 }
     let d = match open_file(from) { .Ok(d) => d, .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 } }
     if to.lower().ends_with(".docx") {
         let e = move d

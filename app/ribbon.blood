@@ -4,7 +4,7 @@ namespace app
 /// Commands the window itself carries out.
 priv const OWN: str = "
 file.new|File|File|New||
-file.open|File|File|Open|Ctrl+O|path:File:t:
+file.open|File|File|Open|Ctrl+O|path:File:t:;password:Password, if it has one:t:
 file.save|File|File|Save|Ctrl+S|
 file.saveAs|File|File|Save as|F12|path:File:t:
 file.exportPdf|File|File|Export PDF||path:File:t:
@@ -79,6 +79,13 @@ view.printLayout|View|Views|Pages|Ctrl+Alt+P|
 view.webLayout|View|Views|Web page||
 view.draft|View|Views|Draft|Ctrl+Alt+N|
 view.outline|View|Views|Outline|Ctrl+Alt+O|
+insert.spreadsheet|Insert|Tables|From a spreadsheet||path:File (CSV or XLSX):t:
+insert.object|Insert|Text|What a file holds||path:Text, spreadsheet or picture file:t:
+insert.onlinePicture|Insert|Illustrations|Picture from the web||path:Its address:t:https://
+insert.screenshot|Insert|Illustrations|Picture of the screen||area:Of:c=the whole screen/part:the whole screen
+references.researcher|References|Research|Search the web||text:For (the selection if empty):t:
+review.thesaurus|Review|Proofing|Other words|Shift+F7|word:For (the word at the caret if empty):t:
+view.immersive|View|Views|Easy reading||
 view.readMode|View|Views|Read||
 view.readColumnWidth|View|Reading|Column width||width:Width:c=narrow/medium/wide:medium
 view.readPageColor|View|Reading|Paper||color:Colour:c=white/sepia/dark:white
@@ -491,6 +498,7 @@ priv fn State.now(s: State, id: str, x: engine.Field) -> str {
         ("layout.margins", "top") => pts(g.top), ("layout.margins", "bottom") => pts(g.bottom), ("layout.margins", "left") => pts(g.left), ("layout.margins", "right") => pts(g.right)
         ("layout.pageSetup", "header") => pts(g.header), ("layout.pageSetup", "footer") => pts(g.footer), ("layout.pageSetup", "gutter") => pts(g.gutter)
         ("edit.find" | "edit.replace" | "edit.replaceAll", "text") => if s.e.has_selection() && s.e.range().0.para == s.e.range().1.para { s.e.selected_text() } else { s.e.query.text.clone() }
+        ("file.open", "path") => s.asks.clone()
         ("file.options", "name") => s.e.author.clone()
         ("file.options", "spelling") => if s.e.spell.on { "yes" } else { "no" }
         ("file.options", "autosave") => if s.prefs.get("autosave").is_empty() { "2" } else { s.prefs.get("autosave") }
@@ -523,6 +531,7 @@ pub fn State.set_zoom(mut s: State, z: f32) {
 
 /// Carries out a command of the window or the editor.
 priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result<str, str> needs { ui.WindowHost } {
+    if id == "view.numeral" { s.typed.push("٠١٢٣٤٥٦٧٨٩") }
     if s.mode() is .Read && !only_looks(id) { return .Err("Reading. Esc goes back to editing") }
     // Headers and footers are only on pages.
     if !(s.mode() is .Print) && (id == "insert.editHeader" || id == "insert.editFooter" || id.starts_with("hf.") || id == "references.notes") { s.show_as(.Print) }
@@ -533,9 +542,11 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
         "file.saveAs" => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some(("file.save", a.text("path").trim().clone())) }
         "file.open" => {
             if !a.has("path") { return .Err("Type a file name") }
+            s.asks = ""
+            s.given = engine.Args { m: a.m.clone() }
             s.want = .Some(("file.open", a.text("path").trim().clone()))
         }
-        "file.exportPdf" => { if !a.has("path") && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())) }
+        "file.exportPdf" => { if !a.has("path") && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground" || id == "insert.screenshot") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())) }
         "file.print" => s.want = .Some((id.clone(), a.text("printer").trim().clone()))
         "file.protect" => { s.want = .Some(("review.restrict", "")); s.given = engine.Args { m: a.m.clone() } }
         x if is_pen(x) => { s.want = .Some((id.clone(), "")); s.given = engine.Args { m: a.m.clone() } }
@@ -544,13 +555,14 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
         "file.exportPng" => { if a.text("path").trim().is_empty() { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())); s.given = engine.Args { m: a.m.clone() } }
         "file.info" => return .Ok(s.about_file())
         "view.fullScreenView" => { let _ = ui.WindowHost.toggle_fullscreen(host) }
-        x if needs_files(x) => { if !a.has("path") && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())); s.given = engine.Args { m: a.m.clone() } }
+        x if needs_files(x) => { if !a.has("path") && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground" || id == "insert.screenshot") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())); s.given = engine.Args { m: a.m.clone() } }
         "file.close" => {
             if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Choose Close again to lose the changes.") }
             s.want = .Some(("file.close", ""))
         }
         x if is_desk(x) => { s.want = .Some((id.clone(), "")); s.given = engine.Args { m: a.m.clone() } }
         "file.new" => {
+            s.given = engine.Args.none()
             s.want = .Some(("file.new", ""))
         }
         "edit.copy" | "edit.cut" => {

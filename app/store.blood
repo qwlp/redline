@@ -10,7 +10,7 @@ pub struct Outcome { pub say: str
     /// A file to show, and whether as a copy with no name of its own yet.
     pub open: str, pub copy: bool }
 
-priv const STORE: str = " file.options tools.autocorrect tools.customizeKeyboard tools.customizeRibbon tools.recordMacro tools.macros tools.templates file.saveTemplate file.newFromTemplate file.listTemplates design.setDefault layout.setDefault styles.setDefault defaults.reset file.versions file.recover file.autosave file.share review.readAloud review.compare review.combine review.restrict insert.quickParts insert.autoText "
+priv const STORE: str = " file.options references.researcher review.thesaurus tools.autocorrect tools.customizeKeyboard tools.customizeRibbon tools.recordMacro tools.macros tools.templates file.saveTemplate file.newFromTemplate file.listTemplates design.setDefault layout.setDefault styles.setDefault defaults.reset file.versions file.recover file.autosave file.share review.readAloud review.compare review.combine review.restrict insert.quickParts insert.autoText "
 
 pub fn needs_store(id: str) -> bool { STORE.contains(" $id ") }
 
@@ -149,13 +149,15 @@ pub fn keep_version(path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } 
 }
 
 /// Puts unsaved work by, so that a crash or a lost window loses little.
-pub fn put_by(mut e: engine.Editor, no: u32) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+pub fn put_by(mut e: engine.Editor, no: u32) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
     let me = own_name(no)
     let story = e.active
     let (anchor, caret) = (e.anchor, e.caret)
     e.open_story(0u32)
-    let bytes = docx.write(mut e.d) catch { _ => [] }
+    let plain = docx.write(mut e.d) catch { _ => [] }
     if story != 0u32 { e.open_story(story); e.anchor = anchor; e.caret = caret }
+    // A copy of a document with a password has it too.
+    let bytes = sealed(e.d, move plain)
     if bytes.is_empty() { return }
     if put(state_dir("unsaved/$me.docx"), bytes.view_of()) { let _ = put(state_dir("unsaved/$me.from"), std.bytes.of_str(if e.path.is_empty() { "a new document" } else { e.path.clone() })) }
 }
@@ -198,6 +200,25 @@ priv fn blank_copy(mut e: engine.Editor) -> Vec<u8> {
 
 pub fn store_command(mut p: Prefs, mut e: engine.Editor, id: str, a: engine.Args) -> Result<Outcome, str> needs { std.sys.Host } {
     match id {
+        "references.researcher" => {
+            let t = a.text("text").trim().clone()
+            if t.is_empty() { t = e.selected_text().trim().clone() }
+            if t.is_empty() { return .Err("Select some words first, or type them") }
+            let to = p.get("search")
+            let q = ""
+            for b in std.bytes.of_str(t[0u64..t.floor_char_boundary(std.num.min(t.len(), 400u64))].clone()) { if (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) { q.push(math.sign(b.to_u32())) } else { q.push("%${two_hex(b)}") } }
+            let cmd = std.sys.command("xdg-open")
+            std.sys.arg(mut cmd, "${if to.is_empty() { "https://duckduckgo.com/?q=" } else { to }}$q")
+            let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+            if got.is_empty() { return .Err("The browser can't be opened") }
+            said("Searching in the browser")
+        }
+        "review.thesaurus" => {
+            let w = a.text("word").trim().lower()
+            if w.is_empty() { if !e.has_selection() { let c = e.caret; e.select_word(c) }; w = e.selected_text().trim().lower() }
+            if w.is_empty() { return .Err("Put the caret at a word first") }
+            same_meaning(w, doc.lang_name(e.tongue()))
+        }
         "file.options" => {
             if a.has("name") { p.set("author", a.text("name").trim()) }
             if a.has("spelling") { p.set("spelling", yes_no(a.yes("spelling"))) }
@@ -447,4 +468,31 @@ priv fn piece(mut e: engine.Editor) -> Vec<u8> {
     let bytes = docx.write(mut e.d) catch { _ => [] }
     e.d.paras = move all
     bytes
+}
+
+priv fn two_hex(b: u8) -> str { let t = ""; for d in [b.to_u32() >> 4u32, b.to_u32() & 15u32] { t.push(math.sign(if d < 10u32 { 48u32 + d } else { 55u32 + d })) }; t }
+
+/// Looks a word up in a MyThes list, which many systems have as mythes packages.
+priv fn same_meaning(w: str, lang: str) -> Result<Outcome, str> needs { std.sys.Host } {
+    let tag = lang.replace("-", "_")
+    let short = tag.split("_")[0u64].clone()
+    let file = ""
+    for dir in [std.path.join(std.sys.Env.var("HOME") ?? "", ".local/share/mythes"), "/usr/share/mythes", "/usr/share/myspell/dicts"] {
+        for f in [ "th_${tag}_v2.dat", "th_$tag.dat", "th_${short}_US_v2.dat", "th_${short}_v2.dat"] { let q = std.path.join(dir, f); if file.is_empty() && (std.sys.Fs.exists(q) catch { std.sys.IoError { .. } => false }) { file = move q } }
+    }
+    if file.is_empty() { return .Err("No list of words with the same meaning is installed. Install a mythes one, such as mythes-en") }
+    let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => return .Err("Can't read $file") }
+    let t = bytes.to_str() catch { _ => return .Err("$file isn't in UTF-8") }
+    let key = "\n$w|"
+    let at = (try t.find(key)).ok() ?? return .Err("Nothing was found for $w")
+    let some = t[at + 1u64..t.floor_char_boundary(std.num.min(at + 20000u64, t.len()))].clone()
+    let lines = some.split("\n")
+    let n = (try std.num.parse_u64(lines[0u64].split("|")[1u64].trim())).ok() ?? 0u64
+    let out = "Instead of $w:"
+    for i in 1..std.num.min(n + 1u64, lines.len()) {
+        let q = lines[i].split("|")
+        out.push("\n${q[0u64]} ")
+        for j in 1..q.len() { if j > 1u64 { out.push(", ") }; out.push(q[j].trim()) }
+    }
+    said(out)
 }

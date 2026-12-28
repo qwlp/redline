@@ -1,0 +1,54 @@
+/// Reads the first sheet of a spreadsheet file, as text.
+namespace docx
+
+/// The words of a string item, which may come in several runs.
+priv fn item_text(raw: str) -> str fails { Error } {
+    let out = ""
+    for k in children(raw)? { if k.0 == "t" { out.push(spaced(k.1)) } else if k.0 == "r" { out.push(spaced(child(k.1, "t")?)) } }
+    out
+}
+
+/// Column of a cell named such as `BC12`, from 0.
+priv fn column_of(name: str) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..name.len() { let b = name.byte(i); if b < 65u8 || b > 90u8 || n > 100000u64 { break }; n = n * 26u64 + (b - 64u8).to_u64() }
+    if n == 0u64 { 0u64 } else { n - 1u64 }
+}
+
+pub fn read_sheet(move bytes: Vec<u8>) -> Result<Vec<Vec<str>>, str> {
+    let z = zip.Archive.from_bytes(bytes.view_of()) catch { _ => return .Err("That isn't an XLSX file") }
+    let part = "xl/worksheets/sheet1.xml"
+    let raw = z.bytes(part, zip.Options.default()) catch { _ => return .Err("That file has no first sheet") }
+    let sheet = raw.to_str() catch { _ => return .Err("That sheet can't be read") }
+    let words: Vec<str> = []
+    if (try z.bytes("xl/sharedStrings.xml", zip.Options.default())).ok() is .Some(b) {
+        let t = b.to_str() catch { _ => return .Err("That sheet can't be read") }
+        for k in (try children(part_of(t, "sst"))).ok() ?? [] { if k.0 == "si" { words.push((try item_text(k.1)).ok() ?? "") } }
+    }
+    let rows: Vec<Vec<str>> = []
+    for r in (try children(part_of(sheet, "sheetData"))).ok() ?? [] {
+        if r.0 != "row" { continue }
+        let n = (try std.num.parse_u64(head_attr(r.1, "r"))).ok() ?? (rows.len() + 1u64)
+        // Empty rows aren't in the file.
+        if n > 5000u64 { break }
+        while rows.len() + 1u64 < n { rows.push([]) }
+        let row: Vec<str> = []
+        for c in (try children(r.1)).ok() ?? [] {
+            if c.0 != "c" { continue }
+            let name = head_attr(c.1, "r")
+            let at = if name.is_empty() { row.len() } else { column_of(name) }
+            if at > 500u64 { break }
+            while row.len() < at { row.push("") }
+            let kind = head_attr(c.1, "t")
+            let v = spaced((try child(c.1, "v")).ok() ?? "")
+            row.push(match kind {
+                "s" => { let i = (try std.num.parse_u64(v)).ok() ?? words.len(); if i < words.len() { words[i].clone() } else { "" } }
+                "inlineStr" => (try item_text((try child(c.1, "is")).ok() ?? "")).ok() ?? ""
+                "b" => if v == "1" { "TRUE" } else { "FALSE" }
+                _ => v
+            })
+        }
+        rows.push(move row)
+    }
+    .Ok(move rows)
+}

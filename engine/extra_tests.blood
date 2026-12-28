@@ -82,3 +82,14 @@ test "a block of columns is made bold, copied and deleted line by line" {
     e.undo_once()
     assert e.d.paras[0u64].text == "abcdef" && e.d.paras[2u64].text == "abcdef"
 }
+
+test "rows of a spreadsheet become a table, and one undo takes it away" {
+    let e = start("before")
+    assert e.insert_rows([["Name", "Sum"], ["Tea", "4"], ["", ""]]) is .Ok(_)
+    let n: u64 = 0u64
+    for p in e.d.paras { if p.cell != 0u32 { n += 1u64 } }
+    assert n == 4u64
+    e.undo_once()
+    for p in e.d.paras { assert p.cell == 0u32 }
+    assert e.d.paras[0u64].text == "before"
+}

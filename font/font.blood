@@ -204,7 +204,9 @@ pub fn Face.line_height(f: Face, size: f32) -> f32 { (f.ascent + f.descent + f.g
 pub fn Face.ascent_at(f: Face, size: f32) -> f32 { f.ascent.to_f32() * size / f.units.to_f32() }
 
 /// The faces a document uses. Slot numbers match the ones registered with the window.
-pub struct Book { pub faces: Vec<Face> }
+pub struct Book { pub faces: Vec<Face>
+    /// Digits drawn the eastern Arabic way: 1 always, 2 after Arabic letters.
+    pub digits: u32 = 0u32 }
 
 pub fn Book.new() -> Book { Book { faces: [] } }
 

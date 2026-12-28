@@ -1,0 +1,239 @@
+/// Files kept under a password, as [MS-OFFCRYPTO] describes them: the newer way in and out, the 2007 way in.
+namespace box
+
+priv const FOR_CHECK: [u8; 8] = [0xfeu8, 0xa7u8, 0xd2u8, 0x76u8, 0x3bu8, 0x4bu8, 0x9eu8, 0x79u8]
+priv const FOR_HASH: [u8; 8] = [0xd7u8, 0xaau8, 0x0fu8, 0x6du8, 0x30u8, 0x61u8, 0x34u8, 0x4eu8]
+priv const FOR_KEY: [u8; 8] = [0x14u8, 0x6eu8, 0x0bu8, 0xe7u8, 0xabu8, 0xacu8, 0xd0u8, 0xd6u8]
+priv const FOR_MAC_KEY: [u8; 8] = [0x5fu8, 0xb2u8, 0xadu8, 0x01u8, 0x0cu8, 0xb9u8, 0xe1u8, 0xf6u8]
+priv const FOR_MAC: [u8; 8] = [0xa0u8, 0x67u8, 0x7fu8, 0x02u8, 0xb2u8, 0x2cu8, 0x84u8, 0x33u8]
+
+/// Most rounds a file may ask for, so a broken one can't hold the program for ever.
+priv const MOST_SPINS: u32 = 10000000u32
+priv const SPINS: u32 = 100000u32
+
+/// What to say when a password doesn't open a file.
+pub const WRONG: str = "That isn't the password"
+
+/// A hash by the name files use for it.
+priv fn digest(kind: str, data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    match kind {
+        "SHA1" => { let h = std.crypto.sha1(data); for i in 0..20u64 { out.push(h[i]) } }
+        "SHA256" => { let h = std.crypto.sha256(data); for i in 0..32u64 { out.push(h[i]) } }
+        "SHA384" => { let h = std.crypto.sha384(data); for i in 0..48u64 { out.push(h[i]) } }
+        _ => { let h = std.crypto.sha512(data); for i in 0..64u64 { out.push(h[i]) } }
+    }
+    out
+}
+
+priv fn both(a: [u8], b: [u8]) -> Vec<u8> { let o: Vec<u8> = []; for x in a { o.push(x) }; for x in b { o.push(x) }; o }
+priv fn le32(v: u32) -> [u8; 4] { [(v & 255u32).to_u8(), ((v >> 8u32) & 255u32).to_u8(), ((v >> 16u32) & 255u32).to_u8(), (v >> 24u32).to_u8()] }
+
+/// Cut to a length, or filled up with 0x36.
+priv fn fit(move h: Vec<u8>, n: u64) -> Vec<u8> { h.truncate(std.num.min(n, h.len())); while h.len() < n { h.push(0x36u8) }; h }
+
+priv fn letters16(t: str) -> Vec<u8> {
+    let o: Vec<u8> = []
+    for c in t.chars() { let u: u32 = c; if u < 0x10000u32 { push16(mut o, u) } else { let v = u - 0x10000u32; push16(mut o, 0xd800u32 + (v >> 10u32)); push16(mut o, 0xdc00u32 + (v & 1023u32)) } }
+    o
+}
+
+/// The password hashed over and over, which makes guessing slow.
+priv fn spun(password: str, salt: [u8], spins: u32, kind: str) -> Vec<u8> {
+    let words = letters16(password)
+    let h = digest(kind, both(salt, words.view_of()).view_of())
+    let buf: Vec<u8> = []
+    for _ in 0..4u64 + h.len() { buf.push(0u8) }
+    for k in 0..h.len() { buf[4u64 + k] = h[k] }
+    for i in 0..spins {
+        let n = le32(i)
+        for k in 0..4u64 { buf[k] = n[k] }
+        match kind {
+            "SHA512" => { let x = std.crypto.sha512(buf.view_of()); for k in 0..64u64 { buf[4u64 + k] = x[k] } }
+            "SHA1" => { let x = std.crypto.sha1(buf.view_of()); for k in 0..20u64 { buf[4u64 + k] = x[k] } }
+            _ => { let x = digest(kind, buf.view_of()); for k in 0..x.len() { buf[4u64 + k] = x[k] } }
+        }
+    }
+    let out: Vec<u8> = []
+    for k in 4u64..buf.len() { out.push(buf[k]) }
+    out
+}
+
+/// An attribute's value in a piece of markup.
+priv fn told(t: str, name: str) -> str {
+    let key = " $name=\""
+    let a = (try t.find(key)).ok() ?? return ""
+    let rest = t[a + key.len()..t.len()].clone()
+    let b = (try rest.find("\"")).ok() ?? return ""
+    rest[0u64..b].clone()
+}
+
+priv fn raw64(t: str) -> Vec<u8> { std.enc.base64_decode_vec(std.bytes.of_str(t), .Standard) catch { std.Malformed { .. } => [] } }
+
+/// Whether a file is kept under a password.
+pub fn is_locked(b: Vec<u8>) -> bool {
+    if !is_container(b) { return false }
+    match Container.open(b.clone()) { .Some(c) => c.stream("EncryptedPackage") is .Some(_), .None => false }
+}
+
+/// Opens a file kept under a password.
+pub fn unlock(move file: Vec<u8>, password: str) -> Result<Vec<u8>, str> {
+    let c = Container.open(move file) ?? return .Err("The file is damaged")
+    let info = c.stream("EncryptionInfo") ?? return .Err("The file doesn't say how it is locked")
+    let body = c.stream("EncryptedPackage") ?? return .Err("The file is damaged")
+    if body.len() < 8u64 { return .Err("The file is damaged") }
+    let size = u32_at(body, 0u64).to_u64() | (u32_at(body, 4u64).to_u64() << 32u64)
+    if size > body.len() { return .Err("The file is damaged") }
+    let (major, minor) = (u16_at(info, 0u64), u16_at(info, 2u64))
+    if minor == 2u32 && major >= 2u32 && major <= 4u32 { return unlock_old(info, body, size, password) }
+    if major != 4u32 || minor != 4u32 { return .Err("The file is locked in a way WordCraft can't open") }
+    let t = std.text.from_utf8_slice(info[8u64..info.len()]) catch { _ => return .Err("The file is damaged") }
+    let at = (try t.find("encryptedKey ")).ok() ?? return .Err("The file isn't locked with a password")
+    let one = "<encryptedKey ${t[at + 13u64..t.len()]}"
+    let key_part = (try t.find("<keyData ")).ok() ?? return .Err("The file is damaged")
+    let two = t[key_part..t.len()].clone()
+    for p in [one.clone(), two.clone()] { if told(p, "cipherAlgorithm") != "AES" || told(p, "cipherChaining") != "ChainingModeCBC" { return .Err("The file is locked in a way WordCraft can't open") } }
+    let spins = (try std.num.parse_u64(told(one, "spinCount"))).ok() ?? 0u64
+    if spins > MOST_SPINS.to_u64() { return .Err("The file is damaged") }
+    let kind = told(one, "hashAlgorithm")
+    let bits = (try std.num.parse_u64(told(one, "keyBits"))).ok() ?? 0u64
+    let salt = raw64(told(one, "saltValue"))
+    if (bits != 128u64 && bits != 192u64 && bits != 256u64) || salt.is_empty() { return .Err("The file is damaged") }
+    let h = spun(password, salt.view_of(), spins.to_u32(), kind)
+    let iv = fit(salt.clone(), 16u64)
+    let check = part_open(h, FOR_CHECK, kind, bits, raw64(told(one, "encryptedVerifierHashInput")), iv)
+    let sum = part_open(h, FOR_HASH, kind, bits, raw64(told(one, "encryptedVerifierHashValue")), iv)
+    let salt_size = (try std.num.parse_u64(told(one, "saltSize"))).ok() ?? 16u64
+    check.truncate(std.num.min(salt_size, check.len()))
+    let mine = digest(kind, check.view_of())
+    if sum.len() < mine.len() { return .Err("The file is damaged") }
+    for i in 0..mine.len() { if mine[i] != sum[i] { return .Err(WRONG) } }
+    let key = part_open(h, FOR_KEY, kind, bits, raw64(told(one, "encryptedKeyValue")), iv)
+    let kind2 = told(two, "hashAlgorithm")
+    let bits2 = (try std.num.parse_u64(told(two, "keyBits"))).ok() ?? 256u64
+    if key.len() < bits2 / 8u64 || bits2 < 128u64 || bits2 > 256u64 { return .Err("The file is damaged") }
+    let salt2 = raw64(told(two, "saltValue"))
+    let aes = Aes.new(key[0u64..bits2 / 8u64])
+    let out: Vec<u8> = []
+    let (at2, n) = (8u64, 0u32)
+    while at2 < body.len() && out.len() < size {
+        let end = std.num.min(at2 + 4096u64, body.len())
+        let start = fit(digest(kind2, both(salt2.view_of(), le32(n)[0u64..4u64]).view_of()), 16u64)
+        for b in aes.open(body[at2..end], start.view_of()) { out.push(b) }
+        at2 = end
+        n += 1u32
+    }
+    out.truncate(size)
+    .Ok(move out)
+}
+
+priv fn key_for(h: Vec<u8>, use_: [u8; 8], kind: str, bits: u64) -> Vec<u8> { fit(digest(kind, both(h.view_of(), use_[0u64..8u64]).view_of()), bits / 8u64) }
+
+priv fn part_open(h: Vec<u8>, use_: [u8; 8], kind: str, bits: u64, data: Vec<u8>, iv: Vec<u8>) -> Vec<u8> { Aes.new(key_for(h, use_, kind, bits).view_of()).open(data.view_of(), iv.view_of()) }
+
+/// The way of 2007: AES without chaining, and SHA-1.
+priv fn unlock_old(info: Vec<u8>, body: Vec<u8>, size: u64, password: str) -> Result<Vec<u8>, str> {
+    let head = u32_at(info, 8u64).to_u64()
+    let bits = u32_at(info, 28u64).to_u64()
+    let alg = u32_at(info, 20u64)
+    if alg != 0x660eu32 && alg != 0x660fu32 && alg != 0x6610u32 { return .Err("The file is locked in a way WordCraft can't open") }
+    let v = 12u64 + head
+    if v + 72u64 > info.len() || (bits != 128u64 && bits != 192u64 && bits != 256u64) { return .Err("The file is damaged") }
+    let h = spun(password, info[v + 4u64..v + 20u64], 50000u32, "SHA1")
+    let last = digest("SHA1", both(h.view_of(), le32(0u32)[0u64..4u64]).view_of())
+    let key: Vec<u8> = []
+    for pad in [0x36u32, 0x5cu32] {
+        let b: Vec<u8> = []
+        for i in 0..64u64 { b.push((pad ^ (if i < last.len() { last[i].to_u32() } else { 0u32 })).to_u8()) }
+        for x in digest("SHA1", b.view_of()) { key.push(x) }
+    }
+    let aes = Aes.new(key[0u64..bits / 8u64])
+    let none: Vec<u8> = []
+    let check = aes.open(info[v + 20u64..v + 36u64], none.view_of())
+    let sum = aes.open(info[v + 40u64..v + 72u64], none.view_of())
+    let mine = digest("SHA1", check.view_of())
+    for i in 0..20u64 { if mine[i] != sum[i] { return .Err(WRONG) } }
+    let out = aes.open(body[8u64..body.len()], none.view_of())
+    if out.len() < size { return .Err("The file is damaged") }
+    out.truncate(size)
+    .Ok(move out)
+}
+
+/// Puts a file under a password. `random` is 112 fresh random bytes.
+pub fn lock(plain: Vec<u8>, password: str, random: Vec<u8>) -> Vec<u8> {
+    let (salt, salt2, check, key, mac_key) = (random[0u64..16u64].to_vec(), random[16u64..32u64].to_vec(), random[32u64..48u64].to_vec(), random[48u64..80u64].to_vec(), std.crypto.sha512(random[80u64..112u64]))
+    let kind = "SHA512"
+    let h = spun(password, salt.view_of(), SPINS, kind)
+    let c1 = Aes.new(key_for(h, FOR_CHECK, kind, 256u64).view_of()).seal(check.view_of(), salt.view_of())
+    let c2 = Aes.new(key_for(h, FOR_HASH, kind, 256u64).view_of()).seal(digest(kind, check.view_of()).view_of(), salt.view_of())
+    let c3 = Aes.new(key_for(h, FOR_KEY, kind, 256u64).view_of()).seal(key.view_of(), salt.view_of())
+    let aes = Aes.new(key.view_of())
+    let body: Vec<u8> = []
+    push32(mut body, (plain.len() & 0xffffffffu64).to_u32())
+    push32(mut body, (plain.len() >> 32u64).to_u32())
+    let (at, n) = (0u64, 0u32)
+    while at < plain.len() {
+        let end = std.num.min(at + 4096u64, plain.len())
+        let start = fit(digest(kind, both(salt2.view_of(), le32(n)[0u64..4u64]).view_of()), 16u64)
+        for b in aes.seal(plain[at..end], start.view_of()) { body.push(b) }
+        at = end
+        n += 1u32
+    }
+    let mac = std.crypto.hmac_sha512(mac_key[0u64..64u64], body.view_of())
+    let m1 = aes.seal(mac_key[0u64..64u64], fit(digest(kind, both(salt2.view_of(), FOR_MAC_KEY[0u64..8u64]).view_of()), 16u64).view_of())
+    let m2 = aes.seal(mac[0u64..64u64], fit(digest(kind, both(salt2.view_of(), FOR_MAC[0u64..8u64]).view_of()), 16u64).view_of())
+    let how = "saltSize=\"16\" blockSize=\"16\" keyBits=\"256\" hashSize=\"64\" cipherAlgorithm=\"AES\" cipherChaining=\"ChainingModeCBC\" hashAlgorithm=\"SHA512\""
+    let x = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<encryption xmlns=\"http://schemas.microsoft.com/office/2006/encryption\" xmlns:p=\"http://schemas.microsoft.com/office/2006/keyEncryptor/password\"><keyData $how saltValue=\"${as64(salt2)}\"/><dataIntegrity encryptedHmacKey=\"${as64(m1)}\" encryptedHmacValue=\"${as64(m2)}\"/><keyEncryptors><keyEncryptor uri=\"http://schemas.microsoft.com/office/2006/keyEncryptor/password\"><p:encryptedKey spinCount=\"$SPINS\" $how saltValue=\"${as64(salt)}\" encryptedVerifierHashInput=\"${as64(c1)}\" encryptedVerifierHashValue=\"${as64(c2)}\" encryptedKeyValue=\"${as64(c3)}\"/></keyEncryptor></keyEncryptors></encryption>"
+    let info: Vec<u8> = []
+    push16(mut info, 4u32)
+    push16(mut info, 4u32)
+    push32(mut info, 0x40u32)
+    for b in std.bytes.of_str(x) { info.push(b) }
+    let d = "\u{6}DataSpaces"
+    write_container([
+        folder(d), item("$d/Version", version("Microsoft.Container.DataSpaces")), item("$d/DataSpaceMap", space_map())
+        folder("$d/DataSpaceInfo"), item("$d/DataSpaceInfo/StrongEncryptionDataSpace", space_info()), folder("$d/TransformInfo"), folder("$d/TransformInfo/StrongEncryptionTransform")
+        item("$d/TransformInfo/StrongEncryptionTransform/\u{6}Primary", transform()), item("EncryptionInfo", info), item("EncryptedPackage", body)
+    ])
+}
+
+priv fn as64(b: Vec<u8>) -> str { std.enc.base64_str(b.view_of(), .Standard) }
+priv fn folder(p: str) -> Item { Item { path: p.clone(), bytes: [], folder: true } }
+priv fn item(p: str, b: Vec<u8>) -> Item { Item { path: p.clone(), bytes: b.clone(), folder: false } }
+
+/// Text with its length before it, filled up to four bytes.
+priv fn push_text(mut o: Vec<u8>, t: str) { let w = letters16(t); push32(mut o, w.len().to_u32()); for b in w { o.push(b) }; while o.len() % 4u64 != 0u64 { o.push(0u8) } }
+
+priv fn version(t: str) -> Vec<u8> { let o: Vec<u8> = []; push_text(mut o, t); for _ in 0..3 { push32(mut o, 1u32) }; o }
+
+priv fn space_map() -> Vec<u8> {
+    let one: Vec<u8> = []
+    push32(mut one, 1u32)
+    push32(mut one, 0u32)
+    push_text(mut one, "EncryptedPackage")
+    push_text(mut one, "StrongEncryptionDataSpace")
+    let o: Vec<u8> = []
+    push32(mut o, 8u32)
+    push32(mut o, 1u32)
+    push32(mut o, one.len().to_u32() + 4u32)
+    for b in one { o.push(b) }
+    o
+}
+
+priv fn space_info() -> Vec<u8> { let o: Vec<u8> = []; push32(mut o, 8u32); push32(mut o, 1u32); push_text(mut o, "StrongEncryptionTransform"); o }
+
+priv fn transform() -> Vec<u8> {
+    let name: Vec<u8> = []
+    push_text(mut name, "{FF9A3F03-56EF-4613-BDD5-5A41C1D07246}")
+    let o: Vec<u8> = []
+    push32(mut o, name.len().to_u32() + 8u32)
+    push32(mut o, 1u32)
+    for b in name { o.push(b) }
+    push_text(mut o, "Microsoft.Container.EncryptionTransform")
+    for _ in 0..3 { push32(mut o, 1u32) }
+    push32(mut o, 0u32)
+    push32(mut o, 0u32)
+    push32(mut o, 0u32)
+    push32(mut o, 4u32)
+    o
+}

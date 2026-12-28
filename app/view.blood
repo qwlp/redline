@@ -91,6 +91,8 @@ pub struct State {
     pub beside: Beside
     pub no: u32
     pub count: u32
+    /// A file with a password that is being opened.
+    pub asks: str
     /// The mouse is selecting a block.
     pub blocking: bool
     /// The pane at the right, by its command, and what was copied, the newest last.

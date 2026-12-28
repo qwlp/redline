@@ -128,8 +128,36 @@ priv fn letter_by(text: str, at: u64, on: bool) -> u32 {
 /// The shape a letter takes beside its neighbours, or the letter itself where it has no other.
 /// After a lam, an alef is part of the lam's shape and comes back as nothing to draw.
 pub fn joined(book: font.Book, faces: Faces, slot: u32, text: str, at: u64, c: u32) -> u32 {
+    if c >= 48u32 && c <= 57u32 { return digit(book, text, at, c) }
     if c < 0x620u32 || c > 0x6ffu32 { return c }
     joined_by(text, at, c, { u => book.faces[faces.having(book, slot, u).to_u64()].glyph(u) != 0u32 })
+}
+
+/// The digit drawn for one in the text.
+@inline
+pub fn digit(book: font.Book, text: str, at: u64, c: u32) -> u32 {
+    if book.digits == 0u32 || c < 48u32 || c > 57u32 { return c }
+    if book.digits == 1u32 || after_arabic(text, at) { c + 0x630u32 } else { c }
+}
+
+/// Whether the nearest letter before is an Arabic one.
+priv fn after_arabic(text: str, at: u64) -> bool {
+    let i = at
+    while i > 0u64 {
+        i = std.text.floor_char_boundary(text, i - 1u64)
+        let c = scalar(std.text.decode_char(text, i))
+        if (c >= 0x620u32 && c <= 0x64au32) || (c >= 0x66eu32 && c <= 0x6d3u32) || (c >= 0xfb50u32 && c <= 0xfefcu32) { return true }
+        if (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32) || (c >= 0xc0u32 && c < 0x600u32) { return false }
+    }
+    false
+}
+
+/// Text with its digits as they are drawn.
+pub fn with_digits(book: font.Book, text: str, from: u64, to: u64) -> str {
+    let out = ""
+    let i = from
+    while i < to { let d = std.text.decode_char(text, i); out.push(std.text.from_scalar(digit(book, text, i, scalar(d)))); i += d.len }
+    out
 }
 
 /// The same, asking `has` which shapes can be drawn.

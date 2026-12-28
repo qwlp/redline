@@ -424,7 +424,7 @@ pub fn break_around(d: doc.Document, book: font.Book, faces: Faces, index: u64, 
                 step = dec.len
                 if !mixed && turns(c) { mixed = true }
                 c = joined(book, faces, ink.face, para.text, at, c)
-            }
+            } else if book.digits != 0u32 { c = digit(book, para.text, at, c) }
             if c >= 11u32 && c <= 14u32 {
                 at += step
                 brk = at
@@ -550,7 +550,7 @@ priv fn place_line(
                 let dec = std.text.decode_char(para.text, at)
                 c = joined(book, faces, ink.face, para.text, at, scalar(dec))
                 step = dec.len
-            }
+            } else if book.digits != 0u32 { c = digit(book, para.text, at, c) }
             if c == 32u32 || (c >= 9u32 && c <= 14u32) {
                 // One fragment per word keeps drawn text on our own positions.
                 if at > start { out.frags.push(Frag { from: start.to_u32(), to: at.to_u32(), x: start_x, width: x - start_x, format: ink.format, face, size: ink.size, leader: 0u32, extra }) }

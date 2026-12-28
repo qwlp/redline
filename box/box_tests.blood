@@ -1,0 +1,40 @@
+namespace box
+
+test "the cipher gives the published answers" {
+    let key: Vec<u8> = []
+    for i in 0..32u32 { key.push(i.to_u8()) }
+    let plain: Vec<u8> = []
+    for i in 0..16u32 { plain.push((i * 17u32).to_u8()) }
+    let zero: Vec<u8> = []
+    for _ in 0..16 { zero.push(0u8) }
+    // FIPS 197, C.1 and C.3.
+    let a = Aes.new(key[0u64..16u64])
+    let x = a.seal(plain.view_of(), zero.view_of())
+    assert x[0u64] == 0x69u8 && x[1u64] == 0xc4u8 && x[15u64] == 0x5au8
+    let b = Aes.new(key.view_of())
+    let y = b.seal(plain.view_of(), zero.view_of())
+    assert y[0u64] == 0x8eu8 && y[1u64] == 0xa2u8 && y[15u64] == 0x89u8
+    assert b.open(y.view_of(), zero.view_of()) == plain && a.open(x.view_of(), zero.view_of()) == plain
+}
+
+test "a compound file gives back what was put in it, small and large" {
+    let big: Vec<u8> = []
+    for i in 0..100000u32 { big.push((i % 251u32).to_u8()) }
+    let got = Container.open(write_container([folder("one"), item("one/little", [1u8, 2u8, 3u8]), item("large", big), item("nothing", [])]))
+    assert got is .Some(_)
+    let .Some(c) = got else { return }
+    assert c.stream("little") == .Some([1u8, 2u8, 3u8]) && c.stream("large") == .Some(big) && c.stream("absent") is .None
+}
+
+test "a file opens with its password and no other" {
+    let plain: Vec<u8> = []
+    for i in 0..9000u32 { plain.push((i % 253u32).to_u8()) }
+    let random: Vec<u8> = []
+    for i in 0..112u32 { random.push((i * 2u32).to_u8()) }
+    let f = lock(plain, "open sésame", random)
+    assert is_locked(f)
+    assert unlock(f.clone(), "open sésame") == .Ok(plain)
+    assert unlock(f.clone(), "open") == .Err(WRONG)
+    // Broken files must not hang or stop the program.
+    for n in [600u64, 1500u64, 5000u64] { let g = f.clone(); g.truncate(n); assert unlock(move g, "x") is .Err(_) }
+}

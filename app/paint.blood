@@ -353,6 +353,12 @@ priv fn paint_row(s: State, mut v: paper.Ink, r: layout.RowBox, ox: f32, oy: f32
 }
 
 /// Latin, Greek and Cyrillic letters stand alone; other scripts need shaping as whole words.
+priv fn has_eastern(t: str) -> bool {
+    if t.is_ascii() { return false }
+    for c in t.chars() { if (c >= 0x660u32 && c <= 0x669u32) || (c >= 0x6f0u32 && c <= 0x6f9u32) { return true } }
+    false
+}
+
 priv fn is_simple(t: str) -> bool {
     for c in t.chars() { if c >= 0x300u32 && (c < 0x370u32 || c > 0x482u32) && (c < 0x2010u32 || c > 0x2027u32) { return false } }
     true
@@ -362,6 +368,19 @@ priv fn is_simple(t: str) -> bool {
 priv fn paint_run(s: State, mut v: paper.Ink, text: str, slot: u32, size: f32, c: doc.CharProps, ink: u32, x: f32, base: f32, w: f32, k: f32) {
     let face: view font.Face = s.e.book.faces[slot.to_u64()]
     if c.stretch != 0u32 && c.stretch != 100u32 { paint_wide(s, mut v, text, slot, size, c, ink, x, base, if c.spacing == doc.UNSET { 0.0 } else { layout.twips(c.spacing) * k }); return }
+    if has_eastern(text) {
+        // The toolkit would lay these out from the right, but numbers read from the left.
+        let gap = if c.spacing == doc.UNSET { 0.0 } else { layout.twips(c.spacing) * k }
+        let (i, pen): (u64, f32) = (0u64, x)
+        while i < text.len() {
+            let d = std.text.decode_char(text, i)
+            let one = face.advance(layout.scalar(d)).to_f32() * size / face.units.to_f32()
+            v.run(text[i..i + d.len], slot, size, pen, base, one, ink)
+            pen += one + gap
+            i += d.len
+        }
+        return
+    }
     if !is_simple(text) {
         v.run(text, slot, size, x, base, w, ink)
         return
@@ -387,6 +406,7 @@ priv fn paint_words(s: State, mut v: paper.Ink, p: doc.Para, f: layout.Frag, siz
     let (from, to) = (f.from.to_u64(), f.to.to_u64())
     if !f.rtl {
         // Arabic letters on their own in other text still need joining, so only plain text goes whole.
+        if s.e.book.digits != 0u32 { let t = layout.with_digits(s.e.book, p.text, from, to); paint_run(s, mut v, t, f.face, size, c, ink, x, base, w, k); return }
         paint_run(s, mut v, p.text[from..to], f.face, size, c, ink, x, base, w, k)
         return
     }
@@ -397,7 +417,7 @@ priv fn paint_words(s: State, mut v: paper.Ink, p: doc.Para, f: layout.Frag, siz
     let at = from
     while at < to {
         let dec = std.text.decode_char(p.text, at)
-        let u = layout.joined_by(p.text, at, layout.scalar(dec), { q => face.glyph(q) != 0u32 })
+        let u = layout.digit(s.e.book, p.text, at, layout.joined_by(p.text, at, layout.scalar(dec), { q => face.glyph(q) != 0u32 }))
         at += dec.len
         if u == 0xadu32 { continue }
         let one = face.advance(u).to_f32() * size / face.units.to_f32() * wide

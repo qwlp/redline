@@ -8,7 +8,12 @@ pub fn main() -> u8 {
 priv fn why(e: docx.Error) -> str { match e { .NotADocument { why } => why.clone() } }
 
 /// Opens `path`; a missing file is a new document that will be saved there.
-pub fn open_file(path: str) -> Result<doc.Document, str> needs { std.sys.Fs } {
+pub const NEEDS_WORD: str = "This file has a password. Type it in and open the file again"
+
+/// Opens a file. One with a password also opens with the word in WORDCRAFT_PASSWORD, for use without a window.
+pub fn open_file(path: str) -> Result<doc.Document, str> needs { std.sys.Fs, std.sys.Env } { open_with(path, std.sys.Env.var("WORDCRAFT_PASSWORD") ?? "") }
+
+pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { std.sys.Fs } {
     if path.is_empty() { return .Ok(doc.Document.blank()) }
     let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => return .Err("Can't look at $path") }
     if !there { return .Ok(doc.Document.blank()) }
@@ -20,15 +25,30 @@ pub fn open_file(path: str) -> Result<doc.Document, str> needs { std.sys.Fs } {
         "rtf" => return .Ok(formats.read_rtf(bytes.view_of()))
         _ => {}
     }
+    let locked = box.is_locked(bytes)
+    if locked {
+        if password.is_empty() { return .Err(NEEDS_WORD) }
+        match box.unlock(move bytes, password) { .Err(m) => return .Err(m), .Ok(b) => bytes = move b }
+    }
     let d = docx.read(move bytes) catch { e => return .Err("Can't open $path: ${why(e)}") }
+    if locked { d.secret = password.clone() }
     .Ok(move d)
 }
 
 /// Returns what went wrong, or `None` once the file is safely in place.
-pub fn save_file(mut d: doc.Document, path: str) -> Option<str> needs { std.sys.Fs } {
-    let bytes = docx.write(mut d) catch { e => return .Some(why(e)) }
+pub fn save_file(mut d: doc.Document, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
+    let plain = docx.write(mut d) catch { e => return .Some(why(e)) }
+    let bytes = sealed(d, move plain)
+    if bytes.is_empty() { return .Some("no randomness for the password") }
     std.sys.Fs.write_atomic(path, bytes.view_of()) catch { std.sys.IoError { .. } => return .Some("$path can't be written") }
     .None
+}
+
+/// The file's bytes, under the document's password if it has one. Nothing if that can't be done.
+pub fn sealed(d: doc.Document, move plain: Vec<u8>) -> Vec<u8> needs { std.sys.Random } {
+    if d.secret.is_empty() || plain.is_empty() { return plain }
+    let r = std.sys.Random.bytes(112u64) catch { _ => return [] }
+    box.lock(plain, d.secret, r)
 }
 
 priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
@@ -49,7 +69,16 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
         path = args[i].clone()
         i += 1u64
     }
-    let d = match open_file(path) {
+    let asks = ""
+    // For a file with a password the window opens empty and asks.
+    let got = open_file(path)
+    if got is .Err(m) { if m == NEEDS_WORD || m == box.WRONG { asks = path.clone() } }
+    if !asks.is_empty() {
+        path = ""
+        orders = ["open command=file.open"]
+        got = .Ok(doc.Document.blank())
+    }
+    let d = match move got {
         .Ok(d) => d
         .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 }
     }
@@ -57,6 +86,8 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     let s = new_state(engine.Editor.new(move d, move book, move faces))
     s.e.path = move path
     s.orders = move orders
+    if !asks.is_empty() { s.status = NEEDS_WORD.clone() }
+    s.asks = move asks
     s.e.today = today()
     s.prefs = Prefs.read()
     s.adopt_prefs()
@@ -193,8 +224,12 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                 s.status = match export_pictures(mut s, w.1) { .Ok(m) => m, .Err(m) => m }
             } else if w.0 == "file.open" || w.0 == "file.new" || w.0 == "file.copy" {
                 let plain = if w.0 == "file.new" { default_file() } else { w.1.clone() }
-                match open_file(plain) {
-                    .Err(m) => s.status = move m
+                let given = std.mem.replace(mut s.given, engine.Args.none())
+                match open_with(plain, given.text("password")) {
+                    .Err(m) => {
+                        if m == NEEDS_WORD || m == box.WRONG { s.asks = plain.clone(); s.orders.push("open command=file.open") }
+                        s.status = m.clone()
+                    }
                     .Ok(d) => {
                         // The one being edited stays open, unless there is nothing in it.
                         if s.untouched() { let_go(s.no) } else { if s.e.changed { put_by(mut s.e, s.no) }; s.shelve() }
@@ -452,7 +487,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", e: move e
+        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), no: 0u32, count: 0u32, asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", e: move e
         scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }

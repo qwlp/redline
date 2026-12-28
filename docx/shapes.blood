@@ -382,7 +382,7 @@ priv fn shape_graphic(a: doc.Drawing, w: f32, h: f32, n: u64) -> str {
     let letters = a.kind is .Letters
     let line = if a.line & doc.COLOR_SET == 0u32 || letters { "<a:ln><a:noFill/></a:ln>" } else {
         let dash = match a.dash { 1u32 => "<a:prstDash val=\"sysDot\"/>", 2u32 => "<a:prstDash val=\"dash\"/>", 3u32 => "<a:prstDash val=\"lgDash\"/>", _ => "" }
-        "<a:ln w=\"${emu_of(a.width)}\">${fill_xml(a.line, if a.fill == 0u32 { a.alpha } else { 1.0 })}$dash${if a.arrows == 2u32 { "<a:headEnd type=\"triangle\"/>" } else { "" }}${if a.arrows > 0u32 { "<a:tailEnd type=\"triangle\"/>" } else { "" }}</a:ln>"
+        "<a:ln w=\"${emu_of(a.width)}\"${if a.kind is .Pen { " cap=\"rnd\"" } else { "" }}>${fill_xml(a.line, if a.fill == 0u32 { a.alpha } else { 1.0 })}$dash${if a.arrows == 2u32 { "<a:headEnd type=\"triangle\"/>" } else { "" }}${if a.arrows > 0u32 { "<a:tailEnd type=\"triangle\"/>" } else { "" }}</a:ln>"
     }
     let text = ""
     if a.story != 0u32 { text = "<wps:txbx><w:txbxContent></w:txbxContent></wps:txbx>" } else if letters {

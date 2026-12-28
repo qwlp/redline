@@ -1,0 +1,226 @@
+/// Compound files: a small file system inside a file, as [MS-CFB] describes it. Old Word files and
+/// files with a password are kept in one.
+namespace box
+
+pub struct Entry { pub name: str, pub kind: u32, pub left: u32, pub right: u32, pub child: u32, pub start: u32, pub size: u64 }
+
+pub struct Container { data: Vec<u8>, sector: u64, fat: Vec<u32>, mini: Vec<u32>, small: Vec<u8>, pub entries: Vec<Entry> }
+
+priv const NONE: u32 = 0xffffffffu32
+priv const END: u32 = 0xfffffffeu32
+
+pub fn u16_at(b: Vec<u8>, at: u64) -> u32 { if at + 2u64 > b.len() { return 0u32 }; b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32) }
+pub fn u32_at(b: Vec<u8>, at: u64) -> u32 { if at + 4u64 > b.len() { return 0u32 }; b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32) | (b[at + 2u64].to_u32() << 16u32) | (b[at + 3u64].to_u32() << 24u32) }
+
+pub fn is_container(b: Vec<u8>) -> bool { b.len() > 512u64 && u32_at(b, 0u64) == 0xe011cfd0u32 && u32_at(b, 4u64) == 0xe11ab1a1u32 }
+
+/// Follows a chain of sectors. A loop or a broken link ends it.
+priv fn Container.chain(c: Container, start: u32, most: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let (at, steps) = (start.to_u64(), 0u64)
+    while at < c.fat.len() && steps <= c.fat.len() && out.len() < most {
+        let from = (at + 1u64) * c.sector
+        if from >= c.data.len() { break }
+        for i in from..std.num.min(from + c.sector, c.data.len()) { out.push(c.data[i]) }
+        at = c.fat[at].to_u64()
+        steps += 1u64
+    }
+    out
+}
+
+pub fn Container.open(move data: Vec<u8>) -> Option<Container> {
+    if !is_container(data) { return .None }
+    let shift = u16_at(data, 30u64)
+    if shift != 9u32 && shift != 12u32 { return .None }
+    let c = Container { data: move data, sector: 1u64 << shift.to_u64(), fat: [], mini: [], small: [], entries: [] }
+    // Where the table of sectors is: 109 places in the head, and more in sectors of their own.
+    let homes: Vec<u32> = []
+    for i in 0..109u64 { homes.push(u32_at(c.data, 76u64 + i * 4u64)) }
+    let next = u32_at(c.data, 68u64)
+    let most = c.data.len() / c.sector + 1u64
+    let guard: u64 = 0u64
+    while next < 0xfffffffau32 && guard < most {
+        let from = (next.to_u64() + 1u64) * c.sector
+        for i in 0..c.sector / 4u64 - 1u64 { homes.push(u32_at(c.data, from + i * 4u64)) }
+        next = u32_at(c.data, from + c.sector - 4u64)
+        guard += 1u64
+    }
+    for h in homes {
+        if h >= 0xfffffffau32 || h.to_u64() > most || c.fat.len() > most { continue }
+        let from = (h.to_u64() + 1u64) * c.sector
+        for i in 0..c.sector / 4u64 { c.fat.push(u32_at(c.data, from + i * 4u64)) }
+    }
+    let dir = c.chain(u32_at(c.data, 48u64), 1u64 << 28u64)
+    let i: u64 = 0u64
+    while i + 128u64 <= dir.len() {
+        let n = std.num.min(u16_at(dir, i + 64u64).to_u64(), 64u64)
+        let name = ""
+        let j: u64 = 0u64
+        while j + 2u64 < n { let u = u16_at(dir, i + j); if u >= 0xd800u32 && u < 0xe000u32 { u = 0xfffdu32 }; name.push(std.text.from_scalar(u)); j += 2u64 }
+        let high = if c.sector == 4096u64 { u32_at(dir, i + 124u64).to_u64() << 32u64 } else { 0u64 }
+        c.entries.push(Entry { name: move name, kind: dir[i + 66u64].to_u32(), left: u32_at(dir, i + 68u64), right: u32_at(dir, i + 72u64), child: u32_at(dir, i + 76u64), start: u32_at(dir, i + 116u64), size: u32_at(dir, i + 120u64).to_u64() | high })
+        i += 128u64
+    }
+    if c.entries.is_empty() { return .None }
+    let raw = c.chain(u32_at(c.data, 60u64), 1u64 << 28u64)
+    for k in 0..raw.len() / 4u64 { c.mini.push(u32_at(raw, k * 4u64)) }
+    let small = c.chain(c.entries[0u64].start, c.entries[0u64].size)
+    c.small = move small
+    .Some(move c)
+}
+
+/// A stream's bytes, by its name in any folder.
+pub fn Container.stream(c: Container, name: str) -> Option<Vec<u8>> {
+    for i in 0..c.entries.len() { if c.entries[i].kind == 2u32 && c.entries[i].name == name { return .Some(c.bytes(i)) } }
+    .None
+}
+
+priv fn Container.bytes(c: Container, i: u64) -> Vec<u8> {
+    let (start, size) = (c.entries[i].start, c.entries[i].size)
+    let out: Vec<u8> = []
+    if size < 4096u64 {
+        let (at, steps) = (start.to_u64(), 0u64)
+        while at < c.mini.len() && steps <= c.mini.len() && out.len() < size {
+            for k in at * 64u64..std.num.min(at * 64u64 + 64u64, c.small.len()) { out.push(c.small[k]) }
+            at = c.mini[at].to_u64()
+            steps += 1u64
+        }
+    } else { out = c.chain(start, size) }
+    out.truncate(std.num.min(size, out.len()))
+    out
+}
+
+/// A folder or a stream to write: its path, with `/` between folders, and what is in it.
+pub struct Item { pub path: str, pub bytes: Vec<u8>, pub folder: bool }
+
+priv fn push32(mut o: Vec<u8>, v: u32) { for k in 0..4u32 { o.push(((v >> (k * 8u32)) & 255u32).to_u8()) } }
+priv fn push16(mut o: Vec<u8>, v: u32) { for k in 0..2u32 { o.push(((v >> (k * 8u32)) & 255u32).to_u8()) } }
+
+/// The order names stand in: shorter first, then by capital letters.
+priv fn sooner(a: str, b: str) -> bool { if a.len() != b.len() { return a.len() < b.len() }; let (x, y) = (a.upper(), b.upper()); for i in 0..std.num.min(x.len(), y.len()) { if x.byte(i) != y.byte(i) { return x.byte(i) < y.byte(i) } }; false }
+
+priv struct Node { name: str, kind: u32, left: u32, right: u32, child: u32, start: u32, size: u64 }
+
+/// Hangs sorted entries in a balanced tree and returns its top.
+priv fn hang(mut all: Vec<Node>, ids: Vec<u32>, from: u64, to: u64) -> u32 {
+    if from >= to { return NONE }
+    let mid = (from + to) / 2u64
+    let l = hang(mut all, ids, from, mid)
+    let r = hang(mut all, ids, mid + 1u64, to)
+    let k = ids[mid].to_u64()
+    all[k].left = l
+    all[k].right = r
+    ids[mid]
+}
+
+/// Writes a compound file. Folders come before what is in them.
+pub fn write_container(items: Vec<Item>) -> Vec<u8> {
+    let all: Vec<Node> = [Node { name: "Root Entry", kind: 5u32, left: NONE, right: NONE, child: NONE, start: END, size: 0u64 }]
+    let small: Vec<u8> = []
+    let mini: Vec<u32> = []
+    let body: Vec<u8> = []
+    let fat: Vec<u32> = []
+    for x in items {
+        let parts = x.path.split("/")
+        let node = Node { name: parts[parts.len() - 1u64].clone(), kind: if x.folder { 1u32 } else { 2u32 }, left: NONE, right: NONE, child: NONE, start: if x.folder { 0u32 } else { END }, size: x.bytes.len() }
+        let n = x.bytes.len()
+        if n > 0u64 && n < 4096u64 {
+            node.start = mini.len().to_u32()
+            for b in x.bytes { small.push(b) }
+            while small.len() % 64u64 != 0u64 { small.push(0u8) }
+            let end = small.len() / 64u64
+            while mini.len() + 1u64 < end { mini.push(mini.len().to_u32() + 1u32) }
+            mini.push(END)
+        } else if n > 0u64 { node.start = lay(mut body, mut fat, x.bytes) }
+        all.push(move node)
+    }
+    // Which entries each folder holds.
+    for f in 0..items.len() + 1u64 {
+        if f > 0u64 && !items[f - 1u64].folder { continue }
+        let under = if f == 0u64 { "" } else { "${items[f - 1u64].path}/" }
+        let ids: Vec<u32> = []
+        for i in 0..items.len() {
+            let p: view str = items[i].path
+            if !p.starts_with(under) || p.len() == under.len() || p[under.len()..p.len()].contains("/") { continue }
+            let at = ids.len()
+            while at > 0u64 && sooner(all[i + 1u64].name, all[ids[at - 1u64].to_u64()].name) { at -= 1u64 }
+            ids.push(0u32)
+            let k = ids.len() - 1u64
+            while k > at { ids[k] = ids[k - 1u64]; k -= 1u64 }
+            ids[at] = (i + 1u64).to_u32()
+        }
+        let top = hang(mut all, ids, 0u64, ids.len())
+        all[f].child = top
+    }
+    if !small.is_empty() { let at = lay(mut body, mut fat, small); all[0u64].start = at; all[0u64].size = small.len() }
+    let table: Vec<u8> = []
+    for m in mini { push32(mut table, m) }
+    while table.len() % 512u64 != 0u64 { push32(mut table, NONE) }
+    let minis = table.len() / 512u64
+    let mini_at = if table.is_empty() { END } else { lay(mut body, mut fat, table) }
+    let dir: Vec<u8> = []
+    for i in 0..all.len() {
+        let n: view Node = all[i]
+        let u: Vec<u32> = []
+        for ch in n.name.chars() { let c: u32 = ch; u.push(c) }
+        for k in 0..32u64 { push16(mut dir, if k < u.len() { u[k] } else { 0u32 }) }
+        push16(mut dir, (u.len().to_u32() + 1u32) * 2u32)
+        dir.push(n.kind.to_u8())
+        dir.push(1u8)
+        push32(mut dir, n.left)
+        push32(mut dir, n.right)
+        push32(mut dir, n.child)
+        for _ in 0..36 { dir.push(0u8) }
+        push32(mut dir, n.start)
+        push32(mut dir, (n.size & 0xffffffffu64).to_u32())
+        push32(mut dir, 0u32)
+    }
+    while dir.len() % 512u64 != 0u64 { for k in 0..128u64 { dir.push(if k >= 68u64 && k < 80u64 { 255u8 } else { 0u8 }) } }
+    let dir_at = lay(mut body, mut fat, dir)
+    // The table of sectors lists itself too, and past 109 of its sectors a list of where they are.
+    let (own, more) = (1u64, 0u64)
+    loop {
+        let want = (fat.len() + own + more + 127u64) / 128u64
+        let extra = if want > 109u64 { (want - 109u64 + 126u64) / 127u64 } else { 0u64 }
+        if want == own && extra == more { break }
+        own = want
+        more = extra
+    }
+    let first = fat.len().to_u32()
+    for _ in 0..own { fat.push(0xfffffffdu32) }
+    for _ in 0..more { fat.push(0xfffffffcu32) }
+    while fat.len() % 128u64 != 0u64 { fat.push(NONE) }
+    let out: Vec<u8> = []
+    push32(mut out, 0xe011cfd0u32)
+    push32(mut out, 0xe11ab1a1u32)
+    for _ in 0..16 { out.push(0u8) }
+    for v in [0x3eu32, 3u32, 0xfffeu32, 9u32, 6u32, 0u32, 0u32, 0u32] { push16(mut out, v) }
+    push32(mut out, 0u32)
+    push32(mut out, own.to_u32())
+    push32(mut out, dir_at)
+    push32(mut out, 0u32)
+    push32(mut out, 4096u32)
+    push32(mut out, mini_at)
+    push32(mut out, minis.to_u32())
+    push32(mut out, if more == 0u64 { END } else { first + own.to_u32() })
+    push32(mut out, more.to_u32())
+    for i in 0..109u64 { push32(mut out, if i < own { first + i.to_u32() } else { NONE }) }
+    for b in body { out.push(b) }
+    for f in fat { push32(mut out, f) }
+    for m in 0..more {
+        for i in 0..127u64 { let k = 109u64 + m * 127u64 + i; push32(mut out, if k < own { first + k.to_u32() } else { NONE }) }
+        push32(mut out, if m + 1u64 < more { first + own.to_u32() + m.to_u32() + 1u32 } else { END })
+    }
+    out
+}
+
+/// Adds bytes to the body in sectors of their own and returns the first.
+priv fn lay(mut body: Vec<u8>, mut fat: Vec<u32>, bytes: Vec<u8>) -> u32 {
+    let at = fat.len()
+    for b in bytes { body.push(b) }
+    while body.len() % 512u64 != 0u64 { body.push(0u8) }
+    let end = body.len() / 512u64
+    while fat.len() + 1u64 < end { fat.push(fat.len().to_u32() + 1u32) }
+    fat.push(END)
+    at.to_u32()
+}

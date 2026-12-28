@@ -168,6 +168,8 @@ pub struct Document {
     pub diagrams: Vec<Diagram>
     pub groups: Vec<Vec<Member>>
     /// The theme the file came with, which its markup refers to, and the one it has now.
+    /// The password the file is kept under, or nothing.
+    pub secret: str = ""
     pub theme: Theme
     pub theme_now: Theme
     pub theme_changed: bool

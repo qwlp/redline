@@ -141,6 +141,11 @@ insert.canvas|Draw|Turn into|Canvas to draw on||width:Width:n:432;height:Height:
 draw.inkToShape|Draw|Turn into|Ink to shape||
 draw.inkToMath|Draw|Turn into|Ink to equation||
 insert.inkEquation|Insert|Equations|Written equation||
+insert.signatureLine|Insert|Text|Signature line||signer:Who signs:t:;title:Their title:t:
+insert.icon|Insert|Illustrations|Line drawing||name:Such as star heart house clock sun person book:t:star;color:Colour:k:2E5FA3;size:Size:n:48
+design.effects|Design|Document|Effects on shapes||kind:Every shape has:c=nothing/shadow:shadow
+view.numeral|View|Show|Digits||value:Digits look:c=western/eastern/context:western
+file.encrypt|File|About|Password||password:Password (nothing takes it away):t:;again:The same once more:t:
 chart.type|Insert|Chart|Chart kind||kind:Kind:c=column/stacked column/bar/stacked bar/line/area/stacked area/pie/ring/dots:column
 chart.editData|Insert|Chart|Chart numbers||names:Names, with a semicolon between:t:;values:Numbers, such as Sales=1,2,3:t:
 chart.title|Insert|Chart|Chart title||title:Title (blank for none):t:
