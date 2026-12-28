@@ -29,6 +29,8 @@ test "an equation written in LaTeX, plainly or in a file reads back the same" (s
     assert "${read(tex, true)} $tex" == "$n $tex"
     let s = docx.read_math(docx.math_xml(Sum { node: n.clone(), display: true, side: 1u32, number: "(3)" }))?
     assert s.node == n && s.display && s.side == 1u32 && s.number == "(3)"
+    let web = docx.read_mathml(docx.write_mathml(Sum { node: n.clone(), display: true, side: 0u32, number: "3" }))?
+    assert web.node.line(true) == tex && web.number == "3"
     let plain = n.line(false)
     assert read(plain, false).line(false) == plain
 }

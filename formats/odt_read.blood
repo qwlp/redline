@@ -659,7 +659,19 @@ priv fn Odt.frame(mut r: Odt, mut c: docx.Cursor, look: doc.CharProps) fails { d
                     if g.story == 0u32 { g.story = k; g.anchor = 1u32 } else { let more = std.mem.take(mut r.b.d.stories[k.to_u64()].paras); r.b.d.stories[g.story.to_u64()].paras.append_move(move more) }
                 }
                 "desc" => o.alt = docx.text_in(c.element()?)
-                "object" | "object-ole" | "enhanced-geometry" | "glue-point" => if c.kind() is .StartTag { let _ = c.element()? }
+                "object" => {
+                    let to = (c.exact("xlink:href") ?? "").replace("./", "")
+                    let raw = if c.kind() is .StartTag { c.element()? } else { "" }
+                    if !to.is_empty() && !raw.contains("math") { let bytes = r.z.bytes("$to/content.xml", zip.Options.default()) catch { _ => [] }; raw = bytes.to_str() catch { std.Malformed { .. } => "" } }
+                    let m = equation_in(raw)
+                    if m.is_empty() { continue }
+                    // What else the frame holds is only a picture of it.
+                    while c.next()? { if c.kind() is .EndTag && c.name() == tag { break } }
+                    let s = docx.read_mathml(m) catch { _ => { r.lost = true; return } }
+                    r.b.sum(move s)
+                    return
+                }
+                "object-ole" | "enhanced-geometry" | "glue-point" => if c.kind() is .StartTag { let _ = c.element()? }
                 _ => {}
             }
         }
@@ -675,6 +687,12 @@ priv fn Odt.frame(mut r: Odt, mut c: docx.Cursor, look: doc.CharProps) fails { d
     }
     o.raw = docx.object_xml(r.b.d, o, 10000u64 + r.b.d.objects.len())
     r.b.object(move o, doc.CharProps { ..look })
+}
+
+/// The `math` element in a piece of XML.
+fn equation_in(raw: str) -> str {
+    for tag in ["math", "math:math", "m:math", "mml:math"] { let p = docx.part_of(raw, tag); if !p.is_empty() { return p } }
+    ""
 }
 
 /// A picture's kind from its first bytes, if we can show it.
@@ -892,6 +910,7 @@ pub fn read_odt(bytes: [u8]) -> Result<doc.Document, str> {
     if r.b.d.paras[n - 1u64].props.section == 0u32 { r.b.d.paras[n - 1u64].props.section = r.b.d.add_section(last) }
     r.b.d.settings_changed = true
     r.b.d.defaults_changed = true
+    r.b.d.stand_alone()
     let _ = r.b.d.number_notes()
     if r.lost { r.b.d.notice = "Some drawings or tables inside tables in this file couldn't be read as they were" }
     .Ok(std.mem.replace(mut r.b.d, doc.Document.new()))

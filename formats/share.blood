@@ -7,15 +7,31 @@ pub struct Extras { pub files: Vec<(str, Vec<u8>)> }
 pub fn no_extras() -> Extras { Extras { files: [] } }
 
 /// Puts an equation written in LaTeX in the text.
-pub fn Build.equation(mut b: Build, tex: str, display: bool) {
-    let node = math.row([math.read(tex, true)]).tidy()
-    let s = math.Sum { node: move node, display, side: 0u32, number: "" }
+pub fn Build.equation(mut b: Build, tex: str, display: bool) { b.sum(math.Sum { node: math.row([math.read(tex, true)]).tidy(), display, side: 0u32, number: "" }) }
+
+pub fn Build.sum(mut b: Build, move s: math.Sum) {
     let o = doc.Object.plain(.Inline, docx.math_xml(s), s.node.line(false))
     o.code = s.node.line(true)
     b.d.sums.push(move s)
     o.sum = (b.d.sums.len() - 1u64).to_u32()
     let font = b.d.font_index("Cambria Math")
     b.object(move o, doc.CharProps { font })
+}
+
+/// Equations with a line to themselves are set large, and stand where the line did.
+fn doc.Document.stand_alone(mut d: doc.Document) {
+    for i in 0..d.paras.len() {
+        if d.paras[i].text != "\u{fffc}" || d.paras[i].spans.is_empty() { continue }
+        let o = d.formats[d.paras[i].spans[0u64].format.to_u64()].object.to_u64()
+        let k = d.objects[o].sum.to_u64()
+        if k == 0u64 { continue }
+        let side = match d.resolve_at(i).align { .Center => 0u32, .Right => 2u32, _ => 1u32 }
+        d.sums[k].display = true
+        d.sums[k].side = side
+        let s: view math.Sum = d.sums[k]
+        let raw = docx.math_xml(s)
+        d.objects[o].raw = move raw
+    }
 }
 
 /// How many dots a picture has across and down, from its first bytes.

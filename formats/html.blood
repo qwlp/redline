@@ -190,6 +190,18 @@ pub fn read_html_with(bytes: [u8], extras: Extras) -> doc.Document {
             i = end
             continue
         }
+        if !close && name == "math" {
+            let from = i - tag.len() - 2u64
+            let end = i + ((try t[i..t.len()].find("</math>")).ok() ?? { r.open(name, tag); continue }) + 7u64
+            // Names of signs are HTML's, not XML's.
+            let raw = "$tag>".starts_with("math") && end > from
+            if raw {
+                let s = docx.read_mathml(signs_only(t[t[0u64..end].len() - (end - from)..end])) catch { _ => math.Sum { node: math.empty(), display: false, side: 0u32, number: "" } }
+                if !s.node.is_empty() { s.display = tag.contains("\"block\""); r.b.sum(move s); r.any = true; r.space = false }
+                i = end
+            }
+            continue
+        }
         if close { r.close(name) } else { r.open(name, tag) }
     }
     r.end_block()
@@ -342,7 +354,7 @@ priv fn spans_html(d: doc.Document, p: doc.Para) -> str {
             if o.kind is .Open && o.raw.starts_with("<w:hyperlink") { out.push("<a href=\"${docx.esc(o.label)}\">") } else if o.kind is .Close { out.push("</a>") } else if o.kind is .Inline && o.media != 0u32 {
                 let to = data_of(d, o.media)
                 if !to.is_empty() { out.push("<img src=\"$to\" alt=\"${docx.esc(o.alt)}\" style=\"width:${o.w}pt;height:${o.h}pt\">") }
-            } else if o.kind is .Note { out.push("<sup id=\"back${o.story}\"><a href=\"#note${o.story}\">${docx.esc(o.label)}</a></sup>") } else if o.code.ends_with("noteRef") {} else if o.drawing != 0u32 && d.drawings[o.drawing.to_u64()].story != 0u32 {
+            } else if o.sum != 0u32 { let s: view math.Sum = d.sums[o.sum.to_u64()]; out.push(docx.write_mathml(math.Sum { node: s.node.clone(), display: s.display, side: s.side, number: s.number.clone() })) } else if o.kind is .Note { out.push("<sup id=\"back${o.story}\"><a href=\"#note${o.story}\">${docx.esc(o.label)}</a></sup>") } else if o.code.ends_with("noteRef") {} else if o.drawing != 0u32 && d.drawings[o.drawing.to_u64()].story != 0u32 {
                 // The words in a box go on in the line.
                 for q in d.stories[d.drawings[o.drawing.to_u64()].story.to_u64()].paras { let t = q.text.replace("\u{fffc}", "").trim().clone(); if !t.is_empty() { out.push("${docx.esc(t)} ") } }
             } else { out.push(docx.esc(object_text(d, x.object))) }
@@ -406,6 +418,25 @@ priv fn notes_html(d: doc.Document) -> str {
         out.push("</p></div>\n")
     } }
     if out.is_empty() { "" } else { "<hr>\n$out" }
+}
+
+/// Markup whose named signs are written out, but for those XML has too.
+priv fn signs_only(t: str) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while i < t.len() {
+        if t.byte(i) != '&' { let from = i; while i < t.len() && t.byte(i) != '&' { i += 1u64 }; out.push(t[from..i]); continue }
+        let e = i + 1u64
+        while e < t.len() && e < i + 34u64 && (engine.is_word(t.byte(e)) && t.byte(e) < 128u8 || t.byte(e) == '#') { e += 1u64 }
+        let whole = e < t.len() && t.byte(e) == ';'
+        let name = t[i..if whole { e + 1u64 } else { e }].clone()
+        if whole && (name.starts_with("&#") || name == "&lt;" || name == "&gt;" || name == "&amp;" || name == "&quot;" || name == "&apos;") { out.push(name) } else {
+            let s = match name { "&InvisibleTimes;" | "&it;" | "&InvisibleComma;" | "&ic;" => "", "&ApplyFunction;" | "&af;" => "\u{2061}", _ => entities(name) }
+            out.push(if s.starts_with("&") { "&amp;" } else { s })
+        }
+        i += name.len()
+    }
+    out
 }
 
 priv fn table_html(mut d: doc.Document, a: u64) -> str {

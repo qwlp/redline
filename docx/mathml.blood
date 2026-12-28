@@ -1,0 +1,228 @@
+/// Equations as MathML, for OpenDocument and web pages.
+namespace docx
+
+priv fn tagged(name: str, inner: str) -> str { "<$name>$inner</$name>" }
+
+/// A part that must be one element.
+priv fn one(n: math.Node) -> str {
+    let t = parts_ml(n)
+    // A single letter or number needs nothing around it, and some programs place marks only over those.
+    if (t.starts_with("<mi>") || t.starts_with("<mn>")) && (try t[1u64..t.len()].find("<m")).ok() is .None { return t }
+    "<mrow>$t</mrow>"
+}
+
+/// Letters, digits and signs, each in the element for its kind.
+priv fn run_ml(t: str, flat: bool) -> str {
+    let out = ""
+    if flat && has_letter(t) {
+        // A word. Spaces around it are kept as they are.
+        let w = t.trim().clone()
+        if w.is_empty() { return out }
+        if w.contains(" ") { return "<mtext>${esc(t.replace(" ", "\u{a0}"))}</mtext>" }
+        let front = (try t.find(w)).ok() ?? 0u64
+        if front > 0u64 { out.push("<mtext>\u{a0}</mtext>") }
+        out.push("<mi mathvariant=\"normal\">${esc(w)}</mi>")
+        if front + w.len() < t.len() { out.push("<mtext>\u{a0}</mtext>") }
+        return out
+    }
+    let i: u64 = 0u64
+    while i < t.len() {
+        let c = std.text.decode_char(t, i)
+        let u: u32 = c.c
+        let from = i
+        i += c.len
+        if u == ' ' { continue }
+        if u == '&' { out.push("<mspace width=\"0em\"/>"); continue }
+        if u >= '0' && u <= '9' {
+            while i < t.len() && (t.byte(i) >= '0' && t.byte(i) <= '9' || (t.byte(i) == '.' || t.byte(i) == ',') && i + 1u64 < t.len() && t.byte(i + 1u64) >= '0' && t.byte(i + 1u64) <= '9') { i += 1u64 }
+            out.push("<mn>${t[from..i]}</mn>")
+            continue
+        }
+        let letter = (u | 32u32) >= 'a' && (u | 32u32) <= 'z' || u >= 0xc0u32 && u != 0xd7u32 && u != 0xf7u32 && u < 0x2000u32 || u >= 0x2100u32 && u < 0x2190u32 || u == 0x221eu32 || u >= 0x1d400u32
+        out.push(if letter { "<mi>${t[from..i]}</mi>" } else { "<mo${if "()[]{}|".contains(t[from..i]) { " stretchy=\"false\"" } else { "" }}>${esc(t[from..i])}</mo>" })
+    }
+    out
+}
+
+priv fn parts_ml(n: math.Node) -> str {
+    let k: view Vec<math.Node> = n.kids
+    match n.kind {
+        .Row => { let out = ""; for q in k { out.push(parts_ml(q)) }; out }
+        .Run => run_ml(n.text, n.flat)
+        .Frac => "<mfrac${match n.text { "none" => " linethickness=\"0\"", "line" | "skewed" => " bevelled=\"true\"", _ => "" }}>${one(k[0u64])}${one(k[1u64])}</mfrac>"
+        .Sup => tagged("msup", "${one(k[0u64])}${one(k[1u64])}"), .Sub => tagged("msub", "${one(k[0u64])}${one(k[1u64])}")
+        .SubSup => tagged("msubsup", "${one(k[0u64])}${one(k[1u64])}${one(k[2u64])}")
+        .Pre => "<mmultiscripts>${one(k[0u64])}<mprescripts/>${one(k[1u64])}${one(k[2u64])}</mmultiscripts>"
+        .Root => if k[0u64].is_empty() { tagged("msqrt", one(k[1u64])) } else { tagged("mroot", "${one(k[1u64])}${one(k[0u64])}") }
+        .Big => {
+            let sign = "<mo>${esc(n.text)}</mo>"
+            let (a, b) = (!k[0u64].is_empty(), !k[1u64].is_empty())
+            let (both, low, high) = if n.flat { ("munderover", "munder", "mover") } else { ("msubsup", "msub", "msup") }
+            let head = if a && b { tagged(both, "$sign${one(k[0u64])}${one(k[1u64])}") } else if a { tagged(low, "$sign${one(k[0u64])}") } else if b { tagged(high, "$sign${one(k[1u64])}") } else { sign }
+            "$head${one(k[2u64])}"
+        }
+        .Fence => {
+            // One without a partner stands alone; an empty sign would be shown as a mistake.
+            let out = if n.open.is_empty() { "<mrow>" } else { "<mrow><mo fence=\"true\" form=\"prefix\" stretchy=\"true\">${esc(n.open)}</mo>" }
+            for i in 0..k.len() { if i > 0u64 { out.push("<mo separator=\"true\">${esc(n.text)}</mo>") }; out.push(one(k[i])) }
+            out.push(if n.close.is_empty() { "</mrow>" } else { "<mo fence=\"true\" form=\"postfix\" stretchy=\"true\">${esc(n.close)}</mo></mrow>" })
+            out
+        }
+        .Func => "${one(k[0u64])}<mo>\u{2061}</mo>${one(k[1u64])}"
+        .Accent => {
+            // Marks that join a letter stand alone here.
+            let sign = match n.text { "\u{302}" => "^", "\u{303}" => "~", "\u{307}" => "˙", "\u{308}" => "¨", "\u{20d7}" => "\u{20d7}", "\u{30c}" => "ˇ", "\u{301}" => "´", "\u{300}" => "`", "\u{306}" => "˘", "\u{304}" => "¯", _ => n.text.clone() }
+            "<mover accent=\"true\">${one(k[0u64])}<mo stretchy=\"${sign == "^" || sign == "~" || sign == "\u{20d7}"}\">${esc(sign)}</mo></mover>"
+        }
+        .Bar => if n.flat { "<munder>${one(k[0u64])}<mo>_</mo></munder>" } else { "<mover accent=\"true\">${one(k[0u64])}<mo>¯</mo></mover>" }
+        .Brace => tagged(if n.flat { "munder" } else { "mover" }, "${one(k[0u64])}<mo>${esc(n.text)}</mo>")
+        .Low => tagged("munder", "${one(k[0u64])}${one(k[1u64])}"), .Upp => tagged("mover", "${one(k[0u64])}${one(k[1u64])}")
+        .Grid => {
+            let cols = std.num.max(n.cols, 1u32).to_u64()
+            let out = "<mtable>"
+            for i in 0..k.len() { if i % cols == 0u64 { out.push("<mtr>") }; out.push("<mtd>${one(k[i])}</mtd>"); if i % cols == cols - 1u64 || i + 1u64 == k.len() { out.push("</mtr>") } }
+            out.push("</mtable>")
+            out
+        }
+        .Lines => { let out = "<mtable columnalign=\"left\">"; for q in k { out.push("<mtr><mtd>${one(q)}</mtd></mtr>") }; out.push("</mtable>"); out }
+    }
+}
+
+pub fn write_mathml(s: math.Sum) -> str {
+    let number = if s.number.is_empty() { "" } else { "<mspace width=\"2em\"/><mtext>${esc(s.number)}</mtext>" }
+    "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"${if s.display { " display=\"block\"" } else { "" }}><mrow>${parts_ml(s.node)}$number</mrow></math>"
+}
+
+/// The equation in a `math` element.
+pub fn read_mathml(raw: str) -> math.Sum fails { Error } {
+    let s = math.Sum { node: math.empty(), display: false, side: 0u32, number: "" }
+    let gap = "<mspace width=\"2em\"/><mtext>"
+    let body = raw.clone()
+    if (try raw.find(gap)).ok() is .Some(a) {
+        let from = a + gap.len()
+        if (try raw[from..raw.len()].find("</mtext>")).ok() is .Some(n) { s.number = xml.decode(std.bytes.of_str(raw[from..from + n])); body = "${raw[0u64..a]}${raw[from + n + 8u64..raw.len()]}" }
+    }
+    s.node = math.row([ml_row(body, 0u32)?]).tidy()
+    move s
+}
+
+priv fn is_fence(e: (str, str)) -> bool { e.0 == "mo" && (head_attr(e.1, "fence") == "true" || head_attr(e.1, "stretchy") == "true") && "()[]{}|‖⟨⟩⌈⌉⌊⌋".contains(ml_text(e.1)) }
+
+priv fn ml_text(raw: str) -> str { math_text(raw).trim().clone() }
+
+/// What an element's children come to, side by side.
+priv fn ml_row(raw: str, deep: u32) -> math.Node fails { Error } {
+    if deep > 60u32 { return math.empty() }
+    let list: Vec<math.Node> = []
+    // A sign with limits, or a name, takes what comes next.
+    let wants = false
+    let kids = children(raw)?
+    // Signs that stand around everything here.
+    let n = kids.len()
+    if n > 1u64 {
+        let (a, b) = (is_fence(kids[0u64]), is_fence(kids[n - 1u64]))
+        // A single sign on one side counts only when nothing else could pair with it.
+        let lone = a != b && n == 2u64
+        if a && b || lone {
+            let (from, to) = (if a { 1u64 } else { 0u64 }, if b { n - 1u64 } else { n })
+            let parts: Vec<math.Node> = []
+            let now = ""
+            for i in from..to { if kids[i].0 == "mo" && head_attr(kids[i].1, "separator") == "true" && ml_text(kids[i].1) == "|" { parts.push(ml_row("<mrow>$now</mrow>", deep + 1u32)?); now = "" } else { now.push(kids[i].1) } }
+            parts.push(ml_row("<mrow>$now</mrow>", deep + 1u32)?)
+            return math.fence(if a { ml_text(kids[0u64].1) } else { "" }, if b { ml_text(kids[n - 1u64].1) } else { "" }, move parts)
+        }
+    }
+    for e in kids {
+        if e.0 == "mo" && ml_text(e.1) == "\u{2061}" {
+            if list.try_pop() is .Some(name) { let named = move name; if named.kind is .Run { named.flat = true } else if !named.kids.is_empty() { if named.kids[0u64].kind is .Run { named.kids[0u64].flat = true } }; list.push(math.node(.Func, "", [move named, math.empty()])); wants = true }
+            continue
+        }
+        let x = ml_one(e.0, e.1, deep + 1u32)?
+        if x.is_empty() && !wants { continue }
+        let k = list.len()
+        if wants && k > 0u64 {
+            let at = list[k - 1u64].kids.len() - 1u64
+            list[k - 1u64].kids[at] = move x
+            wants = false
+            continue
+        }
+        wants = x.kind is .Big
+        list.push(move x)
+    }
+    math.row(move list)
+}
+
+priv fn ml_one(name: str, raw: str, deep: u32) -> math.Node fails { Error } {
+    if deep > 60u32 { return math.empty() }
+    match name {
+        "mi" => { let t = ml_text(raw); let many = !t.is_empty() && std.text.decode_char(t, 0u64).len < t.len(); return math.run(t, many || head_attr(raw, "mathvariant") == "normal") }
+        "mn" => return math.run(ml_text(raw), false)
+        "mtext" | "ms" => return math.run(math_text(raw).replace("\u{a0}", " "), true)
+        "mo" => { let t = ml_text(raw); if math.is_big(t) { let n = math.node(.Big, t, [math.empty(), math.empty(), math.empty()]); n.flat = !math.is_integral(t); return move n }; return math.run(t, false) }
+        "maligngroup" | "malignmark" => return math.run("&", false)
+        // Where lines meet; no other program shows a mark for it.
+        "mspace" => return if head_attr(raw, "width") == "0em" { math.run("&", false) } else { math.empty() }
+        "annotation" | "annotation-xml" | "none" | "mprescripts" => return math.empty()
+        // Only the first of these is the equation; the others say it in other ways.
+        "semantics" => { let all = children(raw)?; return if all.is_empty() { math.empty() } else { ml_one(all[0u64].0, all[0u64].1, deep + 1u32)? } }
+        "msqrt" => return math.node(.Root, "", [math.empty(), ml_row(raw, deep + 1u32)?])
+        "mfenced" => {
+            let parts: Vec<math.Node> = []
+            for e in children(raw)? { parts.push(ml_one(e.0, e.1, deep + 1u32)?) }
+            let (a, b) = (head_attr(raw, "open"), head_attr(raw, "close"))
+            let n = math.fence(if a.is_empty() { "(" } else { a }, if b.is_empty() { ")" } else { b }, move parts)
+            n.text = ","
+            return move n
+        }
+        "mtable" => {
+            let cells: Vec<math.Node> = []
+            let (cols, rows): (u32, u32) = (0u32, 0u32)
+            let all: Vec<Vec<math.Node>> = []
+            for r in children(raw)? { if r.0 != "mtr" && r.0 != "mlabeledtr" { continue }; let row: Vec<math.Node> = []; for c in children(r.1)? { if c.0 == "mtd" { row.push(ml_row(c.1, deep + 1u32)?) } }; cols = std.num.max(cols, row.len().to_u32()); rows += 1u32; all.push(move row) }
+            if cols == 0u32 || cols > 200u32 { return math.empty() }
+            for r in move all { let n: u32 = 0u32; for c in move r { cells.push(move c); n += 1u32 }; while n < cols { cells.push(math.empty()); n += 1u32 } }
+            if cols == 1u32 { return math.node(.Lines, "", move cells) }
+            let n = math.node(.Grid, "", move cells)
+            n.cols = cols
+            return move n
+        }
+        "mfrac" | "msup" | "msub" | "msubsup" | "munder" | "mover" | "munderover" | "mroot" | "mmultiscripts" => {}
+        _ => return ml_row(raw, deep + 1u32)?
+    }
+    // Those with a fixed number of parts.
+    let all = children(raw)?
+    let part: Vec<math.Node> = []
+    for e in all { if e.0 == "mprescripts" { continue }; part.push(ml_one(e.0, e.1, deep + 1u32)?) }
+    while part.len() < 3u64 { part.push(math.empty()) }
+    let c = part.try_pop() ?? math.empty()
+    while part.len() > 2u64 { c = part.try_pop() ?? math.empty() }
+    let b = part.try_pop() ?? math.empty()
+    let a = part.try_pop() ?? math.empty()
+    // A sum or an integral with its limits.
+    let sign = if a.kind is .Row && a.kids.len() == 1u64 { a.kids[0u64].clone() } else { a.clone() }
+    if sign.kind is .Big && !(name == "mfrac" || name == "mroot" || name == "mmultiscripts") {
+        let n = move sign
+        n.flat = name.starts_with("mu") || name.starts_with("mo")
+        match name { "msup" | "mover" => n.kids[1u64] = move b, "msub" | "munder" => n.kids[0u64] = move b, _ => { n.kids[0u64] = move b; n.kids[1u64] = move c } }
+        return move n
+    }
+    match name {
+        "mfrac" => math.node(.Frac, if head_attr(raw, "bevelled") == "true" { "skewed" } else if head_attr(raw, "linethickness").starts_with("0") { "none" } else { "" }, [move a, move b])
+        "msup" => math.node(.Sup, "", [move a, move b]), "msub" => math.node(.Sub, "", [move a, move b]), "msubsup" => math.node(.SubSup, "", [move a, move b, move c])
+        "mroot" => math.node(.Root, "", [move b, move a])
+        "mmultiscripts" => if raw.contains("<mprescripts") || raw.contains(":mprescripts") { math.node(.Pre, "", [move a, move b, move c]) } else { math.node(.SubSup, "", [move a, move b, move c]) }
+        "munderover" => math.node(.Upp, "", [math.node(.Low, "", [move a, move b]), move c])
+        _ => {
+            let over = name == "mover"
+            let t = ""
+            b.letters(mut t)
+            if over {
+                let mark = match t { "^" | "ˆ" | "\u{302}" => "\u{302}", "~" | "˜" | "\u{303}" => "\u{303}", "˙" | "." | "\u{307}" => "\u{307}", "¨" | "\u{308}" => "\u{308}", "→" | "⃗" => "\u{20d7}", "ˇ" => "\u{30c}", "´" => "\u{301}", "`" => "\u{300}", "˘" => "\u{306}", _ => "" }
+                if !mark.is_empty() { return math.node(.Accent, mark, [move a]) }
+                if t == "‾" || t == "¯" || t == "_" { return math.node(.Bar, "", [move a]) }
+            } else if t == "_" || t == "‾" || t == "̲" { let n = math.node(.Bar, "", [move a]); n.flat = true; return move n }
+            if t == "⏟" || t == "⏞" || t == "←" || t == "↔" { let n = math.node(.Brace, t, [move a]); n.flat = !over; return move n }
+            math.node(if over { .Upp } else { .Low }, "", [move a, move b])
+        }
+    }
+}
