@@ -1,0 +1,82 @@
+namespace engine
+
+/// Headings, a list, a table, a field-free paragraph and a second section.
+priv fn sample() -> Editor {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let e = Editor.new(doc.Document.blank(), move book, layout.Faces.new())
+    e.insert("Title\nSome words here. More words there.\npear\napple\nfig\nLast one\nend")
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    let _ = e.run("para.heading1", Args.none())
+    e.set_caret(doc.Pos { para: 5u64, at: 0u64 }, false)
+    let _ = e.run("para.heading2", Args.none())
+    let _ = e.run("para.numbering", Args.none())
+    e.set_caret(doc.Pos { para: 6u64, at: 3u64 }, false)
+    e.insert_table(3u64, 3u64)
+    e.insert("5")
+    let _ = e.run("table.insertRowBelow", Args.none())
+    e.undo.clear()
+    e
+}
+
+/// Everything a reader could notice, as text.
+/// Only the first `styles` styles: a command may add one of the usual ones, which is harmless.
+priv fn state(e: Editor, styles: u64) -> str {
+    let out = ""
+    for i in 0..e.d.paras.len() {
+        let p: view doc.Para = e.d.paras[i]
+        out.push("$i ${p.text}|")
+        for s in p.spans { out.push("${s.end},${s.format};") }
+        out.push("${p.cell} ${p.props.style} ${p.props.num} ${p.props.section} ${p.props.left} ${p.props.borders}\n")
+    }
+    for s in e.d.styles[0u64..styles] { out.push("${s.name} ${s.chars.size} ${s.chars.font} ${s.paras.after}\n") }
+    out.push("${e.d.default_chars.size} ${e.d.even_heads} ${e.l.pages.len()}")
+    out
+}
+
+/// What must hold after any command.
+priv fn sound(e: Editor) -> str {
+    let n = e.d.paras.len()
+    if n == 0u64 { return "no paragraphs" }
+    if e.l.lines.len() != n { return "layout has ${e.l.lines.len()} of $n" }
+    if e.caret.para >= n || e.caret.at > e.d.paras[e.caret.para].text.len() { return "caret outside" }
+    if e.anchor.para >= n || e.anchor.at > e.d.paras[e.anchor.para].text.len() { return "anchor outside" }
+    for i in 0..n {
+        let p: view doc.Para = e.d.paras[i]
+        let last: u32 = 0u32
+        for s in p.spans { if s.end < last || !p.text.is_char_boundary(s.end.to_u64()) { return "spans of $i" }; last = s.end }
+        if last.to_u64() != p.text.len() { return "spans of $i end at $last" }
+    }
+    ""
+}
+
+test "every command leaves a sound document, and undo takes all of it back" {
+    let bads = ""
+    for c in commands() {
+        if c.id == "edit.undo" || c.id == "edit.redo" { continue }
+        for place in 0..5u64 {
+            if bads.len() > 60u64 { break }
+            let e = sample()
+            match place {
+                0u64 => e.set_caret(doc.Pos { para: 1u64, at: 6u64 }, false)
+                1u64 => { e.anchor = doc.Pos { para: 1u64, at: 5u64 }; e.caret = doc.Pos { para: 1u64, at: 10u64 } }
+                2u64 => { e.anchor = doc.Pos { para: 2u64, at: 1u64 }; e.caret = doc.Pos { para: 4u64, at: 2u64 } }
+                3u64 => {}
+                _ => { let (a, b) = e.d.table_range(e.caret.para); e.anchor = doc.Pos { para: a, at: 0u64 }; e.caret = doc.Pos { para: b - 5u64, at: 0u64 } }
+            }
+            let styles = e.d.styles.len()
+            let before = state(e, styles)
+            let a = Args.none()
+            for f in c.fields { a = (move a).with(f.name, f.value) }
+            if c.id == "edit.replaceAll" { a = (move a).with("text", "e").with("with", "EE") }
+            let _ = e.run(c.id, a)
+            let bad = sound(e)
+            if !(bad == "") { bads.push("${c.id} at $place: $bad\n"); continue }
+            e.open_story(0u32)
+            for _ in 0..40 { e.undo_once() }
+            let after = state(e, styles)
+            if !(after == before) { bads.push("${c.id} at $place didn't undo\n") }
+        }
+    }
+    assert bads == ""
+}

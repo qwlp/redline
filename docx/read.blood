@@ -108,14 +108,23 @@ priv fn char_prop(c: Cursor, name: str, mut d: doc.Document, theme: Theme, mut o
         "caps" => out.caps = tri(c)
         "smallCaps" => out.small_caps = tri(c)
         "vanish" => out.hidden = tri(c)
+        "dstrike" => out.double_strike = tri(c)
+        "outline" => out.outline = tri(c)
+        "shadow" => out.shadow = tri(c)
+        "emboss" => out.emboss = tri(c)
+        "imprint" => out.engrave = tri(c)
+        "bdr" => out.boxed = doc.Tri.of((c.attr("val") ?? "") != "none")
+        "shd" => { let f = color(c.attr("fill")); out.shade = if f == 0u32 { doc.COLOR_AUTO } else { f } }
+        "position" => out.raise = int(c.attr("val"))
+        "em" => out.emphasis = match c.attr("val") ?? "" { "dot" => 2u32, "comma" => 3u32, "circle" => 4u32, "underDot" => 5u32, _ => 1u32 }
         "color" => out.color = color(c.attr("val"))
         "spacing" => out.spacing = int(c.attr("val"))
         "sz" => { let n = int(c.attr("val")); if n >= 2i32 && n <= 3276i32 { out.size = n.to_u32() } }
         "highlight" => out.highlight = highlight(c.attr("val") ?? "")
-        "u" => out.underline = match c.attr("val") ?? "single" {
+        "u" => { out.underline_color = color(c.attr("color")); out.underline = match c.attr("val") ?? "single" {
             "none" => .None, "double" => .Double, "thick" => .Thick, "dotted" => .Dotted
             "dash" => .Dash, "wave" => .Wave, "words" => .Words, _ => .Single
-        }
+        } }
         "vertAlign" => out.vert = match c.attr("val") ?? "" { "superscript" => .Super, "subscript" => .Sub, _ => .Base }
         _ => {}
     }
@@ -196,7 +205,18 @@ pub fn parse_para(raw: str, mut d: doc.Document) -> doc.ParaProps fails { Error 
             if n == "numPr" { read_list(c.element()?, d, mut out)?; continue }
             if n == "tabs" { let t = read_tabs(c.element()?)?; out.tabs = d.intern_tabs(move t); continue }
             // These hold elements whose names would be mistaken for the paragraph's own.
-            if n == "rPr" || n == "pBdr" || n == "sectPr" || n == "pPrChange" { let _ = c.element()?; continue }
+            if n == "pBdr" {
+                let b = [doc.Border {}, doc.Border {}, doc.Border {}, doc.Border {}, doc.Border {}]
+                for e in children(c.element()?)? {
+                    let q = Cursor.open(std.bytes.of_str(e.1))
+                    let _ = q.next()?
+                    let at: u64 = match e.0 { "top" => 0u64, "left" => 1u64, "bottom" => 2u64, "right" => 3u64, "between" => 4u64, _ => 9u64 }
+                    if at < 5u64 { b[at] = border(q) }
+                }
+                out.borders = d.intern_borders(b)
+                continue
+            }
+            if n == "rPr" || n == "sectPr" || n == "pPrChange" { let _ = c.element()?; continue }
             para_prop(c, n, mut d, mut out)
         }
         if k is .StartTag { depth += 1u64 } else if k is .EndTag { depth -= 1u64 }
@@ -375,6 +395,7 @@ priv fn Reader.run(mut r: Reader, mut c: Cursor, mut b: Build) fails { Error } {
 
 priv fn read_styles(mut d: doc.Document, theme: Theme, move data: Vec<u8>) fails { Error } {
     let c = Cursor.open(move data)
+    let nexts: Vec<str> = [""]
     let parents: Vec<str> = [""]
     let bodies: Vec<(str, str)> = [("", "")]
     let rpr = ""
@@ -392,8 +413,11 @@ priv fn read_styles(mut d: doc.Document, theme: Theme, move data: Vec<u8>) fails
                 let chars = ""
                 let paras = ""
                 let table_props = doc.TableProps {}
-                for e in children(c.element()?)? {
+                let whole = c.element()?
+                let next = ""
+                for e in children(whole)? {
                     match e.0 {
+                        "next" => next = first_val(e.1)?
                         "name" => name = first_val(e.1)?
                         "basedOn" => parent = first_val(e.1)?
                         "rPr" => chars = e.1.clone()
@@ -402,7 +426,8 @@ priv fn read_styles(mut d: doc.Document, theme: Theme, move data: Vec<u8>) fails
                         _ => {}
                     }
                 }
-                d.styles.push(doc.Style { id: move id, name: move name, kind, based_on: 0u32, next: 0u32, chars: doc.CharProps {}, paras: doc.ParaProps {}, table: table_props })
+                d.styles.push(doc.Style { id: move id, name: move name, kind, based_on: 0u32, next: 0u32, chars: doc.CharProps {}, paras: doc.ParaProps {}, table: table_props, raw: move whole, changed: false })
+                nexts.push(move next)
                 parents.push(move parent)
                 bodies.push((move chars, move paras))
             }
@@ -413,6 +438,7 @@ priv fn read_styles(mut d: doc.Document, theme: Theme, move data: Vec<u8>) fails
     if !ppr.is_empty() { d.default_paras = parse_para(ppr, mut d)? }
     for i in 1..parents.len() {
         d.styles[i].based_on = d.style_index(parents[i])
+        d.styles[i].next = d.style_index(nexts[i])
         if !bodies[i].0.is_empty() { let p = parse_chars(bodies[i].0, mut d, theme)?; d.styles[i].chars = p }
         if !bodies[i].1.is_empty() { let p = parse_para(bodies[i].1, mut d)?; d.styles[i].paras = p }
     }

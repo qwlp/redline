@@ -1,0 +1,264 @@
+/// The list of commands. The ribbon, dialogs, search and command line are all made from it.
+namespace engine
+
+/// One line each: `id|tab|group|label|shortcut|fields`. A field is `name:Label:kind:default`,
+/// where kind is `t` text, `n` number, `b` yes or no, `k` colour, `f` file or `c=a/b/c` a choice.
+priv const TABLE: str = "
+edit.undo|Home|Undo|Undo|Ctrl+Z|
+edit.redo|Home|Undo|Redo|Ctrl+Y|
+edit.repeat|Home|Undo|Repeat|F4|
+edit.copyFormat|Home|Clipboard|Copy formatting|Ctrl+Shift+C|
+edit.pasteFormat|Home|Clipboard|Paste formatting|Ctrl+Shift+V|
+format.font|Home|Font|Font|Ctrl+D|name:Font:t:
+format.size|Home|Font|Size||size:Size in points:n:12
+format.growFont|Home|Font|Grow|Ctrl+Shift+>|
+format.shrinkFont|Home|Font|Shrink|Ctrl+Shift+<|
+format.bold|Home|Font|Bold|Ctrl+B|
+format.italic|Home|Font|Italic|Ctrl+I|
+format.underline|Home|Font|Underline|Ctrl+U|style:Style:c=single/double/thick/dotted/dash/wave/words/none:
+format.doubleUnderline|Home|Font|Double underline|Ctrl+Shift+D|
+format.underlineColor|Home|Font|Underline colour||color:Colour:k:0070C0
+format.strikethrough|Home|Font|Strikethrough||
+format.doubleStrikethrough|Home|Font|Double strikethrough||
+format.subscript|Home|Font|Subscript|Ctrl+=|
+format.superscript|Home|Font|Superscript|Ctrl+Shift++|
+format.color|Home|Font|Font colour||color:Colour:k:C00000
+format.highlight|Home|Font|Highlight||color:Colour:k:FFFF00
+format.shading|Home|Font|Character shading||color:Colour:k:D9D9D9
+format.border|Home|Font|Character border||
+format.smallCaps|Home|Font|Small caps|Ctrl+Shift+K|
+format.allCaps|Home|Font|All caps|Ctrl+Shift+A|
+format.hidden|Home|Font|Hidden|Ctrl+Shift+H|
+format.outline|Home|Font|Outline||
+format.shadow|Home|Font|Shadow||
+format.emboss|Home|Font|Emboss||
+format.engrave|Home|Font|Engrave||
+format.emphasisMark|Home|Font|Emphasis mark||mark:Mark:c=dot/comma/circle/underDot/none:dot
+format.spacing|Home|Font|Character spacing||points:Extra space in points:n:1
+format.position|Home|Font|Character position||points:Raised by, in points:n:3
+format.changeCase|Home|Font|Change case|Shift+F3|to:Change to:c=sentence/lower/upper/title/toggle:
+format.clear|Home|Font|Clear formatting|Ctrl+Space|
+format.setDefault|Home|Font|Set font as default||
+format.charStyle|Home|Styles|Character style||name:Style:t:Strong
+para.bullets|Home|Paragraph|Bullets|Ctrl+Shift+L|
+para.numbering|Home|Paragraph|Numbering||
+para.multilevel|Home|Paragraph|Multilevel list||
+para.defineBullet|Home|Paragraph|New bullet||text:Bullet:t:▪
+para.defineNumber|Home|Paragraph|New number format||format:Numbers:c=decimal/upperRoman/lowerRoman/upperLetter/lowerLetter/decimalZero/ordinal:decimal;text:Pattern, with %1 for the number:t:%1)
+para.listLevel|Home|Paragraph|List level||level:Level, 1 to 9:n:1
+para.restartNumbering|Home|Paragraph|Restart numbering||
+para.setNumberingValue|Home|Paragraph|Set number||value:Start at:n:1
+para.outdent|Home|Paragraph|Decrease indent|Ctrl+Shift+M|
+para.indent|Home|Paragraph|Increase indent|Ctrl+M|
+para.sort|Home|Paragraph|Sort||by:Sort as:c=text/number:text;order:Order:c=ascending/descending:ascending
+para.alignLeft|Home|Paragraph|Left|Ctrl+L|
+para.alignCenter|Home|Paragraph|Centre|Ctrl+E|
+para.alignRight|Home|Paragraph|Right|Ctrl+R|
+para.justify|Home|Paragraph|Justify|Ctrl+J|
+para.lineSpacing|Home|Paragraph|Line spacing||lines:Lines:n:1.5
+para.addSpaceBefore|Home|Paragraph|Add space before||
+para.removeSpaceAfter|Home|Paragraph|Remove space after||
+para.shading|Home|Paragraph|Shading||color:Colour:k:DEEAF6
+para.borders|Home|Paragraph|Borders||sides:Sides:c=box/top/bottom/left/right/all/none:box;size:Width in points:n:0.5;color:Colour:k:000000
+insert.horizontalLine|Home|Paragraph|Horizontal line||
+para.tabs|Home|Paragraph|Tab stop||at:Position in points:n:72;kind:Kind:c=left/center/right/decimal/clear:left;leader:Leader:c=none/dots/dashes/line:none
+para.keepNext|Home|Paragraph|Keep with next||
+para.keepLines|Home|Paragraph|Keep lines together||
+para.pageBreakBefore|Home|Paragraph|Page break before||
+para.widowControl|Home|Paragraph|Widow control||
+para.outlineLevel|Home|Paragraph|Outline level||level:Level, 0 for body text:n:1
+para.hangingIndent|Home|Paragraph|Hanging indent|Ctrl+T|
+para.setDefault|Home|Paragraph|Set paragraph as default||
+para.style|Home|Styles|Style||name:Style:t:Heading 1
+para.normal|Home|Styles|Normal|Ctrl+Shift+N|
+para.heading1|Home|Styles|Heading 1|Ctrl+Alt+1|
+para.heading2|Home|Styles|Heading 2|Ctrl+Alt+2|
+para.heading3|Home|Styles|Heading 3|Ctrl+Alt+3|
+styles.create|Home|Styles|New style||name:Name:t:My style
+styles.modify|Home|Styles|Modify style||name:Style:t:Normal;font:Font:t:;size:Size:n:;color:Colour:k:;bold:Bold:c=/yes/no:;italic:Italic:c=/yes/no:
+styles.updateToMatch|Home|Styles|Update style to match||
+styles.delete|Home|Styles|Delete style||name:Style:t:
+edit.find|Home|Editing|Find|Ctrl+F|text:Find:t:;case:Match case:b:no;word:Whole words:b:no
+edit.findNext|Home|Editing|Find next|F3|
+edit.findPrevious|Home|Editing|Find previous|Shift+F3|
+edit.replace|Home|Editing|Replace|Ctrl+H|text:Find:t:;with:Replace with:t:;case:Match case:b:no;word:Whole words:b:no
+edit.replaceAll|Home|Editing|Replace all||text:Find:t:;with:Replace with:t:;case:Match case:b:no;word:Whole words:b:no
+edit.goto|Home|Editing|Go to|Ctrl+G|page:Page:n:1
+select.all|Home|Editing|Select all|Ctrl+A|
+select.similar|Home|Editing|Select similar||
+insert.coverPage|Insert|Pages|Cover page||title:Title:t:Document title;subtitle:Subtitle:t:;author:Author:t:
+insert.blankPage|Insert|Pages|Blank page||
+insert.pageBreak|Insert|Pages|Page break|Ctrl+Enter|
+insert.table|Insert|Tables|Table||rows:Rows:n:3;columns:Columns:n:3
+table.fromText|Insert|Tables|Text to table||separator:Columns separated by:c=tab/comma/semicolon:tab
+insert.link|Insert|Links|Link|Ctrl+K|address:Address:t:https://;text:Text to show:t:
+insert.removeLink|Insert|Links|Remove link||
+insert.bookmark|Insert|Links|Bookmark||name:Name:t:
+insert.crossReference|Insert|Links|Cross-reference||name:Bookmark:t:;show:Show:c=text/page:text
+review.newComment|Insert|Comments|Comment|Ctrl+Alt+M|text:Comment:t:;author:Author:t:Author
+insert.editHeader|Insert|Header & footer|Header||
+insert.editFooter|Insert|Header & footer|Footer||
+insert.pageNumber|Insert|Header & footer|Page number||where:Where:c=footer/header/here:footer
+insert.removeHeader|Insert|Header & footer|Remove header||
+insert.removeFooter|Insert|Header & footer|Remove footer||
+insert.closeHeader|Insert|Header & footer|Back to text|Esc|
+layout.pageNumberFormat|Insert|Header & footer|Number format||format:Numbers:c=decimal/upperRoman/lowerRoman/upperLetter/lowerLetter:decimal;start:Start at (blank to continue):n:
+layout.differentFirstPage|Insert|Header & footer|Different first page||
+layout.differentOddEven|Insert|Header & footer|Different odd and even||
+layout.linkToPrevious|Insert|Header & footer|Link to previous||
+insert.dateTime|Insert|Text|Date and time||update:Keep up to date:b:no
+insert.field|Insert|Text|Field||code:Field code:t:PAGE
+insert.symbol|Insert|Text|Symbol||text:Symbol:t:©
+layout.margins|Layout|Page setup|Margins||top:Top:n:72;bottom:Bottom:n:72;left:Left:n:72;right:Right:n:72
+layout.orientation|Layout|Page setup|Orientation||
+layout.size|Layout|Page setup|Paper size||name:Paper:c=Letter/A4/Legal/A3/A5/B5/Executive/Tabloid:A4
+layout.columns|Layout|Page setup|Columns||count:Columns:n:2;gap:Space between:n:36;line:Line between:b:no
+layout.break|Layout|Page setup|Break||kind:Kind:c=page/column/nextPage/continuous/evenPage/oddPage:nextPage
+layout.pageSetup|Layout|Page setup|Header and footer distance||header:Header from top:n:36;footer:Footer from bottom:n:36;gutter:Gutter:n:0
+para.indents|Layout|Paragraph|Indents||left:Left:n:0;right:Right:n:0;first:First line (negative hangs):n:0
+para.spacing|Layout|Paragraph|Spacing||before:Before:n:0;after:After:n:8;contextual:Not between same style:b:no
+references.toc|References|Contents|Table of contents||levels:Levels:n:3
+references.updateToc|References|Contents|Update contents||
+references.removeToc|References|Contents|Remove contents||
+references.addText|References|Contents|Add to contents||level:Level, 0 to leave out:n:1
+references.footnote|References|Notes|Footnote|Ctrl+Alt+F|
+references.endnote|References|Notes|Endnote|Ctrl+Alt+D|
+references.nextFootnote|References|Notes|Next note||
+references.caption|References|Captions|Caption||label:Label:c=Figure/Table/Equation:Figure;text:Text:t:
+references.tableOfFigures|References|Captions|Table of figures||label:Label:c=Figure/Table/Equation:Figure
+references.updateFields|References|Fields|Update fields|F9|
+fields.unlink|References|Fields|Turn field into text|Ctrl+Shift+F9|
+fields.setCode|References|Fields|Edit field code||code:Field code:t:
+fields.next|References|Fields|Next field|F11|
+fields.previous|References|Fields|Previous field|Shift+F11|
+review.wordCount|Review|Proofing|Word count|Ctrl+Shift+G|
+review.nextComment|Review|Comments|Next comment||
+review.previousComment|Review|Comments|Previous comment||
+review.deleteComment|Review|Comments|Delete comment||which:Which:c=this/all:this
+outline.promote|View|Outline|Promote|Alt+Shift+Left|
+outline.demote|View|Outline|Demote|Alt+Shift+Right|
+outline.demoteToBody|View|Outline|To body text||
+outline.moveUp|View|Outline|Move section up||
+outline.moveDown|View|Outline|Move section down||
+para.moveUp|View|Outline|Move paragraph up|Alt+Shift+Up|
+para.moveDown|View|Outline|Move paragraph down|Alt+Shift+Down|
+table.insertRowAbove|Table|Rows and columns|Row above||
+table.insertRowBelow|Table|Rows and columns|Row below||
+table.insertColumnLeft|Table|Rows and columns|Column left||
+table.insertColumnRight|Table|Rows and columns|Column right||
+table.deleteRow|Table|Rows and columns|Delete row||
+table.deleteColumn|Table|Rows and columns|Delete column||
+table.deleteTable|Table|Rows and columns|Delete table||
+table.selectCell|Table|Select|Select cell||
+table.selectRow|Table|Select|Select row||
+table.selectTable|Table|Select|Select table||
+table.merge|Table|Merge|Merge cells||
+table.split|Table|Merge|Split cell||columns:Columns:n:2
+table.splitTable|Table|Merge|Split table||
+table.rowHeight|Table|Size|Row height||points:Height in points:n:24;exact:Exactly:b:no
+table.columnWidth|Table|Size|Column width||points:Width in points:n:120
+table.distributeColumns|Table|Size|Even columns||
+table.distributeRows|Table|Size|Even rows||
+table.autofit|Table|Size|Fit to page width||
+table.cellAlign|Table|Alignment|Cell alignment||vertical:Vertical:c=top/center/bottom:center
+table.align|Table|Alignment|Table alignment||where:Where:c=left/center/right:center
+table.cellMargins|Table|Alignment|Cell margins||top:Top:n:0;bottom:Bottom:n:0;left:Left:n:5.4;right:Right:n:5.4
+table.shading|Table|Look|Cell shading||color:Colour:k:DEEAF6
+table.borders|Table|Look|Borders||which:Which:c=all/outside/inside/none:all;size:Width in points:n:0.5;color:Colour:k:000000
+table.repeatHeader|Table|Data|Repeat header rows||
+table.sort|Table|Data|Sort||column:Column:n:1;by:Sort as:c=text/number:text;order:Order:c=ascending/descending:ascending;header:First row is a header:b:yes
+table.toText|Table|Data|Table to text||
+table.formula|Table|Data|Formula||formula:Formula:t:=SUM(ABOVE)
+text.insert||||| text:Text:t:
+text.newParagraph|||New paragraph|Enter|
+text.lineBreak|||Line break|Shift+Enter|
+text.columnBreak|||Column break|Ctrl+Shift+Enter|
+text.insertTab|||Tab|Ctrl+Tab|
+text.backspace|||Backspace|Backspace|
+text.delete|||Delete|Delete|
+text.deleteWordBack|||Delete word before|Ctrl+Backspace|
+text.deleteWordForward|||Delete word after|Ctrl+Delete|
+text.nbsp|||No-break space|Ctrl+Shift+Space|
+text.nbHyphen|||No-break hyphen|Ctrl+Shift+-|
+text.optionalHyphen|||Optional hyphen|Ctrl+-|
+text.toggleUnicode|||Character code|Alt+X|
+caret.wordLeft|||Word left|Ctrl+Left|
+caret.wordRight|||Word right|Ctrl+Right|
+caret.home|||Line start|Home|
+caret.end|||Line end|End|
+caret.paraUp|||Paragraph up|Ctrl+Up|
+caret.paraDown|||Paragraph down|Ctrl+Down|
+caret.docStart|||Document start|Ctrl+Home|
+caret.docEnd|||Document end|Ctrl+End|
+caret.pageUp|||Page up|PageUp|
+caret.pageDown|||Page down|PageDown|
+select.word|||Select word||
+select.sentence|||Select sentence||
+select.paragraph|||Select paragraph||
+select.range|||Select range||from:From paragraph:n:0;fromAt:From character:n:0;to:To paragraph:n:0;toAt:To character:n:0
+"
+
+pub struct Field { pub name: str, pub label: str, pub kind: str, pub value: str }
+
+pub struct Command { pub id: str, pub tab: str, pub group: str, pub label: str, pub key: str, pub fields: Vec<Field> }
+
+/// Reads rows in the table's form; other parts of the app add their own.
+pub fn read_commands(rows: str) -> Vec<Command> {
+    let out: Vec<Command> = []
+    for line in rows.split("\n") {
+        if line.trim().is_empty() { continue }
+        let p = line.split("|")
+        let c = Command { id: p[0u64].clone(), tab: p[1u64].clone(), group: p[2u64].clone(), label: p[3u64].clone(), key: p[4u64].clone(), fields: [] }
+        for f in p[p.len() - 1u64].trim().split(";") {
+            if f.is_empty() { continue }
+            let q = f.split(":")
+            // A default may itself hold colons, as an address does.
+            let value = q[3u64].clone()
+            for i in 4..q.len() { value.push(":"); value.push(q[i]) }
+            c.fields.push(Field { name: q[0u64].clone(), label: q[1u64].clone(), kind: q[2u64].clone(), value: move value })
+        }
+        out.push(move c)
+    }
+    out
+}
+
+pub fn commands() -> Vec<Command> { read_commands(TABLE) }
+
+/// What a command was given, by field name.
+pub struct Args { pub m: Map<str, str> }
+
+pub fn Args.none() -> Args { Args { m: Map.new() } }
+
+pub fn Args.with(move a: Args, name: str, value: str) -> Args {
+    a.m.insert(name.clone(), value.clone())
+    a
+}
+
+pub fn Args.text(a: Args, name: str) -> str { a.m.lookup(name) ?? "" }
+
+pub fn Args.has(a: Args, name: str) -> bool { !a.text(name).trim().is_empty() }
+
+pub fn Args.num(a: Args, name: str, other: f64) -> f64 {
+    let v = std.num.parse_f64(a.text(name).trim()) catch { std.Malformed { .. } => return other }
+    if v != v { other } else { std.num.clamp(v, -100000.0, 100000.0) }
+}
+
+pub fn Args.int(a: Args, name: str, other: i32) -> i32 { std.f64.round(a.num(name, other.to_f64())).to_i32() }
+
+pub fn Args.yes(a: Args, name: str) -> bool { let t = a.text(name); t == "yes" || t == "true" || t == "1" }
+
+/// Points to twips, or `other` when not given.
+pub fn Args.twips(a: Args, name: str, other: i32) -> i32 { if a.has(name) { std.f64.round(std.num.clamp(a.num(name, 0.0), -1584.0, 1584.0) * 20.0).to_i32() } else { other } }
+
+pub fn Args.color(a: Args, name: str) -> u32 {
+    let t = a.text(name).trim().upper().replace("#", "")
+    if t.is_empty() { return 0u32 }
+    if t == "NONE" || t == "AUTO" { return doc.COLOR_AUTO }
+    if t.len() != 6u64 { return 0u32 }
+    let n: u32 = 0u32
+    for i in 0..6u64 {
+        let b = t.byte(i)
+        if b >= '0' && b <= '9' { n = n * 16u32 + (b - '0').to_u32() } else if b >= 'A' && b <= 'F' { n = n * 16u32 + (b - 'A').to_u32() + 10u32 } else { return 0u32 }
+    }
+    n | doc.COLOR_SET
+}

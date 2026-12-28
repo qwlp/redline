@@ -7,14 +7,16 @@ pub enum Move { Left, Right, WordLeft, WordRight, Up, Down, LineStart, LineEnd, 
 @derive(Copy, Eq, Show)
 pub enum Kind { Typing, Erasing, Other }
 
-priv struct Step {
+pub struct Step {
     /// Steps with the same number undo together.
-    group: u64
+    pub group: u64
     story: u32
     patch: doc.Patch
     anchor: doc.Pos
     caret: doc.Pos
     kind: Kind
+    /// Styles and settings to put back, when the step changed those instead of text.
+    look: Option<doc.Look>
 }
 
 pub struct Editor {
@@ -29,10 +31,16 @@ pub struct Editor {
     /// Formatting chosen with nothing selected, used by the next character typed.
     pub pending: Option<u32>
     group: u64
-    undo: Vec<Step>
-    redo: Vec<Step>
+    pub undo: Vec<Step>
+    pub redo: Vec<Step>
     pub changed: bool
     pub path: str
+    pub query: Query
+    pub today: Today
+    /// Formatting picked up to put elsewhere.
+    pub brush: Option<(doc.CharProps, doc.ParaProps)>
+    /// The last command, for Repeat.
+    pub last: Option<(str, Map<str, str>)>
     /// Story being edited; 0 is the body.
     pub active: u32
     pub aside: Aside
@@ -44,7 +52,7 @@ pub fn Editor.new(move d: doc.Document, move book: font.Book, move faces: layout
     let zero = doc.Pos { para: 0u64, at: 0u64 }
     let e = Editor {
         d: move d, l: layout.Layout.empty(), book: move book, faces: move faces
-        anchor: zero, caret: zero, goal: -1.0, pending: .None, group: 0u64, undo: [], redo: [], changed: false, path: ""
+        anchor: zero, caret: zero, goal: -1.0, pending: .None, group: 0u64, undo: [], redo: [], changed: false, path: "", query: Query { text: "", case: false, word: false }, today: Today { year: 2000i64, month: 1i64, day: 1i64, hour: 0i64, minute: 0i64 }, brush: .None, last: .None
         active: 0u32, aside: Aside { paras: [], l: layout.Layout.empty() }, story_l: [], body_caret: zero
     }
     e.relayout()
@@ -92,7 +100,7 @@ pub fn Editor.commit(mut e: Editor, move patch: doc.Patch, anchor: doc.Pos, care
         if top { return }
     }
     e.group += 1u64
-    e.undo.push(Step { group: e.group, story: e.active, patch: move patch, anchor, caret, kind })
+    e.undo.push(Step { group: e.group, story: e.active, patch: move patch, anchor, caret, kind, look: .None })
 }
 
 /// Ends the current typing burst, so the next edit undoes separately.
@@ -190,7 +198,7 @@ pub fn Editor.caret_line(e: Editor) -> u64 { e.l.lines[e.caret.para].line_at(e.c
 
 pub fn Editor.caret_x(e: Editor) -> f32 { e.l.find(e.d, e.caret.para.to_u32(), e.caret_line().to_u32()).1.x + e.l.x_at(e.d, e.book, e.caret.para, e.caret_line(), e.caret.at) }
 
-priv fn is_word(b: u8) -> bool {
+pub fn is_word(b: u8) -> bool {
     b >= 128u8 || (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b == 39u8
 }
 
@@ -326,9 +334,16 @@ pub fn Editor.redo_once(mut e: Editor) {
 }
 
 priv fn Editor.revert(mut e: Editor, move s: Step) -> Step {
-    let Step { group, story, patch, anchor, caret, kind: _ } = move s
+    let Step { group, story, patch, anchor, caret, kind: _, look } = move s
+    if look is .Some(k) {
+        let old = e.d.wear(k.clone())
+        let back = Step { group, story, patch: move patch, anchor: e.anchor, caret: e.caret, kind: .Other, look: .Some(move old) }
+        e.relayout()
+        e.changed = true
+        return back
+    }
     e.open_story(story)
-    let back = Step { group, story, patch: e.d.apply(move patch), anchor: e.anchor, caret: e.caret, kind: .Other }
+    let back = Step { group, story, patch: e.d.apply(move patch), anchor: e.anchor, caret: e.caret, kind: .Other, look: .None }
     e.l.update(e.d, e.book, e.faces, back.patch.at, back.patch.old.len(), back.patch.now)
     e.anchor = anchor
     e.caret = caret
@@ -374,4 +389,14 @@ pub fn Editor.caret_place(e: Editor) -> (u64, f32, f32) {
 pub fn Editor.did(mut e: Editor, move p: doc.Patch) {
     let (anchor, caret) = (e.anchor, e.caret)
     e.commit(move p, anchor, caret, .Other)
+}
+
+/// Records a change already made to styles or settings, given what they were.
+pub fn Editor.looked(mut e: Editor, move old: doc.Look) {
+    e.redo.clear()
+    e.changed = true
+    e.group += 1u64
+    let none = doc.Patch { at: 0u64, now: 0u64, old: [] }
+    e.undo.push(Step { group: e.group, story: e.active, patch: move none, anchor: e.anchor, caret: e.caret, kind: .Other, look: .Some(move old) })
+    e.relayout()
 }

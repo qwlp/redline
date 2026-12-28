@@ -185,6 +185,13 @@ pub fn Document.new_list(mut d: Document, format: NumFormat, text: str) -> u32 {
     (d.lists.len() - 1u64).to_u32()
 }
 
+/// Lines around a paragraph: top, left, bottom, right and between ones that match.
+pub fn Document.intern_borders(mut d: Document, b: [Border; 5]) -> u32 {
+    for i in 1..d.borders.len() { if d.borders[i] == b { return i.to_u32() } }
+    d.borders.push(b)
+    (d.borders.len() - 1u64).to_u32()
+}
+
 /// Index of a set of tab stops, adding it if new.
 pub fn Document.intern_tabs(mut d: Document, move t: Vec<Tab>) -> u32 {
     t.sort_by_key({ x => x.at })

@@ -27,6 +27,8 @@ priv fn save_file(mut d: doc.Document, path: str) -> Option<str> needs { std.sys
 priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     let args = std.os.args()
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
+    if args.len() >= 3u64 && args[0u64] == "run" { return run_commands(args) }
+    if args.len() == 1u64 && args[0u64] == "commands" { return list_commands() }
     if args.len() == 2u64 && args[0u64] == "--bench" { return bench(args[1u64]) }
     let path = ""
     let i: u64 = 0u64
@@ -47,6 +49,7 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
         scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, save: false
     }
     s.e.path = move path
+    s.e.today = today()
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     for i in 0..files.len() { if !files[i].is_empty() { r.font((SLOT_BASE + i.to_u32()).to_u8(), files[i]) } }

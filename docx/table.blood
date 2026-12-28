@@ -1,7 +1,7 @@
 /// Tables in a DOCX. One with structure we don't model, such as tracked rows, is kept whole.
 namespace docx
 
-priv fn border(c: Cursor) -> doc.Border {
+pub fn border(c: Cursor) -> doc.Border {
     let v = c.attr("val") ?? "single"
     let size = if v == "nil" || v == "none" { 0i32 } else { std.num.clamp(int(c.attr("sz")), 2i32, 96i32) }
     let ink = color(c.attr("color"))
@@ -194,12 +194,14 @@ pub fn write_table(d: doc.Document, mut out: std.bytes.Bytes, m: Markup, a: u64,
     out.push_str("<w:tbl>")
     if t.raw.is_empty() {
         let p = t.props
-        out.push_str("<w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>")
+        out.push_str("<w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/>")
+        match p.align { .Center => out.push_str("<w:jc w:val=\"center\"/>"), .Right => out.push_str("<w:jc w:val=\"right\"/>"), _ => {} }
+        out.push_str("<w:tblBorders>")
         for e in [("top", p.top), ("left", p.left), ("bottom", p.bottom), ("right", p.right), ("insideH", p.across), ("insideV", p.down)] {
             let (name, line) = e
             out.push_str("<w:$name w:val=\"${if line.size > 0i32 { "single" } else { "nil" }}\" w:sz=\"${line.size}\" w:space=\"0\" w:color=\"${hex(line.color)}\"/>")
         }
-        out.push_str("</w:tblBorders></w:tblPr>")
+        out.push_str("</w:tblBorders><w:tblCellMar><w:top w:w=\"${p.pad_top}\" w:type=\"dxa\"/><w:left w:w=\"${p.pad_left}\" w:type=\"dxa\"/><w:bottom w:w=\"${p.pad_bottom}\" w:type=\"dxa\"/><w:right w:w=\"${p.pad_right}\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr>")
     } else { out.push_str(t.raw) }
     out.push_str("<w:tblGrid>")
     for g in t.grid { out.push_str("<w:gridCol w:w=\"$g\"/>") }
@@ -232,6 +234,18 @@ priv fn cell_props(d: doc.Document, ix: u32) -> str fails { Error } {
     if c.span > 1u32 { out.push("<w:gridSpan w:val=\"${c.span}\"/>") }
     if c.merge is .Start { out.push("<w:vMerge w:val=\"restart\"/>") }
     if c.merge is .Continue { out.push("<w:vMerge/>") }
+    if c.raw.is_empty() {
+        let lines = [("top", c.props.top), ("left", c.props.left), ("bottom", c.props.bottom), ("right", c.props.right)]
+        let any = ""
+        for l in lines { if l.1.size >= 0i32 { any.push("<w:${l.0} w:val=\"${if l.1.size > 0i32 { "single" } else { "nil" }}\" w:sz=\"${l.1.size}\" w:space=\"0\" w:color=\"${hex(l.1.color)}\"/>") } }
+        if !any.is_empty() { out.push("<w:tcBorders>$any</w:tcBorders>") }
+        if c.fill != 0u32 { out.push("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"${hex(c.fill)}\"/>") }
+        let pads = [("top", c.props.pad_top), ("left", c.props.pad_left), ("bottom", c.props.pad_bottom), ("right", c.props.pad_right)]
+        let gaps = ""
+        for g in pads { if g.1 != doc.UNSET { gaps.push("<w:${g.0} w:w=\"${g.1}\" w:type=\"dxa\"/>") } }
+        if !gaps.is_empty() { out.push("<w:tcMar>$gaps</w:tcMar>") }
+        if c.anchor > 0.0 { out.push("<w:vAlign w:val=\"${if c.anchor > 0.75 { "bottom" } else { "center" }}\"/>") }
+    }
     for k in kids { if !(k.0 == "cnfStyle" || k.0 == "tcW" || k.0 == "gridSpan" || k.0 == "vMerge") { out.push(k.1) } }
     out.push("</w:tcPr>")
     out

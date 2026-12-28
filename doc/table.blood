@@ -232,7 +232,7 @@ pub fn Document.new_table(mut d: Document, para: u64, rows: u64, cols: u64, widt
     d.swap(para, 1u64, move made)
 }
 
-priv fn Para.cut(p: Para, from: u64, to: u64) -> Para {
+pub fn Para.cut(p: Para, from: u64, to: u64) -> Para {
     let spans: Vec<Span> = []
     copy_spans(mut spans, p.spans, from.to_u32(), to.to_u32(), 0u32)
     seal(mut spans, to - from, p.format_at(from))
@@ -268,7 +268,7 @@ pub fn Document.clear_across(mut d: Document, from: Pos, to: Pos) -> Patch {
     d.swap(from.para, to.para - from.para + 1u64, move made)
 }
 
-priv fn join(mut a: Para, b: Para) {
+pub fn join(mut a: Para, b: Para) {
     if b.text.is_empty() { return }
     let base = a.text.len().to_u32()
     if base == 0u32 { a.spans.clear() }

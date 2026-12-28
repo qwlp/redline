@@ -1,0 +1,273 @@
+/// Page setup, headers and the Insert tab.
+namespace engine
+
+
+/// Changes the section the caret is in.
+priv fn Editor.set_section(mut e: Editor, s: doc.Section) {
+    let at = e.caret.para
+    while at + 1u64 < e.d.paras.len() && e.d.paras[at].props.section == 0u32 { at += 1u64 }
+    let n = e.d.add_section(doc.Section { changed: true, ..s })
+    let p = e.d.paras[at].clone()
+    p.props.section = n
+    e.put(at, 1u64, [move p])
+}
+
+/// Ends a section at the caret; what follows starts as `begins` says.
+priv fn Editor.break_section(mut e: Editor, begins: doc.Begins) -> Result<str, str> {
+    if e.in_table() { return .Err("A section can't end inside a table") }
+    let s = e.d.section_at(e.caret.para)
+    let end = e.caret.para
+    e.insert("\n")
+    let at = end
+    // The first half keeps the old setup; the rest gets a copy that begins differently.
+    let first = e.d.add_section(s)
+    let p = e.d.paras[at].clone()
+    p.props.section = first
+    e.put(at, 1u64, [move p])
+    e.set_section(doc.Section { begins, start: doc.UNSET, ..s })
+    e.join_steps(3u64)
+    done()
+}
+
+pub fn Editor.run_layout(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let story = e.active
+    if story != 0u32 { e.open_story(0u32) }
+    let r = e.page_setup(id, a)
+    if story != 0u32 { e.open_story(story) }
+    r
+}
+
+priv fn Editor.page_setup(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let s = e.d.section_at(e.caret.para)
+    match id {
+        "layout.margins" => {
+            s.top = a.twips("top", s.top)
+            s.bottom = a.twips("bottom", s.bottom)
+            s.left = std.num.max(a.twips("left", s.left), 0i32)
+            s.right = std.num.max(a.twips("right", s.right), 0i32)
+            if s.left + s.right + 720i32 > s.width || std.num.max(s.top, 0i32 - s.top) + std.num.max(s.bottom, 0i32 - s.bottom) + 720i32 > s.height { return .Err("Those margins leave no room for text") }
+        }
+        "layout.orientation" => { let w = s.width; s.width = s.height; s.height = w; let t = s.top; s.top = s.left; s.left = s.bottom; s.bottom = s.right; s.right = t }
+        "layout.size" => {
+            let (w, h) = match a.text("name") {
+                "Letter" => (12240i32, 15840i32), "Legal" => (12240i32, 20160i32), "A4" => (11906i32, 16838i32), "A3" => (16838i32, 23811i32), "A5" => (8391i32, 11906i32)
+                "B5" => (10319i32, 14571i32), "Executive" => (10440i32, 15120i32), "Tabloid" => (15840i32, 24480i32), _ => return .Err("Unknown paper size")
+            }
+            let wide = s.width > s.height
+            s.width = if wide { h } else { w }
+            s.height = if wide { w } else { h }
+        }
+        "layout.columns" => {
+            s.columns = std.num.clamp(a.int("count", 1i32), 1i32, 45i32).to_u32()
+            s.gap = std.num.max(a.twips("gap", s.gap), 0i32)
+            s.rule = a.yes("line")
+            if (s.width - s.left - s.right - s.gap * (s.columns.to_i32() - 1i32)) / s.columns.to_i32() < 720i32 { return .Err("The columns would be too narrow") }
+        }
+        "layout.break" => {
+            match a.text("kind") {
+                "page" => e.insert("\u{c}\n"), "column" => e.insert("\u{e}"), "continuous" => return e.break_section(.Continuous)
+                "evenPage" => return e.break_section(.EvenPage), "oddPage" => return e.break_section(.OddPage), _ => return e.break_section(.NextPage)
+            }
+            return done()
+        }
+        "layout.pageSetup" => {
+            s.header = std.num.max(a.twips("header", s.header), 0i32)
+            s.footer = std.num.max(a.twips("footer", s.footer), 0i32)
+            s.gutter = std.num.max(a.twips("gutter", s.gutter), 0i32)
+        }
+        "layout.pageNumberFormat" => { s.numbers = docx.num_format(a.text("format")); s.start = if a.has("start") { std.num.clamp(a.int("start", 1i32), 0i32, 32767i32) } else { doc.UNSET } }
+        "layout.differentFirstPage" => s.title = !s.title
+        "layout.linkToPrevious" => s.heads = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32]
+        "layout.differentOddEven" => {
+            let old = e.d.look()
+            e.d.even_heads = !e.d.even_heads
+            e.d.settings_changed = true
+            e.looked(move old)
+            return done()
+        }
+        _ => return unknown(id)
+    }
+    e.set_section(s)
+    done()
+}
+
+/// A paragraph made here, in a style, or plain when `style` is 0.
+pub fn new_para(text: str, style: u32, format: u32) -> doc.Para {
+    doc.Para { text: text.clone(), spans: [doc.Span { end: text.len().to_u32(), format }], props: doc.ParaProps { style }, cell: 0u32, rev: 0u64 }
+}
+
+/// Puts an object at the caret, in place of any selection.
+pub fn Editor.insert_object(mut e: Editor, move o: doc.Object, base: doc.CharProps) {
+    e.d.objects.push(move o)
+    let object = (e.d.objects.len() - 1u64).to_u32()
+    let f = e.d.intern(doc.CharProps { object, ..base })
+    let steps: u64 = 1u64
+    if e.has_selection() { e.erase(true, false); steps = 2u64 }
+    let at = e.caret
+    let (patch, end) = e.d.replace(at, at, "\u{fffc}", f)
+    e.commit(move patch, at, at, .Other)
+    e.set_caret(end, false)
+    // What is typed next is text again.
+    e.pending = .Some(e.d.intern(doc.CharProps { object: 0u32, ..base }))
+    e.join_steps(steps)
+}
+
+/// The header or footer of the caret's section, made if it has none.
+pub fn Editor.head(mut e: Editor, footer: bool) -> u32 {
+    e.open_story(0u32)
+    let at = e.caret
+    let gi = e.l.geo_at(at.para.to_u32())
+    let base: u64 = if footer { 3u64 } else { 0u64 }
+    let now = e.l.geos[gi].heads[base]
+    if now != 0u32 { return now }
+    let style = e.d.usual_style(if footer { "footer" } else { "header" })
+    let ix = e.add_story(if footer { .Footer } else { .Header }, [new_para("", style, 0u32)], "", "")
+    let s = e.d.section_at(at.para)
+    s.heads[base] = ix
+    e.set_section(s)
+    ix
+}
+
+pub fn field(code: str, label: str) -> doc.Object {
+    let o = doc.Object.plain(.Field, "", label)
+    o.code = code.clone()
+    o
+}
+
+pub fn Editor.run_insert(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let base = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }
+    match id {
+        "insert.pageBreak" => e.insert("\u{c}\n")
+        "insert.blankPage" => e.insert("\u{c}\n\u{c}\n")
+        "insert.coverPage" => {
+            if e.active != 0u32 || e.d.paras[0u64].cell != 0u32 { return .Err("A cover page goes before ordinary text") }
+            let (title, sub) = (e.d.usual_style("title"), e.d.usual_style("subtitle"))
+            let made: Vec<doc.Para> = [new_para(a.text("title"), title, 0u32)]
+            made[0u64].props.before = 4000i32
+            if a.has("subtitle") { made.push(new_para(a.text("subtitle"), sub, 0u32)) }
+            made.push(new_para("${a.text("author")}\u{c}", 0u32, 0u32))
+            made.push(e.d.paras[0u64].clone())
+            e.put(0u64, 1u64, move made)
+            e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+        }
+        "insert.table" => { if e.in_table() { return .Err("A table can't go inside another yet") }; e.insert_table(std.num.max(a.int("rows", 3i32), 1i32).to_i64().to_u64(), std.num.max(a.int("columns", 3i32), 1i32).to_i64().to_u64()) }
+        "insert.horizontalLine" => {
+            let b = e.d.intern_borders([doc.Border {}, doc.Border {}, side(6i32, 0u32), doc.Border {}, doc.Border {}])
+            e.format_paras(doc.ParaProps { borders: b })
+        }
+        "insert.link" => {
+            let to = a.text("address").trim().clone()
+            if to.is_empty() || to == "https://" { return .Err("Type an address") }
+            let (x, y) = e.range()
+            if x.para != y.para { return .Err("A link has to stay inside one paragraph") }
+            let shown = if a.has("text") { a.text("text") } else if x != y { e.d.text_of(x, y) } else { to.clone() }
+            let style = e.d.usual_style("hyperlink")
+            let look = e.d.intern(doc.CharProps { style, ..base })
+            let open = if to.starts_with("#") { "<w:hyperlink w:anchor=\"${docx.esc(to[1u64..to.len()])}\">" } else { "<w:hyperlink r:id=\"wc-link:${docx.esc(to)}\">" }
+            e.insert_object(doc.Object.plain(.Open, move open, to), base)
+            let at = e.caret
+            let (p, end) = e.d.replace(at, at, shown.replace("\n", " "), look)
+            e.commit(move p, at, at, .Other)
+            e.set_caret(end, false)
+            e.insert_object(doc.Object.plain(.Close, "", ""), base)
+            e.join_steps(3u64)
+        }
+        "insert.removeLink" => {
+            let p = e.caret.para
+            let open: Option<u64> = .None
+            let from: u64 = 0u64
+            let q = e.d.paras[p].clone()
+            // The link's two ends around the caret.
+            let cuts: Vec<(u64, u64)> = []
+            for s in q.spans {
+                let o = e.d.formats[s.format.to_u64()].object.to_u64()
+                let end = s.end.to_u64()
+                if o != 0u64 {
+                    if e.d.objects[o].kind is .Open && e.d.objects[o].raw.starts_with("<w:hyperlink") && from <= e.caret.at { open = .Some(from) }
+                    if e.d.objects[o].kind is .Close && end >= e.caret.at { if open is .Some(at) { cuts = [(at, at + 3u64), (from, end)]; break } }
+                }
+                from = end
+            }
+            if cuts.len() != 2u64 { return .Err("The caret isn't in a link") }
+            let mid = q.cut(cuts[0u64].1, cuts[1u64].0)
+            let link = e.d.style_named("hyperlink")
+            for s in mut mid.spans { let f = e.d.formats[s.format.to_u64()]; if f.style == link { s.format = e.d.intern(doc.CharProps { style: 0u32, ..f }) } }
+            let out = q.cut(0u64, cuts[0u64].0)
+            doc.join(mut out, mid)
+            doc.join(mut out, q.cut(cuts[1u64].1, q.text.len()))
+            e.put(p, 1u64, [move out])
+            e.set_caret(doc.Pos { para: p, at: std.num.min(e.caret.at, e.d.paras[p].text.len()) }, false)
+        }
+        "insert.bookmark" => {
+            let name = a.text("name").trim().replace(" ", "_")
+            if name.is_empty() || !((name.byte(0u64) >= 'A' && name.byte(0u64) <= 'Z') || (name.byte(0u64) >= 'a' && name.byte(0u64) <= 'z') || name.byte(0u64) == '_') { return .Err("A bookmark's name starts with a letter") }
+            if e.find_bookmark(name) is .Some(_) { return .Err("There is already a bookmark called $name") }
+            let (x, y) = e.range()
+            let n = 9000u64 + e.d.objects.len()
+            e.set_caret(y, false)
+            e.insert_object(doc.Object.plain(.Hidden, "<w:bookmarkEnd w:id=\"$n\"/>", ""), base)
+            e.set_caret(x, false)
+            e.insert_object(doc.Object.plain(.Hidden, "<w:bookmarkStart w:id=\"$n\" w:name=\"${docx.esc(name)}\"/>", ""), base)
+            e.join_steps(2u64)
+        }
+        "insert.crossReference" => {
+            let name = a.text("name").trim().clone()
+            if e.find_bookmark(name) is .None { return .Err("There is no bookmark called $name") }
+            let o = field(if a.text("show") == "page" { "PAGEREF $name" } else { "REF $name" }, "")
+            o.label = e.field_value(o.code, 0u64) ?? ""
+            e.insert_object(move o, base)
+        }
+        "insert.editHeader" | "insert.editFooter" => { let ix = e.head(id == "insert.editFooter"); e.open_story(ix) }
+        "insert.closeHeader" => { if e.active == 0u32 { return done() }; e.open_story(0u32) }
+        "insert.removeHeader" | "insert.removeFooter" => {
+            e.open_story(0u32)
+            let s = e.d.section_at(e.caret.para)
+            // An empty one of its own hides the previous section's.
+            let foot = id == "insert.removeFooter"
+            let ix = e.add_story(if foot { .Footer } else { .Header }, [new_para("", 0u32, 0u32)], "", "")
+            let k: u64 = if foot { 3u64 } else { 0u64 }
+            for i in 0..3u64 { if s.heads[k + i] != 0u32 || i == 0u64 { s.heads[k + i] = ix } }
+            e.set_section(s)
+        }
+        "insert.pageNumber" => {
+            let at = a.text("where")
+            if at == "here" { e.insert_object(field("PAGE", "1"), base); return done() }
+            let ix = e.head(at != "header")
+            e.open_story(ix)
+            e.travel(.DocEnd, false)
+            if !e.d.paras[e.caret.para].text.is_empty() { e.insert("\n") }
+            e.format_paras(doc.ParaProps { align: .Center })
+            e.insert_object(field("PAGE", "1"), doc.CharProps {})
+            e.open_story(0u32)
+        }
+        "insert.field" => {
+            let code = a.text("code").trim().clone()
+            if !docx.known_field(code) { return .Err("That field isn't supported yet") }
+            let label = e.field_value(code, e.caret.para) ?? ""
+            e.insert_object(field(code, label), base)
+        }
+        "insert.dateTime" => {
+            let code = "DATE \\@ \"d MMMM yyyy\""
+            let label = e.field_value(code, 0u64) ?? ""
+            if a.yes("update") { e.insert_object(field(code, label), base) } else { e.insert(label) }
+        }
+        "insert.symbol" => { if !a.has("text") { return .Err("Type the symbol, or its code followed by Alt+X") }; e.insert(a.text("text")) }
+        _ => return unknown(id)
+    }
+    done()
+}
+
+/// Paragraph holding the start of a bookmark.
+pub fn Editor.find_bookmark(e: Editor, name: str) -> Option<u64> {
+    let want = " w:name=\"${docx.esc(name)}\""
+    for i in 0..e.d.paras.len() {
+        for s in e.d.paras[i].spans {
+            let o = e.d.formats[s.format.to_u64()].object.to_u64()
+            if o != 0u64 && e.d.objects[o].raw.starts_with("<w:bookmarkStart") && e.d.objects[o].raw.contains(want) { return .Some(i) }
+        }
+    }
+    .None
+}
+
+/// A paragraph's text without the marks that stand for objects.
+pub fn Editor.plain_text(e: Editor, para: u64) -> str { e.d.paras[para].text.replace("\u{fffc}", "").replace("\t", " ").replace("\u{b}", " ").replace("\u{c}", "").trim().clone() }

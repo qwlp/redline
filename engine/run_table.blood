@@ -1,0 +1,411 @@
+/// Table commands beyond adding and deleting rows and columns.
+namespace engine
+
+
+/// Rebuilds the caret's table after `change` has edited its rows, cells and grid. Returns the new
+/// table's first paragraph.
+priv struct Draft { grid: Vec<i32>, rows: Vec<doc.Row>, plans: Vec<Vec<doc.Plan>> }
+
+priv fn Editor.draft(e: Editor) -> Draft {
+    let t: view doc.Table = e.d.tables[e.d.table_of(e.caret.para).to_u64()]
+    let out = Draft { grid: t.grid.clone(), rows: t.rows.clone(), plans: [] }
+    for r in t.rows {
+        let list: Vec<doc.Plan> = []
+        for c in r.cells { list.push(doc.Plan { from: c, cell: e.d.cells[c.to_u64()].clone() }) }
+        out.plans.push(move list)
+    }
+    out
+}
+
+/// Puts a draft in place, with table-wide settings changed by `props`.
+priv fn Editor.adopt(mut e: Editor, move x: Draft, props: Option<doc.TableProps>) {
+    let Draft { grid, rows, plans } = move x
+    let para = e.caret.para
+    let (first, _) = e.d.table_range(para)
+    let (row, col) = { let c: view doc.Cell = e.d.cells[e.d.paras[para].cell.to_u64()]; (c.row.to_u64(), c.col) }
+    let patch = e.d.rebuild(para, move grid, move rows, move plans)
+    if props is .Some(p) {
+        let n = e.d.tables.len() - 1u64
+        e.d.tables[n].props = p
+        // The old markup would say otherwise; the new one names every border.
+        e.d.tables[n].raw = ""
+    }
+    e.did(move patch)
+    let to = e.d.cell_at(e.d.table_of(first), row, col)
+    e.set_caret(doc.Pos { para: e.d.cell_range(first, to).0, at: 0u64 }, false)
+}
+
+/// Rows and grid columns the selection covers, last ones included.
+priv fn Editor.block(e: Editor) -> (u64, u64, u32, u32) {
+    let (a, b) = e.range()
+    let x: view doc.Cell = e.d.cells[e.d.paras[a.para].cell.to_u64()]
+    let y: view doc.Cell = e.d.cells[e.d.paras[b.para].cell.to_u64()]
+    if y.table != x.table { return (x.row.to_u64(), x.row.to_u64(), x.col, x.col + x.span - 1u32) }
+    (x.row.to_u64(), y.row.to_u64(), std.num.min(x.col, y.col), std.num.max(x.col + x.span, y.col + y.span) - 1u32)
+}
+
+priv fn inside(c: doc.Cell, r: u64, b: (u64, u64, u32, u32)) -> bool { r >= b.0 && r <= b.1 && c.col >= b.2 && c.col <= b.3 }
+
+pub fn Editor.run_table(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    if id == "table.fromText" { return e.table_from_text(a.text("separator")) }
+    if !e.in_table() { return .Err("Put the caret in a table first") }
+    let para = e.caret.para
+    let (first, end) = e.d.table_range(para)
+    let t = e.d.table_of(para)
+    let b = e.block()
+    let props = e.d.tables[t.to_u64()].props
+    match id {
+        "table.insertRowAbove" => e.edit_table(.RowAbove)
+        "table.insertRowBelow" => e.edit_table(.RowBelow)
+        "table.insertColumnLeft" => e.edit_table(.ColumnLeft)
+        "table.insertColumnRight" => e.edit_table(.ColumnRight)
+        "table.deleteRow" => e.edit_table(.DeleteRow)
+        "table.deleteColumn" => e.edit_table(.DeleteColumn)
+        "table.deleteTable" => e.edit_table(.DeleteTable)
+        "table.selectCell" => { let (x, y) = e.d.cell_range(para, e.d.paras[para].cell); e.select_paras(x, y) }
+        "table.selectRow" => {
+            let x = e.d.row_start(para)
+            let y = x
+            let row = e.d.cells[e.d.paras[para].cell.to_u64()].row
+            while y < end && e.d.cells[e.d.paras[y].cell.to_u64()].row == row { y += 1u64 }
+            e.select_paras(x, y)
+        }
+        "table.selectTable" => e.select_paras(first, end)
+        "table.merge" => {
+            if b.0 == b.1 && b.2 == e.d.cells[e.d.paras[para].cell.to_u64()].col && b.3 == b.2 { return .Err("Select the cells to merge") }
+            let x = e.draft()
+            // The first cell takes all the text; a cell cut by the block's edge would lose its shape.
+            for r in b.0..b.1 + 1u64 { for p in x.plans[r] { if p.cell.col <= b.3 && p.cell.col + p.cell.span > b.3 + 1u32 || (p.cell.col < b.2 && p.cell.col + p.cell.span > b.2) { return .Err("Those cells don't make a rectangle") } } }
+            let froms: Vec<u32> = []
+            for r in b.0..b.1 + 1u64 {
+                let list: Vec<doc.Plan> = []
+                let put = false
+                let taken = std.mem.take(mut x.plans[r])
+            for p in move taken {
+                    if !inside(p.cell, r, b) { list.push(move p); continue }
+                    froms.push(p.from)
+                    if put { continue }
+                    put = true
+                    let c = p.cell.clone()
+                    c.col = b.2
+                    c.span = b.3 - b.2 + 1u32
+                    c.resized = true
+                    c.hidden = ""
+                    c.merge = if b.0 == b.1 { .None } else if r == b.0 { .Start } else { .Continue }
+                    list.push(doc.Plan { from: p.from, cell: move c })
+                }
+                x.plans[r] = move list
+            }
+            // Gather the text into the first cell before rebuilding around it.
+            let keep = froms[0u64]
+            let made: Vec<doc.Para> = []
+            let tail: Vec<doc.Para> = []
+            let at: Option<u64> = .None
+            for i in first..end {
+                let p = e.d.paras[i].clone()
+                let mine = false
+                for f in froms { if f == p.cell { mine = true } }
+                if !mine { made.push(move p); continue }
+                let empty = p.text.is_empty()
+                if p.cell == keep { made.push(move p); at = .Some(made.len()) } else {
+                    let blank = p.cut(0u64, 0u64)
+                    if !empty { p.cell = keep; tail.push(move p) }
+                    // Every cell keeps a paragraph until the rebuild drops it.
+                    made.push(move blank)
+                }
+            }
+            let ix = at ?? made.len()
+            let whole: Vec<doc.Para> = []
+            let k: u64 = 0u64
+            for p in move made { if k == ix { whole.append_move(std.mem.take(mut tail)) }; whole.push(move p); k += 1u64 }
+            whole.append_move(std.mem.take(mut tail))
+            e.put(first, end - first, move whole)
+            e.set_caret(doc.Pos { para: first, at: 0u64 }, false)
+            e.adopt(move x, .None)
+            e.join_steps(2u64)
+        }
+        "table.split" => {
+            let n = std.num.clamp(a.int("columns", 2i32), 1i32, 20i32).to_u32()
+            let mine = e.d.paras[para].cell
+            let x = e.draft()
+            let c = e.d.cells[mine.to_u64()].clone()
+            if !(c.merge is .None) {
+                // Undo a merge down the rows: each covered cell gets its own text again.
+                for r in 0..x.plans.len() { for p in mut x.plans[r] { if p.cell.col == c.col && r >= c.row.to_u64() && !(p.cell.merge is .None) { p.cell.merge = .None; p.cell.hidden = ""; p.cell.resized = true } } }
+                e.adopt(move x, .None)
+                return done()
+            }
+            if x.grid.len() + n.to_u64() > 63u64 { return .Err("A table has at most 63 columns") }
+            // The cell's grid columns become n even ones; other rows span them.
+            let extra = if n > c.span { n - c.span } else { 0u32 }
+            if extra > 0u32 {
+                let last = (c.col + c.span - 1u32).to_u64()
+                let part = x.grid[last] / (extra.to_i32() + 1i32)
+                x.grid[last] = x.grid[last] - part * extra.to_i32()
+                for _ in 0..extra { x.grid.insert(last + 1u64, part) catch { _ => return .Err("The cell couldn't be split") } }
+                for r in 0..x.plans.len() { for p in mut x.plans[r] {
+                    if p.from == mine { continue }
+                    if p.cell.col > c.col + c.span - 1u32 { p.cell.col += extra } else if p.cell.col + p.cell.span > c.col + c.span - 1u32 { p.cell.span += extra }
+                    p.cell.resized = true
+                } }
+            }
+            let span = c.span + extra
+            let r = c.row.to_u64()
+            let list: Vec<doc.Plan> = []
+            let taken = std.mem.take(mut x.plans[r])
+            for p in move taken {
+                if p.from != mine { list.push(move p); continue }
+                for k in 0..n {
+                    let q = c.clone()
+                    q.col = c.col + k * (span / n)
+                    q.span = if k + 1u32 == n { span - k * (span / n) } else { span / n }
+                    q.resized = true
+                    list.push(doc.Plan { from: if k == 0u32 { mine } else { 0u32 }, cell: move q })
+                }
+            }
+            x.plans[r] = move list
+            e.adopt(move x, .None)
+        }
+        "table.splitTable" => {
+            if b.0 == 0u64 { return .Err("Put the caret in the row that should start the second table") }
+            // The lower rows become a table of their own after an empty paragraph.
+            let at = e.d.row_start(para)
+            let old = e.d.tables[t.to_u64()].clone()
+            let made: Vec<doc.Para> = []
+            for half in 0..2u64 {
+                let id2 = e.d.tables.len().to_u32()
+                let rows: Vec<doc.Row> = []
+                let (from, to) = if half == 0u64 { (0u64, b.0) } else { (b.0, old.rows.len()) }
+                for r in from..to {
+                    let row = old.rows[r].clone()
+                    row.cells.clear()
+                    for c in old.rows[r].cells {
+                        let q = e.d.cells[c.to_u64()].clone()
+                        q.table = id2
+                        q.row = (r - from).to_u32()
+                        if r == from && q.merge is .Continue { q.merge = .None; q.hidden = ""; q.resized = true }
+                        let ix = e.d.cells.len().to_u32()
+                        let shown = !(q.merge is .Continue)
+                        e.d.cells.push(move q)
+                        row.cells.push(ix)
+                        if !shown { continue }
+                        let n = made.len()
+                        for i in first..end { if e.d.paras[i].cell == c { let p = e.d.paras[i].clone(); p.cell = ix; made.push(move p) } }
+                        if made.len() == n { let p = new_para("", 0u32, 0u32); p.cell = ix; made.push(move p) }
+                    }
+                    rows.push(move row)
+                }
+                e.d.tables.push(doc.Table { rows: move rows, grid: old.grid.clone(), props: old.props, style: old.style, raw: old.raw.clone() })
+                if half == 0u64 { made.push(new_para("", 0u32, 0u32)) }
+            }
+            e.put(first, end - first, move made)
+            e.set_caret(doc.Pos { para: at, at: 0u64 }, false)
+        }
+        "table.rowHeight" | "table.distributeRows" | "table.repeatHeader" => {
+            let x = e.draft()
+            let tall: f32 = 0.0
+            for p in e.l.pages { for r in p.rows { if r.table == t { tall = std.num.max(tall, r.height) } } }
+            for r in 0..x.rows.len() {
+                if id == "table.distributeRows" { x.rows[r].height = (tall * 20.0).to_i32() } else if id == "table.rowHeight" {
+                    if r >= b.0 && r <= b.1 { x.rows[r].height = std.num.clamp(a.twips("points", 0i32), 0i32, 31680i32); x.rows[r].exact = a.yes("exact") }
+                } else if r <= b.1 { x.rows[r].header = !e.d.tables[t.to_u64()].rows[0u64].header } else { x.rows[r].header = false }
+                x.rows[r].raw = row_markup(x.rows[r])
+            }
+            e.adopt(move x, .None)
+        }
+        "table.columnWidth" | "table.distributeColumns" | "table.autofit" => {
+            let x = e.draft()
+            let total: i32 = 0i32
+            for g in x.grid { total += g }
+            let n = x.grid.len().to_i32()
+            if id == "table.columnWidth" {
+                let w = a.twips("points", 0i32)
+                if w < 200i32 { return .Err("A column is at least 10 points wide") }
+                for k in b.2..b.3 + 1u32 { x.grid[k.to_u64()] = w }
+            } else if id == "table.distributeColumns" { for g in mut x.grid { g = total / n } } else {
+                let s = e.d.section_at(para)
+                let room = (s.width - s.left - s.right - s.gutter).to_f64()
+                for g in mut x.grid { g = (g.to_f64() * room / std.num.max(total, 1i32).to_f64()).to_i32() }
+            }
+            for r in mut x.plans { for p in mut r { p.cell.resized = true } }
+            e.adopt(move x, .None)
+        }
+        "table.cellAlign" | "table.shading" | "table.borders" | "table.cellMargins" => {
+            let x = e.draft()
+            let ink = a.color("color")
+            if id == "table.shading" && ink == 0u32 { return .Err("A colour is six hex digits, or none") }
+            let line = side(eighths(a), ink)
+            let off = doc.Border { size: 0i32 }
+            let which = a.text("which")
+            for r in 0..x.plans.len() { for p in mut x.plans[r] {
+                if !inside(p.cell, r, b) { continue }
+                match id {
+                    "table.cellAlign" => p.cell.anchor = match a.text("vertical") { "top" => 0.0, "bottom" => 1.0, _ => 0.5 }
+                    "table.shading" => p.cell.fill = ink
+                    "table.cellMargins" => {
+                        p.cell.props.pad_top = std.num.max(a.twips("top", props.pad_top), 0i32)
+                        p.cell.props.pad_bottom = std.num.max(a.twips("bottom", props.pad_bottom), 0i32)
+                        p.cell.props.pad_left = std.num.max(a.twips("left", props.pad_left), 0i32)
+                        p.cell.props.pad_right = std.num.max(a.twips("right", props.pad_right), 0i32)
+                    }
+                    _ => {
+                        let (out, mid) = match which { "none" => (off, off), "outside" => (line, doc.Border {}), "inside" => (doc.Border {}, line), _ => (line, line) }
+                        p.cell.props.top = (if r == b.0 { out } else { mid }).over(p.cell.props.top)
+                        p.cell.props.bottom = (if r == b.1 { out } else { mid }).over(p.cell.props.bottom)
+                        p.cell.props.left = (if p.cell.col == b.2 { out } else { mid }).over(p.cell.props.left)
+                        p.cell.props.right = (if p.cell.col + p.cell.span - 1u32 == b.3 { out } else { mid }).over(p.cell.props.right)
+                    }
+                }
+                p.cell.resized = true
+                p.cell.raw = ""
+            } }
+            e.adopt(move x, .None)
+        }
+        "table.align" => {
+            let x = e.draft()
+            e.adopt(move x, .Some(doc.TableProps { align: match a.text("where") { "center" => .Center, "right" => .Right, _ => .Left }, indent: 0i32, ..props }))
+        }
+        "table.sort" => {
+            let k = std.num.max(a.int("column", 1i32), 1i32).to_u32() - 1u32
+            let skip: u64 = if a.yes("header") { 1u64 } else { 0u64 }
+            let x = e.draft()
+            let keys: Vec<(f64, str)> = []
+            for r in skip..x.plans.len() {
+                let text = ""
+                for p in x.plans[r] {
+                    if !(p.cell.merge is .None) { return .Err("A table with cells merged down can't be sorted") }
+                    if p.cell.col <= k && k < p.cell.col + p.cell.span { let (f, l) = e.d.cell_range(para, p.from); for i in f..l { text.push(e.d.paras[i].text) } }
+                }
+                keys.push(sort_key(text, a.text("by") == "number"))
+            }
+            let order = sorted(keys, a.text("order") == "descending")
+            let plans: Vec<Vec<doc.Plan>> = []
+            let rows: Vec<doc.Row> = []
+            for r in 0..skip { plans.push(x.plans[r].clone()); rows.push(x.rows[r].clone()) }
+            for o in order { plans.push(x.plans[skip + o].clone()); rows.push(x.rows[skip + o].clone()) }
+            e.adopt(Draft { grid: x.grid.clone(), rows: move rows, plans: move plans }, .None)
+        }
+        "table.toText" => {
+            let made: Vec<doc.Para> = []
+            let row: u32 = std.u32.MAX
+            for i in first..end {
+                let p = e.d.paras[i].clone()
+                let r = e.d.cells[p.cell.to_u64()].row
+                let fresh = r != row
+                row = r
+                let new_cell = i == first || e.d.paras[i - 1u64].cell != p.cell
+                p.cell = 0u32
+                if fresh || !new_cell { made.push(move p) } else {
+                    let n = made.len()
+                    doc.join(mut made[n - 1u64], new_para("\t", 0u32, 0u32))
+                    doc.join(mut made[n - 1u64], p)
+                }
+            }
+            e.put(first, end - first, move made)
+            e.set_caret(doc.Pos { para: first, at: 0u64 }, false)
+        }
+        "table.formula" => return e.table_formula(a.text("formula"))
+        _ => return unknown(id)
+    }
+    done()
+}
+
+priv fn Editor.select_paras(mut e: Editor, a: u64, b: u64) {
+    e.anchor = doc.Pos { para: a, at: 0u64 }
+    e.caret = doc.Pos { para: b - 1u64, at: e.d.paras[b - 1u64].text.len() }
+}
+
+priv fn row_markup(r: doc.Row) -> str {
+    let out = "<w:trPr>"
+    if r.whole { out.push("<w:cantSplit/>") }
+    if r.height > 0i32 { out.push("<w:trHeight w:val=\"${r.height}\" w:hRule=\"${if r.exact { "exact" } else { "atLeast" }}\"/>") }
+    if r.header { out.push("<w:tblHeader/>") }
+    out.push("</w:trPr>")
+    out
+}
+
+priv fn Editor.table_from_text(mut e: Editor, by: str) -> Result<str, str> {
+    let (a, b) = e.range()
+    let mark = match by { "comma" => ",", "semicolon" => ";", _ => "\t" }
+    let cols: u64 = 1u64
+    let grid: Vec<Vec<str>> = []
+    for i in a.para..b.para + 1u64 {
+        if e.d.paras[i].cell != 0u32 { return .Err("The selection is already a table") }
+        if i < b.para && e.d.paras[i].props.section != 0u32 { return .Err("The selection crosses a section break") }
+        let row: Vec<str> = []
+        for c in e.d.paras[i].text.split(mark) { row.push(c.trim().clone()) }
+        cols = std.num.max(cols, row.len())
+        grid.push(move row)
+    }
+    if cols > 63u64 { return .Err("A table has at most 63 columns") }
+    let s = e.d.section_at(a.para)
+    let ends = e.d.paras[b.para].props.section
+    // Make the table after an empty paragraph standing in for the text, then fill it.
+    let stand = new_para("", 0u32, 0u32)
+    stand.props.section = ends
+    e.put(a.para, b.para - a.para + 1u64, [move stand])
+    let p = e.d.new_table(a.para, grid.len(), cols, s.width - s.left - s.right - s.gutter)
+    e.did(move p)
+    let made: Vec<doc.Para> = []
+    let at = a.para + 1u64
+    for r in grid { for c in 0..cols {
+        let q = e.d.paras[at].clone()
+        if c < r.len() { q.text = r[c].clone(); q.spans = [doc.Span { end: r[c].len().to_u32(), format: 0u32 }] }
+        made.push(move q)
+        at += 1u64
+    } }
+    // The stand-in goes too, unless something needs to come before the table.
+    let n = made.len()
+    e.put(a.para, n + 1u64, move made)
+    e.join_steps(3u64)
+    e.set_caret(doc.Pos { para: a.para, at: 0u64 }, false)
+    done()
+}
+
+/// SUM, AVERAGE, COUNT, MAX, MIN and PRODUCT over ABOVE, BELOW, LEFT or RIGHT.
+priv fn Editor.table_formula(mut e: Editor, formula: str) -> Result<str, str> {
+    let f = formula.upper().replace(" ", "").replace("=", "")
+    let open = (try f.find("(")).ok() ?? 0u64
+    if open == 0u64 || !f.ends_with(")") { return .Err("Write a formula like =SUM(ABOVE)") }
+    let name = f[0u64..open].clone()
+    let over = f[open + 1u64..f.len() - 1u64].clone()
+    let mine = e.d.cells[e.d.paras[e.caret.para].cell.to_u64()].clone()
+    let (first, end) = e.d.table_range(e.caret.para)
+    let values: Vec<f64> = []
+    let i = first
+    while i < end {
+        let cell = e.d.paras[i].cell
+        let c: view doc.Cell = e.d.cells[cell.to_u64()]
+        let take = match over { "ABOVE" => c.col == mine.col && c.row < mine.row, "BELOW" => c.col == mine.col && c.row > mine.row, "LEFT" => c.row == mine.row && c.col < mine.col, "RIGHT" => c.row == mine.row && c.col > mine.col, _ => return .Err("Use ABOVE, BELOW, LEFT or RIGHT") }
+        if take {
+            let t = e.d.paras[i].text.replace(",", "").replace("$", "").replace("%", "")
+            if (try std.num.parse_f64(t.trim())).ok() is .Some(v) { values.push(v) }
+        }
+        i += 1u64
+    }
+    let sum = 0.0
+    let product = 1.0
+    let top = -1.0e300
+    let low = 1.0e300
+    for v in values { sum += v; product *= v; top = std.num.max(top, v); low = std.num.min(low, v) }
+    let n = values.len().to_f64()
+    if values.is_empty() && name != "COUNT" { return .Err("There are no numbers there") }
+    let r = match name { "SUM" => sum, "AVERAGE" => sum / n, "COUNT" => n, "MAX" => top, "MIN" => low, "PRODUCT" => product, _ => return .Err("Use SUM, AVERAGE, COUNT, MAX, MIN or PRODUCT") }
+    e.insert(number(r))
+    done()
+}
+
+/// Up to four decimals, without trailing zeros.
+priv fn number(v: f64) -> str {
+    let neg = v < 0.0
+    let n = std.f64.round(std.f64.abs(v) * 10000.0)
+    if n > 9.0e15 { return "$v" }
+    let k = n.to_u64()
+    let whole = "${if neg && k != 0u64 { "-" } else { "" }}${k / 10000u64}"
+    let part = k % 10000u64
+    if part == 0u64 { return whole }
+    let digits = "${10000u64 + part}"
+    let t = digits[1u64..5u64].clone()
+    while t.ends_with("0") { t = t[0u64..t.len() - 1u64].clone() }
+    "$whole.$t"
+}

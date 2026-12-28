@@ -39,16 +39,49 @@ priv fn char_markup(d: doc.Document, name: str, c: doc.CharProps) -> str {
         "smallCaps" => toggle("smallCaps", c.small_caps)
         "strike" => toggle("strike", c.strike)
         "vanish" => toggle("vanish", c.hidden)
+        "dstrike" => toggle("dstrike", c.double_strike)
+        "outline" => toggle("outline", c.outline)
+        "shadow" => toggle("shadow", c.shadow)
+        "emboss" => toggle("emboss", c.emboss)
+        "imprint" => toggle("imprint", c.engrave)
+        "bdr" => match c.boxed { .Inherit => "", .On => "<w:bdr w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>", .Off => "<w:bdr w:val=\"none\" w:sz=\"0\" w:space=\"0\" w:color=\"auto\"/>" }
+        "shd" => if c.shade == 0u32 { "" } else { "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"${hex(c.shade)}\"/>" }
+        "position" => if c.raise == doc.UNSET { "" } else { "<w:position w:val=\"${c.raise}\"/>" }
+        "em" => match c.emphasis { 0u32 => "", 2u32 => "<w:em w:val=\"dot\"/>", 3u32 => "<w:em w:val=\"comma\"/>", 4u32 => "<w:em w:val=\"circle\"/>", 5u32 => "<w:em w:val=\"underDot\"/>", _ => "<w:em w:val=\"none\"/>" }
+        "highlight" => if c.highlight == 0u32 { "" } else { "<w:highlight w:val=\"${highlight_name(c.highlight)}\"/>" }
         "color" => if c.color == 0u32 { "" } else { "<w:color w:val=\"${hex(c.color)}\"/>" }
         "spacing" => if c.spacing == doc.UNSET { "" } else { "<w:spacing w:val=\"${c.spacing}\"/>" }
         "sz" => if c.size == 0u32 { "" } else { "<w:sz w:val=\"${c.size}\"/>" }
-        "u" => match c.underline {
-            .Inherit => "", .None => "<w:u w:val=\"none\"/>", .Single => "<w:u w:val=\"single\"/>", .Double => "<w:u w:val=\"double\"/>"
-            .Thick => "<w:u w:val=\"thick\"/>", .Dotted => "<w:u w:val=\"dotted\"/>", .Dash => "<w:u w:val=\"dash\"/>", .Wave => "<w:u w:val=\"wave\"/>", .Words => "<w:u w:val=\"words\"/>"
+        "u" => {
+            let kind = match c.underline { .Inherit => return "", .None => "none", .Single => "single", .Double => "double", .Thick => "thick", .Dotted => "dotted", .Dash => "dash", .Wave => "wave", .Words => "words" }
+            let ink = if c.underline_color & doc.COLOR_SET == 0u32 { "" } else { " w:color=\"${hex(c.underline_color)}\"" }
+            "<w:u w:val=\"$kind\"$ink/>"
         }
         "vertAlign" => match c.vert { .Inherit => "", .Base => "<w:vertAlign w:val=\"baseline\"/>", .Super => "<w:vertAlign w:val=\"superscript\"/>", .Sub => "<w:vertAlign w:val=\"subscript\"/>" }
         _ => ""
     }
+}
+
+pub const HIGHLIGHTS: [(str, u32); 15] = [("yellow", 0xffff00u32), ("green", 0x00ff00u32), ("cyan", 0x00ffffu32), ("magenta", 0xff00ffu32), ("blue", 0x0000ffu32), ("red", 0xff0000u32), ("darkBlue", 0x000080u32), ("darkCyan", 0x008080u32), ("darkGreen", 0x008000u32), ("darkMagenta", 0x800080u32), ("darkRed", 0x800000u32), ("darkYellow", 0x808000u32), ("darkGray", 0x808080u32), ("lightGray", 0xc0c0c0u32), ("black", 0x000000u32)]
+
+/// The format only has named highlights, so another colour becomes the nearest.
+priv fn highlight_name(c: u32) -> str {
+    if c & doc.COLOR_SET == 0u32 { return "none" }
+    let best: u64 = 0u64
+    let i: u64 = 0u64
+    let gap: i64 = 1000000i64
+    for h in HIGHLIGHTS {
+        let far: i64 = 0i64
+        for k in 0..3u32 {
+            let a = ((h.1 >> (k * 8u32)) & 255u32).to_i64()
+            let b = ((c >> (k * 8u32)) & 255u32).to_i64()
+            far += (a - b) * (a - b)
+        }
+        if far < gap { gap = far; best = i }
+        i += 1u64
+    }
+    let all = HIGHLIGHTS
+    all[best].0.clone()
 }
 
 priv fn at(name: str, v: i32) -> str { if v == doc.UNSET { "" } else { " w:$name=\"$v\"" } }
@@ -74,6 +107,19 @@ priv fn para_markup(d: doc.Document, name: str, p: doc.ParaProps) -> str {
         "numPr" => if p.num == 0u32 { "" } else if p.num == doc.NOT_LISTED { "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"0\"/></w:numPr>" } else { "<w:numPr><w:ilvl w:val=\"${p.level}\"/><w:numId w:val=\"${d.lists[p.num.to_u64()].id}\"/></w:numPr>" }
         "outlineLvl" => if p.outline == 0u32 { "" } else { "<w:outlineLvl w:val=\"${p.outline - 1u32}\"/>" }
         "shd" => if p.shade == 0u32 { "" } else { "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"${hex(p.shade)}\"/>" }
+        "pBdr" => {
+            if p.borders == 0u32 { return "" }
+            let b = d.borders[p.borders.to_u64()]
+            let names = ["top", "left", "bottom", "right", "between"]
+            let t = "<w:pBdr>"
+            for i in 0..5u64 {
+                if b[i].size < 0i32 { continue }
+                let kind = if b[i].size == 0i32 { "nil" } else { "single" }
+                t.push("<w:${names[i]} w:val=\"$kind\" w:sz=\"${b[i].size}\" w:space=\"1\" w:color=\"${hex(b[i].color)}\"/>")
+            }
+            t.push("</w:pBdr>")
+            t
+        }
         "tabs" => {
             if p.tabs == 0u32 { return "" }
             let t = "<w:tabs>"
@@ -258,12 +304,50 @@ priv fn new_root(tag: str) -> str { "<w:$tag xmlns:w=\"$W\" xmlns:r=\"http://sch
 
 pub const HEAD: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
 
-priv fn styles_xml(mut d: doc.Document) -> str fails { Error } {
-    let c = d.default_chars
-    let base = d.default_paras
-    let rpr = chars_xml(mut d, c)?
-    let ppr = paras_xml(mut d, base)?
-    "$HEAD<w:styles xmlns:w=\"$W\"><w:docDefaults><w:rPrDefault>$rpr</w:rPrDefault><w:pPrDefault>$ppr</w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style></w:styles>"
+/// One style, built on its markup as read.
+priv fn style_xml(mut d: doc.Document, i: u64) -> str fails { Error } {
+    if !d.styles[i].changed && !d.styles[i].raw.is_empty() { return d.styles[i].raw.clone() }
+    let (chars, paras) = (d.styles[i].chars, d.styles[i].paras)
+    let rpr = chars_xml(mut d, chars)?
+    let ppr = paras_xml(mut d, paras)?
+    let s: view doc.Style = d.styles[i]
+    let kids = if s.raw.is_empty() { [] } else { children(s.raw)? }
+    let kind = match s.kind { .Paragraph => "paragraph", .Character => "character", .Other => "table" }
+    let lead = if s.id == "Normal" { " w:default=\"1\"" } else { "" }
+    let out = "<w:style w:type=\"$kind\"$lead w:styleId=\"${esc(s.id)}\"><w:name w:val=\"${esc(s.name)}\"/>"
+    if s.based_on != 0u32 { out.push("<w:basedOn w:val=\"${esc(d.styles[s.based_on.to_u64()].id)}\"/>") }
+    if s.next != 0u32 { out.push("<w:next w:val=\"${esc(d.styles[s.next.to_u64()].id)}\"/>") }
+    for k in kids { if !(k.0 == "name" || k.0 == "basedOn" || k.0 == "next" || k.0 == "pPr" || k.0 == "rPr" || k.0 == "qFormat" || k.0.starts_with("tbl") || k.0 == "trPr" || k.0 == "tcPr" || k.0 == "rsid") { out.push(k.1) } }
+    out.push("<w:qFormat/>")
+    out.push(ppr)
+    out.push(rpr)
+    for k in kids { if k.0.starts_with("tbl") || k.0 == "trPr" || k.0 == "tcPr" { out.push(k.1) } }
+    out.push("</w:style>")
+    out
+}
+
+/// The styles part: its opening as read unless the defaults changed, then every style.
+priv fn styles_xml(mut d: doc.Document, old: str) -> str fails { Error } {
+    let (c, base) = (d.default_chars, d.default_paras)
+    let head = ""
+    if old.is_empty() || d.defaults_changed {
+        let rpr = chars_xml(mut d, c)?
+        let ppr = paras_xml(mut d, base)?
+        head = "<w:docDefaults><w:rPrDefault>$rpr</w:rPrDefault><w:pPrDefault>$ppr</w:pPrDefault></w:docDefaults>"
+    }
+    let start = "$HEAD<w:styles xmlns:w=\"$W\">"
+    if !old.is_empty() {
+        let at = (try old.find("<w:style ")).ok() ?? ((try old.find("</w:styles>")).ok() ?? old.len())
+        start = old[0u64..at].clone()
+        if d.defaults_changed {
+            if (try start.find("<w:docDefaults>")).ok() is .Some(a) { if (try start.find("</w:docDefaults>")).ok() is .Some(z) { start = "${start[0u64..a]}$head${start[z + 16u64..start.len()]}" } }
+            head = ""
+        }
+    }
+    let out = "$start$head"
+    for i in 1..d.styles.len() { out.push(style_xml(mut d, i)?) }
+    out.push("</w:styles>")
+    out
 }
 
 priv fn story_name(k: doc.StoryKind) -> (str, str, str) {
@@ -285,14 +369,16 @@ priv fn story_blocks(mut d: doc.Document, i: u64, mut out: std.bytes.Bytes, m: M
 pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
     let p = Package { z: if d.source.is_empty() { zip.Archive.new() } else { zip.Archive.from_bytes(d.source.view_of()) catch { _ => fail .NotADocument { why: "the original file could not be reread" } } } }
     if d.source.is_empty() {
-        let styles = styles_xml(mut d)?
         let types = "$HEAD<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>"
         let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         p.put("[Content_Types].xml", std.bytes.of_str(types))?
         p.put("_rels/.rels", std.bytes.of_str("$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$rel/officeDocument\" Target=\"word/document.xml\"/></Relationships>"))?
         p.put("word/_rels/document.xml.rels", std.bytes.of_str("$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$rel/styles\" Target=\"styles.xml\"/></Relationships>"))?
-        p.put("word/styles.xml", std.bytes.of_str(styles))?
     }
+    let restyle = d.source.is_empty() || d.defaults_changed
+    for x in d.styles { if x.changed { restyle = true } }
+    if restyle { let old = p.text("word/styles.xml"); let now = styles_xml(mut d, old)?; p.put("word/styles.xml", std.bytes.of_str(now))? }
+    if d.settings_changed { p.settings(d)? }
     p.lists(mut d)?
     // Parts for headers and footers made here, and the ids the sections name them by.
     let refs: Map<u32, str> = Map.new()

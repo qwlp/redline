@@ -1,0 +1,351 @@
+/// Paragraph, outline and style commands.
+namespace engine
+
+
+
+/// Replaces paragraphs `[first, last]` with changed copies.
+pub fn Editor.put(mut e: Editor, first: u64, count: u64, move made: Vec<doc.Para>) {
+    for p in mut made { p.rev = e.d.stamp() }
+    let patch = e.d.swap(first, count, move made)
+    e.did(move patch)
+}
+
+priv fn Editor.set_style(mut e: Editor, name: str) -> Result<str, str> {
+    let s = e.d.usual_style(name)
+    if s == 0u32 || !(e.d.styles[s.to_u64()].kind is .Paragraph) { return .Err("There is no paragraph style called $name") }
+    let (a, b) = e.range()
+    let made: Vec<doc.Para> = []
+    for i in a.para..b.para + 1u64 {
+        let p = e.d.paras[i].clone()
+        // A style replaces the paragraph's own settings, except where a section ends.
+        p.props = doc.ParaProps { style: s, section: p.props.section }
+        made.push(move p)
+    }
+    e.put(a.para, b.para - a.para + 1u64, move made)
+    done()
+}
+
+/// Turns a list on, or off if the paragraphs are already in one like it.
+priv fn Editor.toggle_list(mut e: Editor, format: doc.NumFormat, text: str, force: bool) {
+    let (a, b) = e.range()
+    let now = e.d.resolve_at(a.para)
+    if !force && e.d.level_of(now) is .Some(at) {
+        let l = e.d.lists[at.0].levels[at.1].format
+        if (l is .Bullet) == (format is .Bullet) {
+            e.format_paras(doc.ParaProps { num: doc.NOT_LISTED, left: 0i32, first: 0i32 })
+            return
+        }
+    }
+    // Carry on the list just above when it is of the same kind.
+    let num: u32 = 0u32
+    if !force && a.para > 0u64 {
+        let up = e.d.resolve_at(a.para - 1u64)
+        if e.d.level_of(up) is .Some(at) { if e.d.lists[at.0].levels[0u64].format == format { num = up.num } }
+    }
+    if num == 0u32 { num = e.d.new_list(format, text) }
+    let made: Vec<doc.Para> = []
+    for i in a.para..b.para + 1u64 {
+        let p = e.d.paras[i].clone()
+        // The list's own indents apply.
+        p.props = doc.ParaProps { num, level: 0u32, left: doc.UNSET, first: doc.UNSET, ..p.props }
+        made.push(move p)
+    }
+    e.put(a.para, b.para - a.para + 1u64, move made)
+}
+
+priv fn Editor.shift_level(mut e: Editor, by: i32) {
+    let (a, b) = e.range()
+    let made: Vec<doc.Para> = []
+    for i in a.para..b.para + 1u64 {
+        let p = e.d.paras[i].clone()
+        let r = e.d.resolve_at(i)
+        if e.d.level_of(r) is .Some(at) {
+            p.props = doc.ParaProps { num: r.num, level: std.num.clamp(at.1.to_i32() + by, 0i32, 8i32).to_u32(), left: doc.UNSET, first: doc.UNSET, ..p.props }
+        } else {
+            let left = if r.left == doc.UNSET { 0i32 } else { r.left }
+            // The next half inch, not simply half an inch more.
+            let to = if by > 0i32 { (left / 720i32 + 1i32) * 720i32 } else { ((left - 1i32) / 720i32) * 720i32 }
+            p.props.left = std.num.max(to, 0i32)
+        }
+        made.push(move p)
+    }
+    e.put(a.para, b.para - a.para + 1u64, move made)
+}
+
+/// Paragraphs `[from, to)` under the heading at `para`, itself included.
+priv fn Editor.branch(e: Editor, para: u64) -> (u64, u64) {
+    let level = e.d.resolve_at(para).outline
+    let to = para + 1u64
+    if level == 0u32 || level > 9u32 { return (para, to) }
+    while to < e.d.paras.len() {
+        let l = e.d.resolve_at(to).outline
+        if l != 0u32 && l <= level { break }
+        to += 1u64
+    }
+    (para, to)
+}
+
+/// Moves `[a, b)` past the block above or below, keeping section ends where they are.
+priv fn Editor.move_block(mut e: Editor, a: u64, b: u64, up: bool) -> Result<str, str> {
+    let n = e.d.paras.len()
+    if (up && a == 0u64) || (!up && b >= n) { return .Err("It can't move any further") }
+    let (x, y) = if up {
+        // A heading moves above the whole branch before it.
+        let x = a - 1u64
+        let level = e.d.resolve_at(a).outline
+        if level != 0u32 && level <= 9u32 { while x > 0u64 { let l = e.d.resolve_at(x).outline; if l != 0u32 && l <= level { break }; x -= 1u64 } }
+        (x, a)
+    } else { e.branch(b) }
+    let (from, to) = if up { (x, b) } else { (a, y) }
+    for i in from..to { if e.d.paras[i].cell != e.d.paras[from].cell || (i + 1u64 < to && e.d.paras[i].props.section != 0u32) { return .Err("Text can't be moved across a table or section break this way") } }
+    let made: Vec<doc.Para> = []
+    let ends = e.d.paras[to - 1u64].props.section
+    let mid = if up { a } else { b }
+    for i in mid..to { made.push(e.d.paras[i].clone()) }
+    for i in from..mid { made.push(e.d.paras[i].clone()) }
+    for p in mut made { p.props.section = 0u32 }
+    let k = made.len()
+    made[k - 1u64].props.section = ends
+    let at = e.caret.at
+    let inside = e.caret.para - a
+    e.put(from, to - from, move made)
+    e.set_caret(doc.Pos { para: (if up { from } else { from + (to - mid) }) + inside, at }, false)
+    done()
+}
+
+priv fn heading(n: u32) -> str { "heading $n" }
+
+priv fn Editor.outline_by(mut e: Editor, by: i32) -> Result<str, str> {
+    let now = e.d.resolve_at(e.caret.para).outline
+    let level = if now == 0u32 || now > 9u32 { if by < 0i32 { 1i32 } else { 2i32 } } else { std.num.clamp(now.to_i32() + by, 1i32, 9i32) }
+    e.set_style(heading(level.to_u32()))
+}
+
+pub fn side(size: i32, color: u32) -> doc.Border { doc.Border { size, color: if color == 0u32 { doc.COLOR_AUTO } else { color } } }
+
+/// A line width in points as eighths, within what the format allows.
+pub fn eighths(a: Args) -> i32 { std.num.clamp(std.f64.round(a.num("size", 0.5) * 8.0).to_i32(), 2i32, 48i32) }
+
+pub fn Editor.run_para(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let (x, y) = e.range()
+    let r = e.d.resolve_at(x.para)
+    match id {
+        "para.bullets" => e.toggle_list(.Bullet, "", false)
+        "para.numbering" => e.toggle_list(.Decimal, "", false)
+        "para.multilevel" => {
+            let n = e.d.new_list(.Decimal, "%1")
+            let text = "%1"
+            for i in 0..9u64 {
+                if i > 0u64 { text.push(".%${i + 1u64}") }
+                e.d.lists[n.to_u64()].levels[i].format = .Decimal
+                e.d.lists[n.to_u64()].levels[i].text = text.clone()
+                e.d.lists[n.to_u64()].levels[i].paras = doc.ParaProps { left: 432i32 + 144i32 * i.to_i32(), first: -432i32 - 144i32 * i.to_i32() }
+            }
+            e.format_paras(doc.ParaProps { num: n, level: 0u32 })
+        }
+        "para.defineBullet" => { if !a.has("text") { return .Err("Type the bullet's character") }; e.toggle_list(.Bullet, a.text("text"), true) }
+        "para.defineNumber" => {
+            if (try a.text("text").find("%1")).ok() is .None { return .Err("The pattern needs %1 where the number goes") }
+            e.toggle_list(docx.num_format(a.text("format")), a.text("text"), true)
+        }
+        "para.listLevel" => {
+            if e.d.level_of(r) is .None { return .Err("The paragraph isn't in a list") }
+            e.format_paras(doc.ParaProps { num: r.num, level: std.num.clamp(a.int("level", 1i32), 1i32, 9i32).to_u32() - 1u32 })
+        }
+        "para.restartNumbering" | "para.setNumberingValue" => {
+            let .Some(at) = e.d.level_of(r) else { return .Err("The paragraph isn't in a list") }
+            // The rest of the list goes with it, as a list of its own.
+            let copy = doc.List { id: 0i32, group: 0u32, levels: e.d.lists[at.0].levels.clone(), fresh: true }
+            copy.levels[at.1].start = if id == "para.setNumberingValue" { std.num.clamp(a.int("value", 1i32), 0i32, 32767i32) } else { 1i32 }
+            for l in e.d.lists { copy.id = std.num.max(copy.id, l.id + 1i32); copy.group = std.num.max(copy.group, l.group + 1u32) }
+            e.d.lists.push(move copy)
+            let n = (e.d.lists.len() - 1u64).to_u32()
+            let made: Vec<doc.Para> = []
+            for i in x.para..e.d.paras.len() {
+                let q = e.d.resolve_at(i)
+                let p = e.d.paras[i].clone()
+                if q.num == r.num { p.props.num = n; p.props.level = q.level }
+                made.push(move p)
+            }
+            let count = made.len()
+            e.put(x.para, count, move made)
+        }
+        "para.indent" => e.shift_level(1i32)
+        "para.outdent" => e.shift_level(-1i32)
+        "para.promote" | "outline.promote" => return e.outline_by(-1i32)
+        "para.demote" | "outline.demote" => return e.outline_by(1i32)
+        "outline.demoteToBody" => return e.set_style("Normal")
+        "outline.moveUp" => { let (f, t) = e.branch(x.para); return e.move_block(f, t, true) }
+        "outline.moveDown" => { let (f, t) = e.branch(x.para); return e.move_block(f, t, false) }
+        "para.moveUp" => return e.move_block(x.para, y.para + 1u64, true)
+        "para.moveDown" => return e.move_block(x.para, y.para + 1u64, false)
+        "para.sort" => return e.sort_paras(x.para, y.para, a.text("by") == "number", a.text("order") == "descending")
+        "para.alignLeft" => e.format_paras(doc.ParaProps { align: .Left })
+        "para.alignCenter" => e.format_paras(doc.ParaProps { align: .Center })
+        "para.alignRight" => e.format_paras(doc.ParaProps { align: .Right })
+        "para.justify" => e.format_paras(doc.ParaProps { align: if r.align is .Justify { .Left } else { .Justify } })
+        "para.lineSpacing" => {
+            let n = a.num("lines", 1.0)
+            if n < 0.06 || n > 132.0 { return .Err("Line spacing is from 0.06 to 132 lines") }
+            e.format_paras(doc.ParaProps { line: std.f64.round(n * 240.0).to_i32(), rule: .Multiple })
+        }
+        "para.addSpaceBefore" => e.format_paras(doc.ParaProps { before: if r.before == doc.UNSET || r.before == 0i32 { 240i32 } else { 0i32 } })
+        "para.removeSpaceAfter" => e.format_paras(doc.ParaProps { after: 0i32 })
+        "para.shading" => { let k = a.color("color"); if k == 0u32 { return .Err("A colour is six hex digits, or none") }; e.format_paras(doc.ParaProps { shade: k }) }
+        "para.borders" => {
+            let b = side(eighths(a), a.color("color"))
+            let off = doc.Border { size: 0i32 }
+            let old = e.d.borders[r.borders.to_u64()]
+            let set = match a.text("sides") {
+                "none" => [off, off, off, off, off], "all" => [b, b, b, b, b], "top" => [b, old[1u64], old[2u64], old[3u64], old[4u64]]
+                "bottom" => [old[0u64], old[1u64], b, old[3u64], old[4u64]], "left" => [old[0u64], b, old[2u64], old[3u64], old[4u64]]
+                "right" => [old[0u64], old[1u64], old[2u64], b, old[4u64]], _ => [b, b, b, b, old[4u64]]
+            }
+            let ix = e.d.intern_borders(set)
+            e.format_paras(doc.ParaProps { borders: ix })
+        }
+        "para.tabs" => {
+            let at = a.twips("at", 0i32)
+            if at <= 0i32 { return .Err("A tab stop needs a position") }
+            let list = e.d.tabs[r.tabs.to_u64()].clone()
+            let kept: Vec<doc.Tab> = []
+            for t in list { if t.at != at { kept.push(t) } }
+            let kind: doc.TabKind = match a.text("kind") { "center" => .Center, "right" => .Right, "decimal" => .Decimal, "clear" => .Clear, _ => .Left }
+            kept.push(doc.Tab { at, kind, leader: match a.text("leader") { "dots" => 1u32, "dashes" => 2u32, "line" => 3u32, _ => 0u32 } })
+            let ix = e.d.intern_tabs(move kept)
+            e.format_paras(doc.ParaProps { tabs: ix })
+        }
+        "para.keepNext" => e.format_paras(doc.ParaProps { keep_next: flip(r.keep_next) })
+        "para.keepLines" => e.format_paras(doc.ParaProps { keep_lines: flip(r.keep_lines) })
+        "para.pageBreakBefore" => e.format_paras(doc.ParaProps { page_break: flip(r.page_break) })
+        "para.widowControl" => e.format_paras(doc.ParaProps { widow: flip(r.widow) })
+        "para.outlineLevel" | "outline.level" => {
+            let n = std.num.clamp(a.int("level", 0i32), 0i32, 9i32).to_u32()
+            e.format_paras(doc.ParaProps { outline: if n == 0u32 { 10u32 } else { n } })
+        }
+        "para.hangingIndent" => {
+            let left = if r.left == doc.UNSET { 0i32 } else { r.left }
+            e.format_paras(doc.ParaProps { left: left + 720i32, first: -720i32 })
+        }
+        "para.setDefault" => {
+            let old = e.d.look()
+            e.d.default_paras = doc.ParaProps { style: 0u32, num: 0u32, section: 0u32, kept: 0u32, outline: 0u32, ..r }
+            e.d.defaults_changed = true
+            e.looked(move old)
+        }
+        "para.indents" => e.format_paras(doc.ParaProps { left: a.twips("left", doc.UNSET), right: a.twips("right", doc.UNSET), first: a.twips("first", doc.UNSET) })
+        "para.spacing" => e.format_paras(doc.ParaProps { before: a.twips("before", doc.UNSET), after: a.twips("after", doc.UNSET), contextual: if a.has("contextual") { doc.Tri.of(a.yes("contextual")) } else { .Inherit } })
+        "para.style" => return e.set_style(a.text("name"))
+        "para.normal" => return e.set_style("Normal")
+        "para.heading1" => return e.set_style("heading 1")
+        "para.heading2" => return e.set_style("heading 2")
+        "para.heading3" => return e.set_style("heading 3")
+        _ => return unknown(id)
+    }
+    done()
+}
+
+/// A sort key: the number a text starts with, or its letters without regard to case.
+pub fn sort_key(t: str, number: bool) -> (f64, str) {
+    if !number { return (0.0, t.lower()) }
+    let s = t.trim()
+    let i: u64 = 0u64
+    while i < s.len() && ((s.byte(i) >= '0' && s.byte(i) <= '9') || s.byte(i) == '.' || (i == 0u64 && s.byte(i) == '-')) { i += 1u64 }
+    (std.num.parse_f64(s[0u64..i]) ?? 0.0, "")
+}
+
+/// Puts indexes `0..keys.len()` in order; equal ones keep theirs.
+pub fn sorted(keys: Vec<(f64, str)>, down: bool) -> Vec<u64> {
+    let ix: Vec<u64> = []
+    for i in 0..keys.len() { ix.push(i) }
+    ix.sort_by({ (a: u64, b: u64) -> std.Ordering => {
+        let (x, y): (view (f64, str), view (f64, str)) = if down { (keys[b], keys[a]) } else { (keys[a], keys[b]) }
+        if x.0 < y.0 { .Less } else if x.0 > y.0 { .Greater } else { x.1.cmp(y.1) }
+    } })
+    ix
+}
+
+priv fn Editor.sort_paras(mut e: Editor, a: u64, b: u64, number: bool, down: bool) -> Result<str, str> {
+    if a == b { return .Err("Select the paragraphs to sort") }
+    let keys: Vec<(f64, str)> = []
+    for i in a..b + 1u64 {
+        if e.d.paras[i].cell != 0u32 { return .Err("To sort a table, use Sort on the Table tab") }
+        if i < b && e.d.paras[i].props.section != 0u32 { return .Err("The selection crosses a section break") }
+        keys.push(sort_key(e.d.paras[i].text, number))
+    }
+    let made: Vec<doc.Para> = []
+    let ends = e.d.paras[b].props.section
+    for k in sorted(keys, down) { let p = e.d.paras[a + k].clone(); p.props.section = 0u32; made.push(move p) }
+    let n = made.len()
+    made[n - 1u64].props.section = ends
+    e.put(a, n, move made)
+    done()
+}
+
+pub fn Editor.run_styles(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let at = e.range().0.para
+    match id {
+        "styles.create" => {
+            let name = a.text("name").trim().clone()
+            if name.is_empty() { return .Err("Type a name for the style") }
+            if e.d.style_named(name) != 0u32 { return .Err("There is already a style called $name") }
+            let old = e.d.look()
+            let base = e.d.para_style(e.d.paras[at].props)
+            let chars = doc.CharProps { kept: 0u32, object: 0u32, style: 0u32, ..e.d.formats[e.format_here().to_u64()] }
+            let paras = doc.ParaProps { style: 0u32, section: 0u32, kept: 0u32, ..e.d.paras[at].props }
+            let key = ""
+            for w in name.split(" ") { key.push(w) }
+            while e.d.style_index(key) != 0u32 { key.push("1") }
+            e.d.styles.push(doc.Style { id: move key, name: name.clone(), kind: .Paragraph, based_on: base, next: 0u32, chars, paras, table: doc.TableProps {}, raw: "", changed: true })
+            e.looked(move old)
+            let r = e.set_style(name)
+            e.join_steps(2u64)
+            return r
+        }
+        "styles.modify" => {
+            let s = e.d.usual_style(a.text("name")).to_u64()
+            if s == 0u64 { return .Err("There is no style called ${a.text("name")}") }
+            let old = e.d.look()
+            let c = e.d.styles[s].chars
+            if a.has("font") { c.font = e.d.font_index(a.text("font").trim()) }
+            if a.has("size") { c.size = std.num.clamp(std.f64.round(a.num("size", 12.0) * 2.0), 2.0, 3276.0).to_u32() }
+            if a.has("color") { let k = a.color("color"); if k == 0u32 { return .Err("A colour is six hex digits, or auto") }; c.color = k }
+            if a.has("bold") { c.bold = doc.Tri.of(a.yes("bold")) }
+            if a.has("italic") { c.italic = doc.Tri.of(a.yes("italic")) }
+            e.d.styles[s].chars = c
+            e.d.styles[s].changed = true
+            e.looked(move old)
+        }
+        "styles.updateToMatch" => {
+            let s = e.d.para_style(e.d.paras[at].props).to_u64()
+            if s == 0u64 { return .Err("The paragraph has no style") }
+            let old = e.d.look()
+            let own = doc.CharProps { kept: 0u32, object: 0u32, style: 0u32, ..e.d.formats[e.format_here().to_u64()] }
+            e.d.styles[s].chars = own.over(e.d.styles[s].chars)
+            e.d.styles[s].paras = doc.ParaProps { style: 0u32, section: 0u32, kept: 0u32, num: 0u32, ..e.d.paras[at].props }.over(e.d.styles[s].paras)
+            e.d.styles[s].changed = true
+            e.looked(move old)
+        }
+        "styles.delete" => {
+            let s = e.d.style_named(a.text("name"))
+            if s == 0u32 { return .Err("There is no style called ${a.text("name")}") }
+            if e.d.styles[s.to_u64()].id == "Normal" { return .Err("Normal can't be deleted") }
+            // Other records use styles by position, so the text moves off it and it goes on saving.
+            let steps: u64 = 0u64
+            for i in 0..e.d.paras.len() {
+                if e.d.paras[i].props.style != s { continue }
+                let p = e.d.paras[i].clone()
+                p.props.style = 0u32
+                e.put(i, 1u64, [move p])
+                steps += 1u64
+            }
+            let old = e.d.look()
+            e.d.styles[s.to_u64()].name = ""
+            e.d.styles[s.to_u64()].id = ""
+            e.looked(move old)
+            e.join_steps(steps + 1u64)
+        }
+        _ => return unknown(id)
+    }
+    done()
+}

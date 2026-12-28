@@ -1,0 +1,402 @@
+/// Notes, contents, captions, fields and comments.
+namespace engine
+
+
+/// Today as (year, month, day), in the computer's own time zone; the app sets it.
+pub struct Today { pub year: i64, pub month: i64, pub day: i64, pub hour: i64, pub minute: i64 }
+
+priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+/// What a field shows now, or `None` for one we can only show as last saved.
+pub fn Editor.field_value(e: Editor, code: str, para: u64) -> Option<str> {
+    let parts: Vec<str> = []
+    for w in code.split(" ") { if !w.is_empty() { parts.push(w.clone()) } }
+    if parts.is_empty() { return .None }
+    let t = e.today
+    let month = MONTHS
+    match parts[0u64].upper() {
+        "NUMPAGES" => .Some("${e.l.pages.len()}")
+        "PAGE" => .Some("1")
+        "DATE" => .Some("${t.day} ${month[(std.num.clamp(t.month, 1i64, 12i64) - 1i64).to_u64()]} ${t.year}")
+        "TIME" => .Some("${two(t.hour)}:${two(t.minute)}")
+        "FILENAME" => .Some(docx.leaf(e.path))
+        "SECTION" => .Some("${e.l.geo_at(para.to_u32()) + 1u64}")
+        "NUMWORDS" => .Some("${e.count().words}")
+        "NUMCHARS" => .Some("${e.count().letters}")
+        "PAGEREF" | "REF" if parts.len() > 1u64 => {
+            let at = e.find_bookmark(parts[1u64])?
+            if parts[0u64].upper() == "REF" { .Some(e.plain_text(at)) } else { .Some("${e.l.pages[e.l.page_of(e.d, at.to_u32(), 0u32)].number}") }
+        }
+        _ => .None
+    }
+}
+
+priv fn two(n: i64) -> str { if n < 10i64 { "0$n" } else { "$n" } }
+
+pub struct Count { pub words: u64, pub letters: u64, pub spaced: u64, pub paras: u64, pub lines: u64 }
+
+pub fn Editor.count(e: Editor) -> Count {
+    let c = Count { words: 0u64, letters: 0u64, spaced: 0u64, paras: 0u64, lines: 0u64 }
+    let (a, b) = if e.has_selection() { e.range() } else { (doc.Pos { para: 0u64, at: 0u64 }, doc.Pos { para: e.d.paras.len() - 1u64, at: e.d.paras[e.d.paras.len() - 1u64].text.len() }) }
+    for i in a.para..b.para + 1u64 {
+        let t: view str = e.d.paras[i].text
+        let at = if i == a.para { a.at } else { 0u64 }
+        let end = if i == b.para { b.at } else { t.len() }
+        let inside = false
+        if end > at { c.paras += 1u64 }
+        c.lines += e.l.lines[i].lines.len()
+        while at < end {
+            let dec = std.text.decode_char(t, at)
+            let u = layout.scalar(dec)
+            at += dec.len
+            if u == 0xfffcu32 { continue }
+            c.spaced += 1u64
+            let gap = u == 32u32 || (u >= 9u32 && u <= 14u32) || u == 0xa0u32
+            if gap { inside = false; continue }
+            c.letters += 1u64
+            // Each Chinese or Japanese character counts as a word.
+            if u >= 0x3040u32 && u < 0xa000u32 { c.words += 1u64; inside = false } else if !inside { c.words += 1u64; inside = true }
+        }
+    }
+    c
+}
+
+/// Raw markup of a complex field's opening, for one whose result spans paragraphs.
+priv fn opening(code: str) -> str { "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> ${docx.esc(code)} </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>" }
+
+priv const CLOSING: str = "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"
+
+/// Paragraphs `[from, to]` of the first generated list whose code starts with `word`.
+priv fn Editor.find_block(e: Editor, word: str, after: u64) -> Option<(u64, u64, str)> {
+    let from: u64 = 0u64
+    let code = ""
+    let open = false
+    let depth: i32 = 0i32
+    for i in after..e.d.paras.len() {
+        for s in e.d.paras[i].spans {
+            let o = e.d.formats[s.format.to_u64()].object.to_u64()
+            if o == 0u64 { continue }
+            let raw: view str = e.d.objects[o].raw
+            if !open && raw.contains("<w:instrText") {
+                let a = (try raw.find("<w:instrText")).ok() ?? 0u64
+                let b = (try raw[a..raw.len()].find(">")).ok() ?? 0u64
+                let z = (try raw.find("</w:instrText>")).ok() ?? (a + b + 1u64)
+                let c = xml.decode(std.bytes.of_str(raw[a + b + 1u64..std.num.max(z, a + b + 1u64)])).trim().clone()
+                if c.upper().starts_with(word) { open = true; from = i; code = move c; depth = 1i32; continue }
+            }
+            if open {
+                if raw.contains("w:fldCharType=\"begin\"") { depth += 1i32 }
+                if raw.contains("w:fldCharType=\"end\"") { depth -= 1i32; if depth <= 0i32 { return .Some((from, i, move code)) } }
+            }
+        }
+    }
+    .None
+}
+
+/// Entries for a generated list: text, level from 1, and paragraph.
+priv fn Editor.entries(e: Editor, code: str) -> Vec<(str, u32, u64)> {
+    let out: Vec<(str, u32, u64)> = []
+    let top: u32 = 3u32
+    let label = ""
+    let parts = code.split("\"")
+    for i in 0..parts.len() {
+        if i + 1u64 >= parts.len() { break }
+        if parts[i].trim().ends_with("\\o") { let r = parts[i + 1u64].split("-"); top = (std.num.parse_u64(r[r.len() - 1u64].trim()) ?? 3u64).to_u32() }
+        if parts[i].trim().ends_with("\\c") { label = parts[i + 1u64].clone() }
+    }
+    for i in 0..e.d.paras.len() {
+        let t = e.plain_text(i)
+        if label.is_empty() {
+            let l = e.d.resolve_at(i).outline
+            if l == 0u32 || l > top || t.is_empty() { continue }
+            let mark: view str = e.l.lines[i].label
+            out.push((if mark.is_empty() { move t } else { "$mark $t" }, l, i))
+        } else {
+            let hit = false
+            for s in e.d.paras[i].spans { let o = e.d.formats[s.format.to_u64()].object.to_u64(); if o != 0u64 && e.d.objects[o].code.starts_with("SEQ $label") { hit = true } }
+            if hit { out.push((e.shown_text(i), 1u32, i)) }
+        }
+    }
+    out
+}
+
+/// A paragraph's text with its fields' results in place.
+pub fn Editor.shown_text(e: Editor, para: u64) -> str {
+    let p: view doc.Para = e.d.paras[para]
+    let out = ""
+    let from: u64 = 0u64
+    for s in p.spans {
+        let end = s.end.to_u64()
+        let o = e.d.formats[s.format.to_u64()].object.to_u64()
+        if o == 0u64 { out.push(p.text[from..end]) } else if e.d.objects[o].kind is .Field { out.push(e.d.objects[o].label) }
+        from = end
+    }
+    out.trim().clone()
+}
+
+/// Builds the paragraphs of a contents list or table of figures.
+priv fn Editor.build_block(mut e: Editor, code: str) -> Vec<doc.Para> {
+    let made: Vec<doc.Para> = []
+    let s = e.d.last_section()
+    let stop = e.d.intern_tabs([doc.Tab { at: s.width - s.left - s.right - s.gutter, kind: .Right, leader: 1u32 }])
+    let figures = !code.upper().starts_with("TOC \\O") && code.contains("\\c")
+    for x in e.entries(code) {
+        let style = e.d.usual_style(if figures { "table of figures" } else { "toc ${x.1}" })
+        let page = e.l.pages[e.l.page_of(e.d, x.2.to_u32(), 0u32)].number
+        let p = new_para("${x.0}\t$page", style, 0u32)
+        p.props.tabs = stop
+        made.push(move p)
+    }
+    if made.is_empty() { made.push(new_para(if figures { "No captions found." } else { "No headings found." }, 0u32, 0u32)) }
+    e.d.objects.push(doc.Object.plain(.Hidden, opening(code), ""))
+    let a = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32() })
+    e.d.objects.push(doc.Object.plain(.Hidden, CLOSING.clone(), ""))
+    let z = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32() })
+    let head = new_para("\u{fffc}", 0u32, a)
+    head.props = made[0u64].props
+    doc.join(mut head, made[0u64])
+    made[0u64] = move head
+    let n = made.len()
+    doc.join(mut made[n - 1u64], new_para("\u{fffc}", 0u32, z))
+    made
+}
+
+/// Rebuilds a generated list where it stands. Done twice, as its own length can move the pages.
+priv fn Editor.refresh_block(mut e: Editor, word: str, after: u64) -> Option<u64> {
+    let steps: u64 = 0u64
+    let end: Option<u64> = .None
+    for _ in 0..2 {
+        let .Some(b) = e.find_block(word, after) else { break }
+        let made = e.build_block(b.2)
+        let n = made.len()
+        made[n - 1u64].props.section = e.d.paras[b.1].props.section
+        e.put(b.0, b.1 - b.0 + 1u64, move made)
+        steps += 1u64
+        end = .Some(b.0 + n)
+    }
+    if steps > 0u64 {
+        e.join_steps(steps)
+        let para = std.num.min(e.caret.para, e.d.paras.len() - 1u64)
+        e.set_caret(doc.Pos { para, at: 0u64 }, false)
+    }
+    end
+}
+
+/// Works out every field again. Returns how many changed.
+pub fn Editor.update_fields(mut e: Editor) -> u64 {
+    let changed: u64 = 0u64
+    let seq: Map<str, i32> = Map.new()
+    for i in 0..e.d.paras.len() {
+        for k in 0..e.d.paras[i].spans.len() {
+            let o = e.d.formats[e.d.paras[i].spans[k].format.to_u64()].object.to_u64()
+            if o == 0u64 || !(e.d.objects[o].kind is .Field) { continue }
+            let code = e.d.objects[o].code.clone()
+            let now: Option<str> = .None
+            if code.starts_with("SEQ ") {
+                let name = code.split(" ")[1u64].clone()
+                let n = (seq.lookup(name) ?? 0i32) + 1i32
+                seq.insert(move name, n)
+                now = .Some("$n")
+            } else if !code.starts_with("PAGE") || code.starts_with("PAGEREF") { now = e.field_value(code, i) }
+            if now is .Some(v) { if v != e.d.objects[o].label { e.d.objects[o].label = move v; changed += 1u64 } }
+        }
+    }
+    if changed > 0u64 { e.changed = true; e.relayout() }
+    changed
+}
+
+/// Positions of all objects a test accepts, in order.
+priv fn Editor.objects_where(e: Editor, want: doc.ObjectKind, starts: str) -> Vec<(doc.Pos, u64)> {
+    let out: Vec<(doc.Pos, u64)> = []
+    for i in 0..e.d.paras.len() {
+        let from: u64 = 0u64
+        for s in e.d.paras[i].spans {
+            let o = e.d.formats[s.format.to_u64()].object.to_u64()
+            if o != 0u64 && e.d.objects[o].kind == want && (starts.is_empty() || e.d.objects[o].raw.contains(starts)) { out.push((doc.Pos { para: i, at: from }, o)) }
+            from = s.end.to_u64()
+        }
+    }
+    out
+}
+
+/// Moves to the next or previous of some places, going round at the ends.
+priv fn Editor.jump(mut e: Editor, all: Vec<(doc.Pos, u64)>, back: bool, what: str) -> Result<str, str> {
+    if all.is_empty() { return .Err("There are no $what") }
+    let pick = if back { all.len() - 1u64 } else { 0u64 }
+    let here = e.range().0
+    if back { for i in 0..all.len() { if all[i].0.before(here) { pick = i } } } else { let set = false; for i in 0..all.len() { if !set && here.before(all[i].0) { pick = i; set = true } } }
+    let at = all[pick].0
+    e.anchor = at
+    e.caret = doc.Pos { para: at.para, at: at.at + 3u64 }
+    done()
+}
+
+pub fn Editor.run_references(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let base = doc.CharProps { object: 0u32, ..e.d.formats[e.format_here().to_u64()] }
+    match id {
+        "references.toc" => {
+            let n = std.num.clamp(a.int("levels", 3i32), 1i32, 9i32)
+            if e.find_block("TOC \\O", 0u64) is .Some(_) { let _ = e.refresh_block("TOC \\O", 0u64); return .Ok("Updated the contents already there") }
+            if e.in_table() || e.active != 0u32 { return .Err("Contents go in the main text") }
+            let made = e.build_block("TOC \\o \"1-$n\" \\h \\z \\u")
+            let at = e.caret.para
+            let count = made.len()
+            made.push(e.d.paras[at].clone())
+            e.put(at, 1u64, move made)
+            e.set_caret(doc.Pos { para: at + count, at: 0u64 }, false)
+            let _ = e.refresh_block("TOC \\O", 0u64)
+            e.join_steps(2u64)
+        }
+        "references.updateToc" => if e.refresh_block("TOC \\O", 0u64) is .None { return .Err("There is no table of contents") }
+        "references.removeToc" => {
+            let .Some(b) = e.find_block("TOC \\O", 0u64) else { return .Err("There is no table of contents") }
+            let p = new_para("", 0u32, 0u32)
+            p.props.section = e.d.paras[b.1].props.section
+            e.put(b.0, b.1 - b.0 + 1u64, [move p])
+            e.set_caret(doc.Pos { para: b.0, at: 0u64 }, false)
+        }
+        "references.addText" => return e.run_para("para.outlineLevel", a)
+        "references.footnote" | "references.endnote" => {
+            if e.active != 0u32 { return .Err("Notes go in the main text") }
+            let foot = id == "references.footnote"
+            let name = if foot { "footnote" } else { "endnote" }
+            let (text, mark) = (e.d.usual_style("$name text"), e.d.usual_style("$name reference"))
+            e.d.objects.push(field("${name}Ref", "1"))
+            let f = e.d.intern(doc.CharProps { style: mark, object: (e.d.objects.len() - 1u64).to_u32() })
+            let p = new_para("\u{fffc} ", text, 0u32)
+            p.spans = [doc.Span { end: 3u32, format: f }, doc.Span { end: 4u32, format: 0u32 }]
+            let ix = e.add_story(if foot { .Footnote } else { .Endnote }, [move p], "", "")
+            let o = doc.Object.plain(.Note, "", "")
+            o.story = ix
+            let at = e.range().1
+            e.set_caret(at, false)
+            e.insert_object(move o, doc.CharProps { style: mark, ..base })
+            e.open_story(ix)
+            e.travel(.DocEnd, false)
+        }
+        "references.nextFootnote" => { let all = e.objects_where(.Note, ""); return e.jump(all, false, "notes") }
+        "references.caption" => {
+            let label = if a.has("label") { a.text("label") } else { "Figure" }
+            let style = e.d.usual_style("caption")
+            let at = e.caret.para
+            let p = new_para("$label ", style, 0u32)
+            e.d.objects.push(field("SEQ $label \\* ARABIC", "1"))
+            let f = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32() })
+            doc.join(mut p, new_para("\u{fffc}", 0u32, f))
+            if a.has("text") { doc.join(mut p, new_para(" ${a.text("text")}", 0u32, 0u32)) }
+            p.cell = e.d.paras[at].cell
+            let old = e.d.paras[at].clone()
+            p.props.section = old.props.section
+            old.props.section = 0u32
+            e.put(at, 1u64, [move old, move p])
+            let _ = e.update_fields()
+        }
+        "references.tableOfFigures" => {
+            let label = if a.has("label") { a.text("label") } else { "Figure" }
+            let made = e.build_block("TOC \\h \\z \\c \"$label\"")
+            let at = e.caret.para
+            let count = made.len()
+            made.push(e.d.paras[at].clone())
+            e.put(at, 1u64, move made)
+            e.set_caret(doc.Pos { para: at + count, at: 0u64 }, false)
+        }
+        "references.updateFields" => {
+            let n = e.update_fields()
+            let after: u64 = 0u64
+            while e.refresh_block("TOC", after) is .Some(end) { after = end; n += 1u64 }
+            return .Ok("Updated $n")
+        }
+        "fields.next" | "fields.previous" => { let all = e.objects_where(.Field, ""); return e.jump(all, id == "fields.previous", "fields") }
+        "fields.unlink" | "fields.setCode" => {
+            let (x, y) = e.range()
+            let made: Vec<doc.Para> = []
+            let hits: u64 = 0u64
+            for i in x.para..y.para + 1u64 {
+                let p = e.d.paras[i].clone()
+                let q = p.cut(0u64, 0u64)
+                q.spans.clear()
+                let from: u64 = 0u64
+                for s in p.spans {
+                    let end = s.end.to_u64()
+                    let f = e.d.formats[s.format.to_u64()]
+                    let near = f.object != 0u32 && e.d.objects[f.object.to_u64()].kind is .Field && (x == y || (i > x.para || end > x.at) && (i < y.para || from < y.at)) && (x != y || (from <= x.at && x.at <= end))
+                    if !near { doc.join(mut q, p.cut(from, end)) } else if id == "fields.unlink" {
+                        let t = e.d.objects[f.object.to_u64()].label.clone()
+                        let k = e.d.intern(doc.CharProps { object: 0u32, ..f })
+                        doc.join(mut q, new_para(t, 0u32, k))
+                        hits += 1u64
+                    } else {
+                        let code = a.text("code").trim().clone()
+                        if !docx.known_field(code) { return .Err("That field isn't supported yet") }
+                        let v = e.field_value(code, i) ?? ""
+                        e.d.objects.push(field(code, v))
+                        let k = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32(), ..f })
+                        doc.join(mut q, new_para("\u{fffc}", 0u32, k))
+                        hits += 1u64
+                    }
+                    from = end
+                }
+                if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: 0u32 }) }
+                made.push(move q)
+            }
+            if hits == 0u64 { return .Err("There is no field here") }
+            let count = made.len()
+            e.put(x.para, count, move made)
+            e.set_caret(doc.Pos { para: x.para, at: std.num.min(x.at, e.d.paras[x.para].text.len()) }, false)
+        }
+        "review.wordCount" => {
+            let c = e.count()
+            return .Ok("${c.words} words, ${c.letters} characters, ${c.spaced} with spaces, ${c.paras} paragraphs, ${c.lines} lines, ${e.l.pages.len()} pages")
+        }
+        "review.newComment" => {
+            if e.active != 0u32 { return .Err("Comments go in the main text") }
+            if !a.has("text") { return .Err("Type the comment") }
+            let (x, y) = e.range()
+            let style = e.d.usual_style("annotation text")
+            let t = e.today
+            let date = "${t.year}-${two(t.month)}-${two(t.day)}T${two(t.hour)}:${two(t.minute)}:00Z"
+            let ix = e.add_story(.Comment, [new_para(a.text("text"), style, 0u32)], if a.has("author") { a.text("author") } else { "Author" }, date)
+            let n = e.d.stories[ix.to_u64()].id
+            e.set_caret(y, false)
+            e.insert_object(doc.Object.plain(.Hidden, "<w:commentRangeEnd w:id=\"$n\"/><w:r><w:commentReference w:id=\"$n\"/></w:r>", ""), base)
+            e.set_caret(x, false)
+            e.insert_object(doc.Object.plain(.Hidden, "<w:commentRangeStart w:id=\"$n\"/>", ""), base)
+            e.join_steps(2u64)
+        }
+        "review.nextComment" | "review.previousComment" => { let all = e.objects_where(.Hidden, "<w:commentRangeStart"); return e.jump(all, id == "review.previousComment", "comments") }
+        "review.deleteComment" => {
+            let all = e.objects_where(.Hidden, "<w:commentRangeStart")
+            if all.is_empty() { return .Err("There are no comments") }
+            // The one at or before the caret.
+            let pick: u64 = 0u64
+            for i in 0..all.len() { if !e.caret.before(all[i].0) { pick = i } }
+            let raw = e.d.objects[all[pick].1].raw.clone()
+            let q = (try raw.find("w:id=")).ok() ?? 0u64
+            let key = raw[q..raw.len() - 2u64].trim().clone()
+            let every = a.text("which") == "all"
+            let steps: u64 = 0u64
+            for i in 0..e.d.paras.len() {
+                let p = e.d.paras[i].clone()
+                let out = p.cut(0u64, 0u64)
+                out.spans.clear()
+                let from: u64 = 0u64
+                let hit = false
+                for s in p.spans {
+                    let end = s.end.to_u64()
+                    let o = e.d.formats[s.format.to_u64()].object.to_u64()
+                    if o != 0u64 && e.d.objects[o].raw.contains("<w:comment") && (every || e.d.objects[o].raw.contains(key)) { hit = true } else { doc.join(mut out, p.cut(from, end)) }
+                    from = end
+                }
+                if !hit { continue }
+                if out.spans.is_empty() { out.spans.push(doc.Span { end: 0u32, format: 0u32 }) }
+                e.put(i, 1u64, [move out])
+                steps += 1u64
+            }
+            e.join_steps(steps)
+            let para = e.caret.para
+            e.set_caret(doc.Pos { para, at: 0u64 }, false)
+        }
+        _ => return unknown(id)
+    }
+    done()
+}

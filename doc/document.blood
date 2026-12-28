@@ -29,7 +29,13 @@ pub struct Style {
     pub chars: CharProps
     pub paras: ParaProps
     pub table: TableProps
+    /// As read, and whether it differs since.
+    pub raw: str
+    pub changed: bool
 }
+
+/// Everything about a document's look that isn't in its paragraphs, saved whole for undo.
+pub struct Look { pub styles: Vec<Style>, pub chars: CharProps, pub paras: ParaProps, pub even_heads: bool, pub tab_width: i32 }
 
 /// Markup the editor carries without understanding, standing in the text as U+FFFC.
 @derive(Copy, Eq, Show)
@@ -92,6 +98,10 @@ pub struct Document {
     pub stories: Vec<Story>
     pub lists: Vec<List>
     pub tabs: Vec<Vec<Tab>>
+    pub borders: Vec<[Border; 5]>
+    /// Settings differ from the file's.
+    pub settings_changed: bool
+    pub defaults_changed: bool
     pub media: Vec<Media>
     /// Even pages have their own headers.
     pub even_heads: bool
@@ -125,6 +135,7 @@ pub fn Document.new() -> Document {
         stories: [Story { kind: .Header, paras: [], part: "", root: "", changed: false, id: 0i32, author: "", date: "" }]
         lists: [List { id: 0i32, group: 0u32, levels: [], fresh: false }]
         tabs: [[]]
+        borders: [[Border {}, Border {}, Border {}, Border {}, Border {}]], settings_changed: false, defaults_changed: false
         media: [Media { part: "", bytes: [] }]
         even_heads: false, tab_width: 720i32
         objects: [Object.plain(.Hidden, "", "")]
@@ -135,7 +146,7 @@ pub fn Document.new() -> Document {
         next_rev: 1u64
     }
     let _ = d.intern(CharProps {})
-    d.styles.push(Style { id: "", name: "", kind: .Other, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: TableProps {} })
+    d.styles.push(Style { id: "", name: "", kind: .Other, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: TableProps {}, raw: "", changed: false })
     d
 }
 
@@ -145,7 +156,7 @@ pub fn Document.blank() -> Document {
     let face = d.font_index("Aptos")
     d.default_chars = CharProps { font: face, size: 24u32 }
     d.default_paras = ParaProps { after: 160i32, line: 278i32, rule: .Multiple, widow: .On }
-    d.styles.push(Style { id: "Normal", name: "Normal", kind: .Paragraph, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: TableProps {} })
+    d.styles.push(Style { id: "Normal", name: "Normal", kind: .Paragraph, based_on: 0u32, next: 0u32, chars: CharProps {}, paras: ParaProps {}, table: TableProps {}, raw: "", changed: false })
     d.push_para("", ParaProps {}, 0u32)
     d
 }
@@ -232,4 +243,77 @@ pub fn Document.para_style(d: Document, p: ParaProps) -> u32 {
 pub fn Document.resolve_chars(d: Document, format: u32, p: ParaProps) -> CharProps {
     let direct = d.formats[format.to_u64()]
     direct.over(d.style_chars(direct.style)).over(d.style_chars(d.para_style(p))).over(d.default_chars)
+}
+
+pub fn Document.look(d: Document) -> Look { Look { styles: d.styles.clone(), chars: d.default_chars, paras: d.default_paras, even_heads: d.even_heads, tab_width: d.tab_width } }
+
+/// Puts a look in place and returns the one it replaces.
+pub fn Document.wear(mut d: Document, move k: Look) -> Look {
+    let Look { styles, chars, paras, even_heads, tab_width } = move k
+    let old = Look { styles: std.mem.replace(mut d.styles, move styles), chars: d.default_chars, paras: d.default_paras, even_heads: d.even_heads, tab_width: d.tab_width }
+    if !(chars == d.default_chars && paras == d.default_paras) { d.defaults_changed = true }
+    d.default_chars = chars
+    d.default_paras = paras
+    if d.even_heads != even_heads || d.tab_width != tab_width { d.settings_changed = true }
+    d.even_heads = even_heads
+    d.tab_width = tab_width
+    old
+}
+
+/// Finds a style by its name, ignoring case, or by id.
+pub fn Document.style_named(d: Document, name: str) -> u32 {
+    let want = name.lower()
+    for i in 1..d.styles.len() { if d.styles[i].name.lower() == want { return i.to_u32() } }
+    d.style_index(name)
+}
+
+/// The style called `name`, made with its usual look if the document lacks it. 0 if unknown.
+pub fn Document.usual_style(mut d: Document, name: str) -> u32 {
+    let at = d.style_named(name)
+    if at != 0u32 { return at }
+    let c = CharProps {}
+    let p = ParaProps {}
+    let kind: StyleKind = .Paragraph
+    let blue = COLOR_SET | 0x0f4761u32
+    let low = name.lower()
+    let based = d.style_named("Normal")
+    if low.starts_with("heading ") && low.len() == 9u64 {
+        let n = low.byte(8u64)
+        if n < '1' || n > '9' { return 0u32 }
+        let level = (n - '0').to_u32()
+        let sizes = [40u32, 32u32, 28u32, 24u32, 24u32, 24u32, 24u32, 24u32, 24u32]
+        c = CharProps { size: sizes[level.to_u64() - 1u64], color: blue, italic: if level == 4u32 || level == 6u32 || level == 8u32 { .On } else { .Inherit } }
+        let gap: i32 = if level == 1u32 { 360i32 } else if level <= 3u32 { 160i32 } else { 80i32 }
+        p = ParaProps { before: gap, after: if level <= 2u32 { 80i32 } else { 40i32 }, keep_next: .On, keep_lines: .On, outline: level }
+    } else if low.starts_with("toc ") && low.len() == 5u64 {
+        let n = (low.byte(4u64) - '1').to_i32()
+        if n < 0i32 || n > 8i32 { return 0u32 }
+        p = ParaProps { after: 100i32, left: 220i32 * n }
+    } else {
+        match low {
+            "title" => { c = CharProps { size: 56u32, spacing: -10i32 }; p = ParaProps { after: 80i32, line: 240i32, rule: .Multiple, contextual: .On } }
+            "subtitle" => { c = CharProps { size: 28u32, color: COLOR_SET | 0x595959u32, spacing: 15i32 } }
+            "quote" => { c = CharProps { italic: .On, color: COLOR_SET | 0x404040u32 }; p = ParaProps { before: 160i32, align: .Center } }
+            "intense quote" => { c = CharProps { italic: .On, color: blue }; let line = Border { size: 4i32, color: blue }; p = ParaProps { before: 360i32, after: 360i32, left: 864i32, right: 864i32, align: .Center, borders: d.intern_borders([line, Border {}, line, Border {}, Border {}]) } }
+            "list paragraph" => p = ParaProps { left: 720i32, contextual: .On }
+            "no spacing" => p = ParaProps { after: 0i32, line: 240i32, rule: .Multiple }
+            "caption" => { c = CharProps { italic: .On, size: 18u32, color: COLOR_SET | 0x0e2841u32 }; p = ParaProps { after: 200i32, line: 240i32, rule: .Multiple } }
+            "header" | "footer" => p = ParaProps { after: 0i32, line: 240i32, rule: .Multiple, tabs: d.intern_tabs([Tab { at: 4680i32, kind: .Center, leader: 0u32 }, Tab { at: 9360i32, kind: .Right, leader: 0u32 }]) }
+            "footnote text" | "endnote text" => { c = CharProps { size: 20u32 }; p = ParaProps { after: 0i32, line: 240i32, rule: .Multiple } }
+            "annotation text" => c = CharProps { size: 20u32 }
+            "table of figures" => p = ParaProps { after: 0i32 }
+            "bibliography" | "index 1" | "macro text" | "signature" | "closing" => {}
+            "footnote reference" | "endnote reference" => { kind = .Character; c = CharProps { vert: .Super } }
+            "hyperlink" => { kind = .Character; c = CharProps { underline: .Single, color: COLOR_SET | 0x467886u32 } }
+            "strong" => { kind = .Character; c = CharProps { bold: .On } }
+            "emphasis" => { kind = .Character; c = CharProps { italic: .On } }
+            "intense emphasis" => { kind = .Character; c = CharProps { italic: .On, color: blue } }
+            "book title" => { kind = .Character; c = CharProps { bold: .On, italic: .On, spacing: 5i32 } }
+            _ => return 0u32
+        }
+    }
+    let id = ""
+    for w in name.split(" ") { if !w.is_empty() { id.push(w[0u64..1u64].upper()); id.push(w[1u64..w.len()]) } }
+    d.styles.push(Style { id: move id, name: name.clone(), kind, based_on: if kind is .Paragraph { based } else { 0u32 }, next: if low.starts_with("heading") || low == "title" { based } else { 0u32 }, chars: c, paras: p, table: TableProps {}, raw: "", changed: true })
+    (d.styles.len() - 1u64).to_u32()
 }

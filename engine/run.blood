@@ -1,0 +1,451 @@
+/// Runs commands by name.
+namespace engine
+
+/// `Ok` carries something worth telling the user, or nothing.
+pub fn Editor.run(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let r = if id.starts_with("format.") { e.run_format(id, a) } else if id.starts_with("para.") || id.starts_with("outline.") { e.run_para(id, a) } else if id.starts_with("styles.") { e.run_styles(id, a) } else if id.starts_with("table.") { e.run_table(id, a) } else if id.starts_with("layout.") { e.run_layout(id, a) } else if id.starts_with("references.") || id.starts_with("fields.") || id.starts_with("review.") { e.run_references(id, a) } else if id.starts_with("insert.") { e.run_insert(id, a) } else { e.run_edit(id, a) }
+    if r is .Ok(_) && !(id == "edit.repeat" || id == "edit.undo" || id == "edit.redo" || id.starts_with("caret.") || id.starts_with("select.")) { e.last = .Some((id.clone(), a.m.clone())) }
+    r
+}
+
+pub fn unknown(id: str) -> Result<str, str> { .Err("There is no command called $id") }
+
+pub fn done() -> Result<str, str> { .Ok("") }
+
+priv fn Editor.run_edit(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let here = e.caret
+    match id {
+        "text.insert" => e.insert(a.text("text"))
+        "text.newParagraph" => e.new_paragraph()
+        "text.lineBreak" => e.insert("\u{b}")
+        "text.columnBreak" => e.insert("\u{e}")
+        "text.insertTab" => e.insert("\t")
+        "text.backspace" => e.erase(false, false)
+        "text.delete" => e.erase(true, false)
+        "text.deleteWordBack" => e.erase(false, true)
+        "text.deleteWordForward" => e.erase(true, true)
+        "text.nbsp" => e.insert("\u{a0}")
+        "text.nbHyphen" => e.insert("\u{2011}")
+        "text.optionalHyphen" => e.insert("\u{ad}")
+        "text.toggleUnicode" => return e.toggle_code()
+        "caret.wordLeft" => e.travel(.WordLeft, false)
+        "caret.wordRight" => e.travel(.WordRight, false)
+        "caret.home" => e.travel(.LineStart, false)
+        "caret.end" => e.travel(.LineEnd, false)
+        "caret.docStart" => e.travel(.DocStart, false)
+        "caret.docEnd" => e.travel(.DocEnd, false)
+        "caret.pageUp" => e.travel(.PageUp, false)
+        "caret.pageDown" => e.travel(.PageDown, false)
+        "caret.paraUp" => e.set_caret(doc.Pos { para: if here.at == 0u64 && here.para > 0u64 { here.para - 1u64 } else { here.para }, at: 0u64 }, false)
+        "caret.paraDown" => e.set_caret(if here.para + 1u64 < e.d.paras.len() { doc.Pos { para: here.para + 1u64, at: 0u64 } } else { doc.Pos { para: here.para, at: e.d.paras[here.para].text.len() } }, false)
+        "select.all" => e.select_all()
+        "select.word" => e.select_word(here)
+        "select.sentence" => e.select_sentence()
+        "select.paragraph" => { e.anchor = doc.Pos { para: here.para, at: 0u64 }; e.caret = doc.Pos { para: here.para, at: e.d.paras[here.para].text.len() } }
+        "select.range" => { e.anchor = e.place(a.int("from", 0i32), a.int("fromAt", 0i32)); e.caret = e.place(a.int("to", 0i32), a.int("toAt", 0i32)) }
+        "select.similar" => return e.select_similar()
+        "edit.undo" => { if e.undo.is_empty() { return .Err("Nothing to undo") }; e.undo_once() }
+        "edit.redo" => { if e.redo.is_empty() { return .Err("Nothing to redo") }; e.redo_once() }
+        "edit.repeat" => {
+            let .Some(l) = e.last.clone() else { return .Err("Nothing to repeat") }
+            return e.run(l.0, Args { m: l.1 })
+        }
+        "edit.copyFormat" => e.brush = .Some((e.d.formats[e.format_here().to_u64()], doc.ParaProps { section: 0u32, ..e.d.paras[e.range().0.para].props }))
+        "edit.pasteFormat" => {
+            let .Some(b) = e.brush else { return .Err("Copy some formatting first") }
+            let whole = !e.has_selection()
+            e.format(doc.CharProps { object: 0u32, kept: 0u32, ..b.0 })
+            if whole { e.format_paras(doc.ParaProps { kept: 0u32, ..b.1 }) }
+        }
+        "edit.find" => { e.query = Query { text: a.text("text"), case: a.yes("case"), word: a.yes("word") }; return e.find_next(false) }
+        "edit.findNext" => return e.find_next(false)
+        "edit.findPrevious" => return e.find_next(true)
+        "edit.replace" => {
+            e.query = Query { text: a.text("text"), case: a.yes("case"), word: a.yes("word") }
+            let (x, y) = e.range()
+            let hit = x.para == y.para && x != y && e.query.at(e.d.paras[x.para].text, x.at) == .Some(y.at)
+            if hit { e.insert(a.text("with")) }
+            return e.find_next(false)
+        }
+        "edit.replaceAll" => { e.query = Query { text: a.text("text"), case: a.yes("case"), word: a.yes("word") }; return e.replace_all(a.text("with")) }
+        "edit.goto" => {
+            let n = a.int("page", 1i32)
+            for p in e.l.pages { if p.number == n && !p.slices.is_empty() {
+                let s = p.slices[0u64]
+                let at = e.l.lines[s.para.to_u64()].lines[s.first.to_u64()].from.to_u64()
+                e.set_caret(doc.Pos { para: s.para.to_u64(), at }, false)
+                return done()
+            } }
+            return .Err("There is no page $n")
+        }
+        _ => return unknown(id)
+    }
+    done()
+}
+
+/// A position from outside, moved to the nearest real one.
+priv fn Editor.place(e: Editor, para: i32, at: i32) -> doc.Pos {
+    let p = std.num.min(std.num.max(para, 0i32).to_i64().to_u64(), e.d.paras.len() - 1u64)
+    let t: view str = e.d.paras[p].text
+    doc.Pos { para: p, at: t.floor_char_boundary(std.num.min(std.num.max(at, 0i32).to_i64().to_u64(), t.len())) }
+}
+
+/// Enter. An empty list item leaves the list, and a heading is followed by its next style.
+pub fn Editor.new_paragraph(mut e: Editor) {
+    let p = e.caret.para
+    let props = e.d.resolve_at(p)
+    if !e.has_selection() && e.d.paras[p].text.is_empty() && e.d.level_of(props) is .Some(_) {
+        e.format_paras(doc.ParaProps { num: doc.NOT_LISTED, left: 0i32, first: 0i32 })
+        return
+    }
+    let end = e.caret.at == e.d.paras[p].text.len() && !e.has_selection()
+    let next = e.d.styles[e.d.para_style(e.d.paras[p].props).to_u64()].next
+    e.insert("\n")
+    if end && next != 0u32 {
+        let q = e.d.paras[e.caret.para].clone()
+        q.props = doc.ParaProps { style: next, section: q.props.section }
+        q.spans = [doc.Span { end: 0u32, format: 0u32 }]
+        q.rev = e.d.stamp()
+        let at = e.caret.para
+        let patch = e.d.swap(at, 1u64, [move q])
+        e.did(move patch)
+        e.join_steps(2u64)
+    }
+}
+
+/// Makes the last `n` steps undo as one.
+pub fn Editor.join_steps(mut e: Editor, n: u64) {
+    let len = e.undo.len()
+    let k = std.num.min(n, len)
+    if k == 0u64 { return }
+    let g = e.undo[len - k].group
+    for i in len - k..len { e.undo[i].group = g }
+}
+
+priv fn Editor.toggle_code(mut e: Editor) -> Result<str, str> {
+    let p = e.caret.para
+    let to = e.caret.at
+    let from = to
+    let n: u32 = 0u32
+    {
+        let t: view str = e.d.paras[p].text
+        while from > 0u64 && to - from < 6u64 {
+            let b = t.byte(from - 1u64)
+            let hex = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+            if !hex { break }
+            from -= 1u64
+        }
+        n = parse_hex(t[from..to])
+    }
+    if to - from >= 2u64 && from_code(n) is .Some(s) {
+        e.set_caret(doc.Pos { para: p, at: from }, false)
+        e.caret = doc.Pos { para: p, at: to }
+        e.insert(s)
+        return done()
+    }
+    if to == 0u64 { return .Err("Put the caret after a character or its code") }
+    let start = std.text.prev_grapheme(e.d.paras[p].text, to)
+    let u: u32 = std.text.decode_char(e.d.paras[p].text, start).c
+    e.set_caret(doc.Pos { para: p, at: start }, false)
+    e.caret = doc.Pos { para: p, at: to }
+    e.insert(hex(u))
+    done()
+}
+
+priv fn parse_hex(t: str) -> u32 {
+    let n: u32 = 0u32
+    for i in 0..std.num.min(t.len(), 6u64) {
+        let b = t.byte(i)
+        n = n * 16u32 + (if b <= '9' { b - '0' } else if b >= 'a' { b - 'a' + 10u8 } else { b - 'A' + 10u8 }).to_u32()
+    }
+    n
+}
+
+pub fn hex(n: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    let started = false
+    for i in 0..6u32 {
+        let d = ((n >> (20u32 - i * 4u32)) & 15u32).to_u64()
+        if d != 0u64 || started || i >= 2u32 { out.push(digits[d..d + 1u64]); started = true }
+    }
+    out
+}
+
+priv fn Editor.select_word(mut e: Editor, at: doc.Pos) {
+    let a = at.at
+    let b = at.at
+    {
+        let t: view str = e.d.paras[at.para].text
+        while a > 0u64 && is_word(t.byte(a - 1u64)) { a -= 1u64 }
+        while b < t.len() && is_word(t.byte(b)) { b += 1u64 }
+    }
+    e.anchor = doc.Pos { para: at.para, at: a }
+    e.caret = doc.Pos { para: at.para, at: b }
+}
+
+priv fn Editor.select_sentence(mut e: Editor) {
+    let p = e.caret.para
+    let a = e.caret.at
+    let b = e.caret.at
+    {
+        let t: view str = e.d.paras[p].text
+        while a > 0u64 && !(a >= 2u64 && t.byte(a - 1u64) == ' ' && ends_sentence(t.byte(a - 2u64))) { a -= 1u64 }
+        while b < t.len() && !(ends_sentence(t.byte(b)) && (b + 1u64 == t.len() || t.byte(b + 1u64) == ' ')) { b += 1u64 }
+        while b < t.len() && (ends_sentence(t.byte(b)) || t.byte(b) == ' ') { b += 1u64 }
+    }
+    e.anchor = doc.Pos { para: p, at: a }
+    e.caret = doc.Pos { para: p, at: b }
+}
+
+/// Selects the next text with the formatting at the caret. One selection is all there can be, so
+/// this moves on each time it's used.
+priv fn Editor.select_similar(mut e: Editor) -> Result<str, str> {
+    let want = e.format_here()
+    let n = e.d.paras.len()
+    let (_, start) = e.range()
+    for k in 0..n + 1u64 {
+        let p = (start.para + k) % n
+        let from: u64 = 0u64
+        for s in e.d.paras[p].spans {
+            let end = s.end.to_u64()
+            if s.format == want && end > from && (k > 0u64 || from >= start.at) {
+                e.anchor = doc.Pos { para: p, at: from }
+                e.caret = doc.Pos { para: p, at: end }
+                return done()
+            }
+            from = end
+        }
+    }
+    .Err("No other text has this formatting")
+}
+
+/// What Find is looking for.
+pub struct Query { pub text: str, pub case: bool, pub word: bool }
+
+/// Where the query's match starting at byte `at` ends.
+pub fn Query.at(q: Query, t: str, at: u64) -> Option<u64> {
+    let i: u64 = 0u64
+    let k = at
+    while i < q.text.len() {
+        if k >= t.len() { return .None }
+        let a = std.text.decode_char(q.text, i)
+        let b = std.text.decode_char(t, k)
+        let (x, y): (u32, u32) = (layout.scalar(a), layout.scalar(b))
+        if x != y && (q.case || layout.upper(x) != layout.upper(y)) { return .None }
+        i += a.len
+        k += b.len
+    }
+    if q.word && ((at > 0u64 && is_word(t.byte(at - 1u64)) && is_word(t.byte(at))) || (k < t.len() && is_word(t.byte(k)) && k > 0u64 && is_word(t.byte(k - 1u64)))) { return .None }
+    if k > at { .Some(k) } else { .None }
+}
+
+/// Matches in a paragraph, left to right, never overlapping.
+pub fn Query.all(q: Query, t: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let at: u64 = 0u64
+    while at < t.len() {
+        if q.at(t, at) is .Some(end) { out.push((at, end)); at = end } else { at += std.text.decode_char(t, at).len }
+    }
+    out
+}
+
+priv fn Editor.find_next(mut e: Editor, back: bool) -> Result<str, str> {
+    if e.query.text.is_empty() { return .Err("Type something to find") }
+    let (a, b) = e.range()
+    let n = e.d.paras.len()
+    for k in 0..n + 1u64 {
+        let p = if back { (a.para + n - k % n) % n } else { (b.para + k) % n }
+        let hits = e.query.all(e.d.paras[p].text)
+        let found: Option<(u64, u64)> = .None
+        for h in hits {
+            if back { if k > 0u64 || h.1 <= a.at { found = .Some(h) } } else if found is .None && (k > 0u64 || h.0 >= b.at) { found = .Some(h) }
+        }
+        if found is .Some(h) {
+            e.anchor = doc.Pos { para: p, at: h.0 }
+            e.caret = doc.Pos { para: p, at: h.1 }
+            return done()
+        }
+    }
+    .Err("\"${e.query.text}\" isn't in the document")
+}
+
+priv fn Editor.replace_all(mut e: Editor, with: str) -> Result<str, str> {
+    if e.query.text.is_empty() { return .Err("Type something to find") }
+    let first: Option<u64> = .None
+    let last: u64 = 0u64
+    let count: u64 = 0u64
+    let made: Vec<doc.Para> = []
+    for i in 0..e.d.paras.len() {
+        let hits = e.query.all(e.d.paras[i].text)
+        if hits.is_empty() {
+            if first is .Some(_) { made.push(e.d.paras[i].clone()) }
+            continue
+        }
+        if first is .None { first = .Some(i) }
+        last = i
+        count += hits.len()
+        let p = e.d.paras[i].clone()
+        let q = p.cut(0u64, 0u64)
+        q.spans.clear()
+        let from: u64 = 0u64
+        for h in hits {
+            doc.join(mut q, p.cut(from, h.0))
+            doc.join(mut q, doc.Para { text: with.clone(), spans: [doc.Span { end: with.len().to_u32(), format: p.format_at(h.0 + 1u64) }], props: p.props, cell: p.cell, rev: 0u64 })
+            from = h.1
+        }
+        doc.join(mut q, p.cut(from, p.text.len()))
+        if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: p.format_at(0u64) }) }
+        q.rev = e.d.stamp()
+        made.push(move q)
+    }
+    let .Some(f) = first else { return .Err("\"${e.query.text}\" isn't in the document") }
+    made.truncate(last - f + 1u64)
+    let patch = e.d.swap(f, last - f + 1u64, move made)
+    e.set_caret(doc.Pos { para: f, at: 0u64 }, false)
+    e.did(move patch)
+    .Ok("Replaced $count")
+}
+
+pub fn flip(t: doc.Tri) -> doc.Tri { if t is .On { .Off } else { .On } }
+
+priv fn Editor.run_format(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let c = e.chars_here()
+    match id {
+        "format.font" => {
+            let name = a.text("name").trim().clone()
+            if name.is_empty() { return .Err("Type a font name") }
+            let f = e.d.font_index(name)
+            e.format(doc.CharProps { font: f })
+        }
+        "format.size" => {
+            let n = a.num("size", 0.0)
+            if n < 1.0 || n > 1638.0 { return .Err("A size is from 1 to 1638 points") }
+            e.format(doc.CharProps { size: std.f64.round(n * 2.0).to_u32() })
+        }
+        "format.growFont" | "format.shrinkFont" => e.format(doc.CharProps { size: step_size(c.size, id == "format.growFont") })
+        "format.bold" => e.format(doc.CharProps { bold: flip(c.bold) })
+        "format.italic" => e.format(doc.CharProps { italic: flip(c.italic) })
+        "format.underline" => e.format(doc.CharProps { underline: match a.text("style") {
+            "single" => .Single, "double" => .Double, "thick" => .Thick, "dotted" => .Dotted, "dash" => .Dash, "wave" => .Wave, "words" => .Words, "none" => .None
+            _ => if c.underline is .Inherit | .None { .Single } else { .None }
+        } })
+        "format.doubleUnderline" => e.format(doc.CharProps { underline: if c.underline is .Double { .None } else { .Double } })
+        "format.underlineColor" => e.format(doc.CharProps { underline_color: a.color("color") })
+        "format.strikethrough" => e.format(doc.CharProps { strike: flip(c.strike), double_strike: .Off })
+        "format.doubleStrikethrough" => e.format(doc.CharProps { double_strike: flip(c.double_strike), strike: .Off })
+        "format.subscript" => e.format(doc.CharProps { vert: if c.vert is .Sub { .Base } else { .Sub } })
+        "format.superscript" => e.format(doc.CharProps { vert: if c.vert is .Super { .Base } else { .Super } })
+        "format.color" => { let k = a.color("color"); if k == 0u32 { return .Err("A colour is six hex digits, or auto") }; e.format(doc.CharProps { color: k }) }
+        "format.highlight" => { let k = a.color("color"); if k == 0u32 { return .Err("A colour is six hex digits, or none") }; e.format(doc.CharProps { highlight: k }) }
+        "format.shading" => { let k = a.color("color"); if k == 0u32 { return .Err("A colour is six hex digits, or none") }; e.format(doc.CharProps { shade: k }) }
+        "format.border" => e.format(doc.CharProps { boxed: flip(c.boxed) })
+        "format.smallCaps" => e.format(doc.CharProps { small_caps: flip(c.small_caps), caps: .Off })
+        "format.allCaps" => e.format(doc.CharProps { caps: flip(c.caps), small_caps: .Off })
+        "format.hidden" => e.format(doc.CharProps { hidden: flip(c.hidden) })
+        "format.outline" => e.format(doc.CharProps { outline: flip(c.outline) })
+        "format.shadow" => e.format(doc.CharProps { shadow: flip(c.shadow) })
+        "format.emboss" => e.format(doc.CharProps { emboss: flip(c.emboss), engrave: .Off })
+        "format.engrave" => e.format(doc.CharProps { engrave: flip(c.engrave), emboss: .Off })
+        "format.emphasisMark" => e.format(doc.CharProps { emphasis: match a.text("mark") { "comma" => 3u32, "circle" => 4u32, "underDot" => 5u32, "none" => 1u32, _ => 2u32 } })
+        "format.spacing" => e.format(doc.CharProps { spacing: a.twips("points", 0i32) })
+        "format.position" => e.format(doc.CharProps { raise: a.twips("points", 0i32) / 10i32 })
+        "format.changeCase" => e.change_case(a.text("to"))
+        "format.clear" => {
+            let (x, y) = e.range()
+            if x == y { e.pending = .Some(0u32); return done() }
+            let made: Vec<doc.Para> = []
+            for i in x.para..y.para + 1u64 {
+                let p = e.d.paras[i].clone()
+                let (f, t) = (if i == x.para { x.at } else { 0u64 }, if i == y.para { y.at } else { p.text.len() })
+                let q = p.cut(0u64, f)
+                let mid = p.cut(f, t)
+                for s in mut mid.spans { let old = e.d.formats[s.format.to_u64()]; s.format = e.d.intern(doc.CharProps { object: old.object }) }
+                doc.join(mut q, mid)
+                doc.join(mut q, p.cut(t, p.text.len()))
+                // Whole paragraphs go back to Normal too.
+                if f == 0u64 && t == p.text.len() { q.props = doc.ParaProps { section: p.props.section } }
+                q.rev = e.d.stamp()
+                made.push(move q)
+            }
+            let patch = e.d.swap(x.para, y.para - x.para + 1u64, move made)
+            e.did(move patch)
+        }
+        "format.setDefault" => {
+            let old = e.d.look()
+            e.d.default_chars = doc.CharProps { font: c.font, size: c.size, color: c.color, bold: c.bold, italic: c.italic }.over(e.d.default_chars)
+            e.d.defaults_changed = true
+            e.looked(move old)
+        }
+        "format.charStyle" => {
+            let s = e.d.usual_style(a.text("name"))
+            if s == 0u32 || !(e.d.styles[s.to_u64()].kind is .Character) { return .Err("There is no character style called ${a.text("name")}") }
+            e.format(doc.CharProps { style: s })
+        }
+        _ => return unknown(id)
+    }
+    done()
+}
+
+/// Steps through the usual sizes, in half points.
+priv fn step_size(now: u32, up: bool) -> u32 {
+    let steps = [16u32, 18u32, 20u32, 21u32, 22u32, 24u32, 28u32, 32u32, 36u32, 40u32, 44u32, 48u32, 52u32, 56u32, 72u32, 96u32, 144u32]
+    if up {
+        for s in steps { if s > now { return s } }
+        return std.num.min(now + 20u32, 3276u32)
+    }
+    if now > 144u32 { return std.num.max(now - 20u32, 144u32) }
+    let best = std.num.max(now, 4u32) - 2u32
+    for s in steps { if s < now { best = s } }
+    best
+}
+
+priv fn Editor.change_case(mut e: Editor, to: str) {
+    if !e.has_selection() { let at = e.caret; e.select_word(at) }
+    let (x, y) = e.range()
+    if x == y { return }
+    // Without a choice, go round: capitals, small letters, each word.
+    let kind = to.clone()
+    if kind.is_empty() {
+        let t = e.d.text_of(x, y)
+        kind = if t == t.upper() { "lower" } else if t == t.lower() { "title" } else { "upper" }
+    }
+    let made: Vec<doc.Para> = []
+    for i in x.para..y.para + 1u64 {
+        let p = e.d.paras[i].clone()
+        let (f, t) = (if i == x.para { x.at } else { 0u64 }, if i == y.para { y.at } else { p.text.len() })
+        let q = p.cut(0u64, f)
+        let at = f
+        let fresh = true
+        while at < t {
+            let dec = std.text.decode_char(p.text, at)
+            let one = p.cut(at, at + dec.len)
+            let letter = dec.len > 1u64 || is_word(p.text.byte(at))
+            let up = one.text.upper()
+            let big = match kind {
+                "upper" => true, "lower" => false, "title" => fresh && letter, "sentence" => fresh && letter, _ => one.text != up
+            }
+            one.text = if big { move up } else { one.text.lower() }
+            one.spans[0u64].end = one.text.len().to_u32()
+            doc.join(mut q, one)
+            if kind == "sentence" { if letter { fresh = false } else if p.text.byte(at) == '.' || p.text.byte(at) == '!' || p.text.byte(at) == '?' { fresh = true } } else { fresh = !letter }
+            at += dec.len
+        }
+        doc.join(mut q, p.cut(t, p.text.len()))
+        q.rev = e.d.stamp()
+        made.push(move q)
+    }
+    let patch = e.d.swap(x.para, y.para - x.para + 1u64, move made)
+    e.did(move patch)
+}
+
+priv fn tail(k: u32) -> u8 { (0x80u32 | (k & 63u32)).to_u8() }
+
+priv fn ends_sentence(c: u8) -> bool { c == '.' || c == '!' || c == '?' }
+
+/// The character with a code, if there is one.
+pub fn from_code(n: u32) -> Option<str> {
+    if n < 32u32 || n > 0x10ffffu32 || (n >= 0xd800u32 && n < 0xe000u32) { return .None }
+    let b: Vec<u8> = if n < 0x80u32 { [n.to_u8()] } else if n < 0x800u32 { [(0xc0u32 | (n >> 6u32)).to_u8(), tail(n)] } else if n < 0x10000u32 { [(0xe0u32 | (n >> 12u32)).to_u8(), tail(n >> 6u32), tail(n)] } else { [(0xf0u32 | (n >> 18u32)).to_u8(), tail(n >> 12u32), tail(n >> 6u32), tail(n)] }
+    (try b.to_str()).ok()
+}

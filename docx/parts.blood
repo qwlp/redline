@@ -331,7 +331,7 @@ pub fn Reader.fold_fields(mut r: Reader, mut b: Build) {
 /// Changes to a package: parts to write, and entries for its two kinds of index.
 pub struct Package { pub z: zip.Archive }
 
-priv fn Package.text(p: Package, part: str) -> str {
+pub fn Package.text(p: Package, part: str) -> str {
     let b = p.z.bytes(part, zip.Options.default()) catch { _ => return "" }
     b.to_str() catch { std.Malformed { .. } => "" }
 }
@@ -454,4 +454,33 @@ pub fn suffix(p: str) -> str {
     let i = p.len()
     while i > 0u64 && p.byte(i - 1u64) != '.' { i -= 1u64 }
     p[i..p.len()].lower()
+}
+
+/// Writes the few settings we change, leaving the rest of the part alone.
+pub fn Package.settings(mut p: Package, d: doc.Document) fails { Error } {
+    let part = "word/settings.xml"
+    let t = p.text(part)
+    if t.is_empty() {
+        t = "$HEAD<w:settings xmlns:w=\"$W\"><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat></w:settings>"
+        p.declare(part, "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml")?
+        let _ = p.relate(MAIN, "settings", part, false)?
+    }
+    let c = Cursor.open(std.bytes.of_str(t))
+    while c.next()? && !(c.kind() is .StartTag) {}
+    let out = "$HEAD${c.raw(c.from)}"
+    let tabs = "<w:defaultTabStop w:val=\"${d.tab_width}\"/>"
+    let even = if d.even_heads { "<w:evenAndOddHeaders/>" } else { "" }
+    // These two must come after the first group and before the rest.
+    let early = ["writeProtection", "view", "zoom", "removePersonalInformation", "removeDateAndTime", "doNotDisplayPageBoundaries", "displayBackgroundShape", "printPostScriptOverText", "printFractionalCharacterWidth", "printFormsData", "embedTrueTypeFonts", "embedSystemFonts", "saveSubsetFonts", "saveFormsData", "mirrorMargins", "alignBordersAndEdges", "bordersDoNotSurroundHeader", "bordersDoNotSurroundFooter", "gutterAtTop", "hideSpellingErrors", "hideGrammaticalErrors", "activeWritingStyle", "proofState", "formsDesign", "attachedTemplate", "linkStyles", "stylePaneFormatFilter", "stylePaneSortMethod", "documentType", "mailMerge", "revisionView", "trackRevisions", "doNotTrackMoves", "doNotTrackFormatting", "documentProtection", "autoFormatOverride", "styleLockTheme", "styleLockQFSet"]
+    let done = false
+    for k in children(t)? {
+        if k.0 == "defaultTabStop" || k.0 == "evenAndOddHeaders" { continue }
+        let first = false
+        for x in early { if x == k.0 { first = true } }
+        if !first && !done { out.push(tabs); out.push(even); done = true }
+        out.push(k.1)
+    }
+    if !done { out.push(tabs); out.push(even) }
+    out.push("</w:settings>")
+    p.put(part, std.bytes.of_str(out))?
 }

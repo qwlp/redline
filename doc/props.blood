@@ -39,6 +39,19 @@ pub struct CharProps {
     pub caps: Tri = .Inherit
     pub small_caps: Tri = .Inherit
     pub hidden: Tri = .Inherit
+    pub double_strike: Tri = .Inherit
+    pub outline: Tri = .Inherit
+    pub shadow: Tri = .Inherit
+    pub emboss: Tri = .Inherit
+    pub engrave: Tri = .Inherit
+    /// A box around the run.
+    pub boxed: Tri = .Inherit
+    pub underline_color: u32 = 0u32
+    pub shade: u32 = 0u32
+    /// Raised above the baseline, in half points.
+    pub raise: i32 = UNSET
+    /// Emphasis: 0 inherits, 1 none, 2 dot, 3 comma, 4 circle, 5 dot below.
+    pub emphasis: u32 = 0u32
     pub underline: Underline = .Inherit
     pub vert: Vert = .Inherit
     pub color: u32 = 0u32
@@ -67,6 +80,16 @@ pub fn CharProps.over(top: CharProps, base: CharProps) -> CharProps {
         caps: top.caps.over(base.caps)
         small_caps: top.small_caps.over(base.small_caps)
         hidden: top.hidden.over(base.hidden)
+        double_strike: top.double_strike.over(base.double_strike)
+        outline: top.outline.over(base.outline)
+        shadow: top.shadow.over(base.shadow)
+        emboss: top.emboss.over(base.emboss)
+        engrave: top.engrave.over(base.engrave)
+        boxed: top.boxed.over(base.boxed)
+        underline_color: pick(top.underline_color, base.underline_color)
+        shade: pick(top.shade, base.shade)
+        raise: pick_tw(top.raise, base.raise)
+        emphasis: pick(top.emphasis, base.emphasis)
         underline: if top.underline is .Inherit { base.underline } else { top.underline }
         vert: if top.vert is .Inherit { base.vert } else { top.vert }
         color: pick(top.color, base.color)
@@ -100,6 +123,8 @@ pub struct ParaProps {
     pub num: u32 = 0u32
     pub level: u32 = 0u32
     pub shade: u32 = 0u32
+    /// Index into `Document.borders`.
+    pub borders: u32 = 0u32
     /// Index into `Document.tabs`.
     pub tabs: u32 = 0u32
     /// Outline level plus one; 0 inherits, 10 is body text.
@@ -128,6 +153,7 @@ pub fn ParaProps.over(top: ParaProps, base: ParaProps) -> ParaProps {
         num: pick(top.num, base.num)
         level: if top.num == 0u32 { base.level } else { top.level }
         shade: pick(top.shade, base.shade)
+        borders: pick(top.borders, base.borders)
         tabs: pick(top.tabs, base.tabs)
         outline: pick(top.outline, base.outline)
         section: pick(top.section, base.section)
