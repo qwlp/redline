@@ -199,6 +199,8 @@ priv fn swap_many(mut buf: Vec<Slot>, i: u64, b: [u8], t: u64) -> Option<u64> {
     let s = t + w(b, t + 6u64 + c.to_u64() * 2u64).to_u64()
     let n = std.num.min(w(b, s), 64u32).to_u64()
     if n == 0u64 { let _ = buf.remove(i) catch { _ => return .None }; return .Some(i) }
+    // A damaged font could make text grow without end.
+    if n > 1u64 && buf.len() > buf[buf.len() - 1u64].at.to_u64() * 4u64 + 256u64 { return .None }
     if n > 1u64 { buf[i].split = true }
     buf[i].glyph = w(b, s + 2u64)
     for k in 1u64..std.num.max(n, 1u64) {

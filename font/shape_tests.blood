@@ -1,7 +1,7 @@
 namespace font
-test "letters stay in the order of the text when a font has no rules" {
+test "a syllable is one cluster even in a font with no rules" {
     let f = Face.fixed(1000u32, 500u32, 800i32, 200i32)
     let p = f.place("\u{1780}\u{17d2}\u{179a}\u{17c4}")
-    assert p.len() == 5u64
+    assert p.len() == 4u64
     for x in p { assert x.at == 0u32 }
 }

@@ -209,10 +209,11 @@ priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run) {
         let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x, r.base - r.size, r.w, h), color: rgb(s.toned(r.color)), font: ui.Font.sized(r.size, ui.FACE_REGULAR) })
         return
     }
-    // Room for marks stacked above and below: the toolkit cuts off what is outside the box.
-    let h = r.size * 3.0
-    // It centres (ascent - descent) in the box, each rounded up to whole pixels.
+    // The toolkit centres (ascent - descent) in the box, each rounded up to whole pixels.
     let face: view font.Face = s.e.book.faces[r.face.to_u64()]
+    // Room for marks stacked above and below, which it cuts off outside the box. Taller than 2.2
+    // times the letters' size, it would wrap the text from the top instead.
+    let h = r.size * 2.15
     let drop = (std.f32.ceil(face.draw_ascent.to_f32() * r.size / face.units.to_f32()) - std.f32.ceil(face.draw_descent.to_f32() * r.size / face.units.to_f32()) + h) / 2.0
     let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x, r.base - drop, r.w + r.size, h), color: rgb(s.toned(r.color)), font: ui.Font.sized(r.size, (SLOT_BASE + r.face).to_u8()) })
 }

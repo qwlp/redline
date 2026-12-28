@@ -91,6 +91,11 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
     if args.len() >= 3u64 && args[0u64] == "run" { return run_commands(args) }
     if args.len() == 3u64 && args[0u64] == "convert" { return convert(args[1u64], args[2u64]) }
+    // Part of a command is a mistake, not a file to open.
+    if args.len() > 0u64 && (args[0u64] == "convert" || args[0u64] == "run") {
+        std.sys.Stdio.eprintln("Use: wordcraft convert IN OUT, or wordcraft run IN OUT \"id name=value;…\" …")
+        return 2u8
+    }
     if args.len() == 1u64 && args[0u64] == "commands" { return list_commands() }
     if args.len() == 4u64 && args[0u64] == "--shape" { return shape_lines(args[1u64], args[2u64], args[3u64]) }
     if args.len() == 2u64 && args[0u64] == "--bench" { return bench(args[1u64]) }
