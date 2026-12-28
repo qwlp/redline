@@ -33,7 +33,7 @@ test "changing one property keeps the unmodelled ones, in schema order" {
     let d = read(pack("<w:p><w:r><w:rPr><w:color w:val=\"FF0000\" w:themeColor=\"accent1\"/><w:kern w:val=\"2\"/><w:lang w:val=\"km-KH\"/></w:rPr><w:t>x</w:t></w:r></w:p>"))?
     let _ = d.format_range(doc.Pos { para: 0u64, at: 0u64 }, doc.Pos { para: 0u64, at: 1u64 }, doc.CharProps { bold: .On })
     let s = unpack(write(mut d)?)?
-    assert s.contains("<w:rPr><w:b/><w:color w:val=\"FF0000\" w:themeColor=\"accent1\"/><w:kern w:val=\"2\"/><w:lang w:val=\"km-KH\"/></w:rPr>")
+    assert s.contains("<w:rPr><w:b/><w:bCs/><w:color w:val=\"FF0000\" w:themeColor=\"accent1\"/><w:kern w:val=\"2\"/><w:lang w:val=\"km-KH\"/></w:rPr>")
 }
 
 test "deleting one end of a link still writes balanced markup" {
