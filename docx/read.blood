@@ -117,6 +117,8 @@ priv fn char_prop(c: Cursor, name: str, mut d: doc.Document, theme: doc.Theme, m
         "em" => out.emphasis = match c.attr("val") ?? "" { "dot" => 2u32, "comma" => 3u32, "circle" => 4u32, "underDot" => 5u32, _ => 1u32 }
         "color" => out.color = color(c.attr("val"))
         "spacing" => out.spacing = int(c.attr("val"))
+        "lang" => if c.attr("val") is .Some(t) { out.lang = doc.lang_code(t) }
+        "noProof" => out.unproofed = tri(c)
         "w" => { let n = int(c.attr("val")); if n >= 1i32 && n <= 600i32 { out.stretch = n.to_u32() } }
         "sz" => { let n = int(c.attr("val")); if n >= 2i32 && n <= 3276i32 { out.size = n.to_u32() } }
         "highlight" => out.highlight = highlight(c.attr("val") ?? "")
@@ -523,6 +525,16 @@ priv fn read_settings(mut d: doc.Document, move data: Vec<u8>) fails { Error } {
             "compatSetting" => if (c.attr("name") ?? "") == "compatibilityMode" { d.modern = int(c.attr("val")) >= 15i32 }
             "doNotUseHTMLParagraphAutoSpacing" => d.sum_gaps = tri(c) is .On
             "trackRevisions" => d.track = tri(c) is .On
+            "documentProtection" => {
+                let on = (c.attr("enforcement") ?? "0")
+                if on == "1" || on == "true" || on == "on" {
+                    d.guard = match c.attr("edit") ?? "" { "readOnly" => .Reading, "comments" => .Comments, "trackedChanges" => .Changes, "forms" => .Forms, _ => .Open }
+                    if d.guard is .Changes { d.track = true }
+                    let hash = c.attr("hashValue") ?? c.attr("hash") ?? ""
+                    // Older hashes can't be checked here, which the lock then says.
+                    if !hash.is_empty() { d.guard_lock = if (c.attr("algorithmName") ?? "") == "SHA-512" { "$hash|${c.attr("saltValue") ?? ""}|${c.attr("spinCount") ?? "0"}" } else { hash } }
+                }
+            }
             "autoHyphenation" => d.divides = tri(c) is .On
             "evenAndOddHeaders" => d.even_heads = tri(c) is .On
             "defaultTabStop" => d.tab_width = std.num.clamp(int(c.attr("val")), 20i32, 31680i32)

@@ -9,6 +9,34 @@ file.save|File|File|Save|Ctrl+S|
 file.saveAs|File|File|Save as|F12|path:File:t:
 file.exportPdf|File|File|Export PDF||path:File:t:
 file.print|File|File|Print|Ctrl+P|printer:Printer (blank for the usual one):t:
+file.printMarkup|File|File|Print changes too||changes:Print tracked changes:b:yes;printer:Printer (blank for the usual one):t:
+file.exportPng|File|File|Export pictures||path:File (each page gets its number):t:;dpi:Dots an inch:n:150
+file.close|File|File|Close|Ctrl+W|
+file.info|File|About|About this document||
+file.share|File|File|Send by email||
+file.versions|File|Copies|Earlier versions||open:Open number (blank lists them):n:
+file.recover|File|Copies|Recover unsaved||open:Open number (blank lists them):n:;do:Or:c=/forget:
+file.autosave|File|Copies|Put work by on or off||
+file.newFromTemplate|File|Templates|New from template||name:Template:t:
+file.saveTemplate|File|Templates|Save as template||name:Name:t:;text:Keep the text:b:yes
+file.listTemplates|File|Templates|List templates||
+tools.templates|File|Templates|Take styles from a file||path:File:t:
+defaults.reset|File|Templates|Reset new documents||
+file.options|File|Options|Options||name:Your name:t:;spelling:Mark spelling mistakes:c=yes/no:yes;autosave:Put work by every, in minutes (0 never):n:2;dark:Dark window:c=yes/no:no;ruler:Show the ruler:c=yes/no:no
+tools.autocorrect|File|Options|Autocorrect||replace:Replace:t:;with:With (blank to leave it alone):t:;slips:Fix common slips:c=yes/no:yes;capitals:Capitals:c=yes/no:yes;quotes:Curly quotes:c=yes/no:yes;signs:Signs such as (c):c=yes/no:yes;lists:Start lists:c=yes/no:yes;ordinals:Raise 1st and 2nd:c=yes/no:yes
+tools.customizeKeyboard|File|Options|Change a key||key:Key:t:;command:Command (blank for the usual one):t:
+tools.customizeRibbon|File|Options|Change the ribbon||command:Command:t:;show:Show it:c=yes/no/usual:yes
+tools.recordMacro|View|Macros|Record macro||name:Name:t:
+tools.macros|View|Macros|Macros||name:Macro (blank lists them):t:;do:Do:c=run/delete:run
+view.fullScreenView|View|Window|Full screen||
+design.setDefault|Design|Look|Use for new documents||
+layout.setDefault|Layout|Page setup|Use page for new documents||
+styles.setDefault|Home|Styles|Use styles for new documents||
+review.readAloud|Review|Speech|Read aloud|Ctrl+Alt+Space|speed:Words a minute:n:170
+review.compare|Review|Compare|Compare||path:Changed document:t:;author:Mark changes as by:t:
+review.combine|Review|Compare|Combine||path:Another person's copy:t:;author:Their name:t:
+review.restrict|Review|Protect|Restrict editing||allow:Allow:c=everything/reading only/comments/tracked changes/filling in forms:reading only;password:Password, if any:t:
+file.protect|File|About|Protect||allow:Allow:c=everything/reading only/comments/tracked changes/filling in forms:reading only;password:Password, if any:t:
 insert.textFromFile|Insert|Text|Text from file||path:File:t:
 picture.change|Picture|Adjust|Change picture||path:File:t:
 insert.picture|Insert|Illustrations|Picture||path:File:t:
@@ -48,7 +76,7 @@ tools.search|||Search|Alt+Q|
 "
 
 /// What each group shows without opening its full list.
-priv const SHOWN: str = " file.new file.open file.save file.saveAs file.exportPdf file.print insert.picture edit.undo edit.redo edit.paste edit.cut edit.copy edit.copyFormat format.font format.size format.growFont format.shrinkFont format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.color format.highlight format.clear para.bullets para.numbering para.multilevel para.outdent para.indent para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.shading para.borders view.marks para.style para.normal para.heading1 para.heading2 edit.find edit.replace edit.goto insert.coverPage insert.blankPage insert.pageBreak insert.table insert.shape insert.textBox insert.wordArt select.objects arrange.position arrange.wrap arrange.align arrange.bringForward arrange.sendBackward arrange.rotate picture.size picture.crop picture.corrections picture.color picture.style picture.border object.altText shape.fill shape.outline shape.change insert.link insert.bookmark review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader insert.field insert.dateTime insert.symbol design.watermark design.pageColor design.pageBorders layout.margins layout.orientation layout.size layout.columns layout.break para.indents para.spacing references.toc references.updateToc references.footnote references.endnote references.nextFootnote references.caption references.tableOfFigures references.updateFields review.wordCount review.nextComment review.previousComment review.deleteComment review.trackChanges review.markup review.trackingOptions review.accept review.reject review.acceptAll review.rejectAll review.nextChange review.previousChange view.zoomIn view.zoomOut view.zoom100 view.onePage view.pageWidth view.darkMode view.printLayout view.webLayout view.draft view.outline view.readMode view.ruler view.gridlines view.navigationPane view.focus view.multiplePages view.split outline.promote outline.demote outline.moveUp outline.moveDown table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.selectTable table.merge table.split table.columnWidth table.distributeColumns table.cellAlign table.align table.shading table.borders table.sort table.formula "
+priv const SHOWN: str = " file.new file.open file.save file.saveAs file.exportPdf file.print file.info file.versions file.recover file.newFromTemplate file.saveTemplate file.options tools.autocorrect file.inspect file.accessibility review.spelling review.language review.editor review.readAloud review.compare review.combine review.restrict review.changes tools.macros tools.recordMacro insert.picture edit.undo edit.redo edit.paste edit.cut edit.copy edit.copyFormat format.font format.size format.growFont format.shrinkFont format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.color format.highlight format.clear para.bullets para.numbering para.multilevel para.outdent para.indent para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.shading para.borders view.marks para.style para.normal para.heading1 para.heading2 edit.find edit.replace edit.goto insert.coverPage insert.blankPage insert.pageBreak insert.table insert.shape insert.textBox insert.wordArt select.objects arrange.position arrange.wrap arrange.align arrange.bringForward arrange.sendBackward arrange.rotate picture.size picture.crop picture.corrections picture.color picture.style picture.border object.altText shape.fill shape.outline shape.change insert.link insert.bookmark review.newComment insert.editHeader insert.editFooter insert.pageNumber insert.closeHeader insert.field insert.dateTime insert.symbol design.watermark design.pageColor design.pageBorders layout.margins layout.orientation layout.size layout.columns layout.break para.indents para.spacing references.toc references.updateToc references.footnote references.endnote references.nextFootnote references.caption references.tableOfFigures references.updateFields review.wordCount review.nextComment review.previousComment review.deleteComment review.trackChanges review.markup review.trackingOptions review.accept review.reject review.acceptAll review.rejectAll review.nextChange review.previousChange view.zoomIn view.zoomOut view.zoom100 view.onePage view.pageWidth view.darkMode view.printLayout view.webLayout view.draft view.outline view.readMode view.ruler view.gridlines view.navigationPane view.focus view.multiplePages view.split outline.promote outline.demote outline.moveUp outline.moveDown table.insertRowAbove table.insertRowBelow table.insertColumnLeft table.insertColumnRight table.deleteRow table.deleteColumn table.selectTable table.merge table.split table.columnWidth table.distributeColumns table.cellAlign table.align table.shading table.borders table.sort table.formula "
 
 pub fn all_commands() -> Vec<engine.Command> {
     let out = engine.commands()
@@ -59,7 +87,9 @@ pub fn all_commands() -> Vec<engine.Command> {
 /// A command waiting for its settings.
 pub fn no_form() -> Form { Form { command: engine.Command { id: "", tab: "", group: "", label: "", key: "", fields: [] }, values: [], error: "" } }
 
-pub struct Form { pub command: engine.Command, pub values: Vec<ui.TextField>, pub error: str }
+pub struct Form { pub command: engine.Command, pub values: Vec<ui.TextField>, pub error: str
+    /// Answers to choose from for the first field.
+    pub hints: Vec<str> = [] }
 
 pub fn State.surface(s: State) -> ui.Color { rgb(if s.dark { 0x1f2125u32 } else { 0xf7f8fau32 }) }
 
@@ -127,7 +157,8 @@ priv fn group(s: State, mut v: ui.View<Msg>, name: str, c: doc.CharProps, p: doc
     for i in 0..s.commands.len() {
         if s.commands[i].tab != s.tab || s.commands[i].group != name { continue }
         total += 1u64
-        if SHOWN.contains(" ${s.commands[i].id} ") { shown.push(i) }
+        let own = s.prefs.get("show ${s.commands[i].id}")
+        if own == "yes" || (own.is_empty() && SHOWN.contains(" ${s.commands[i].id} ")) { shown.push(i) }
     }
     v.col(name, ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
         let half = (shown.len() + 1u64) / 2u64
@@ -156,6 +187,17 @@ priv fn group(s: State, mut v: ui.View<Msg>, name: str, c: doc.CharProps, p: doc
 
 /// Whatever sits over the page: a group's list, search, or a command's settings.
 pub fn forms(s: State, mut v: ui.View<Msg>) {
+    if !s.report.is_empty() {
+        let lines = s.report.split("\n")
+        ui.kit.dialog(mut v, "report", true, lines[0u64], s.theme(), .CloseReport) { mut v =>
+            v.scroll("list", ui.Box { h: .Fixed { pt: std.num.clamp(lines.len().to_f32() * 22.0, 60.0, 380.0) } }) { mut v =>
+                let st = v.style(ui.Style { color: .Some(s.ink()) })
+                for i in 1..std.num.min(lines.len(), 201u64) { v.text("l$i", if lines[i].is_empty() { " " } else { lines[i].clone() }, st) }
+            }
+            ui.kit.button(mut v, "close", "Close", ui.kit.ButtonStyle {}, s.theme(), .CloseReport)
+        }
+        return
+    }
     if !s.more.is_empty() {
         ui.kit.dialog(mut v, "more", true, s.more, s.theme(), .Close) { mut v =>
             v.scroll("list", ui.Box { h: .Fixed { pt: 380.0 } }) { mut v =>
@@ -198,6 +240,11 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
                         }
                     } else {
                         ui.kit.field(mut v, "value", x.label, f.values[i], s.theme(), { move e => .Change { ix: i, edit: move e } })
+                        if i == 0u64 && !f.hints.is_empty() {
+                            v.row("hints", ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
+                                for k in 0..std.num.min(f.hints.len(), 5u64) { let st = s.tool_style(mut v, f.values[0u64].value == f.hints[k]); v.button_styled("h$k", f.hints[k], st, .Pick { ix: 0u64, value: f.hints[k].clone() }) }
+                            }
+                        }
                         if x.kind == "k" {
                             v.row("swatches", ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
                                 for w in ["000000", "FFFFFF", "C00000", "FF0000", "FFC000", "FFFF00", "92D050", "00B050", "00B0F0", "0070C0", "002060", "7030A0"] {
@@ -254,15 +301,26 @@ priv fn State.use_pane(mut s: State, low: bool) {
     s.panes.other = std.mem.replace(mut s.scroll, s.panes.other)
 }
 
-pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
+pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost, std.sys.Clock } {
+    let still = m is .Drag { .. } | .Wheel { .. }
+    if !still { s.prefs.busy = std.sys.Clock.now() }
+    handle(mut s, move m, mut cmds, host)
+    if !(m_quiet(s)) { s.check_words() }
+    s.settle_status()
+}
+
+/// Nothing to check while a panel is open.
+priv fn m_quiet(s: State) -> bool { s.asking || s.hunting || !s.more.is_empty() }
+
+priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
     match move m {
         .Ready => {
             cmds.focus(pages_id())
-            for x in move std.mem.take(mut s.orders) { let (id, a) = parse_call(x); s.status = match s.perform(id, a, host) { .Ok(m) => m, .Err(m) => m } }
+            for x in move std.mem.take(mut s.orders) { let (id, a) = parse_call(x); if id == "open" { start_command(mut s, a.text("command"), host, mut cmds); continue }; s.status = match s.perform(id, a, host) { .Ok(m) => m, .Err(m) => m } }
         }
         .Text { text } if s.mode() is .Read => { let _ = text; s.status = "Reading. Esc goes back to editing" }
         .Go { para } => { s.e.open_story(0u32); s.e.set_caret(doc.Pos { para, at: 0u64 }, false); let (_, _, y, _) = s.caret_box(); s.scroll = std.num.clamp(s.scroll + y - 40.0, 0.0, s.max_scroll()); if s.panes.sideways { s.reveal() }; cmds.focus(pages_id()) }
-        .Text { text } => { s.e.insert(text); s.typed.push(text); s.reveal() }
+        .Text { text } => { if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }; s.e.type_text(text); s.typed.push(text); s.reveal() }
         .Key { key, mods } => if on_key(mut s, key, mods, host, mut cmds) { s.reveal() }
         .Down { x, y, clicks, shift, low } => {
             s.use_pane(low)
@@ -279,6 +337,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
         .Change { ix, edit } => { let _ = s.form.values[ix].apply_change(edit); s.form.error = "" }
         .Pick { ix, value } => { s.form.values[ix].set(value); s.form.error = "" }
         .Hunt { edit } => { let _ = s.hunt.apply_change(edit) }
+        .CloseReport => { s.report = ""; cmds.focus(pages_id()) }
         .Close => { s.asking = false; s.hunting = false; s.more = ""; cmds.focus(pages_id()) }
         .Submit => {
             if s.hunting {
@@ -293,7 +352,14 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
             for i in 0..s.form.values.len() { a = (move a).with(s.form.command.fields[i].name, s.form.values[i].value) }
             let id = s.form.command.id.clone()
             match s.perform(id, a, host) {
-                .Ok(m) => { s.asking = false; s.status = move m; s.reveal(); cmds.focus(pages_id()) }
+                .Ok(m) => {
+                    s.asking = false
+                    s.status = move m
+                    s.reveal()
+                    cmds.focus(pages_id())
+                    // Checking goes on to the next word until there are none.
+                    if s.form.command.id == "review.spelling" { start_command(mut s, "review.spelling", host, mut cmds) }
+                }
                 .Err(m) => s.form.error = move m
             }
         }
@@ -311,6 +377,11 @@ priv fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) 
         cmds.focus(ui.key("root").child("hunt").child("center").child("middle").child("panel").child("text"))
         return
     }
+    if id == "review.spelling" {
+        if s.e.spell.books.is_empty() { s.status = "No spelling dictionary is installed. Install a Hunspell one, such as hunspell-en_us"; return }
+        if !s.e.next_mistake() { s.status = "No spelling mistakes"; cmds.focus(pages_id()); return }
+        s.reveal()
+    }
     for c in s.commands {
         // Underline's styles are extra; plain use shouldn't stop to ask.
         if c.id != id || c.fields.is_empty() || id == "format.underline" || id == "format.changeCase" { continue }
@@ -319,6 +390,11 @@ priv fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) 
             let t = ui.TextField { value: s.now(id, x) }
             t.select_all()
             f.values.push(move t)
+        }
+        if id == "review.spelling" {
+            f.hints = s.e.guesses()
+            f.command.label = "Not in the dictionary: ${s.e.selected_text()}"
+            if !f.hints.is_empty() { let t = ui.TextField { value: f.hints[0u64].clone() }; t.select_all(); f.values[0u64] = move t }
         }
         let first = f.command.fields[0u64].kind == "t" || f.command.fields[0u64].kind == "n" || f.command.fields[0u64].kind == "k"
         s.form = move f
@@ -343,6 +419,14 @@ priv fn State.now(s: State, id: str, x: engine.Field) -> str {
         ("layout.margins", "top") => pts(g.top), ("layout.margins", "bottom") => pts(g.bottom), ("layout.margins", "left") => pts(g.left), ("layout.margins", "right") => pts(g.right)
         ("layout.pageSetup", "header") => pts(g.header), ("layout.pageSetup", "footer") => pts(g.footer), ("layout.pageSetup", "gutter") => pts(g.gutter)
         ("edit.find" | "edit.replace" | "edit.replaceAll", "text") => if s.e.has_selection() && s.e.range().0.para == s.e.range().1.para { s.e.selected_text() } else { s.e.query.text.clone() }
+        ("file.options", "name") => s.e.author.clone()
+        ("file.options", "spelling") => if s.e.spell.on { "yes" } else { "no" }
+        ("file.options", "autosave") => if s.prefs.get("autosave").is_empty() { "2" } else { s.prefs.get("autosave") }
+        ("file.options", "dark") => if s.dark { "yes" } else { "no" }
+        ("file.options", "ruler") => if s.panes.ruler { "yes" } else { "no" }
+        ("tools.autocorrect", "slips" | "capitals" | "quotes" | "signs" | "lists" | "ordinals") => if s.prefs.get(x.name) == "no" { "no" } else { "yes" }
+        ("file.exportPng", "path") => if s.e.path.is_empty() { "" } else { "${stem(s.e.path)}.png" }
+        ("review.language", "language") => doc.lang_name(if c.lang == 0u32 { s.e.tongue() } else { c.lang })
         ("file.exportPdf", _) => if s.e.path.is_empty() { "" } else { "${stem(s.e.path)}.pdf" }
         ("file.saveAs", _) => s.e.path.clone()
         _ => x.value.clone()
@@ -373,8 +457,14 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
         }
         "file.exportPdf" => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())) }
         "file.print" => s.want = .Some((id.clone(), a.text("printer").trim().clone()))
+        "file.protect" => { s.want = .Some(("review.restrict", "")); s.given = engine.Args { m: a.m.clone() } }
+        x if needs_store(x) => { s.want = .Some((id.clone(), "")); s.given = engine.Args { m: a.m.clone() } }
+        "file.printMarkup" => { s.want = .Some((id.clone(), "")); s.given = engine.Args { m: a.m.clone() } }
+        "file.exportPng" => { if a.text("path").trim().is_empty() { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())); s.given = engine.Args { m: a.m.clone() } }
+        "file.info" => return .Ok(s.about_file())
+        "view.fullScreenView" => { let _ = ui.WindowHost.toggle_fullscreen(host) }
         x if needs_files(x) => { if !a.has("path") { return .Err("Type a file name") }; s.want = .Some((id.clone(), a.text("path").trim().clone())); s.given = engine.Args { m: a.m.clone() } }
-        "file.new" => {
+        "file.new" | "file.close" => {
             if s.e.changed { s.e.changed = false; return .Err("This document isn't saved. Choose New again to lose the changes.") }
             s.want = .Some(("file.new", ""))
         }
@@ -447,7 +537,7 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: 
             .Delete => s.e.erase(true, word)
             .Enter if !word && !shift => s.e.new_paragraph()
             .Tab if !word => if s.e.in_table() { s.e.next_cell(shift) } else if s.e.caret.at == 0u64 && !s.e.has_selection() && s.e.d.level_of(s.e.d.resolve_at(s.e.caret.para)) is .Some(_) { let _ = s.e.run(if shift { "para.outdent" } else { "para.indent" }, engine.Args.none()) } else { s.e.insert("\t") }
-            .Space if !word => s.e.insert(" ")
+            .Space if !word => s.e.type_text(" ")
             .Escape if s.mode() is .Read => s.show_as(.Print)
             .Escape if s.panes.focus && s.e.active == 0u32 => s.panes.focus = false
             .Escape if s.e.extending => { s.e.extending = false; s.status = "" }
@@ -464,4 +554,16 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: 
     let run = id.clone()
     start_command(mut s, run, host, mut cmds)
     true
+}
+
+/// Counts and properties, for the File tab.
+priv fn State.about_file(s: State) -> str {
+    let t = if s.e.path.is_empty() { "A new document" } else { s.e.path.clone() }
+    for i in 0..6u64 { if !s.e.d.about[i].is_empty() { t.push("\n${doc.ABOUT[i]}: ${s.e.d.about[i]}") } }
+    let (words, letters) = (0u64, 0u64)
+    for p in s.e.d.paras { words += proof.words_in(p.text).len(); letters += p.text.len() }
+    t.push("\nPages: ${s.page_count()}\nParagraphs: ${s.e.d.paras.len()}\nWords: $words\nBytes of text: $letters\nTables: ${s.e.d.tables.len() - 1u64}\nPictures: ${s.e.d.media.len() - 1u64}")
+    t.push(match s.e.d.guard { .Open => "\nAnyone can edit it", .Reading => "\nOnly for reading", .Comments => "\nOnly comments are allowed", .Changes => "\nChanges are always tracked", .Forms => "\nOnly forms can be filled in" })
+    if s.e.changed { t.push("\nThere are changes that aren't saved") }
+    t
 }

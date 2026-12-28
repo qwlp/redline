@@ -1,0 +1,71 @@
+/// Pages as pictures.
+namespace paper
+
+/// Draws a page as `w` by `h` opaque pixels. `letters` gives a glyph's outline in points at
+/// size 1, its baseline at 0.
+pub fn Leaf.pixels(l: Leaf, w: u64, h: u64, photos: Map<u64, Photo>, letters: (Run, str) -> Vec<Vec<Pt>>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4u64)
+    for _ in 0..w * h * 4u64 { out.push(255u8) }
+    let k = w.to_f32() / (l.w * SCALE)
+    for n in 0..2u64 + l.ink.behind.len() + l.ink.front.len() {
+        let layer: view Layer = l.ink.layer(n)
+        for a in layer.arts {
+            for p in a.paths {
+                let moved = p.clone()
+                for q in mut moved.pieces { for t in mut q { t.x += a.x - l.left; t.y += a.y - l.top } }
+                if moved.closed && moved.fill != NO_INK { fill(mut out, w, h, moved.pieces, k, moved.fill, moved.alpha) }
+                if moved.stroke != NO_INK && moved.width > 0.0 { let q = outline(moved, k); fill(mut out, w, h, q, 1.0, moved.stroke, moved.alpha) }
+            }
+        }
+        for p in layer.pics {
+            let .Some(f) = photos.lookup(p.key()) else { continue }
+            let (x0, y0) = ((p.x - l.left) * k, (p.y - l.top) * k)
+            let (pw, ph) = (p.w * k, p.h * k)
+            if pw < 1.0 || ph < 1.0 || f.w == 0u32 || f.h == 0u32 { continue }
+            for y in std.num.max(y0, 0.0).to_u64()..std.num.min((std.num.max(y0 + ph, 0.0)).to_u64(), h) {
+                for x in std.num.max(x0, 0.0).to_u64()..std.num.min((std.num.max(x0 + pw, 0.0)).to_u64(), w) {
+                    // The average of the picture's pixels under this one.
+                    let (ax, bx) = share(x.to_f32() - x0, pw, f.w)
+                    let (ay, by) = share(y.to_f32() - y0, ph, f.h)
+                    let sum: [u32; 4] = [0u32, 0u32, 0u32, 0u32]
+                    let count: u32 = 0u32
+                    for sy in ay..by { for sx in ax..bx { let at = (sy * f.w.to_u64() + sx) * 4u64; for c in 0..4u64 { sum[c] += f.pixels[at + c].to_u32() }; count += 1u32 } }
+                    if count == 0u32 { continue }
+                    let a = sum[3u64] / count
+                    let at = (y * w + x) * 4u64
+                    for c in 0..3u64 { out[at + c] = ((sum[c] / count * a + out[at + c].to_u32() * (255u32 - a)) / 255u32).to_u8() }
+                }
+            }
+        }
+        // Letters of one colour are filled together, which is far quicker than one by one.
+        let held: Vec<Vec<Pt>> = []
+        let ink: u32 = 0u32
+        for op in layer.ops {
+            match op {
+                .Shape(s) => {
+                    if !held.is_empty() { fill(mut out, w, h, held, k, ink, 1.0); held.clear() }
+                    let p = Path.new(s.fill, NO_INK, 0.0)
+                    let (x, y) = (s.x - l.left, s.y - l.top)
+                    p.pieces.push([Pt { x, y }, Pt { x: x + s.w, y }, Pt { x: x + s.w, y: y + s.h }, Pt { x, y: y + s.h }])
+                    fill(mut out, w, h, p.pieces, k, s.fill, 1.0)
+                    if s.border_w > 0.0 { p.stroke = s.border; p.width = s.border_w; let q = outline(p, k); fill(mut out, w, h, q, 1.0, s.border, 1.0) }
+                }
+                .Run(r) => {
+                    let q = letters(r, l.ink.text[r.from..r.to].clone())
+                    for z in mut q { for t in mut z { t.x = r.x - l.left + t.x; t.y = r.base - l.top + t.y } }
+                    if r.color != ink && !held.is_empty() { fill(mut out, w, h, held, k, ink, 1.0); held.clear() }
+                    ink = r.color
+                    for z in move q { held.push(move z) }
+                }
+            }
+        }
+        if !held.is_empty() { fill(mut out, w, h, held, k, ink, 1.0) }
+    }
+    out
+}
+
+/// Which of `n` source pixels one drawn pixel at `at` of `size` covers.
+priv fn share(at: f32, size: f32, n: u32) -> (u64, u64) {
+    let a = std.num.min((std.num.max(at, 0.0) / size * n.to_f32()).to_u64(), n.to_u64() - 1u64)
+    (a, std.num.clamp((std.num.max(at + 1.0, 0.0) / size * n.to_f32()).to_u64(), a + 1u64, n.to_u64()))
+}

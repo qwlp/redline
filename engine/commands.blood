@@ -156,6 +156,14 @@ review.wordCount|Review|Proofing|Word count|Ctrl+Shift+G|
 review.nextComment|Review|Comments|Next comment||
 review.previousComment|Review|Comments|Previous comment||
 review.deleteComment|Review|Comments|Delete comment||which:Which:c=this/all:this
+review.spelling|Review|Proofing|Spelling|F7|with:Change to:t:;action:Do:c=change/change all/ignore/ignore all/add to dictionary:change
+review.editor|Review|Proofing|Check the writing||
+review.language|Review|Proofing|Language||language:Language, such as en-US:t:;skip:Don't check spelling:c=no/yes:no
+review.accessibility|Review|Proofing|Check accessibility||
+review.changes|Review|Changes|List changes||
+file.inspect|File|About|Look for hidden details||remove:Remove:c=nothing/comments/changes/properties/hidden text/headers and footers/everything:nothing
+file.accessibility|File|About|Check accessibility||
+file.compatibility|File|About|Check compatibility||
 review.trackChanges|Review|Tracking|Track changes|Ctrl+Shift+E|
 review.markup|Review|Tracking|Show changes||show:Show:c=all/final/original:all
 review.trackingOptions|Review|Tracking|Your name||author:Name on changes and comments:t:

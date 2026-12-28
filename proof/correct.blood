@@ -1,0 +1,42 @@
+/// Small mistakes put right while typing.
+namespace proof
+
+/// Our own list of slips that have only one likely meaning.
+priv const SLIPS: str = "teh the|adn and|taht that|thsi this|hte the|wiht with|waht what|jsut just|dont don't|doesnt doesn't|didnt didn't|isnt isn't|wasnt wasn't|arent aren't|couldnt couldn't|wouldnt wouldn't|shouldnt shouldn't|havent haven't|hasnt hasn't|recieve receive|recieved received|beleive believe|acheive achieve|freind friend|wierd weird|thier their|seperate separate|definately definitely|occured occurred|occurence occurrence|untill until|tommorow tomorrow|tommorrow tomorrow|goverment government|enviroment environment|neccessary necessary|accomodate accommodate|adress address|calender calendar|becuase because|beacuse because|becasue because|alot a lot|wich which|whcih which|peopel people|poeple people|abotu about|liek like|knwo know|nto not|fo of|yuo you|yoru your|embarass embarrass|existance existence|begining beginning|commitee committee|concious conscious|foriegn foreign|gaurantee guarantee|harrass harass|independant independent|knowlege knowledge|liason liaison|maintainance maintenance|millenium millennium|noticable noticeable|persistant persistent|posession possession|prefered preferred|publically publicly|recomend recommend|refered referred|relevent relevant|religous religious|rember remember|remeber remember|sieze seize|similiar similar|succesful successful|supercede supersede|suprise surprise|truely truly|vaccum vacuum|writting writing|i I|im I'm|ive I've"
+
+priv const SIGNS: [(str, str); 14] = [("(c)", "©"), ("(r)", "®"), ("(tm)", "™"), ("...", "…"), ("-->", "→"), ("<--", "←"), ("==>", "⇒"), ("<=>", "⇔"), ("1/2", "½"), ("1/4", "¼"), ("3/4", "¾"), (":)", "☺"), (":(", "☹"), ("--", "–")]
+
+pub struct Habits {
+    pub slips: bool, pub capitals: bool, pub quotes: bool, pub signs: bool, pub lists: bool, pub ordinals: bool
+    /// The user's own replacements.
+    pub own: Vec<(str, str)>
+    /// Built-in ones the user has taken away.
+    pub never: Vec<str>
+}
+
+pub fn Habits.usual() -> Habits { Habits { slips: true, capitals: true, quotes: true, signs: true, lists: true, ordinals: true, own: [], never: [] } }
+
+/// What a finished word should be instead.
+pub fn Habits.fix(h: Habits, word: str) -> Option<str> {
+    for o in h.own { if o.0 == word { return .Some(o.1.clone()) } }
+    if h.never.contains(word) { return .None }
+    if h.signs { for s in SIGNS { if s.0 == word { return .Some(s.1.clone()) } } }
+    if !h.slips { return .None }
+    let low = std.text.lower(word)
+    for pair in SLIPS.split("|") {
+        let at = (try pair.find(" ")).ok() ?? 0u64
+        if pair[0u64..at] == low && at > 0u64 {
+            let to = pair[at + 1u64..pair.len()].clone()
+            if to == word { return .None }
+            if low != word && word.len() > 1u64 { return .Some("${std.text.upper(to[0u64..1u64])}${to[1u64..to.len()]}") }
+            return .Some(move to)
+        }
+    }
+    .None
+}
+
+/// The curly quote a straight one becomes after `before`.
+pub fn quote(q: u32, before: u32) -> str {
+    let opens = before == 0u32 || before == 32u32 || (before >= 9u32 && before <= 14u32) || before == 40u32 || before == 91u32 || before == 0xa0u32 || before == 0x2014u32 || before == 0x201cu32 || before == 0x2018u32
+    if q == 34u32 { if opens { "\u{201c}" } else { "\u{201d}" } } else if opens { "\u{2018}" } else { "\u{2019}" }
+}

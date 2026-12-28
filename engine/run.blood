@@ -10,9 +10,11 @@ pub fn Editor.run(mut e: Editor, id: str, a: Args) -> Result<str, str> {
     e.run_as_is(id, a)
 }
 
-priv fn Editor.run_as_is(mut e: Editor, id: str, a: Args) -> Result<str, str> {
-    let r = if is_mode(id) { e.run_modes(id, a) } else if is_text(id) { e.run_text(id, a) } else if is_more(id) { e.run_more(id, a) } else if id.starts_with("format.") { e.run_format(id, a) } else if id.starts_with("para.") || id.starts_with("outline.") { e.run_para(id, a) } else if id.starts_with("styles.") { e.run_styles(id, a) } else if is_table_look(id) { e.run_table_look(id, a) } else if id.starts_with("table.") { e.run_table(id, a) } else if id.starts_with("mailings.") { e.run_mail(id, a) } else if id.starts_with("design.theme") || id == "design.styleSet" || id == "design.paragraphSpacing" { e.run_design(id, a) } else if id.starts_with("layout.") || id.starts_with("design.") { e.run_layout(id, a) } else if id.starts_with("references.") || id.starts_with("fields.") || id.starts_with("review.") { e.run_references(id, a) } else if id.starts_with("arrange.") || id.starts_with("picture.") || id.starts_with("shape.") || id.starts_with("object.") || id.starts_with("wordArt.") || id == "select.objects" || id == "insert.shape" || id == "insert.textBox" || id == "insert.wordArt" { e.run_objects(id, a) } else if id.starts_with("insert.") { e.run_insert(id, a) } else { e.run_edit(id, a) }
+pub fn Editor.run_as_is(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    if e.locked(id) is .Some(why) { return .Err(why) }
+    let r = if is_proof(id) { e.run_proof(id, a) } else if is_mode(id) { e.run_modes(id, a) } else if is_text(id) { e.run_text(id, a) } else if is_more(id) { e.run_more(id, a) } else if id.starts_with("format.") { e.run_format(id, a) } else if id.starts_with("para.") || id.starts_with("outline.") { e.run_para(id, a) } else if id.starts_with("styles.") { e.run_styles(id, a) } else if is_table_look(id) { e.run_table_look(id, a) } else if id.starts_with("table.") { e.run_table(id, a) } else if id.starts_with("mailings.") { e.run_mail(id, a) } else if id.starts_with("design.theme") || id == "design.styleSet" || id == "design.paragraphSpacing" { e.run_design(id, a) } else if id.starts_with("layout.") || id.starts_with("design.") { e.run_layout(id, a) } else if id.starts_with("references.") || id.starts_with("fields.") || id.starts_with("review.") { e.run_references(id, a) } else if id.starts_with("arrange.") || id.starts_with("picture.") || id.starts_with("shape.") || id.starts_with("object.") || id.starts_with("wordArt.") || id == "select.objects" || id == "insert.shape" || id == "insert.textBox" || id == "insert.wordArt" { e.run_objects(id, a) } else if id.starts_with("insert.") { e.run_insert(id, a) } else { e.run_edit(id, a) }
     if r is .Ok(_) && !(id == "edit.repeat" || id == "edit.undo" || id == "edit.redo" || id.starts_with("caret.") || id.starts_with("select.")) { e.last = .Some((id.clone(), a.m.clone())) }
+    if r is .Ok(_) && !id.starts_with("tools.") { e.note(id, a) }
     r
 }
 
@@ -100,6 +102,8 @@ priv fn Editor.place(e: Editor, para: i32, at: i32) -> doc.Pos {
 
 /// Enter. An empty list item leaves the list, and a heading is followed by its next style.
 pub fn Editor.new_paragraph(mut e: Editor) {
+    if e.locked("text.newParagraph") is .Some(_) { return }
+    e.finish_word(false, 0u64)
     let p = e.caret.para
     let props = e.d.resolve_at(p)
     if !e.has_selection() && e.d.paras[p].text.is_empty() && e.d.level_of(props) is .Some(_) {
@@ -456,4 +460,19 @@ pub fn from_code(n: u32) -> Option<str> {
     if n < 32u32 || n > 0x10ffffu32 || (n >= 0xd800u32 && n < 0xe000u32) { return .None }
     let b: Vec<u8> = if n < 0x80u32 { [n.to_u8()] } else if n < 0x800u32 { [(0xc0u32 | (n >> 6u32)).to_u8(), tail(n)] } else if n < 0x10000u32 { [(0xe0u32 | (n >> 12u32)).to_u8(), tail(n >> 6u32), tail(n)] } else { [(0xf0u32 | (n >> 18u32)).to_u8(), tail(n >> 12u32), tail(n >> 6u32), tail(n)] }
     (try b.to_str()).ok()
+}
+
+/// Keeps a command for a macro being recorded, as the command line writes it.
+pub fn Editor.note(mut e: Editor, id: str, a: Args) {
+    let .Some(old) = e.recording.clone() else { return }
+    let all = move old
+    let line = id.clone()
+    let first = true
+    for k in a.m.keys_view() {
+        let v = (a.m.lookup(k) ?? "").replace("\\", "\\\\").replace(";", "\\;").replace("\n", "\\n")
+        line.push("${if first { " " } else { ";" }}$k=$v")
+        first = false
+    }
+    all.push(move line)
+    e.recording = .Some(move all)
 }

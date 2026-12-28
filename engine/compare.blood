@@ -1,0 +1,216 @@
+/// Finds what changed between two versions of a document and marks it as tracked changes.
+namespace engine
+
+/// Stretches that differ, as `(from, to)` in each list, in order.
+pub fn differences(a: Vec<str>, b: Vec<str>) -> Vec<(u64, u64, u64, u64)> {
+    let (n, m) = (a.len(), b.len())
+    let head: u64 = 0u64
+    while head < n && head < m && a[head] == b[head] { head += 1u64 }
+    let tail: u64 = 0u64
+    while tail < n - head && tail < m - head && a[n - 1u64 - tail] == b[m - 1u64 - tail] { tail += 1u64 }
+    let (n1, m1) = ((n - head - tail).to_i64(), (m - head - tail).to_i64())
+    if n1 == 0i64 && m1 == 0i64 { return [] }
+    if n1 == 0i64 || m1 == 0i64 { return [(head, n - tail, head, m - tail)] }
+    // The shortest edit script, by the greedy method: how far each diagonal reaches after each
+    // number of edits. Texts with little in common are simply replaced.
+    let most = std.num.min(n1 + m1, 1500i64)
+    let mid = most + 1i64
+    let v: Vec<i64> = []
+    for _ in 0..(2i64 * most + 3i64).to_u64() { v.push(0i64) }
+    let trail: Vec<Vec<i64>> = []
+    let found: i64 = -1i64
+    let d: i64 = 0i64
+    while d <= most && found < 0i64 {
+        trail.push(v.clone())
+        let k = 0i64 - d
+        while k <= d {
+            let ix = (mid + k).to_u64()
+            let x = if k == 0i64 - d || (k != d && v[ix - 1u64] < v[ix + 1u64]) { v[ix + 1u64] } else { v[ix - 1u64] + 1i64 }
+            let y = x - k
+            while x < n1 && y < m1 && a[head + x.to_u64()] == b[head + y.to_u64()] { x += 1i64; y += 1i64 }
+            v[ix] = x
+            if x >= n1 && y >= m1 { found = d; break }
+            k += 2i64
+        }
+        d += 1i64
+    }
+    if found < 0i64 { return [(head, n - tail, head, m - tail)] }
+    let edits: Vec<(u64, u64, u64, u64)> = []
+    let (x, y) = (n1, m1)
+    let e = found
+    while e > 0i64 {
+        let w: view Vec<i64> = trail[e.to_u64()]
+        let k = x - y
+        let ix = (mid + k).to_u64()
+        let from = if k == 0i64 - e || (k != e && w[ix - 1u64] < w[ix + 1u64]) { k + 1i64 } else { k - 1i64 }
+        let px = w[(mid + from).to_u64()]
+        let py = px - from
+        if from > k { edits.push((head + px.to_u64(), head + px.to_u64(), head + py.to_u64(), head + py.to_u64() + 1u64)) } else { edits.push((head + px.to_u64(), head + px.to_u64() + 1u64, head + py.to_u64(), head + py.to_u64())) }
+        x = px
+        y = py
+        e -= 1i64
+    }
+    edits.reverse()
+    let out: Vec<(u64, u64, u64, u64)> = []
+    for t in edits {
+        let l = out.len()
+        if l > 0u64 && out[l - 1u64].1 == t.0 && out[l - 1u64].3 == t.2 { out[l - 1u64].1 = t.1; out[l - 1u64].3 = t.3 } else { out.push(t) }
+    }
+    out
+}
+
+/// Words, spaces and marks, each on its own.
+priv fn pieces(t: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0u64
+    let kind: u32 = 9u32
+    let at: u64 = 0u64
+    while at < t.len() {
+        let dec = std.text.decode_char(t, at)
+        let c: u32 = dec.c
+        let k: u32 = if c >= 0x2e80u32 { 3u32 } else if c == 32u32 { 0u32 } else if (c >= 48u32 && c <= 57u32) || (c | 32u32 >= 97u32 && c | 32u32 <= 122u32) || c >= 0xc0u32 || c == 39u32 { 1u32 } else { 2u32 }
+        if at > from && (k != kind || k >= 2u32) { out.push(t[from..at].clone()); from = at }
+        kind = k
+        at += dec.len
+    }
+    if at > from { out.push(t[from..at].clone()) }
+    out
+}
+
+/// How much two paragraphs share, from 0 to 1.
+priv fn likeness(a: Vec<str>, b: Vec<str>) -> f64 {
+    let gone: u64 = 0u64
+    for h in differences(a, b) { gone += std.num.max(h.1 - h.0, h.3 - h.2) }
+    let all = std.num.max(std.num.max(a.len(), b.len()), 1u64)
+    1.0 - std.num.min(gone, all).to_f64() / all.to_f64()
+}
+
+/// Marks all of a paragraph as put in or taken out by `rev`; changes it already carries stay.
+priv fn Editor.stamp_all(mut e: Editor, move p: doc.Para, rev: u32, gone: bool) -> doc.Para {
+    let q = move p
+    for s in mut q.spans { let c = e.d.formats[s.format.to_u64()]; if c.ins == 0u32 && c.del == 0u32 { s.format = e.d.intern(if gone { doc.CharProps { del: rev, ..c } } else { doc.CharProps { ins: rev, ..c } }) } }
+    if gone { q.props.del = rev } else { q.props.ins = rev }
+    q
+}
+
+/// Turns this document into `other`, with everything that differs marked. Returns how many places.
+pub fn Editor.compare(mut e: Editor, other: doc.Document, author: str) -> u64 {
+    e.open_story(0u32)
+    let t = e.today
+    let rev = e.d.rev(author, "${t.year}-${two(t.month)}-${two(t.day)}T${two(t.hour)}:${two(t.minute)}:00Z")
+    let paras = e.d.import(other)
+    let was: Vec<str> = []
+    let now: Vec<str> = []
+    for p in e.d.paras { was.push(p.text.clone()) }
+    for p in paras { now.push(p.text.clone()) }
+    let hunks = differences(was, now)
+    let count: u64 = 0u64
+    let made: Vec<doc.Para> = []
+    // 1 for paragraphs that are wholly new, 2 for those wholly gone.
+    let kinds: Vec<u32> = []
+    let at: u64 = 0u64
+    for h in hunks {
+        while at < h.0 { made.push(e.d.paras[at].clone()); kinds.push(0u32); at += 1u64 }
+        let j = h.2
+        for i in h.0..h.1 {
+            let old = pieces(was[i])
+            // A paragraph pairs with the first later one that is much the same.
+            let pair: Option<u64> = .None
+            for k in j..std.num.min(h.3, j + 20u64) { if likeness(old, pieces(now[k])) > 0.4 { pair = .Some(k); break } }
+            let .Some(k) = pair else {
+                let p = e.d.paras[i].clone()
+                made.push(e.stamp_all(move p, rev, true))
+                kinds.push(2u32)
+                count += 1u64
+                continue
+            }
+            for x in j..k { let q = paras[x].clone(); q.cell = e.d.paras[i].cell; made.push(e.stamp_all(move q, rev, false)); kinds.push(1u32); count += 1u64 }
+            j = k + 1u64
+            let p = e.d.paras[i].clone()
+            let fresh = pieces(now[k])
+            let q = p.cut(0u64, 0u64)
+            q.spans.clear()
+            let (a, b) = (0u64, 0u64)
+            let (ai, bi) = (0u64, 0u64)
+            for w in differences(old, fresh) {
+                let from = b
+                while bi < w.2 { b += fresh[bi].len(); bi += 1u64 }
+                while ai < w.0 { a += old[ai].len(); ai += 1u64 }
+                doc.join(mut q, paras[k].cut(from, b))
+                let (a0, b0) = (a, b)
+                while ai < w.1 { a += old[ai].len(); ai += 1u64 }
+                while bi < w.3 { b += fresh[bi].len(); bi += 1u64 }
+                if a > a0 { let part = e.stamp_all(p.cut(a0, a), rev, true); doc.join(mut q, part) }
+                if b > b0 { let part = e.stamp_all(paras[k].cut(b0, b), rev, false); doc.join(mut q, part) }
+                count += 1u64
+            }
+            doc.join(mut q, paras[k].cut(b, paras[k].text.len()))
+            if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: p.format_at(0u64) }) }
+            q.props = doc.ParaProps { section: p.props.section, ..paras[k].props }
+            q.cell = p.cell
+            made.push(move q)
+            kinds.push(0u32)
+        }
+        at = h.1
+        for x in j..h.3 {
+            let q = paras[x].clone()
+            // New rows and cells can't be told apart from here, so their text joins the cell before.
+            q.cell = if q.cell == 0u32 || made.is_empty() { 0u32 } else { made[made.len() - 1u64].cell }
+            if q.cell == 0u32 && !made.is_empty() && at < e.d.paras.len() && e.d.paras[at].cell != 0u32 && made[made.len() - 1u64].cell != 0u32 { q.cell = made[made.len() - 1u64].cell }
+            q.props.section = 0u32
+            made.push(e.stamp_all(move q, rev, false))
+            kinds.push(1u32)
+            count += 1u64
+        }
+    }
+    while at < e.d.paras.len() { made.push(e.d.paras[at].clone()); kinds.push(0u32); at += 1u64 }
+    if count == 0u64 { return 0u64 }
+    made = settle_end(move made, kinds)
+    let n = e.d.paras.len()
+    e.put(0u64, n, move made)
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    count
+}
+
+/// The end of the last paragraph can't come or go, so changes there are carried by the ends before it.
+priv fn settle_end(move made: Vec<doc.Para>, kinds: Vec<u32>) -> Vec<doc.Para> {
+    let n = made.len()
+    let from = n
+    while from > 0u64 && kinds[from - 1u64] != 0u32 { from -= 1u64 }
+    if from == n { return move made }
+    let out: Vec<doc.Para> = []
+    let (gone, fresh): (Vec<doc.Para>, Vec<doc.Para>) = ([], [])
+    let i: u64 = 0u64
+    let last = made[n - 1u64].props.section
+    for p in move made {
+        if i < from { out.push(move p) } else if kinds[i] == 2u32 { gone.push(move p) } else { fresh.push(move p) }
+        i += 1u64
+    }
+    let mark: (u32, u32) = (0u32, 0u32)
+    if !gone.is_empty() && !fresh.is_empty() {
+        // The last old paragraph and the first new one share an end.
+        let k = gone.len() - 1u64
+        let join = gone[k].clone()
+        gone.truncate(k)
+        doc.join(mut join, fresh[0u64])
+        join.props = fresh[0u64].props
+        fresh[0u64] = move join
+        for p in move gone { out.push(move p) }
+        for p in move fresh { out.push(move p) }
+    } else {
+        for p in move gone { out.push(move p) }
+        for p in move fresh { out.push(move p) }
+        // Everything moves up one end.
+        let k = out.len() - 1u64
+        while k >= from && k > 0u64 {
+            mark = (out[k].props.ins, out[k].props.del)
+            if k == from { out[k - 1u64].props.ins = mark.0; out[k - 1u64].props.del = mark.1 }
+            k -= 1u64
+        }
+    }
+    let z = out.len() - 1u64
+    out[z].props.ins = 0u32
+    out[z].props.del = 0u32
+    out[z].props.section = last
+    out
+}

@@ -25,6 +25,19 @@ priv fn run_commands(args: Vec<str>) -> u8 needs { std.sys.Host } {
     for i in 3..args.len() {
         let (id, a) = parse_call(args[i])
         let fonts = e.d.fonts.len()
+        if id == "review.spelling" || id == "review.editor" { if !e.spell.tried { load_dictionaries(mut e) } }
+        if needs_store(id) {
+            let p = Prefs.read()
+            match store_command(mut p, mut e, id, a) {
+                .Err(m) => { std.sys.Stdio.eprintln("$id: $m"); return 1u8 }
+                .Ok(o) => {
+                    if !o.open.is_empty() { std.sys.Stdio.eprintln("$id: that opens a window's document; give ${o.open} as the file instead"); return 1u8 }
+                    if e.d.fonts.len() > fonts { let _ = add_fonts(mut e.book, mut e.faces, mut known, e.d, fonts); e.relayout() }
+                    if !o.say.is_empty() { say("$id: ${o.say}") }
+                }
+            }
+            continue
+        }
         if needs_files(id) {
             match file_command(mut e, id, a) { .Err(m) => { std.sys.Stdio.eprintln("$id: $m"); return 1u8 }, .Ok(m) => if !m.is_empty() { say("$id: $m") } }
             continue

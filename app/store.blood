@@ -1,0 +1,398 @@
+/// What WordCraft keeps between runs, all under the user's own configuration and state folders:
+/// settings, words, templates, macros, copies of unsaved work and earlier versions.
+namespace app
+
+pub struct Prefs { pub all: Vec<(str, str)>, pub words: u64
+    /// When unsaved work was last put by, in nanoseconds, and how much had changed.
+    pub put_by: u64, pub busy: u64, pub mark: u64 }
+
+pub struct Outcome { pub say: str
+    /// A file to show, and whether as a copy with no name of its own yet.
+    pub open: str, pub copy: bool }
+
+priv const STORE: str = " file.options tools.autocorrect tools.customizeKeyboard tools.customizeRibbon tools.recordMacro tools.macros tools.templates file.saveTemplate file.newFromTemplate file.listTemplates design.setDefault layout.setDefault styles.setDefault defaults.reset file.versions file.recover file.autosave file.share review.readAloud review.compare review.combine review.restrict "
+
+pub fn needs_store(id: str) -> bool { STORE.contains(" $id ") }
+
+priv fn base(name: str, usual: str) -> str needs { std.sys.Env } {
+    let root = match std.sys.Env.var(name) { .Some(d) if !d.is_empty() => d.clone(), _ => std.path.join(std.sys.Env.var("HOME") ?? "/tmp", usual) }
+    std.path.join(root, "wordcraft-bl")
+}
+
+priv fn config(leaf: str) -> str needs { std.sys.Env } { std.path.join(base("XDG_CONFIG_HOME", ".config"), leaf) }
+priv fn state_dir(leaf: str) -> str needs { std.sys.Env } { std.path.join(base("XDG_STATE_HOME", ".local/state"), leaf) }
+
+priv fn read_or(path: str, other: str) -> str needs { std.sys.Fs } {
+    let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if !there { return other.clone() }
+    let b = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return other.clone() }
+    b.to_str() catch { std.Malformed { .. } => other.clone() }
+}
+
+priv fn put(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    let at = path.len()
+    while at > 0u64 && path.byte(at - 1u64) != '/' { at -= 1u64 }
+    std.sys.Fs.make_dir_all(path[0u64..at]) catch { std.sys.IoError { .. } => return false }
+    std.sys.Fs.write_atomic(path, bytes) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+/// Names in a folder that end in `end`, without it, in order.
+priv fn listed(dir: str, end: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let there = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if !there { return out }
+    let all = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return out }
+    for x in all { if x.name.ends_with(end) { out.push(x.name[0u64..x.name.len() - end.len()].clone()) } }
+    out.sort()
+    out
+}
+
+/// A name that can't step out of its folder.
+priv fn plain_name(t: str) -> Option<str> {
+    let n = t.trim().clone()
+    if n.is_empty() || n.len() > 100u64 || n.contains("/") || n.starts_with(".") || n.contains("\n") { .None } else { .Some(move n) }
+}
+
+pub fn Prefs.read() -> Prefs needs { std.sys.Fs, std.sys.Env } {
+    let p = Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }
+    for line in read_or(config("settings"), "").split("\n") { if (try line.find("=")).ok() is .Some(at) { p.all.push((line[0u64..at].clone(), line[at + 1u64..line.len()].clone())) } }
+    p
+}
+
+pub fn Prefs.get(p: Prefs, k: str) -> str { for x in p.all { if x.0 == k { return x.1.clone() } }; "" }
+
+/// Keeps a setting; an empty value forgets it.
+pub fn Prefs.set(mut p: Prefs, k: str, v: str) needs { std.sys.Fs, std.sys.Env } {
+    let kept: Vec<(str, str)> = []
+    for x in p.all { if x.0 != k { kept.push(x.clone()) } }
+    if !v.is_empty() { kept.push((k.replace("=", " ").replace("\n", " "), v.replace("\n", " "))) }
+    p.all = move kept
+    let t = ""
+    for x in p.all { t.push("${x.0}=${x.1}\n") }
+    let _ = put(config("settings"), std.bytes.of_str(t))
+}
+
+/// Puts the settings the editor itself follows into it.
+pub fn Prefs.apply(mut p: Prefs, mut e: engine.Editor) needs { std.sys.Fs, std.sys.Env } {
+    if !p.get("author").is_empty() { e.author = p.get("author") }
+    let h = proof.Habits.usual()
+    h.slips = p.get("slips") != "no"
+    h.capitals = p.get("capitals") != "no"
+    h.quotes = p.get("quotes") != "no"
+    h.signs = p.get("signs") != "no"
+    h.lists = p.get("lists") != "no"
+    h.ordinals = p.get("ordinals") != "no"
+    for x in p.all { if x.0.starts_with("fix ") { h.own.push((x.0[4u64..x.0.len()].clone(), x.1.clone())) }; if x.0.starts_with("never ") { h.never.push(x.0[6u64..x.0.len()].clone()) } }
+    e.habits = move h
+    e.spell.on = p.get("spelling") != "no"
+    e.spell.own = []
+    for w in read_or(config("words"), "").split("\n") { if !w.trim().is_empty() { e.spell.own.push(w.trim().clone()) } }
+    p.words = e.spell.own.len()
+}
+
+/// Reads the dictionaries for the languages in the document that aren't loaded yet.
+pub fn load_dictionaries(mut e: engine.Editor) needs { std.sys.Fs, std.sys.Env } {
+    let want: Vec<u32> = [e.tongue()]
+    for c in e.d.formats { if c.lang > doc.ODD_LANG && !want.contains(c.lang) { want.push(c.lang) } }
+    let dirs = [std.path.join(std.sys.Env.var("HOME") ?? "", ".local/share/hunspell"), "/usr/share/hunspell", "/usr/share/myspell/dicts", "/usr/share/myspell"]
+    for lang in want {
+        if e.spell.books.len() >= 6u64 { break }
+        let have = false
+        for b in e.spell.books { if b.0 == lang { have = true } }
+        if have { continue }
+        let name = doc.lang_name(lang).replace("-", "_")
+        for dir in dirs {
+            // The same language as spoken elsewhere is better than none.
+            let pick = ""
+            for f in listed(dir, ".dic") { if f == name { pick = f.clone(); break }; if pick.is_empty() && name.len() >= 2u64 && (f.starts_with("${name[0u64..2u64]}_") || f == name[0u64..2u64]) { pick = f.clone() } }
+            if pick.is_empty() { continue }
+            let dic = read_or(std.path.join(dir, "$pick.dic"), "")
+            if dic.is_empty() { continue }
+            e.spell.books.push((lang, proof.Speller.read(read_or(std.path.join(dir, "$pick.aff"), ""), dic)))
+            break
+        }
+    }
+    e.spell.tried = true
+    e.spell.forget()
+}
+
+pub fn Prefs.keep_words(mut p: Prefs, e: engine.Editor) needs { std.sys.Fs, std.sys.Env } {
+    if e.spell.own.len() == p.words { return }
+    let t = ""
+    for w in e.spell.own { t.push("$w\n") }
+    let _ = put(config("words"), std.bytes.of_str(t))
+    p.words = e.spell.own.len()
+}
+
+/// A short name for a path that can't clash with another's.
+priv fn tag(path: str) -> str { let h = std.crypto.sha256(std.bytes.of_str(path)); "${stem(docx.leaf(path))}-${std.enc.hex_str(h[0u64..6u64])}" }
+
+priv fn pair(n: i64) -> str { if n < 10i64 { "0$n" } else { "$n" } }
+
+priv fn stamp() -> str needs { std.sys.Clock } {
+    let t = today()
+    let ns = std.sys.Clock.wall().ns
+    "${t.year}-${pair(t.month)}-${pair(t.day)} ${pair(t.hour)}.${pair(t.minute)}.${pair((ns / 1000000000i64) % 60i64)}"
+}
+
+/// Keeps the file as it was before it is written over: the last twenty of each.
+pub fn keep_version(path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if kind_of(path) != "docx" { return }
+    let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if !there { return }
+    let old = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return }
+    let dir = state_dir("versions/${tag(path)}")
+    if !put(std.path.join(dir, "${stamp()}.docx"), old.view_of()) { return }
+    let all = listed(dir, ".docx")
+    if all.len() > 20u64 { for i in 0..all.len() - 20u64 { std.sys.Fs.remove(std.path.join(dir, "${all[i]}.docx")) catch { std.sys.IoError { .. } => {} } } }
+}
+
+/// Puts unsaved work by, so that a crash or a lost window loses little.
+pub fn put_by(mut e: engine.Editor) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let me = std.sys.Process.pid()
+    let story = e.active
+    let (anchor, caret) = (e.anchor, e.caret)
+    e.open_story(0u32)
+    let bytes = docx.write(mut e.d) catch { _ => [] }
+    if story != 0u32 { e.open_story(story); e.anchor = anchor; e.caret = caret }
+    if bytes.is_empty() { return }
+    if put(state_dir("unsaved/$me.docx"), bytes.view_of()) { let _ = put(state_dir("unsaved/$me.from"), std.bytes.of_str(if e.path.is_empty() { "a new document" } else { e.path.clone() })) }
+}
+
+/// Forgets this run's own copy, once the work is saved.
+pub fn let_go() needs { std.sys.Fs, std.sys.Env, std.sys.Process } { drop_copy("${std.sys.Process.pid()}") }
+
+priv fn drop_copy(n: str) needs { std.sys.Fs, std.sys.Env } {
+    for end in ["docx", "from"] {
+        let f = state_dir("unsaved/$n.$end")
+        if std.sys.Fs.exists(f) catch { std.sys.IoError { .. } => false } { std.sys.Fs.remove(f) catch { std.sys.IoError { .. } => {} } }
+    }
+}
+
+/// Copies left by runs that are over.
+pub fn left_behind() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<str> = []
+    for n in listed(state_dir("unsaved"), ".docx") { if !(std.sys.Fs.exists("/proc/$n") catch { std.sys.IoError { .. } => false }) { out.push(n.clone()) } }
+    out
+}
+
+priv fn yes_no(b: bool) -> str { if b { "" } else { "no" } }
+
+priv fn said(t: str) -> Result<Outcome, str> { .Ok(Outcome { say: t.clone(), open: "", copy: false }) }
+
+/// A copy of the document with no text, to start others from.
+priv fn blank_copy(mut e: engine.Editor) -> Vec<u8> {
+    e.open_story(0u32)
+    let last = e.d.paras.len() - 1u64
+    let q = e.d.paras[last].clone()
+    let one = doc.Para { text: "", spans: [doc.Span { end: 0u32, format: 0u32 }], props: doc.ParaProps { section: q.props.section }, cell: 0u32, rev: 0u64 }
+    let all = std.mem.replace(mut e.d.paras, [move one])
+    let bytes = docx.write(mut e.d) catch { _ => [] }
+    e.d.paras = move all
+    bytes
+}
+
+pub fn store_command(mut p: Prefs, mut e: engine.Editor, id: str, a: engine.Args) -> Result<Outcome, str> needs { std.sys.Host } {
+    match id {
+        "file.options" => {
+            if a.has("name") { p.set("author", a.text("name").trim()) }
+            if a.has("spelling") { p.set("spelling", yes_no(a.yes("spelling"))) }
+            if a.has("autosave") { p.set("autosave", "${std.num.clamp(a.int("autosave", 2i32), 0i32, 120i32)}") }
+            if a.has("dark") { p.set("dark", if a.yes("dark") { "yes" } else { "" }) }
+            if a.has("ruler") { p.set("ruler", if a.yes("ruler") { "yes" } else { "" }) }
+            p.apply(mut e)
+            said("Options kept")
+        }
+        "tools.autocorrect" => {
+            for k in ["slips", "capitals", "quotes", "signs", "lists", "ordinals"] { if a.has(k) { p.set(k, yes_no(a.yes(k))) } }
+            let w = a.text("replace").trim().clone()
+            if !w.is_empty() {
+                let to = a.text("with").clone()
+                if to.is_empty() { p.set("fix $w", ""); p.set("never $w", "yes") } else { p.set("never $w", ""); p.set("fix $w", to) }
+            }
+            p.apply(mut e)
+            said(if w.is_empty() { "Autocorrect options kept" } else if a.text("with").is_empty() { "$w is left alone now" } else { "$w becomes ${a.text("with")}" })
+        }
+        "tools.customizeKeyboard" => {
+            let k = a.text("key").trim().clone()
+            if k.is_empty() { return .Err("Type a key, such as Ctrl+Alt+K") }
+            let id = find_command(a.text("command")) ?? return .Err("There is no command called ${a.text("command")}")
+            if a.text("command").trim().is_empty() { p.set("key $k", ""); return said("$k does what it did at first") }
+            p.set("key $k", id)
+            said("$k now runs $id")
+        }
+        "tools.customizeRibbon" => {
+            let id = find_command(a.text("command")) ?? return .Err("There is no command called ${a.text("command")}")
+            if a.text("command").trim().is_empty() { return .Err("Type a command's name") }
+            p.set("show $id", if a.text("show") == "usual" { "" } else if a.yes("show") { "yes" } else { "no" })
+            said("Ribbon changed")
+        }
+        "tools.recordMacro" => {
+            let got = std.mem.replace(mut e.recording, .None)
+            let .Some(lines) = got else {
+                let name = plain_name(a.text("name")) ?? return .Err("Give the macro a name")
+                e.recording = .Some(["# $name"])
+                return said("Recording $name. Choose Record macro again to stop")
+            }
+            if lines.len() < 2u64 { return said("Nothing was recorded") }
+            let name = lines[0u64][2u64..lines[0u64].len()].clone()
+            let t = ""
+            for i in 1..lines.len() { t.push("${lines[i]}\n") }
+            if !put(config("macros/$name.txt"), std.bytes.of_str(t)) { return .Err("The macro can't be written") }
+            said("Kept $name, ${lines.len() - 1u64} steps")
+        }
+        "tools.macros" => {
+            let dir = config("macros")
+            let all = listed(dir, ".txt")
+            if a.text("name").trim().is_empty() {
+                if all.is_empty() { return said("No macros yet. Record macro makes one") }
+                let t = "Macros"
+                for m in all { t.push("\n$m") }
+                return said(t)
+            }
+            let name = plain_name(a.text("name")) ?? return .Err("Type a macro's name")
+            if !all.contains(name) { return .Err("There is no macro called $name") }
+            let file = std.path.join(dir, "$name.txt")
+            if a.text("do") == "delete" { std.sys.Fs.remove(file) catch { std.sys.IoError { .. } => return .Err("The macro can't be deleted") }; return said("Deleted $name") }
+            let n: u64 = 0u64
+            for line in read_or(file, "").split("\n") {
+                if line.trim().is_empty() || line.starts_with("#") { continue }
+                let (step, given) = parse_call(line)
+                match e.run(step, given) { .Err(m) => return .Err("$name stopped at $step: $m"), .Ok(_) => n += 1u64 }
+            }
+            e.join_steps(n)
+            said("Ran $name")
+        }
+        "tools.templates" => {
+            let path = a.text("path").trim().clone()
+            if path.is_empty() { return .Err("Type a document's name") }
+            match open_file(path) {
+                .Err(m) => .Err(m)
+                .Ok(d) => { let old = e.d.look(); let n = e.d.adopt_styles(d); e.looked(move old); said("Took $n styles from $path") }
+            }
+        }
+        "file.saveTemplate" => {
+            let name = plain_name(a.text("name")) ?? return .Err("Give the template a name")
+            let story = e.active
+            e.open_story(0u32)
+            let bytes = if a.yes("text") { docx.write(mut e.d) catch { _ => [] } } else { blank_copy(mut e) }
+            e.open_story(story)
+            if bytes.is_empty() || !put(config("templates/$name.docx"), bytes.view_of()) { return .Err("The template can't be written") }
+            said("Kept $name as a template")
+        }
+        "design.setDefault" | "layout.setDefault" | "styles.setDefault" => {
+            let bytes = blank_copy(mut e)
+            if bytes.is_empty() || !put(config("templates/default.docx"), bytes.view_of()) { return .Err("The default can't be written") }
+            said("New documents now start with this look and page")
+        }
+        "defaults.reset" => {
+            let f = config("templates/default.docx")
+            if !(std.sys.Fs.exists(f) catch { std.sys.IoError { .. } => false }) { return said("New documents already start as they did at first") }
+            std.sys.Fs.remove(f) catch { std.sys.IoError { .. } => return .Err("The default can't be removed") }
+            said("New documents start as they did at first")
+        }
+        "file.listTemplates" => {
+            let t = "Templates"
+            for m in listed(config("templates"), ".docx") { t.push("\n$m") }
+            said(if t == "Templates" { "No templates yet. Save as template makes one" } else { t })
+        }
+        "file.newFromTemplate" => {
+            let name = plain_name(a.text("name")) ?? return .Err("Type a template's name")
+            if !listed(config("templates"), ".docx").contains(name) { return .Err("There is no template called $name") }
+            .Ok(Outcome { say: "", open: config("templates/$name.docx"), copy: true })
+        }
+        "file.versions" => {
+            if e.path.is_empty() { return .Err("Save the document first") }
+            let dir = state_dir("versions/${tag(e.path)}")
+            let all = listed(dir, ".docx")
+            let n = a.int("open", 0i32)
+            if n <= 0i32 {
+                if all.is_empty() { return said("No earlier versions. One is kept each time the file is saved") }
+                let t = "Earlier versions, newest first"
+                for i in 0..all.len() { t.push("\n${i + 1u64}: ${all[all.len() - 1u64 - i]}") }
+                return said(t)
+            }
+            if n.to_i64().to_u64() > all.len() { return .Err("There are only ${all.len()}") }
+            .Ok(Outcome { say: "", open: std.path.join(dir, "${all[all.len() - n.to_i64().to_u64()]}.docx"), copy: true })
+        }
+        "file.recover" => {
+            let all = left_behind()
+            if all.is_empty() { return said("Nothing was left unsaved") }
+            if a.text("do") == "forget" { for n in all { drop_copy(n) }; return said("Forgot ${all.len()}") }
+            let n = std.num.max(a.int("open", 0i32), 0i32).to_i64().to_u64()
+            if n == 0u64 {
+                let t = "Unsaved documents"
+                for i in 0..all.len() { t.push("\n${i + 1u64}: ${read_or(state_dir("unsaved/${all[i]}.from"), "a document")}") }
+                return said(t)
+            }
+            if n > all.len() { return .Err("There are only ${all.len()}") }
+            .Ok(Outcome { say: "", open: state_dir("unsaved/${all[n - 1u64]}.docx"), copy: true })
+        }
+        "file.autosave" => {
+            let on = p.get("autosave") != "0"
+            p.set("autosave", if on { "0" } else { "" })
+            said(if on { "Unsaved work isn't put by any more" } else { "Unsaved work is put by every two minutes" })
+        }
+        "file.share" => {
+            if e.path.is_empty() || e.changed { return .Err("Save the document first") }
+            let cmd = std.sys.command("xdg-email")
+            cmd.args = ["--attach", std.path.resolve(e.path) catch { std.sys.IoError { .. } => e.path.clone() }]
+            let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+            if got.is_empty() || !(got[0u64].status is .Code { code: 0u8 }) { return .Err("No mail program could be opened") }
+            said("Opened a new message with the document attached")
+        }
+        "review.readAloud" => {
+            let was = p.get("reader")
+            if !was.is_empty() {
+                p.set("reader", "")
+                if (try std.num.parse_u64(was)).ok() is .Some(pid) { if read_or("/proc/$pid/comm", "").trim() == "espeak-ng" { std.sys.Process.kill(pid, 15i32) catch { _ => {} }; return said("Stopped reading") } }
+            }
+            let t = if e.has_selection() { e.selected_text() } else { let x = ""; for i in e.caret.para..e.d.paras.len() { x.push(e.d.paras[i].text.replace("\u{fffc}", "")); x.push("\n") }; x }
+            if t.trim().is_empty() { return .Err("There is nothing to read from here on") }
+            let file = std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "wordcraft-reading-${std.sys.Process.pid()}.txt")
+            if !put(file, std.bytes.of_str(t)) { return .Err("The text can't be handed to the reader") }
+            let voice = doc.lang_name(e.tongue()).lower()
+            let cmd = std.sys.command("sh")
+            // The reader goes on after the shell ends, and the shell says which process it is.
+            cmd.args = ["-c", "command -v espeak-ng >/dev/null || exit 3; espeak-ng -v \"$2\" -s \"$3\" -f \"$1\" >/dev/null 2>&1 & echo $!", "sh", move file, voice, "${std.num.clamp(a.int("speed", 170i32), 80i32, 450i32)}"]
+            let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+            if got.is_empty() || got[0u64].stdout.trim().is_empty() { return .Err("Reading aloud needs espeak-ng installed") }
+            p.set("reader", got[0u64].stdout.trim())
+            said("Reading. Choose Read aloud again to stop")
+        }
+        "review.compare" | "review.combine" => {
+            let path = a.text("path").trim().clone()
+            if path.is_empty() { return .Err("Type the other document's name") }
+            match open_file(path) {
+                .Err(m) => .Err(m)
+                .Ok(d) => {
+                    let who = a.text("author").trim().clone()
+                    let n = e.compare(d, if who.is_empty() { if id == "review.combine" { docx.leaf(stem(path)) } else { "Comparison" } } else { who })
+                    said(if n == 0u64 { "The text is the same" } else { "$n differences, marked as tracked changes" })
+                }
+            }
+        }
+        "review.restrict" => {
+            let salt = std.sys.Random.bytes(16u64) catch { _ => return .Err("No randomness for the password") }
+            match e.restrict(a, salt) { .Ok(m) => said(m), .Err(m) => .Err(m) }
+        }
+        _ => engine_unknown(id)
+    }
+}
+
+priv fn engine_unknown(id: str) -> Result<Outcome, str> { .Err("There is no command called $id") }
+
+/// A command by its name or label; an empty name is itself.
+priv fn find_command(t: str) -> Option<str> {
+    let w = t.trim().lower()
+    if w.is_empty() { return .Some("") }
+    for c in all_commands() { if c.id.lower() == w || c.label.lower() == w { return .Some(c.id.clone()) } }
+    .None
+}
+
+/// The document new ones start from, if the user has set one.
+pub fn default_file() -> str needs { std.sys.Fs, std.sys.Env } {
+    let f = config("templates/default.docx")
+    if std.sys.Fs.exists(f) catch { std.sys.IoError { .. } => false } { f } else { "" }
+}

@@ -51,6 +51,8 @@ priv fn char_markup(d: doc.Document, name: str, c: doc.CharProps) -> str {
         "highlight" => if c.highlight == 0u32 { "" } else { "<w:highlight w:val=\"${highlight_name(c.highlight)}\"/>" }
         "color" => if c.color == 0u32 { "" } else { "<w:color w:val=\"${hex(c.color)}\"/>" }
         "spacing" => if c.spacing == doc.UNSET { "" } else { "<w:spacing w:val=\"${c.spacing}\"/>" }
+        "lang" => { let t = doc.lang_name(c.lang); if t.is_empty() { "" } else { "<w:lang w:val=\"$t\"/>" } }
+        "noProof" => toggle("noProof", c.unproofed)
         "w" => if c.stretch == 0u32 { "" } else { "<w:w w:val=\"${c.stretch}\"/>" }
         // The same again for scripts read from the right, which the format keeps apart.
         "szCs" => if c.size == 0u32 { "" } else { "<w:szCs w:val=\"${c.size}\"/>" }

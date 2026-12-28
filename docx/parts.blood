@@ -520,7 +520,7 @@ pub fn Package.settings(mut p: Package, d: doc.Document) fails { Error } {
     let out = "$HEAD${c.raw(c.from)}"
     let mine: Vec<(str, str)> = [
         ("displayBackgroundShape", if d.page_color & doc.COLOR_SET != 0u32 { "<w:displayBackgroundShape/>" } else { "" }), ("trackRevisions", if d.track { "<w:trackRevisions/>" } else { "" })
-        ("defaultTabStop", "<w:defaultTabStop w:val=\"${d.tab_width}\"/>"), ("autoHyphenation", if d.divides { "<w:autoHyphenation/>" } else { "" }), ("evenAndOddHeaders", if d.even_heads { "<w:evenAndOddHeaders/>" } else { "" })]
+        ("defaultTabStop", "<w:defaultTabStop w:val=\"${d.tab_width}\"/>"), ("documentProtection", guard_xml(d)), ("autoHyphenation", if d.divides { "<w:autoHyphenation/>" } else { "" }), ("evenAndOddHeaders", if d.even_heads { "<w:evenAndOddHeaders/>" } else { "" })]
     // The schema fixes the order, so each of ours goes before the first child that belongs after it.
     let at: u64 = 0u64
     for k in children(t)? {
@@ -533,4 +533,11 @@ pub fn Package.settings(mut p: Package, d: doc.Document) fails { Error } {
     while at < mine.len() { out.push(mine[at].1); at += 1u64 }
     out.push("</w:settings>")
     p.put(part, std.bytes.of_str(out))?
+}
+
+priv fn guard_xml(d: doc.Document) -> str {
+    let edit = match d.guard { .Open => return "", .Reading => "readOnly", .Comments => "comments", .Changes => "trackedChanges", .Forms => "forms" }
+    let p = d.guard_lock.split("|")
+    let lock = if p.len() == 3u64 { " w:algorithmName=\"SHA-512\" w:hashValue=\"${p[0u64]}\" w:saltValue=\"${p[1u64]}\" w:spinCount=\"${p[2u64]}\"" } else { "" }
+    "<w:documentProtection w:edit=\"$edit\" w:enforcement=\"1\"$lock/>"
 }

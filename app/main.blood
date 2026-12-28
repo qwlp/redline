@@ -58,7 +58,10 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
     s.e.path = move path
     s.orders = move orders
     s.e.today = today()
-    for c in s.commands { if !c.key.is_empty() { s.keys.insert(c.key.clone(), c.id.clone()) } }
+    s.prefs = Prefs.read()
+    s.adopt_prefs()
+    let old = left_behind().len()
+    if old > 0u64 { s.status = "${if old == 1u64 { "A document wasn't" } else { "$old documents weren't" }} saved last time. File > Recover has ${if old == 1u64 { "it" } else { "them" }}" }
     let fonts = s.e.d.fonts.len()
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
@@ -80,6 +83,16 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
             { _, st, mut v => draw(st, mut v) },
             { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) },
         )
+        if !s.e.spell.tried && !first && s.e.spell.on { load_dictionaries(mut s.e); s.check_words(); r.invalidate(ui.app.MAIN) }
+        s.prefs.keep_words(s.e)
+        // Unsaved work is put by while nothing is being typed.
+        let now = std.sys.Clock.now()
+        if !s.e.changed { if s.prefs.mark != 0u64 { let_go(); s.prefs.mark = 0u64 } } else {
+            let every = if s.prefs.get("autosave").is_empty() { 2u64 } else { (try std.num.parse_u64(s.prefs.get("autosave"))).ok() ?? 2u64 }
+            let done = s.e.edits()
+            if every > 0u64 && done != s.prefs.mark && now > s.prefs.put_by + every * 60000000000u64 && now > s.prefs.busy + 2000000000u64 && s.e.active == 0u32 { put_by(mut s.e); s.prefs.put_by = now; s.prefs.mark = done }
+        }
+        r.set_idle_wait_ms(if s.e.changed { 5000u64 } else { 60000u64 })
         if s.e.d.fonts.len() > fonts {
             for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             fonts = s.e.d.fonts.len()
@@ -131,8 +144,27 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
         }
         if s.want is .Some(_) {
             let .Some(w) = std.mem.replace(mut s.want, .None) else { continue }
-            if w.0 == "file.open" || w.0 == "file.new" {
-                match open_file(w.1) {
+            if needs_store(w.0) {
+                let given = std.mem.replace(mut s.given, engine.Args.none())
+                match store_command(mut s.prefs, mut s.e, w.0, given) {
+                    .Err(m) => s.status = move m
+                    .Ok(o) => {
+                        s.adopt_prefs()
+                        s.status = o.say.clone()
+                        if !o.open.is_empty() {
+                            if s.e.changed { put_by(mut s.e) }
+                            s.want = .Some((if o.copy { "file.copy" } else { "file.open" }, o.open.clone()))
+                        }
+                    }
+                }
+                s.check_words()
+                s.settle_status()
+                s.reveal()
+            } else if w.0 == "file.exportPng" {
+                s.status = match export_pictures(mut s, w.1) { .Ok(m) => m, .Err(m) => m }
+            } else if w.0 == "file.open" || w.0 == "file.new" || w.0 == "file.copy" {
+                let plain = if w.0 == "file.new" { default_file() } else { w.1.clone() }
+                match open_file(plain) {
                     .Err(m) => s.status = move m
                     .Ok(d) => {
                         // Fonts already loaded stay; the new document's join them.
@@ -143,16 +175,25 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                         for x in cover(mut next, mut faces, mut known, mut s.hopeless, all_text(d)) { extra.push(x.clone()) }
                         for x in extra { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
                         s.e = engine.Editor.new(move d, move next, move faces)
-                        s.e.path = w.1.clone()
+                        s.e.path = if w.0 == "file.open" { w.1.clone() } else { "" }
+                        s.e.changed = w.0 == "file.copy"
+                        s.adopt_prefs()
                         s.e.today = today()
                         s.pics = Map.new()
                         s.files = Map.new()
                         s.drawable = []
                         s.scroll = 0.0
                         fonts = s.e.d.fonts.len()
-                        s.status = w.1.clone()
+                        s.status = if w.0 == "file.copy" { "This is a copy. Save as gives it a name" } else { w.1.clone() }
                     }
                 }
+            } else if w.0 == "file.printMarkup" {
+                let was = s.e.d.review
+                s.e.d.review = if s.given.yes("changes") { .All } else { .Final }
+                s.e.relayout()
+                s.status = match export(mut s, s.given.text("printer").trim().clone(), true) { .Ok(m) => m, .Err(m) => m }
+                s.e.d.review = was
+                s.e.relayout()
             } else if w.0 == "file.exportPdf" || w.0 == "file.print" {
                 s.status = match export(mut s, w.1, w.0 == "file.print") { .Ok(m) => m, .Err(m) => m }
             } else if needs_files(w.0) {
@@ -164,15 +205,21 @@ priv fn start() -> u8 needs { std.sys.Host, ui.WindowHost } {
                 let (anchor, caret) = (s.e.anchor, s.e.caret)
                 s.e.open_story(0u32)
                 if !w.1.is_empty() { s.e.path = w.1.clone() }
+                keep_version(s.e.path)
                 s.status = if save_as(mut s.e, s.e.path) is .Some(m) { "Not saved: $m" } else { s.e.changed = false; "Saved ${s.e.path}.${left_out(s.e.path)}" }
                 if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
             }
             r.invalidate(ui.app.MAIN)
         }
-        if !more { return 0u8 }
+        if !more {
+            // Nothing asks before a window closes, so what wasn't saved is kept to recover.
+            if s.e.changed { put_by(mut s.e) } else { let_go() }
+            return 0u8
+        }
         if first {
             first = false
             if !r.is_open(ui.app.MAIN) { std.sys.Stdio.eprintln("Can't open a window"); return 2u8 }
+            if s.e.spell.on { load_dictionaries(mut s.e); s.check_words() }
             let _ = r.send(mut s, ui.app.MAIN, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) })
         }
     }
@@ -350,8 +397,34 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), orders: [], typed: "", e: move e
+        story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), prefs: Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", e: move e
         scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", more: "", form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, marks: false, dark: false
     }
+}
+
+/// Takes up the settings kept between runs: keys, colours and what the editor follows.
+pub fn State.adopt_prefs(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    s.prefs.apply(mut s.e)
+    s.keys = Map.new()
+    for c in s.commands { if !c.key.is_empty() { s.keys.insert(c.key.clone(), c.id.clone()) } }
+    for x in s.prefs.all { if x.0.starts_with("key ") { s.keys.insert(x.0[4u64..x.0.len()].clone(), x.1.clone()) } }
+    if s.prefs.get("dark") == "yes" { s.dark = true }
+    if s.prefs.get("ruler") == "yes" { s.panes.ruler = true }
+}
+
+/// Long answers go to a panel of their own.
+pub fn State.settle_status(mut s: State) {
+    if (try s.status.find("\n")).ok() is .Some(at) { s.report = s.status.clone(); s.status = s.report[0u64..at].clone() }
+}
+
+/// Checks the words on the pages in view that changed since last time.
+pub fn State.check_words(mut s: State) {
+    if !s.e.spell.on || s.e.spell.books.is_empty() { return }
+    let all: Vec<u64> = []
+    if s.e.active != 0u32 { for i in 0..std.num.min(s.e.d.paras.len(), 400u64) { all.push(i) } } else {
+        let n = s.page_under(0.0)
+        while n < s.page_count() && !s.past(s.sheet(n)) { for x in s.e.l.pages[n].slices { all.push(x.para.to_u64()) }; n += 1u64 }
+    }
+    let _ = s.e.proofread(all)
 }

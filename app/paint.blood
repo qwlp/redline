@@ -258,6 +258,17 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
                 }
             }
             if li == 0u32 && !q.label.is_empty() { paint_label(s, mut v, paras[para], q, ox, top + ln.base * k, b) }
+            if live && s.window && s.e.spell.on && !s.e.spell.books.is_empty() {
+                for m in s.e.marked(para) {
+                    if m.1 <= ln.from || m.0 >= ln.to || m.1.to_u64() > paras[para].text.len() || (para == s.e.caret.para && m.1.to_u64() == s.e.caret.at && !s.e.has_selection()) { continue }
+                    let xa = l.x_at(s.e.d, s.e.book, para, li.to_u64(), std.num.max(m.0, ln.from).to_u64())
+                    let xb = l.x_at(s.e.d, s.e.book, para, li.to_u64(), std.num.min(m.1, ln.to).to_u64())
+                    let (x0, x1) = (ox + std.num.min(xa, xb) * k, ox + std.num.max(xa, xb) * k)
+                    let (x, up) = (x0, false)
+                    let step = std.num.max(1.5 * k, 1.5)
+                    while x < x1 { v.shape(paper.Shape { x, y: top + (ln.base + 1.8) * k + (if up { step * 0.6 } else { 0.0 }), w: std.num.min(step, x1 - x), h: std.num.max(0.7 * k, 1.0), fill: 0xe02020u32 }); x += step; up = !up }
+                }
+            }
             for fi in ln.first..ln.first + ln.count { paint_frag(s, mut v, paras[para], q, fi, ox, top + ln.base * k, b) }
             if ln.dash && ln.count > 0u32 {
                 let f = q.frags[(ln.first + ln.count - 1u32).to_u64()]

@@ -69,6 +69,9 @@ pub struct CharProps {
     pub object: u32 = 0u32
     /// Width of the letters as a percentage; 0 inherits.
     pub stretch: u32 = 0u32
+    /// Language, as `lang_code` packs it, and whether spelling is left unchecked.
+    pub lang: u32 = 0u32
+    pub unproofed: Tri = .Inherit
 }
 
 priv fn pick(top: u32, base: u32) -> u32 { if top == 0u32 { base } else { top } }
@@ -106,6 +109,8 @@ pub fn CharProps.over(top: CharProps, base: CharProps) -> CharProps {
         kept: pick(top.kept, base.kept)
         object: pick(top.object, base.object)
         stretch: pick(top.stretch, base.stretch)
+        lang: pick(top.lang, base.lang)
+        unproofed: top.unproofed.over(base.unproofed)
     }
 }
 
@@ -193,5 +198,24 @@ pub fn ParaProps.over(top: ParaProps, base: ParaProps) -> ParaProps {
 priv fn asian_over(top: u32, base: u32) -> u32 {
     let out: u32 = 0u32
     for i in 0..5u32 { let t = (top >> (i * 2u32)) & 3u32; out |= (if t != 0u32 { t } else { (base >> (i * 2u32)) & 3u32 }) << (i * 2u32) }
+    out
+}
+
+/// A language and country, such as `en-US`, in four bytes; `ODD_LANG` for one of another shape.
+pub fn lang_code(t: str) -> u32 {
+    if t.is_empty() { return 0u32 }
+    if !t.is_ascii() || (t.len() != 2u64 && t.len() != 5u64) { return ODD_LANG }
+    let low = std.text.lower(t)
+    let out: u32 = (low.byte(0u64).to_u32() << 24u32) | (low.byte(1u64).to_u32() << 16u32)
+    if t.len() == 5u64 { let up = std.text.upper(t); if t.byte(2u64) != '-' && t.byte(2u64) != '_' { return ODD_LANG }; out |= (up.byte(3u64).to_u32() << 8u32) | up.byte(4u64).to_u32() }
+    out
+}
+
+pub const ODD_LANG: u32 = 1u32
+
+pub fn lang_name(c: u32) -> str {
+    if c <= ODD_LANG { return "" }
+    let out = "${std.text.from_scalar(c >> 24u32)}${std.text.from_scalar((c >> 16u32) & 255u32)}"
+    if c & 0xffffu32 != 0u32 { out.push("-${std.text.from_scalar((c >> 8u32) & 255u32)}${std.text.from_scalar(c & 255u32)}") }
     out
 }

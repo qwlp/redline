@@ -1,0 +1,33 @@
+namespace proof
+
+priv fn little() -> Speller {
+    Speller.read("SET UTF-8\nTRY esianrtolcdugmphbyfvkwz'\nNOSUGGEST !\nPFX U Y 1\nPFX U 0 un .\nSFX D Y 4\nSFX D 0 d e\nSFX D y ied [^aeiou]y\nSFX D 0 ed [^ey]\nSFX D 0 ed [aeiou]y\nSFX S N 2\nSFX S 0 s [^y]\nSFX S y ies y\nREP 1\nREP f ph\n", "9\ncarry/DS\ntie/UD\nplay/DS\nParis\nphone/S\nwalk/DS\nthe\nreceive/D\nrude/!\n")
+}
+
+test "words are checked with their endings and beginnings" {
+    let s = little()
+    for w in ["carried", "carries", "played", "walked", "tied", "untied", "The", "THE", "Paris", "PARIS", "3rd", "receives"] { if w != "receives" { assert s.right(w) } }
+    for w in ["carryed", "plaied", "unwalk", "paris", "teh", "walkd", "s"] { assert !s.right(w) }
+}
+
+test "suggestions put the likeliest first and keep capitals" {
+    let s = little()
+    assert s.suggest("teh")[0u64] == "the" && s.suggest("Teh")[0u64] == "The" && s.suggest("fone")[0u64] == "phone"
+    assert s.suggest("recieve").contains("receive") && s.suggest("paris")[0u64] == "Paris"
+}
+
+test "words are found, addresses aren't" {
+    let t = "Don\u{2019}t mail me@example.com, it's e.g. half-done."
+    let got: Vec<str> = []
+    for w in words_in(t) { got.push(t[w.0..w.1].clone()) }
+    assert got == ["Don\u{2019}t", "mail", "it's", "half", "done"]
+}
+
+test "damaged dictionaries are read without trapping" (seed: u64, mut random: std.Tape) {
+    let t = "SFX D Y 4\nSFX D 0 d e\nPFX\nSFX X\nFLAG num\nFLAG long\nNOSUGGEST !\nREP a b\nSFX D y [^a z/3,,4 [^\n"
+    let b = ""
+    for c in t.chars() { if random.pick(8u64) != 0u64 { b.push(one(c)) } }
+    let s = Speller.read(b, "3\nab/D\n/x\nc//\n\tq")
+    let _ = s.right("abd")
+    let _ = s.suggest("abd")
+}

@@ -170,7 +170,7 @@ priv fn letters(s: State, a: doc.Drawing, w: f32, h: f32) -> paper.Path {
 }
 
 /// Adds one curve of a glyph, turned to run down the page.
-priv fn trace(mut p: paper.Path, l: font.Loop, dx: f32, z: f32) {
+pub fn trace(mut p: paper.Path, l: font.Loop, dx: f32, z: f32) {
     let n = l.points.len()
     if n < 2u64 { return }
     if l.cubic {

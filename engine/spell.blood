@@ -1,0 +1,261 @@
+/// Spelling, and small corrections while typing.
+namespace engine
+
+pub struct Spell {
+    /// Whether mistakes are marked, and whether dictionaries were looked for.
+    pub on: bool, pub tried: bool
+    /// Dictionaries by packed language.
+    pub books: Vec<(u32, proof.Speller)>
+    /// Words to leave alone, here and always.
+    pub ignored: Vec<str>, pub own: Vec<str>
+    /// Mistakes found, by a paragraph's revision.
+    seen: Map<u64, Vec<(u32, u32)>>
+}
+
+pub fn Spell.new() -> Spell { Spell { on: true, tried: false, books: [], ignored: [], own: [], seen: Map.new() } }
+
+pub fn Spell.forget(mut s: Spell) { s.seen.clear() }
+
+/// The language text is in where nothing says so.
+pub fn Editor.tongue(e: Editor) -> u32 { if e.d.default_chars.lang != 0u32 { e.d.default_chars.lang } else { doc.lang_code("en-US") } }
+
+/// The dictionary for a language: its own, or another country's.
+priv fn Editor.book_for(e: Editor, lang: u32) -> Option<u64> {
+    let near: Option<u64> = .None
+    for i in 0..e.spell.books.len() { if e.spell.books[i].0 == lang { return .Some(i) }; if e.spell.books[i].0 >> 16u32 == lang >> 16u32 { near = .Some(i) } }
+    near
+}
+
+/// Misspelled words in a paragraph.
+pub fn Editor.mistakes(e: Editor, para: u64) -> Vec<(u32, u32)> {
+    let p: view doc.Para = e.d.paras[para]
+    let out: Vec<(u32, u32)> = []
+    if e.spell.books.is_empty() || p.text.is_empty() { return out }
+    let usual = e.tongue()
+    let sp: u64 = 0u64
+    let known: Option<(u32, Option<u64>)> = .None
+    for w in proof.words_in(p.text) {
+        while sp + 1u64 < p.spans.len() && p.spans[sp].end.to_u64() <= w.0 { sp += 1u64 }
+        let c = e.d.resolve_text(p.spans[sp].format, p)
+        if c.unproofed is .On || c.object != 0u32 || c.del != 0u32 || c.hidden is .On { continue }
+        let lang = if c.lang == 0u32 { usual } else { c.lang }
+        let at = if known is .Some(k) { if k.0 == lang { k.1 } else { e.book_for(lang) } } else { e.book_for(lang) }
+        known = .Some((lang, at))
+        let .Some(b) = at else { continue }
+        let t: view str = p.text[w.0..w.1]
+        if e.spell.books[b].1.right(t) { continue }
+        if e.spell.own.contains(t) || e.spell.ignored.contains(t) || e.spell.own.contains(std.text.lower(t)) { continue }
+        out.push((w.0.to_u32(), w.1.to_u32()))
+    }
+    out
+}
+
+/// Looks through paragraphs that haven't been since they last changed. Returns whether any was new.
+pub fn Editor.proofread(mut e: Editor, paras: Vec<u64>) -> bool {
+    let any = false
+    for i in paras {
+        let rev = e.d.paras[i].rev
+        if e.spell.seen.lookup(rev) is .Some(_) { continue }
+        let m = e.mistakes(i)
+        if e.spell.seen.len() > 20000u64 { e.spell.seen.clear() }
+        if !m.is_empty() { any = true }
+        e.spell.seen.insert(rev, move m)
+    }
+    any
+}
+
+/// What `proofread` found in a paragraph.
+pub fn Editor.marked(e: Editor, para: u64) -> Vec<(u32, u32)> { let m: Vec<(u32, u32)> = e.spell.seen.lookup(e.d.paras[para].rev) ?? []; m }
+
+/// Selects the next misspelled word from the caret on, going round once.
+pub fn Editor.next_mistake(mut e: Editor) -> bool {
+    let n = e.d.paras.len()
+    let from = e.range().0
+    for k in 0..n + 1u64 {
+        let i = (from.para + k) % n
+        for m in e.mistakes(i) {
+            if (k == 0u64 && m.0.to_u64() < from.at) || (k == n && m.0.to_u64() >= from.at) { continue }
+            e.anchor = doc.Pos { para: i, at: m.0.to_u64() }
+            e.set_caret(doc.Pos { para: i, at: m.1.to_u64() }, true)
+            return true
+        }
+    }
+    false
+}
+
+/// Better spellings for the selected word.
+pub fn Editor.guesses(e: Editor) -> Vec<str> {
+    let (a, b) = e.range()
+    if a.para != b.para || a == b { return [] }
+    let c = e.d.resolve_text(e.d.paras[a.para].format_at(a.at), e.d.paras[a.para])
+    match e.book_for(if c.lang == 0u32 { e.tongue() } else { c.lang }) { .Some(i) => e.spell.books[i].1.suggest(e.selected_text()), .None => [] }
+}
+
+pub fn Editor.run_spelling(mut e: Editor, a: Args) -> Result<str, str> {
+    if e.spell.books.is_empty() { return .Err("No spelling dictionary is installed. Install a Hunspell one, such as hunspell-en_us") }
+    let action = a.text("action")
+    if action.is_empty() || action == "list" {
+        let out = ""
+        let n: u64 = 0u64
+        for i in 0..e.d.paras.len() { for m in e.mistakes(i) {
+            n += 1u64
+            if n > 200u64 { continue }
+            let w = e.d.paras[i].text[m.0.to_u64()..m.1.to_u64()].clone()
+            let near = match e.book_for(e.tongue()) { .Some(b) => e.spell.books[b].1.suggest(w), .None => [] }
+            out.push("\n$w")
+            for k in 0..std.num.min(near.len(), 3u64) { out.push("${if k == 0u64 { ": " } else { ", " }}${near[k]}") }
+        } }
+        return .Ok(if n == 0u64 { "No spelling mistakes" } else { "$n words not in the dictionary$out" })
+    }
+    // The command works on the mistake at the selection, or the next one.
+    if !e.next_mistake() { return .Ok("No spelling mistakes") }
+    let word = e.selected_text()
+    let to = a.text("with").clone()
+    match action {
+        "change" | "change all" => {
+            if to.is_empty() { return .Err("Type what $word should be") }
+            if action == "change" { e.insert(to) } else {
+                let n: u64 = 0u64
+                let here = e.caret
+                for i in 0..e.d.paras.len() { let all = e.mistakes(i); for k in 0..all.len() { let m = all[all.len() - 1u64 - k]; if e.d.paras[i].text[m.0.to_u64()..m.1.to_u64()] == word { e.anchor = doc.Pos { para: i, at: m.0.to_u64() }; e.caret = doc.Pos { para: i, at: m.1.to_u64() }; e.insert(to); n += 1u64 } } }
+                e.join_steps(n)
+                e.set_caret(doc.Pos { para: here.para, at: std.num.min(here.at, e.d.paras[here.para].text.len()) }, false)
+                return .Ok("Changed $n")
+            }
+        }
+        "ignore" => e.set_caret(e.range().1, false)
+        "ignore all" => { e.spell.ignored.push(word); e.spell.forget(); e.set_caret(e.range().1, false) }
+        "add to dictionary" => { e.spell.own.push(word); e.spell.forget(); e.set_caret(e.range().1, false) }
+        _ => return .Err("Choose what to do with $word")
+    }
+    done()
+}
+
+/// Changes `[from, to)` in the caret's paragraph, as a step of its own, and keeps the caret in place.
+priv fn Editor.mend(mut e: Editor, from: u64, to: u64, now: str) {
+    let p = e.caret.para
+    let back = e.d.paras[p].text.len() - e.caret.at
+    e.seal()
+    e.anchor = doc.Pos { para: p, at: from }
+    e.caret = doc.Pos { para: p, at: to }
+    let end = to == e.d.paras[p].text.len() - back
+    e.insert(now)
+    e.seal()
+    if !end || back > 0u64 { e.set_caret(doc.Pos { para: p, at: e.d.paras[p].text.len() - back }, false) }
+}
+
+priv const SHORT: str = " etc vs mr mrs ms dr st no fig approx dept est inc ltd jr sr prof e.g i.e a.m p.m cf al ca "
+
+/// Whether a sentence starts at `at`.
+priv fn opens_sentence(t: str, at: u64) -> bool {
+    let i = at
+    while i > 0u64 && t.byte(i - 1u64) == 32u8 { i -= 1u64 }
+    if i == 0u64 { return true }
+    if i == at { return false }
+    let b = t.byte(i - 1u64)
+    if b == '!' || b == '?' { return true }
+    if b != '.' { return false }
+    let from = i - 1u64
+    while from > 0u64 && t.byte(from - 1u64) > 32u8 { from -= 1u64 }
+    let word = std.text.lower(t[from..i - 1u64])
+    word.len() > 1u64 && !SHORT.contains(" $word ") && !word.ends_with(".")
+}
+
+/// Types text the way a person does, putting small mistakes right as each word ends.
+pub fn Editor.type_text(mut e: Editor, text: str) {
+    if e.locked("text.insert") is .Some(_) { return }
+    e.note_typing(text)
+    if text.len() != 1u64 { e.insert(text); return }
+    let b = text.byte(0u64)
+    if (b == 34u8 || b == 39u8) && e.habits.quotes {
+        let before: u32 = 0u32
+        let c = e.range().0
+        for ch in e.d.paras[c.para].text[0u64..c.at].chars() { let u: u32 = ch; before = u }
+        e.insert(text)
+        let at = e.caret.at
+        if at > 0u64 && e.d.paras[e.caret.para].text.byte(at - 1u64) == b { e.mend(at - 1u64, at, proof.quote(b.to_u32(), before)) }
+        return
+    }
+    e.insert(text)
+    if b == 32u8 || b == '.' || b == ',' || b == ';' || b == ':' || b == '!' || b == '?' || b == ')' { e.finish_word(b == 32u8, 1u64) }
+}
+
+/// Looks at the word that ends `gap` bytes before the caret.
+pub fn Editor.finish_word(mut e: Editor, spaced: bool, gap: u64) {
+    let p = e.caret.para
+    if e.caret.at < gap || e.d.paras[p].text.len() < e.caret.at { return }
+    let end = e.caret.at - gap
+    let t = e.d.paras[p].text.clone()
+    let h: proof.Habits = proof.Habits { slips: e.habits.slips, capitals: e.habits.capitals, quotes: e.habits.quotes, signs: e.habits.signs, lists: e.habits.lists, ordinals: e.habits.ordinals, own: e.habits.own.clone(), never: e.habits.never.clone() }
+    let from = end
+    while from > 0u64 && t.byte(from - 1u64) > 32u8 { from -= 1u64 }
+    if from == end { return }
+    let whole = t[from..end].clone()
+    if spaced {
+        if h.lists && from == 0u64 && e.d.paras[p].text.len() == end + gap && !(e.d.level_of(e.d.resolve_at(p)) is .Some(_)) {
+            let kind = match whole.clone() { "*" | "-" | "\u{2022}" => "para.bullets", "1." | "1)" => "para.numbering", _ => "" }
+            if !kind.is_empty() {
+                e.seal()
+                e.anchor = doc.Pos { para: p, at: 0u64 }
+                e.erase(false, false)
+                let _ = e.run_as_is(kind, Args.none())
+                if e.active == 0u32 || !e.undo.is_empty() { e.join_steps(2u64) }
+                return
+            }
+        }
+        if h.fix(whole) is .Some(now) {
+            // A plain word still has its capital to be looked at below.
+            let first = whole.byte(0u64) | 32u8
+            if now != whole && (first < 'a' || first > 'z') { e.mend(from, end, now); return }
+        }
+        if h.ordinals && whole.len() >= 3u64 && whole.byte(0u64) >= '0' && whole.byte(0u64) <= '9' {
+            let n = whole.len()
+            let digits = true
+            for i in 0..n - 2u64 { let b = whole.byte(i); if b < '0' || b > '9' { digits = false } }
+            let tail = whole[n - 2u64..n].clone()
+            if digits && (tail == "st" || tail == "nd" || tail == "rd" || tail == "th") {
+                let caret = e.caret
+                e.seal()
+                e.anchor = doc.Pos { para: p, at: end - 2u64 }
+                e.caret = doc.Pos { para: p, at: end }
+                e.format(doc.CharProps { vert: .Super })
+                e.set_caret(caret, false)
+                e.pending = .Some(e.d.intern(doc.CharProps { vert: .Base, ..e.d.formats[e.format_here().to_u64()] }))
+                return
+            }
+        }
+    }
+    // The letters just before the end, without a bracket or quote in front.
+    let at = from
+    while at < end && !(t.byte(at) >= 128u8 || (t.byte(at) | 32u8) >= 'a' && (t.byte(at) | 32u8) <= 'z') { at += 1u64 }
+    if at >= end || (at > from && t.byte(at) >= 128u8) { return }
+    let word = t[at..end].clone()
+    let now = h.fix(word) ?? word.clone()
+    if h.capitals && !now.is_empty() {
+        let b: [u8] = now
+        let n = b.len
+        if b[0u64] >= 'a' && b[0u64] <= 'z' && opens_sentence(t, from) && now != "i.e" && now != "e.g" {
+            let odd = false
+            for c in b { if (c >= 'A' && c <= 'Z') || c == '.' || c == '@' || c == '/' || c == '_' { odd = true } }
+            if !odd { now = "${std.text.upper(now[0u64..1u64])}${now[1u64..n]}" }
+        } else if n >= 4u64 && b[0u64] >= 'A' && b[0u64] <= 'Z' && b[1u64] >= 'A' && b[1u64] <= 'Z' {
+            let rest = true
+            for i in 2u64..n { if b[i] < 'a' || b[i] > 'z' { rest = false } }
+            if rest { now = "${now[0u64..1u64]}${std.text.lower(now[1u64..2u64])}${now[2u64..n]}" }
+        }
+    }
+    if now != word { e.mend(at, end, now) }
+}
+
+/// Keeps typed text for a macro being recorded.
+priv fn Editor.note_typing(mut e: Editor, text: str) {
+    let .Some(old) = e.recording.clone() else { return }
+    let all = move old
+    let t = text.replace("\\", "\\\\").replace(";", "\\;").replace("\n", "\\n")
+    let n = all.len()
+    if n > 0u64 && all[n - 1u64].starts_with("text.insert text=") { all[n - 1u64].push(t) } else { all.push("text.insert text=$t") }
+    e.recording = .Some(move all)
+}
+
+/// Grows with every change, to tell whether there were any.
+pub fn Editor.edits(e: Editor) -> u64 { e.undo.len() + e.group * 1000u64 + (if e.undo.is_empty() { 0u64 } else { e.d.paras[std.num.min(e.caret.para, e.d.paras.len() - 1u64)].rev * 7u64 }) }

@@ -1,0 +1,194 @@
+/// Restrictions on editing, and checks before a document is handed on.
+namespace engine
+
+priv const LOOKS: [str; 22] = ["caret.", "select.", "view.", "outline.show", "outline.expand", "outline.collapse", "file.", "tools.", "edit.find", "edit.goto", "edit.copy", "edit.goBack", "edit.undo", "edit.redo", "review.restrict", "review.wordCount", "review.next", "review.previous", "review.markup", "review.comments", "review.showMarkup", "review.readAloud"]
+
+/// Why a command isn't allowed now, if it isn't.
+pub fn Editor.locked(e: Editor, id: str) -> Option<str> {
+    let g = e.d.guard
+    if g is .Open { return .None }
+    for l in LOOKS { if id.starts_with(l) && id != "file.inspect" { return .None } }
+    match g {
+        .Comments => if id.contains("omment") || id == "review.reply" || (e.active != 0u32 && e.d.stories[e.active.to_u64()].kind is .Comment) { return .None } else { .Some("Only comments are allowed in this document") }
+        .Changes => if id.starts_with("review.accept") || id.starts_with("review.reject") || id == "review.trackChanges" || id == "review.compare" { .Some("Changes in this document are tracked, and can't be settled while it is restricted") } else { .None }
+        .Forms => if id.starts_with("developer.fill") { .None } else { .Some("Only the form's fields can be filled in") }
+        _ => .Some("This document can only be read. Review > Restrict editing changes that")
+    }
+}
+
+/// The password check the format keeps, or nothing if it isn't one of ours to make.
+priv fn hashed(password: str, salt: Vec<u8>, spins: u32) -> str {
+    let first: Vec<u8> = []
+    for b in salt { first.push(b) }
+    for c in password.chars() { let u: u32 = c; if u < 0x10000u32 { first.push((u & 255u32).to_u8()); first.push((u >> 8u32).to_u8()) } else { let v = u - 0x10000u32; for x in [0xd800u32 + (v >> 10u32), 0xdc00u32 + (v & 1023u32)] { first.push((x & 255u32).to_u8()); first.push((x >> 8u32).to_u8()) } } }
+    let h = std.crypto.sha512(first.view_of())
+    let buf: Vec<u8> = []
+    for b in h { buf.push(b) }
+    for _ in 0..4 { buf.push(0u8) }
+    for i in 0..spins {
+        for k in 0..4u32 { buf[64u64 + k.to_u64()] = ((i >> (k * 8u32)) & 255u32).to_u8() }
+        let x = std.crypto.sha512(buf.view_of())
+        for k in 0..64u64 { buf[k] = x[k] }
+    }
+    plain64(buf[0u64..64u64])
+}
+
+/// `salt` is fresh random bytes.
+pub fn Editor.restrict(mut e: Editor, a: Args, salt: Vec<u8>) -> Result<str, str> {
+    let word = a.text("password")
+    let lock = e.d.guard_lock.clone()
+    if !(e.d.guard is .Open) && !lock.is_empty() {
+        let parts = lock.split("|")
+        if parts.len() != 3u64 { return .Err("This document was restricted with a kind of password WordCraft can't check") }
+        let old = std.enc.base64_decode_vec(parts[1u64], .Standard) catch { std.Malformed { .. } => [] }
+        let spins = std.num.min((try std.num.parse_u64(parts[2u64])).ok() ?? 0u64, 10000000u64).to_u32()
+        if word.is_empty() { return .Err("Type the password this document was restricted with") }
+        if hashed(word, old, spins) != parts[0u64] { return .Err("That isn't the password") }
+    }
+    let kind: doc.Guard = match a.text("allow") { "reading only" => .Reading, "comments" => .Comments, "tracked changes" => .Changes, "filling in forms" => .Forms, _ => .Open }
+    let old = e.d.look()
+    e.d.guard = kind
+    e.d.guard_lock = if kind is .Open || (word.is_empty() && lock.is_empty()) { "" } else if !lock.is_empty() { lock.clone() } else { "${hashed(word, salt, 100000u32)}|${plain64(salt.view_of())}|100000" }
+    e.d.settings_changed = true
+    if kind is .Changes { e.d.track = true }
+    e.looked(move old)
+    .Ok(match kind { .Open => "Anyone can edit again", .Reading => "Reading only", .Comments => "Only comments are allowed", .Changes => "Every change is tracked", .Forms => "Only forms can be filled in" })
+}
+
+priv fn Editor.hidden_text(e: Editor) -> u64 {
+    let n: u64 = 0u64
+    for p in e.d.paras { let from: u64 = 0u64; for s in p.spans { if e.d.resolve_text(s.format, p).hidden is .On && s.end.to_u64() > from { n += 1u64 }; from = s.end.to_u64() } }
+    n
+}
+
+priv fn Editor.drop_hidden(mut e: Editor) {
+    let made: Vec<doc.Para> = []
+    for p in e.d.paras {
+        let q = p.cut(0u64, 0u64)
+        q.spans.clear()
+        let from: u64 = 0u64
+        for s in p.spans { let z = s.end.to_u64(); if z > from && !(e.d.resolve_text(s.format, p).hidden is .On) { doc.join(mut q, p.cut(from, z)) }; from = z }
+        if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: 0u32 }) }
+        q.props = p.props
+        made.push(move q)
+    }
+    let n = made.len()
+    e.put(0u64, n, move made)
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+}
+
+/// What else is in the file besides what is read, and taking it out.
+pub fn Editor.inspect(mut e: Editor, a: Args) -> Result<str, str> {
+    e.open_story(0u32)
+    let what = a.text("remove").clone()
+    let all = what == "everything"
+    if all || what == "comments" { let _ = e.run_as_is("review.deleteComment", Args.none().with("which", "all")) }
+    if all || what == "changes" { let _ = e.run_as_is("review.acceptAll", Args.none()) }
+    if all || what == "properties" { let old = e.d.look(); e.d.about = ["", "", "", "", "", ""]; e.d.about_changed = true; e.looked(move old) }
+    if (all || what == "hidden text") && e.hidden_text() > 0u64 { e.drop_hidden() }
+    if all || what == "headers and footers" {
+        let here = e.caret
+        for i in 0..e.d.paras.len() { if e.d.paras[i].props.section != 0u32 || i + 1u64 == e.d.paras.len() { e.set_caret(doc.Pos { para: i, at: 0u64 }, false); let s = e.d.section_at(i); if s.heads != [0u32, 0u32, 0u32, 0u32, 0u32, 0u32] { s.heads = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32]; e.set_section(s) } } }
+        e.set_caret(here, false)
+    }
+    let notes: u64 = 0u64
+    let heads: u64 = 0u64
+    for i in 1..e.d.stories.len() { match e.d.stories[i].kind { .Comment => notes += 1u64, _ => {} } }
+    for i in 0..e.d.paras.len() { if e.d.paras[i].props.section != 0u32 || i + 1u64 == e.d.paras.len() { for h in e.d.section_at(i).heads { if h != 0u32 { heads += 1u64 } } } }
+    let marks: u64 = 0u64
+    for p in e.d.paras { for s in p.spans { let c = e.d.formats[s.format.to_u64()]; if c.ins != 0u32 || c.del != 0u32 { marks += 1u64 } }; if p.props.ins != 0u32 || p.props.del != 0u32 { marks += 1u64 } }
+    let shown: u64 = 0u64
+    for p in e.d.paras { for s in p.spans { let o = e.d.formats[s.format.to_u64()].object; if o != 0u32 && e.d.objects[o.to_u64()].kind is .Note && e.d.objects[o.to_u64()].label.is_empty() { shown += 1u64 } } }
+    let _ = shown
+    let who = ""
+    for i in 0..6u64 { if !e.d.about[i].is_empty() { who.push("${if who.is_empty() { "" } else { ", " }}${doc.ABOUT[i]}: ${e.d.about[i]}") } }
+    .Ok("${if what.is_empty() || what == "nothing" { "In this file" } else { "Removed. What is left" }}\nTracked changes: $marks\nProperties: ${if who.is_empty() { "none" } else { who }}\nHidden text: ${e.hidden_text()} pieces\nHeaders and footers: $heads\nComments in the file: ${if all || what == "comments" { 0u64 } else { notes }}")
+}
+
+/// Things that make a document hard to use with a screen reader or poor sight.
+pub fn Editor.accessible(e: Editor) -> str {
+    let out = ""
+    let n: u64 = 0u64
+    let last: u32 = 0u32
+    let blank: u64 = 0u64
+    for i in 0..e.d.paras.len() {
+        let p: view doc.Para = e.d.paras[i]
+        let r = e.d.resolve_at(i)
+        if r.outline > 0u32 && r.outline < 10u32 && !p.text.trim().is_empty() {
+            if last != 0u32 && r.outline > last + 1u32 { n += 1u64; out.push("\nThe heading \"${p.text.trim()}\" skips from level $last to ${r.outline}") }
+            last = r.outline
+        }
+        if p.text.is_empty() && p.cell == 0u32 { blank += 1u64; if blank == 3u64 { n += 1u64; out.push("\nEmpty paragraphs are used for space before paragraph ${i + 2u64}. Use spacing or a page break") } } else { blank = 0u64 }
+        let from: u64 = 0u64
+        for s in p.spans {
+            let z = s.end.to_u64()
+            let c = e.d.resolve_text(s.format, p)
+            if c.object != 0u32 { let o: view doc.Object = e.d.objects[c.object.to_u64()]; if o.kind is .Inline | .Block && o.w > 0.0 && o.alt.is_empty() { n += 1u64; out.push("\nA picture or object in paragraph ${i + 1u64} has no description") } } else if z > from && c.color & doc.COLOR_SET != 0u32 && !p.text[from..z].trim().is_empty() {
+                let paper = if c.highlight & doc.COLOR_SET != 0u32 { c.highlight } else if c.shade & doc.COLOR_SET != 0u32 { c.shade } else if r.shade & doc.COLOR_SET != 0u32 { r.shade } else if p.cell != 0u32 && e.d.cell_look(p.cell).1 & doc.COLOR_SET != 0u32 { e.d.cell_look(p.cell).1 } else if e.d.page_color & doc.COLOR_SET != 0u32 { e.d.page_color } else { 0xffffffu32 }
+                if contrast(c.color, paper) < 4.5 { n += 1u64; if n < 60u64 { out.push("\n\"${short_of(p.text[from..z])}\" is hard to read against its background") } }
+            }
+            from = z
+        }
+    }
+    for t in 1..e.d.tables.len() {
+        let used = false
+        for p in e.d.paras { if p.cell != 0u32 && e.d.cells[p.cell.to_u64()].table.to_u64() == t { used = true; break } }
+        if used && !e.d.tables[t].rows.is_empty() && !e.d.tables[t].rows[0u64].header { n += 1u64; out.push("\nA table has no header row") }
+    }
+    if e.d.about[0u64].is_empty() { n += 1u64; out.push("\nThe document has no title in its properties") }
+    if n == 0u64 { "No accessibility problems found" } else { "$n things to look at$out" }
+}
+
+pub fn short_of(t: str) -> str { let out = ""; let n: u64 = 0u64; for c in t.trim().chars() { if n >= 40u64 { out.push("…"); break }; out.push(proof.one(c)); n += 1u64 }; out }
+
+priv fn light(c: u32) -> f64 {
+    let part: [f64; 3] = [0.2126, 0.7152, 0.0722]
+    let sum: f64 = 0.0
+    for i in 0..3u64 {
+        let v = ((c >> ((2u64 - i).to_u32() * 8u32)) & 255u32).to_f64() / 255.0
+        sum += part[i] * (if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) })
+    }
+    sum
+}
+
+/// How far apart two colours are in lightness, from 1 to 21.
+pub fn contrast(a: u32, b: u32) -> f64 { let (x, y) = (light(a), light(b)); (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05) }
+
+/// What in the document other programs, or this one, treat differently.
+pub fn Editor.compatible(e: Editor) -> str {
+    let boxes: Map<str, u32> = Map.new()
+    for p in e.d.paras { for s in p.spans { let o = e.d.formats[s.format.to_u64()].object; if o != 0u32 { let q: view doc.Object = e.d.objects[o.to_u64()]; if q.kind is .Block || (q.kind is .Inline && q.w <= 0.0 && !q.label.is_empty()) { boxes.insert(q.label.clone(), (boxes.lookup(q.label) ?? 0u32) + 1u32) } } } }
+    let out = ""
+    for k in boxes.keys_view() { out.push("\n$k: ${boxes.lookup(k) ?? 0u32}, kept in the file but shown here as a box") }
+    if !e.d.modern { out.push("\nMade for Word 2010 or earlier: tables line up by their text, as they did then") }
+    if e.d.sum_gaps { out.push("\nSpace after one paragraph and before the next is added up, as old versions did") }
+    if out.is_empty() { "Nothing in this document is treated differently here" } else { "Treated differently here$out" }
+}
+
+/// How the text reads: sentence and word lengths, and the Flesch scores.
+pub fn Editor.reading(e: Editor) -> str {
+    let (words, sentences, beats) = (0u64, 0u64, 0u64)
+    for p in e.d.paras {
+        let any = false
+        for w in proof.words_in(p.text) {
+            any = true
+            words += 1u64
+            let t = std.text.lower(p.text[w.0..w.1])
+            let (n, on) = (0u64, false)
+            for i in 0..t.len() { let b = t.byte(i); let v = b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' || b == 'y'; if v && !on { n += 1u64 }; on = v }
+            if t.ends_with("e") && n > 1u64 && !t.ends_with("le") { n -= 1u64 }
+            beats += std.num.max(n, 1u64)
+        }
+        if !any { continue }
+        let (n, on) = (0u64, false)
+        for i in 0..p.text.len() { let b = p.text.byte(i); let stop = b == '.' || b == '!' || b == '?'; if on && b == 32u8 { n += 1u64 }; on = stop }
+        sentences += n + 1u64
+    }
+    if words == 0u64 { return "There is nothing to read yet" }
+    let (a, b) = (words.to_f64() / sentences.to_f64(), beats.to_f64() / words.to_f64())
+    "$words words in $sentences sentences, ${one_place(a)} words each\nReading ease: ${one_place(206.835 - 1.015 * a - 84.6 * b)} of 100, where more is easier\nSchool grade: ${one_place(std.num.max(0.39 * a + 11.8 * b - 15.59, 0.0))}"
+}
+
+priv fn one_place(v: f64) -> str { let n = std.f64.round(v * 10.0).to_i64(); let m = std.num.max(n, 0i64 - n); "${if n < 0i64 { "-" } else { "" }}${m / 10i64}.${m % 10i64}" }
+
+priv fn plain64(b: [u8]) -> str { std.enc.base64_str(b, .Standard) }

@@ -1,0 +1,290 @@
+/// Checks spelling with the dictionaries installed on the system, in the Hunspell format.
+namespace proof
+
+priv struct Affix { flag: u32, prefix: bool, crosses: bool, strip: str, add: str
+    /// What the stem must begin or end with: per letter, whether the set is one to avoid, and the set.
+    shape: Vec<(bool, str)> }
+
+pub struct Speller {
+    /// Words with their flags.
+    pub words: Map<str, Vec<u32>>
+    affixes: Vec<Affix>
+    /// Suffixes by the last byte they add, prefixes by the first; those that add nothing are under 0.
+    tails: Map<u32, Vec<u32>>
+    heads: Map<u32, Vec<u32>>
+    /// Common mistakes and what was meant.
+    swaps: Vec<(str, str)>
+    letters: str
+    long: bool, numbers: bool
+    hidden: u32, partial: u32, needy: u32, banned: u32
+}
+
+/// What a flag field names, in whichever of the format's notations the dictionary uses.
+priv fn Speller.flags(s: Speller, t: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if s.numbers { for p in t.split(",") { if number(p.trim()) is .Some(n) { out.push((n & 0xffffffu64).to_u32()) } }; return out }
+    if s.long {
+        let b: [u8] = t
+        let i: u64 = 0u64
+        while i + 1u64 < b.len { out.push(b[i].to_u32() * 256u32 + b[i + 1u64].to_u32()); i += 2u64 }
+        return out
+    }
+    for c in t.chars() { let u: u32 = c; out.push(u) }
+    out
+}
+
+pub fn one(c: u32) -> str { std.text.from_scalar(c) }
+
+priv fn number(t: str) -> Option<u64> { (try std.num.parse_u64(t)).ok() }
+
+priv fn words_of(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in line.split(" ") { for b in a.split("\t") { let t = b.trim(); if !t.is_empty() { out.push(t.clone()) } } }
+    out
+}
+
+priv fn shape_of(t: str) -> Vec<(bool, str)> {
+    let out: Vec<(bool, str)> = []
+    if t == "." { return out }
+    let set = ""
+    let inside = false
+    let not = false
+    for c in t.chars() {
+        let u: u32 = c
+        if u == 91u32 { inside = true; not = false; set = ""; continue }
+        if u == 93u32 { inside = false; out.push((not, std.mem.take(mut set))); continue }
+        if inside && u == 94u32 && set.is_empty() { not = true; continue }
+        if inside { set.push(one(c)) } else if u == 46u32 { out.push((true, "")) } else { out.push((false, one(c))) }
+    }
+    out
+}
+
+/// Reads a dictionary from the text of its `.aff` and `.dic` files.
+pub fn Speller.read(aff: str, dic: str) -> Speller {
+    let s = Speller { words: Map.new(), affixes: [], tails: Map.new(), heads: Map.new(), swaps: [], letters: "abcdefghijklmnopqrstuvwxyz'", long: false, numbers: false, hidden: 0u32, partial: 0u32, needy: 0u32, banned: 0u32 }
+    for line in aff.split("\n") {
+        if line.is_empty() || line.starts_with("#") { continue }
+        let w = words_of(line)
+        if w.len() < 2u64 { continue }
+        match w[0u64].clone() {
+            "FLAG" => { s.long = w[1u64] == "long"; s.numbers = w[1u64] == "num" }
+            "TRY" => s.letters = w[1u64].clone()
+            "NOSUGGEST" => s.hidden = s.flags(w[1u64])[0u64]
+            "ONLYINCOMPOUND" => s.partial = s.flags(w[1u64])[0u64]
+            "NEEDAFFIX" => s.needy = s.flags(w[1u64])[0u64]
+            "FORBIDDENWORD" => s.banned = s.flags(w[1u64])[0u64]
+            "REP" => if w.len() >= 3u64 { s.swaps.push((w[1u64].clone(), w[2u64].replace("_", " "))) }
+            "PFX" | "SFX" => {
+                let f = s.flags(w[1u64])
+                if f.is_empty() || w.len() < 4u64 { continue }
+                let prefix = w[0u64] == "PFX"
+                // The heading of a group says whether it goes with affixes at the other end.
+                if w.len() == 4u64 && (w[2u64] == "Y" || w[2u64] == "N") && number(w[3u64]) is .Some(_) {
+                    s.affixes.push(Affix { flag: f[0u64], prefix, crosses: w[2u64] == "Y", strip: "", add: "\u{0}", shape: [] })
+                    continue
+                }
+                let crosses = false
+                for a in s.affixes { if a.flag == f[0u64] && a.prefix == prefix { crosses = a.crosses; break } }
+                let strip = if w[2u64] == "0" { "" } else { w[2u64].clone() }
+                let parts = w[3u64].split("/")
+                let add = if parts[0u64] == "0" { "" } else { parts[0u64].clone() }
+                let key: u32 = if add.is_empty() { 0u32 } else if prefix { add.byte(0u64).to_u32() } else { add.byte(add.len() - 1u64).to_u32() }
+                let ix = s.affixes.len().to_u32()
+                s.affixes.push(Affix { flag: f[0u64], prefix, crosses, strip, add, shape: if w.len() > 4u64 { shape_of(w[4u64]) } else { [] } })
+                if prefix { let l = s.heads.lookup(key) ?? []; let m = l.clone(); m.push(ix); s.heads.insert(key, move m) } else { let l = s.tails.lookup(key) ?? []; let m = l.clone(); m.push(ix); s.tails.insert(key, move m) }
+            }
+            _ => {}
+        }
+    }
+    let first = true
+    for raw in dic.split("\n") {
+        if first { first = false; continue }
+        let line = raw.trim()
+        if line.is_empty() { continue }
+        // Facts about the word may follow a tab; a slash starts the flags.
+        let end = (try line.find("\t")).ok() ?? line.len()
+        let slash = (try line.find("/")).ok() ?? end
+        let at = std.num.min(slash, end)
+        if at == 0u64 { continue }
+        let word = line[0u64..at].clone()
+        let f = if slash < end { s.flags(line[slash + 1u64..end].trim()) } else { [] }
+        if s.words.lookup(word) is .Some(old) { for x in old { f.push(x) } }
+        s.words.insert(word, move f)
+    }
+    s
+}
+
+priv fn fits(shape: Vec<(bool, str)>, stem: str, prefix: bool) -> bool {
+    if shape.is_empty() { return true }
+    let all: Vec<str> = []
+    for c in stem.chars() { all.push(one(c)) }
+    if all.len() < shape.len() { return false }
+    let from = if prefix { 0u64 } else { all.len() - shape.len() }
+    for i in 0..shape.len() { if shape[i].1.contains(all[from + i]) == shape[i].0 && !(shape[i].0 && shape[i].1.is_empty()) { return false } }
+    true
+}
+
+priv fn Speller.usable(s: Speller, f: Vec<u32>) -> bool { !((s.partial != 0u32 && f.contains(s.partial)) || (s.banned != 0u32 && f.contains(s.banned))) }
+
+/// Whether taking a suffix off leaves a word that takes it. `also` is a prefix it must take too.
+priv fn Speller.by_suffix(s: Speller, w: str, also: u32) -> bool {
+    let n = w.len()
+    if n < 2u64 { return false }
+    for key in [w.byte(n - 1u64).to_u32(), 0u32] {
+        let .Some(list) = s.tails.lookup(key) else { continue }
+        for ix in list {
+            let a: view Affix = s.affixes[ix.to_u64()]
+            if (also != 0u32 && !a.crosses) || a.add.len() >= n || !w.ends_with(a.add) { continue }
+            let stem = "${w[0u64..n - a.add.len()]}${a.strip}"
+            let .Some(f) = s.words.lookup(stem) else { continue }
+            if f.contains(a.flag) && (also == 0u32 || f.contains(also)) && s.usable(f) && fits(a.shape, stem, false) { return true }
+        }
+    }
+    false
+}
+
+priv fn Speller.has(s: Speller, w: str) -> bool {
+    if s.words.lookup(w) is .Some(f) { if s.usable(f) && !(s.needy != 0u32 && f.contains(s.needy)) { return true }; if s.banned != 0u32 && f.contains(s.banned) { return false } }
+    if s.by_suffix(w, 0u32) { return true }
+    for key in [w.byte(0u64).to_u32(), 0u32] {
+        let .Some(list) = s.heads.lookup(key) else { continue }
+        for ix in list {
+            let a: view Affix = s.affixes[ix.to_u64()]
+            if a.add.len() >= w.len() || !w.starts_with(a.add) { continue }
+            let stem = "${a.strip}${w[a.add.len()..w.len()]}"
+            if !fits(a.shape, stem, true) { continue }
+            if s.words.lookup(stem) is .Some(f) { if f.contains(a.flag) && s.usable(f) { return true } }
+            if a.crosses && s.by_suffix(stem, a.flag) { return true }
+        }
+    }
+    false
+}
+
+/// A word with only its first letter a capital.
+pub fn titled(w: str) -> str {
+    let out = ""
+    for c in w.chars() { if out.is_empty() { out.push(std.text.upper(one(c))) } else { out.push(std.text.lower(one(c))) } }
+    out
+}
+
+/// 0 for no capitals, 1 for the first letter only, 2 for all of them, 3 for a mixture.
+priv fn capitals(w: str) -> u32 {
+    let (n, up, first) = (0u32, 0u32, false)
+    for c in w.chars() {
+        let t = one(c)
+        let is_up = std.text.lower(t) != t
+        if n == 0u32 { first = is_up }
+        n += 1u32
+        if is_up { up += 1u32 }
+    }
+    if up == 0u32 { 0u32 } else if up == n && n > 1u32 { 2u32 } else if up == 1u32 && first { 1u32 } else { 3u32 }
+}
+
+/// Whether a word is spelled right. Numbers and codes with digits in them always are.
+pub fn Speller.right(s: Speller, word: str) -> bool {
+    let w = word.replace("\u{2019}", "'")
+    if w.is_empty() { return true }
+    for i in 0..w.len() { let b = w.byte(i); if b >= '0' && b <= '9' { return true } }
+    if s.has(w) { return true }
+    match capitals(w) {
+        1u32 => s.has(std.text.lower(w))
+        2u32 => s.has(std.text.lower(w)) || s.has(titled(w))
+        _ => false
+    }
+}
+
+/// Steps between two words: letters added, dropped, changed or swapped, giving up past `most`.
+priv fn steps(a: Vec<u32>, b: Vec<u32>, most: u32) -> u32 {
+    let (n, m) = (a.len(), b.len())
+    let before: Vec<u32> = []
+    let last: Vec<u32> = []
+    for j in 0..m + 1u64 { last.push(j.to_u32()); before.push(0u32) }
+    for i in 1..n + 1u64 {
+        let row: Vec<u32> = [i.to_u32()]
+        let least = i.to_u32()
+        for j in 1..m + 1u64 {
+            let c: u32 = if a[i - 1u64] == b[j - 1u64] { 0u32 } else { 1u32 }
+            let v = std.num.min(std.num.min(last[j] + 1u32, row[j - 1u64] + 1u32), last[j - 1u64] + c)
+            if i > 1u64 && j > 1u64 && a[i - 1u64] == b[j - 2u64] && a[i - 2u64] == b[j - 1u64] { v = std.num.min(v, before[j - 2u64] + 1u32) }
+            row.push(v)
+            least = std.num.min(least, v)
+        }
+        if least > most { return most + 1u32 }
+        before = std.mem.replace(mut last, move row)
+    }
+    last[m]
+}
+
+priv fn letters_of(w: str) -> Vec<u32> { let out: Vec<u32> = []; for c in w.chars() { let u: u32 = c; out.push(u) }; out }
+
+priv fn Speller.offer(s: Speller, mut out: Vec<str>, w: str) {
+    if out.len() >= 8u64 || out.contains(w) || w.is_empty() { return }
+    // Two words made of one must each be right.
+    for part in w.split(" ") { if part.is_empty() || !s.has(part) { return }; if s.words.lookup(part) is .Some(f) { if s.hidden != 0u32 && f.contains(s.hidden) { return } } }
+    out.push(w.clone())
+}
+
+/// What may have been meant by a misspelled word, the likeliest first.
+pub fn Speller.suggest(s: Speller, word: str) -> Vec<str> {
+    let shape = capitals(word)
+    let w = std.text.lower(word.replace("\u{2019}", "'"))
+    let out: Vec<str> = []
+    s.offer(mut out, titled(w))
+    for r in s.swaps {
+        let from = 0u64
+        while from < w.len() {
+            let .Some(at) = (try w[from..w.len()].find(r.0)).ok() else { break }
+            s.offer(mut out, "${w[0u64..from + at]}${r.1}${w[from + at + r.0.len()..w.len()]}")
+            from += at + std.num.max(r.0.len(), 1u64)
+        }
+    }
+    let c: Vec<str> = []
+    for x in w.chars() { c.push(one(x)) }
+    let n = c.len()
+    for i in 0..n { if i + 1u64 < n { let q = c.clone(); let t = q[i].clone(); q[i] = q[i + 1u64].clone(); q[i + 1u64] = move t; s.offer(mut out, glue(q)) } }
+    for i in 0..n { let q = ""; for k in 0..n { if k != i { q.push(c[k]) } }; s.offer(mut out, q) }
+    let abc: Vec<str> = []
+    for x in s.letters.chars() { let t = std.text.lower(one(x)); if !abc.contains(t) { abc.push(move t) } }
+    for i in 0..n + 1u64 { for x in abc { let q = ""; for k in 0..n { if k == i { q.push(x) }; q.push(c[k]) }; if i == n { q.push(x) }; s.offer(mut out, q) } }
+    for i in 0..n { for x in abc { let q = ""; for k in 0..n { q.push(if k == i { x } else { c[k] }) }; s.offer(mut out, q) } }
+    for i in 1..std.num.max(n, 1u64) { let q = ""; for k in 0..n { if k == i { q.push(" ") }; q.push(c[k]) }; s.offer(mut out, q) }
+    if out.len() < 4u64 && n > 3u64 {
+        // Words two steps away that start alike.
+        let me = letters_of(w)
+        let near: Vec<str> = []
+        for k in s.words.keys_view() {
+            if k.len() + 2u64 < w.len() || k.len() > w.len() + 2u64 || !k.starts_with(c[0u64]) { continue }
+            if steps(me, letters_of(k), 2u32) <= 2u32 { near.push(k.clone()) }
+        }
+        near.sort()
+        for x in near { s.offer(mut out, x) }
+    }
+    if shape == 1u32 || shape == 2u32 { for x in mut out { x = if shape == 2u32 { std.text.upper(x) } else { "${std.text.upper(x[0u64..std.text.decode_char(x, 0u64).len])}${x[std.text.decode_char(x, 0u64).len..x.len()]}" } } }
+    out
+}
+
+/// Where the words of a text are: letters, with an apostrophe or a hyphen's halves apart.
+pub fn words_in(t: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let start: Option<u64> = .None
+    let end: u64 = 0u64
+    let at: u64 = 0u64
+    let odd = false
+    while at < t.len() {
+        let dec = std.text.decode_char(t, at)
+        let c: u32 = dec.c
+        let letter = (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32) || (c >= 0xc0u32 && c < 0x2000u32 && c != 0xd7u32 && c != 0xf7u32) || (c >= 48u32 && c <= 57u32)
+        let mark = c == 39u32 || c == 0x2019u32
+        // Addresses and file names aren't words.
+        if letter { if start is .None { start = .Some(at) }; end = at + dec.len } else if mark && start is .Some(_) {} else if (c == 64u32 || c == 47u32 || c == 92u32 || c == 95u32) || (c == 46u32 && at + 1u64 < t.len() && t.byte(at + 1u64) > 32u8 && start is .Some(_)) { odd = true } else {
+            if start is .Some(a) { if !odd { out.push((a, end)) } }
+            start = .None
+            odd = false
+        }
+        at += dec.len
+    }
+    if start is .Some(a) { if !odd { out.push((a, end)) } }
+    out
+}
+
+priv fn glue(a: Vec<str>) -> str { let out = ""; for x in a { out.push(x) }; out }

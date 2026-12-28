@@ -115,7 +115,7 @@ pub fn raster(a: Art, scale: f32, w: u64, h: u64) -> Vec<u8> {
 }
 
 /// A line's own outline: one four-sided piece a segment and a round one a corner, all wound the same way.
-priv fn outline(p: Path, scale: f32) -> Vec<Vec<Pt>> {
+pub fn outline(p: Path, scale: f32) -> Vec<Vec<Pt>> {
     let r = std.num.max(p.width * scale, 1.0) / 2.0
     let out: Vec<Vec<Pt>> = []
     for q in p.pieces {
@@ -145,7 +145,7 @@ priv fn outline(p: Path, scale: f32) -> Vec<Vec<Pt>> {
 priv const ROWS: u64 = 4u64
 
 /// Fills by the winding rule, with each pixel's share worked out exactly across and in `ROWS` steps down.
-priv fn fill(mut out: Vec<u8>, w: u64, h: u64, pieces: Vec<Vec<Pt>>, scale: f32, color: u32, alpha: f32) {
+pub fn fill(mut out: Vec<u8>, w: u64, h: u64, pieces: Vec<Vec<Pt>>, scale: f32, color: u32, alpha: f32) {
     // Each edge once, by the first of the sampled rows it crosses.
     let total = h * ROWS
     let edges: Vec<(f32, f32, f32, i32)> = []

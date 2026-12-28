@@ -104,3 +104,37 @@ priv fn Document.object_from(mut d: Document, from: Document, o: Object) -> u32 
     d.objects.push(move n)
     (d.objects.len() - 1u64).to_u32()
 }
+
+/// Takes over another document's styles by name, with its defaults. Returns how many.
+pub fn Document.adopt_styles(mut d: Document, from: Document) -> u64 {
+    let m = Moves { fonts: Map.new(), styles: Map.new(), lists: Map.new(), objects: Map.new() }
+    let n: u64 = 0u64
+    for i in 1..from.styles.len() { for k in 1..d.styles.len() { if d.styles[k].name.lower() == from.styles[i].name.lower() { m.styles.insert(i.to_u32(), k.to_u32()); break } } }
+    for i in 1..from.styles.len() {
+        let s: view Style = from.styles[i]
+        if s.name.is_empty() || !(s.kind is .Paragraph | .Character) { continue }
+        let c = d.chars_from(from, s.chars, mut m)
+        let p = d.paras_from(from, s.paras, mut m)
+        let base = m.styles.lookup(s.based_on) ?? 0u32
+        if m.styles.lookup(i.to_u32()) is .Some(at) {
+            let k = at.to_u64()
+            d.styles[k].chars = c
+            d.styles[k].paras = doc_keep(p, d.styles[k].paras)
+            if base != at { d.styles[k].based_on = base }
+            d.styles[k].changed = true
+        } else {
+            let at = d.styles.len().to_u32()
+            let id = "Taken$at"
+            d.styles.push(Style { id: move id, name: s.name.clone(), kind: s.kind, based_on: base, next: 0u32, chars: c, paras: p, table: TableProps {}, bands: [], raw: "", changed: true })
+            m.styles.insert(i.to_u32(), at)
+        }
+        n += 1u64
+    }
+    d.default_chars = d.chars_from(from, from.default_chars, mut m)
+    d.default_paras = d.paras_from(from, from.default_paras, mut m)
+    d.defaults_changed = true
+    n
+}
+
+/// Numbering tied to a style stays this document's own.
+priv fn doc_keep(p: ParaProps, old: ParaProps) -> ParaProps { if p.num == 0u32 { ParaProps { num: old.num, level: old.level, ..p } } else { p } }

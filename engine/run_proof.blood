@@ -1,0 +1,48 @@
+/// The Review tab's checking commands.
+namespace engine
+
+priv const PROOF: str = " review.spelling review.language review.editor review.restrict file.inspect file.accessibility review.accessibility file.compatibility review.changes "
+
+pub fn is_proof(id: str) -> bool { PROOF.contains(" $id ") }
+
+pub fn Editor.run_proof(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    match id {
+        "review.spelling" => e.run_spelling(a)
+        "review.editor" => {
+            let n: u64 = 0u64
+            for i in 0..e.d.paras.len() { n += e.mistakes(i).len() }
+            .Ok("${if e.spell.books.is_empty() { "Spelling: no dictionary installed" } else { "Spelling: $n words to check" }}\n${e.reading()}")
+        }
+        "review.language" => {
+            let t = a.text("language").trim().clone()
+            let c = doc.CharProps { unproofed: doc.Tri.of(a.yes("skip")) }
+            if !t.is_empty() {
+                c.lang = doc.lang_code(t)
+                if c.lang <= doc.ODD_LANG { return .Err("Write a language as en-US, fr-FR or de") }
+            }
+            e.format(c)
+            done()
+        }
+        "review.restrict" => e.restrict(a, [])
+        "file.inspect" => e.inspect(a)
+        "file.accessibility" | "review.accessibility" => .Ok(e.accessible())
+        "file.compatibility" => .Ok(e.compatible())
+        "review.changes" => {
+            let out = ""
+            let n: u64 = 0u64
+            for i in 0..e.d.paras.len() {
+                let p: view doc.Para = e.d.paras[i]
+                let from: u64 = 0u64
+                for s in p.spans {
+                    let z = s.end.to_u64()
+                    let c = e.d.formats[s.format.to_u64()]
+                    let r = if c.del != 0u32 { c.del } else { c.ins }
+                    if r != 0u32 && z > from { n += 1u64; if n <= 200u64 { out.push("\n${e.d.revs[r.to_u64()].author} ${if c.del != 0u32 { "deleted" } else { "inserted" }}: ${short_of(p.text[from..z])}") } }
+                    from = z
+                }
+            }
+            .Ok(if n == 0u64 { "No tracked changes" } else { "$n tracked changes$out" })
+        }
+        _ => unknown(id)
+    }
+}

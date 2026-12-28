@@ -168,3 +168,72 @@ priv fn convert(from: str, to: str) -> u8 needs { std.sys.Host } {
         .Err(m) => { std.sys.Stdio.eprintln(m); 1u8 }
     }
 }
+
+/// Writes each page as a PNG. One page keeps the name as it is; several get their numbers.
+pub fn export_pictures(mut s: State, to: str) -> Result<str, str> needs { std.sys.Host } {
+    let dpi = std.num.clamp(s.given.int("dpi", 150i32), 20i32, 600i32).to_f32()
+    let story = s.e.active
+    let (anchor, caret) = (s.e.anchor, s.e.caret)
+    s.e.open_story(0u32)
+    let was = s.e.to_print()
+    let photos: Map<u64, paper.Photo> = Map.new()
+    let kept = s.drawable.clone()
+    for m in 1..s.e.d.media.len() { if picture(s.e.d, m.to_u32()) is .Some(p) { photos.insert(m, paper.Photo { w: p.w, h: p.h, pixels: p.pixels.clone() }); if !s.drawable.contains(m.to_u32()) { s.drawable.push(m.to_u32()) } } }
+    s.load_outlines()
+    let pages = leaves(mut s)
+    // Every letter is drawn from its outline here, so every font used is needed.
+    let used: Vec<u32> = []
+    for p in pages { for n in 0..2u64 + p.ink.behind.len() + p.ink.front.len() { for op in p.ink.layer(n).ops { if op is .Run(r) { let f = if r.face == paper.PLAIN { 0u32 } else { r.face }; if !used.contains(f) { used.push(f) } } } } }
+    if s.fetch(used) { pages = leaves(mut s) }
+    for p in pages { for n in 0..2u64 + p.ink.behind.len() + p.ink.front.len() { for q in p.ink.layer(n).pics {
+        if q.finish == 0u32 || photos.lookup(q.key()) is .Some(_) { continue }
+        if picture(s.e.d, q.media) is .Some(raw) { let x = finished(raw, s.e.d.finishes[q.finish.to_u64()], q.own_w, q.own_h); photos.insert(q.key(), paper.Photo { w: x.w, h: x.h, pixels: move x.pixels }) }
+    } } }
+    s.drawable = move kept
+    s.e.back_to(was)
+    if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
+    let known: Map<u64, Vec<Vec<paper.Pt>>> = Map.new()
+    for p in pages { for n in 0..2u64 + p.ink.behind.len() + p.ink.front.len() { for op in p.ink.layer(n).ops { if op is .Run(r) {
+        let slot = if r.face == paper.PLAIN { 0u32 } else { r.face }
+        for ch in p.ink.text[r.from..r.to].chars() {
+            let u: u32 = ch
+            let key = slot.to_u64() * 0x200000u64 + u.to_u64()
+            if known.lookup(key) is .Some(_) { continue }
+            known.insert(key, s.letter(slot, u))
+        }
+    } } } }
+    for i in 0..pages.len() {
+        let (w, h) = ((pages[i].w * dpi / 72.0).to_u64(), (pages[i].h * dpi / 72.0).to_u64())
+        if w == 0u64 || h == 0u64 || w * h > 120000000u64 { return .Err("That is too big a picture. Use fewer dots an inch") }
+        let px = pages[i].pixels(w, h, photos, { r, t => s.word(r, t, known) })
+        let img = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move px }
+        let bytes = image.png_encode(img) catch { _ => return .Err("The picture can't be made") }
+        let path = if pages.len() == 1u64 { to.clone() } else { "${stem(to)}-${i + 1u64}.png" }
+        std.sys.Fs.write_atomic(path, bytes.view_of()) catch { std.sys.IoError { .. } => return .Err("$path can't be written") }
+    }
+    .Ok("Exported ${pages.len()} ${if pages.len() == 1u64 { "page" } else { "pages" }} as pictures")
+}
+
+/// A letter's outline at size 1.
+priv fn State.letter(s: State, slot: u32, u: u32) -> Vec<Vec<paper.Pt>> {
+    let face: view font.Face = s.e.book.faces[slot.to_u64()]
+    let .Some(data) = s.files.lookup(slot) else { return [] }
+    let loops = font.outline(data.view_of(), face.index, face.glyph(u)) catch { _ => [] }
+    let q = paper.Path.new(0u32, paper.NO_INK, 0.0)
+    for l in loops { trace(mut q, l, 0.0, 1.0 / face.units.to_f32()) }
+    move q.pieces
+}
+
+/// A run's outlines, from its start on the baseline.
+priv fn State.word(s: State, r: paper.Run, t: str, known: Map<u64, Vec<Vec<paper.Pt>>>) -> Vec<Vec<paper.Pt>> {
+    let slot = if r.face == paper.PLAIN { 0u32 } else { r.face }
+    let face: view font.Face = s.e.book.faces[slot.to_u64()]
+    let out: Vec<Vec<paper.Pt>> = []
+    let pen: f32 = 0.0
+    for ch in t.chars() {
+        let u: u32 = ch
+        if known.lookup(slot.to_u64() * 0x200000u64 + u.to_u64()) is .Some(loops) { for l in loops { let q: Vec<paper.Pt> = []; for p in l { q.push(paper.Pt { x: pen + p.x * r.size, y: p.y * r.size }) }; out.push(move q) } }
+        pen += face.advance(u).to_f32() * r.size / face.units.to_f32()
+    }
+    out
+}

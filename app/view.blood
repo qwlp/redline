@@ -21,6 +21,7 @@ pub enum Msg {
     Pick { ix: u64, value: str }
     Submit
     Close
+    CloseReport
     Hunt { edit: ui.FieldChange }
 }
 
@@ -72,6 +73,9 @@ pub struct State {
     /// Whether this draws to the window rather than to paper.
     pub window: bool
     pub panes: Panes
+    pub prefs: Prefs
+    /// A longer answer, shown until closed.
+    pub report: str
     /// Commands given when starting.
     pub orders: Vec<str>
     /// Text put in since the fonts were last checked.
