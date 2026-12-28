@@ -109,6 +109,9 @@ priv fn State.let_loose(mut s: State) {
     s.turn = .None
     s.lasts = Map.new()
     s.grab = .None
+    s.touch.lift = .None
+    s.touch.pulling = false
+    s.pressed = false
     s.retouch.cut = .None
     s.grid.pull = .None
     s.grid.near = 0u32

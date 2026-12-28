@@ -228,6 +228,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
     }
     if m is .Do { .. } | .Tab { .. } | .Wheel { .. } | .Text { .. } | .Down { .. } | .Menu { .. } | .Run { .. } { s.bar.drop = ""; s.bar.tip = false }
     handle(mut s, move m, mut cmds, host)
+    s.check_lift()
     if !m_quiet(s) {
         // A form's own field had the input method; it is given back once the form is gone.
         if quiet { cmds.after(std.time.millis(80i64), .Settle) }
@@ -333,7 +334,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             s.use_pane(low)
             if clicks == 1u32 && !shift && !block && !follow { if s.line_under(s.pieces(), x, y) is .Some(p) { s.grid.pull = .Some(p); s.pressed = true; return } }
             // Pressed on selected text, the button drags it; let go without moving, it is a click.
-            if clicks == 1u32 && !shift && !block && !follow && s.on_selected(x, y) && s.e.chosen_object() is .None { s.touch.lift = .Some(Lift { x, y, anchor: s.e.anchor, caret: s.e.caret, moved: false }); s.pressed = true; return }
+            if clicks == 1u32 && !shift && !block && !follow && s.on_selected(x, y) && s.e.chosen_object() is .None { s.touch.lift = .Some(Lift { x, y, anchor: s.e.anchor, caret: s.e.caret, moved: false, mark: s.mark_of(s.e.anchor, s.e.caret) }); s.pressed = true; return }
             s.blocking = block && clicks == 1u32
             s.e.block_mode = false
             click(mut s, x, y, shift, clicks)

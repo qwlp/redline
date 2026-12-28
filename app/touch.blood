@@ -10,7 +10,23 @@ pub struct Choice { pub label: str, pub key: str, pub id: str, pub args: engine.
 @derive(Copy)
 pub struct Lift { pub x: f32, pub y: f32, pub anchor: doc.Pos, pub caret: doc.Pos, pub moved: bool
     /// A picture rather than text, where the mouse has it now, and whether it is all its paragraph has.
-    pub pic: Option<paper.Spot> = Option.None, pub nx: f32 = 0.0, pub ny: f32 = 0.0, pub alone: bool = false }
+    pub pic: Option<paper.Spot> = Option.None, pub nx: f32 = 0.0, pub ny: f32 = 0.0, pub alone: bool = false
+    /// What the text was like then, as State.mark_of tells it.
+    pub mark: (u32, u64, u64, u64) }
+
+/// The part of the document in use, the steps taken and the sizes of the paragraphs at two places.
+pub fn State.mark_of(s: State, a: doc.Pos, b: doc.Pos) -> (u32, u64, u64, u64) {
+    let n = s.e.d.paras.len()
+    if a.para >= n || b.para >= n { return (0xffffffffu32, 0u64, 0u64, 0u64) }
+    (s.e.active, s.e.undo.len(), n, s.e.d.paras[a.para].text.len() + s.e.d.paras[b.para].text.len())
+}
+
+/// Lets go of dragged text once anything else has changed it or gone to another part.
+pub fn State.check_lift(mut s: State) {
+    let g = s.touch.lift ?? return
+    let m = s.mark_of(g.anchor, g.caret)
+    if m.0 != g.mark.0 || m.1 != g.mark.1 || m.2 != g.mark.2 || m.3 != g.mark.3 { s.touch.lift = .None; s.pressed = false }
+}
 
 pub struct Touch {
     pub menu: Vec<Choice>, pub at: (f32, f32), pub on: Option<u64>

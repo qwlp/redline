@@ -628,7 +628,8 @@ priv fn State.click_object(mut s: State, x: f32, y: f32, clicks: u32) -> bool {
     if p.floats { s.grab = .Some(Grab { handle: BODY, x, y, from: p, now: p }) } else if clicks == 1u32 && s.e.active == 0u32 { 
         let (a, _) = s.e.range()
         let alone = s.e.d.paras[a.para].text.len() == 3u64 && a.para + 1u64 < s.e.d.paras.len() && s.e.d.paras[a.para + 1u64].cell == s.e.d.paras[a.para].cell
-        s.touch.lift = .Some(Lift { x, y, anchor: a, caret: doc.Pos { para: a.para, at: a.at + 3u64 }, moved: false, pic: .Some(p), alone })
+        let c = doc.Pos { para: a.para, at: a.at + 3u64 }
+        s.touch.lift = .Some(Lift { x, y, anchor: a, caret: c, moved: false, pic: .Some(p), alone, mark: s.mark_of(a, c) })
     }
     true
 }
