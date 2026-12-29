@@ -1,12 +1,12 @@
 namespace engine
 
-priv fn outline() -> Editor {
+pub fn outline() -> Editor {
     let e = start("top\nbody one\nsub\nbody two\nnext\nbody three")
     for x in [(0u64, "para.heading1"), (2u64, "para.heading2"), (4u64, "para.heading1")] { e.set_caret(doc.Pos { para: x.0, at: 0u64 }, false); let _ = e.run(x.1, Args.none()) }
     e
 }
 
-priv fn seen(e: Editor) -> str { let t = ""; for i in 0..e.d.paras.len() { if e.l.lines[i].shown > 0u32 { t.push("${e.d.paras[i].text};") } }; t }
+pub fn seen(e: Editor) -> str { let t = ""; for i in 0..e.d.paras.len() { if e.l.lines[i].shown > 0u32 { t.push("${e.d.paras[i].text};") } }; t }
 
 test "a closed heading hides what is under it until the caret goes there" {
     let e = outline()

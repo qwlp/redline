@@ -155,6 +155,15 @@ C-c .|insert.dateTime
 C-c t|insert.table
 C-c p|insert.picture
 C-c C-l|insert.link
+C-c TAB|outline.cycle
+C-c S-TAB|outline.cycleAll
+C-c C-t|para.todo
+C-c C-n|heading+|Next heading
+C-c C-p|heading-|Heading before
+M-<up>|shove up|Move the section or paragraph up|outline.moveUp
+M-<down>|shove down|Move the section or paragraph down|outline.moveDown
+M-<left>|rank up|Raise the heading, or back a word|outline.promote
+M-<right>|rank down|Lower the heading, or forward a word|outline.demote
 C-h k|ask describe|What a key does
 C-h b|tools.customizeKeyboard
 C-h a|tools.search
@@ -443,6 +452,8 @@ priv fn State.feed_key(mut s: State, name: str, key: ui.KeyIn, mods: ui.Mods, ho
         let k = if s.emacs.pre.is_empty() { move plain } else { "${s.emacs.pre} $plain" }
         if s.emacs.map.lookup(k) is .Some(_) || s.emacs.opens(k) { shift = true; act = s.emacs.map.lookup(k); keys = move k }
     }
+    // On a heading TAB closes and opens it, and with Shift all of them.
+    if act is .None && s.emacs.pre.is_empty() && !s.e.has_selection() && s.e.on_heading() { if name == "TAB" { act = .Some("outline.cycle") } else if name == "S-TAB" { act = .Some("outline.cycleAll") } }
     let Some(what) = act else {
         if s.emacs.opens(keys) { s.emacs.pre = move keys; s.await_key(mut cmds); return true }
         // Asking for help in the middle of a chord lists what may follow.
@@ -670,6 +681,17 @@ priv fn State.act(mut s: State, what: str, arg: Option<i32>, shift: bool, host: 
         "open line" => { s.unmark(); let c = s.e.caret; for _ in 0i32..times { s.e.insert("\n") }; s.e.set_caret(c, false) }
         "enter" => { s.unmark(); for _ in 0i32..times { s.e.new_paragraph() } }
         "tab" => { let _ = on_key(mut s, .Tab, ui.Mods {}, host, mut cmds) }
+        "shove up" | "shove down" => {
+            let id = if s.e.on_heading() { if bare == "shove up" { "outline.moveUp" } else { "outline.moveDown" } } else if bare == "shove up" { "para.moveUp" } else { "para.moveDown" }
+            for _ in 0i32..times { if s.e.run(id, engine.Args.none()) is .Err(m) { s.status = move m; break } }
+        }
+        "rank up" | "rank down" => {
+            let up = bare == "rank up"
+            if s.e.on_heading() { for _ in 0i32..times { if s.e.run(if up { "outline.promote" } else { "outline.demote" }, engine.Args.none()) is .Err(m) { s.status = move m; break } } } else { let p = s.away("word", up, times); s.go_to(p, shift) }
+        }
+        "heading" => {
+            for _ in 0i32..times { let k = s.e.next_heading(back) ?? break; s.go_to(doc.Pos { para: k, at: 0u64 }, shift) }
+        }
         "gap" => { s.unmark(); s.e.close_gap(false) }
         "one space" => { s.unmark(); s.e.close_gap(true) }
         "join" => { s.unmark(); s.e.join_up() }

@@ -416,6 +416,9 @@ outline.demote arrow-right
 outline.promoteToHeading1 text-h-one
 outline.demoteToBody *letter-a
 outline.moveUp arrow-up
+outline.cycle list-magnifying-glass
+outline.cycleAll list-dashes
+para.todo check-square!
 outline.moveDown arrow-down
 outline.expand plus-circle
 outline.collapse minus-circle

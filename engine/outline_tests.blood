@@ -1,0 +1,49 @@
+namespace engine
+
+test "a heading closes, shows its headings, then everything" {
+    let e = outline()
+    e.set_caret(doc.Pos { para: 0u64, at: 1u64 }, false)
+    let _ = e.run("outline.cycle", Args.none())
+    assert seen(e) == "top;next;body three;" && e.caret.at == 1u64
+    let _ = e.run("outline.cycle", Args.none())
+    assert seen(e) == "top;body one;sub;next;body three;"
+    let _ = e.run("outline.cycle", Args.none())
+    assert seen(e) == "top;body one;sub;body two;next;body three;"
+    // From the text under a heading, that heading closes.
+    e.set_caret(doc.Pos { para: 3u64, at: 2u64 }, false)
+    let _ = e.run("outline.cycle", Args.none())
+    assert seen(e) == "top;body one;sub;next;body three;" && e.caret.para == 2u64
+    assert_laid_out(e)
+}
+
+test "all headings close together, and a closed section moves whole" {
+    let e = outline()
+    let _ = e.run("outline.cycleAll", Args.none())
+    assert seen(e) == "top;next;"
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    assert e.run("outline.moveDown", Args.none()) is .Ok(_)
+    assert seen(e) == "next;top;" && e.caret.para == 2u64
+    let _ = e.run("outline.cycleAll", Args.none())
+    assert seen(e) == "next;top;sub;"
+    assert e.next_heading(true) == .Some(0u64) && e.next_heading(false) == .Some(4u64)
+    let _ = e.run("outline.cycleAll", Args.none())
+    assert seen(e) == "next;body three;top;body one;sub;body two;"
+    assert_laid_out(e)
+}
+
+test "a line becomes a thing to do, done, and plain again, each undone at once" {
+    let e = start("milk\n\neggs")
+    e.set_caret(doc.Pos { para: 0u64, at: 2u64 }, false)
+    let _ = e.run("para.todo", Args.none())
+    assert e.d.paras[0u64].text == "☐ milk" && e.caret.at == 6u64
+    let _ = e.run("para.todo", Args.none())
+    assert e.d.paras[0u64].text == "☒ milk" && e.caret.at == 6u64
+    let _ = e.run("para.todo", Args.none())
+    assert e.d.paras[0u64].text == "milk" && e.caret.at == 2u64
+    e.set_caret(doc.Pos { para: 2u64, at: 4u64 }, true)
+    let _ = e.run("para.todo", Args.none())
+    assert e.d.paras[0u64].text == "☐ milk" && e.d.paras[1u64].text == "" && e.d.paras[2u64].text == "☐ eggs"
+    e.undo_once()
+    assert e.d.paras[0u64].text == "milk" && e.d.paras[2u64].text == "eggs"
+    assert_laid_out(e)
+}

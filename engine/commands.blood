@@ -348,6 +348,9 @@ outline.demote|View|Outline|Demote|Alt+Shift+Right|
 outline.demoteToBody|View|Outline|To body text||
 outline.moveUp|View|Outline|Move section up||
 outline.moveDown|View|Outline|Move section down||
+outline.cycle|View|Outline|Close or open step by step||
+outline.cycleAll|View|Outline|Close or open all headings||
+para.todo|Home|Paragraph|To do, done, plain||
 para.moveUp|View|Outline|Move paragraph up|Alt+Shift+Up|
 para.moveDown|View|Outline|Move paragraph down|Alt+Shift+Down|
 table.quick|Insert|Tables|Ready-made table||kind:Table:c=calendar/schedule/list/invoice/matrix:calendar
