@@ -194,8 +194,11 @@ pub fn Editor.select_word(mut e: Editor, at: doc.Pos) {
     let b = at.at
     {
         let t: view str = e.d.paras[at.para].text
-        while a > 0u64 && is_word(t.byte(a - 1u64)) { a -= 1u64 }
-        while b < t.len() && is_word(t.byte(b)) { b += 1u64 }
+        let ahead = layout.khmer_word(t, a, false)
+        if (if ahead is .None { layout.khmer_word(t, a, true) } else { ahead }) is .Some(w) { a = w.0; b = w.1 } else {
+            while a > 0u64 && is_word(t.byte(a - 1u64)) { a -= 1u64 }
+            while b < t.len() && is_word(t.byte(b)) { b += 1u64 }
+        }
     }
     e.anchor = doc.Pos { para: at.para, at: a }
     e.caret = doc.Pos { para: at.para, at: b }

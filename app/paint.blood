@@ -398,7 +398,7 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
                 let z = if para == to.para { to.at } else { std.u32.MAX.to_u64() }
                 if a <= ln.to.to_u64() && z >= ln.from.to_u64() && (z > ln.from.to_u64() || para < to.para) {
                     let xa = if a <= ln.from.to_u64() { ln.x } else { l.x_at(s.e.d, s.e.book, para, li.to_u64(), a) }
-                    let xb = if z >= ln.to.to_u64() { ln.x + ln.width + (if z > ln.to.to_u64() { 4.0 } else { 0.0 }) } else { l.x_at(s.e.d, s.e.book, para, li.to_u64(), z) }
+                    let xb = if z >= ln.to.to_u64() { ln.x + ln.width + (if z > ln.to.to_u64() && li.to_u64() + 1u64 == q.lines.len() { 4.0 } else { 0.0 }) } else { l.x_at(s.e.d, s.e.book, para, li.to_u64(), z) }
                     if q.turned && (q.rtl || xb < xa) {
                         // Right to left, the start of a line is its right end.
                         if a <= ln.from.to_u64() && q.rtl { xa = ln.x + ln.width }

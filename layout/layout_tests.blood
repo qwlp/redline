@@ -72,6 +72,7 @@ test "justified lines reach the right margin except the last" {
     let ln = q.lines[0u64]
     let f = q.frags[(ln.first + ln.count - 1u32).to_u64()]
     assert std.f32.abs(f.x + f.width - 200.0) < 0.1
+    assert std.f32.abs(ln.x + ln.width - 200.0) < 0.1
 }
 
 test "incremental layout matches a full one after random edits" (seed: u64, mut random: std.Tape) {

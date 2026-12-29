@@ -333,6 +333,7 @@ pub fn break_around(d: doc.Document, book: font.Book, faces: Faces, index: u64, 
         if o != 0u64 && d.objects[o].place != 0u32 { out.anchors = (out.anchors * 65537u64 + o + 1u64) % 0xffffffffffc5u64 }
     }
     j.wide = j.spread(book, faces, para)
+    let khmer = if j.wide.is_empty() { [] } else { khmer_words(para.text, 0u64, para.text.len()) }
     if alone(para) {
         let o = d.objects[d.formats[para.spans[0u64].format.to_u64()].object.to_u64()].sum
         if o != 0u32 && d.sums[o.to_u64()].display {
@@ -465,7 +466,7 @@ pub fn break_around(d: doc.Document, book: font.Book, faces: Faces, index: u64, 
                 brk_span = sp
                 continue
             }
-            if w > 0.0 && at > line_from && j.held(at) && ends_before(para.text, at) { brk = at; brk_ink = inked; brk_x = x; brk_span = sp }
+            if w > 0.0 && at > line_from && j.held(at) && ends_before(para.text, at, khmer) { brk = at; brk_ink = inked; brk_x = x; brk_span = sp }
             // A picture may start a line and end one.
             if ink.block && at > line_from { brk = at; brk_ink = inked; brk_x = x; brk_span = sp }
             if x + w > room + SLACK && at > line_from { full = true; break }
@@ -515,13 +516,15 @@ priv fn place_line(
     let text: [u8] = para.text
     let spare = std.num.max(room - ink_width, 0.0)
     let stretch: f32 = 0.0
+    // How much wider than its text alone the line gets.
+    let more: f32 = 0.0
     if j.p.align is .Justify && !ends {
         // Spaces after the last word take no share.
         let end = to
         while end > from && text[end - 1u64] == 32u8 { end -= 1u64 }
         let gaps: u64 = 0u64
         for i in from..end { if text[i] == 32u8 { gaps += 1u64 } }
-        if gaps > 0u64 { stretch = spare / gaps.to_f32() }
+        if gaps > 0u64 { stretch = spare / gaps.to_f32(); more = spare }
     }
     // Distributed text spreads all its letters, the last line's too.
     let extra: f32 = 0.0
@@ -530,7 +533,7 @@ priv fn place_line(
         while end > from && (text[end - 1u64] == 32u8 || (text[end - 1u64] >= 10u8 && text[end - 1u64] <= 14u8)) { end -= 1u64 }
         let n: u64 = 0u64
         for _ in para.text[from..end].chars() { n += 1u64 }
-        if n > 1u64 { extra = spare / (n - 1u64).to_f32() }
+        if n > 1u64 { extra = spare / (n - 1u64).to_f32(); more = spare }
     }
     let shift: f32 = match j.p.align { .Center => spare / 2.0, .Right => spare, _ => 0.0 }
     let first = out.frags.len()
@@ -612,6 +615,8 @@ priv fn place_line(
         start = at
         start_x = x
     }
+    // A tab takes back what the spaces before it were given.
+    if more > 0.0 && !dash && out.frags.len() > first { let f = out.frags[out.frags.len() - 1u64]; more = std.num.max(f.x + f.width - indent - shift - ink_width, 0.0) }
     if from == to {
         let ink = j.inks[std.num.min(sp, j.inks.len() - 1u64)]
         asc = ink.ascent
@@ -631,7 +636,7 @@ priv fn place_line(
     // Extra line spacing goes above the text, as in Word.
     out.lines.push(Line {
         from: from.to_u32(), to: to.to_u32(), first: first.to_u32(), count: (out.frags.len() - first).to_u32()
-        height, base, x: indent + shift, width: ink_width, cut, notes, skip: 0.0, dash
+        height, base, x: indent + shift, width: ink_width + more, cut, notes, skip: 0.0, dash
     })
 }
 

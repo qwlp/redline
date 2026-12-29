@@ -1,0 +1,33 @@
+namespace layout
+
+priv fn parts(t: str) -> str {
+    let out = ""
+    let all = khmer_words(t, 0u64, t.len())
+    for i in 0..all.len() { if i > 0u64 { out.push("|") }; out.push(t[all[i]..if i + 1u64 < all.len() { all[i + 1u64] } else { t.len() }]) }
+    out
+}
+
+test "Khmer without spaces is told apart into words" {
+    for t in [
+        "ប្រទេស|កម្ពុជា", "ព្រះរាជាណាចក្រ|កម្ពុជា", "ការ|បញ្ចេញ|សំឡេង|ខ្មែរ", "ដោយមាន|ឈ្មោះ|ជា|ផ្លូវការ|ថា"
+        "គឺជា|ប្រទេស|មួយ|ស្ថិតនៅ|ផ្នែក|ខាងត្បូង|នៃ|ឧបទ្វីប|ឥណ្ឌូចិន", "ប្រទេស|ឡាវ|នៅ|ភាគ|ឦសាន្ត", "និង|ទីក្រុង|ធំ|បំផុត|ក្នុង|ប្រទេស|គឺ|រាជធានី|ភ្នំពេញ|។"
+    ] { assert parts(t.replace("|", "")) == t }
+}
+
+test "syllables of no known Khmer word stay together, and numbers are whole" {
+    assert parts("ឍុឍៀ") == "ឍុឍៀ"
+    assert parts("ទី៧២ក្នុង") == "ទី|៧២|ក្នុង"
+}
+
+test "any Khmer letters are told apart without trapping, and only between syllables" (seed: u64, mut random: std.Tape) {
+    let t = ""
+    for _ in 0..random.pick(60u64) { t.push(std.text.from_scalar(0x1780u32 + random.pick(0x6au64).to_u32())); if random.pick(9u64) == 0u64 { t.push("\u{200d}") } }
+    let last: u64 = 0u64
+    let all = khmer_words(t, 0u64, t.len())
+    for i in 0..all.len() {
+        assert i == 0u64 || all[i] > last
+        last = all[i]
+        assert t.is_char_boundary(last)
+        if last >= 3u64 { let c = scalar(std.text.decode_char(t, last)); assert !(t[last - 3u64..last] == "្" && c < 0x17b4u32) }
+    }
+}

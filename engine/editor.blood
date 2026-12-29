@@ -313,6 +313,13 @@ pub fn is_word(b: u8) -> bool {
     b >= 128u8 || (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b == 39u8
 }
 
+/// How long the space before or after a place is, one of no width too; 0 if there is none.
+priv fn blank(text: str, at: u64, back: bool) -> u64 {
+    let b: [u8] = text
+    let i = if !back { at } else if b[at - 1u64] == 32u8 { at - 1u64 } else if at >= 3u64 { at - 3u64 } else { return 0u64 }
+    if b[i] == 32u8 && (!back || i + 1u64 == at) { 1u64 } else if i + 3u64 <= b.len && b[i] == 0xe2u8 && b[i + 1u64] == 0x80u8 && b[i + 2u64] == 0x8bu8 { 3u64 } else { 0u64 }
+}
+
 priv fn Editor.target(e: Editor, m: Move) -> doc.Pos {
     let p = e.caret.para
     let at = e.caret.at
@@ -324,8 +331,8 @@ priv fn Editor.target(e: Editor, m: Move) -> doc.Pos {
         .WordLeft => {
             if at == 0u64 { return if p > 0u64 { doc.Pos { para: p - 1u64, at: e.d.paras[p - 1u64].text.len() } } else { e.caret } }
             let i = at
-            while i > 0u64 && text.byte(i - 1u64) == 32u8 { i -= 1u64 }
-            if i > 0u64 {
+            while i > 0u64 && blank(text, i, true) != 0u64 { i -= blank(text, i, true) }
+            if layout.khmer_word(text, i, true) is .Some(w) { i = w.0 } else if i > 0u64 {
                 let w = is_word(text.byte(i - 1u64))
                 while i > 0u64 && text.byte(i - 1u64) != 32u8 && is_word(text.byte(i - 1u64)) == w { i -= 1u64 }
             }
@@ -335,9 +342,11 @@ priv fn Editor.target(e: Editor, m: Move) -> doc.Pos {
             let n = text.len()
             if at == n { return if p < last { doc.Pos { para: p + 1u64, at: 0u64 } } else { e.caret } }
             let i = at
-            let w = is_word(text.byte(i))
-            while i < n && text.byte(i) != 32u8 && is_word(text.byte(i)) == w { i += 1u64 }
-            while i < n && text.byte(i) == 32u8 { i += 1u64 }
+            if layout.khmer_word(text, i, false) is .Some(w) { i = w.1 } else {
+                let w = is_word(text.byte(i))
+                while i < n && text.byte(i) != 32u8 && is_word(text.byte(i)) == w { i += 1u64 }
+            }
+            while i < n && blank(text, i, false) != 0u64 { i += blank(text, i, false) }
             doc.Pos { para: p, at: i }
         }
         .LineStart => doc.Pos { para: p, at: e.l.lines[p].lines[e.caret_line()].from.to_u64() }
@@ -409,13 +418,7 @@ pub fn Editor.click(mut e: Editor, page: u64, x: f32, y: f32, extend: bool, clic
     let to = e.l.hit(e.d, e.book, page, x, y)
     e.set_caret(to, extend)
     if clicks == 2u32 {
-        let text: view str = e.d.paras[to.para].text
-        let a = to.at
-        let b = to.at
-        while a > 0u64 && is_word(text.byte(a - 1u64)) { a -= 1u64 }
-        while b < text.len() && is_word(text.byte(b)) { b += 1u64 }
-        e.anchor = doc.Pos { para: to.para, at: a }
-        e.caret = doc.Pos { para: to.para, at: b }
+        e.select_word(to)
     }
     if clicks >= 3u32 {
         e.anchor = doc.Pos { para: to.para, at: 0u64 }

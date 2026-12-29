@@ -88,9 +88,9 @@ fn Job.spread(j: Job, book: font.Book, faces: Faces, para: doc.Para) -> Vec<f32>
 }
 
 /// Whether a line may end before a cluster in a script written without spaces: Thai, Lao, Khmer and
-/// Burmese. Their words can't be told apart without a dictionary, so this only keeps what plainly
-/// belongs together.
-fn ends_before(text: str, at: u64) -> bool {
+/// Burmese. `words` has where the Khmer ones begin; the words of the others can't be told apart
+/// without a dictionary, so for them this only keeps what plainly belongs together.
+fn ends_before(text: str, at: u64, words: Vec<u64>) -> bool {
     let d = std.text.decode_char(text, at)
     let c = scalar(d)
     let kind = font.script_of(c)
@@ -103,7 +103,13 @@ fn ends_before(text: str, at: u64) -> bool {
         let q = before & 0x7fu32
         return !(o == 0x30u32 || o == 0x32u32 || o == 0x33u32 || o == 0x45u32 || o == 0x46u32 || o == 0x2fu32) && !(q >= 0x40u32 && q <= 0x44u32)
     }
-    if kind == 0x1780u32 { return !(c >= 0x17d4u32 && c <= 0x17dau32) }
+    if kind == 0x1780u32 {
+        // A number stays with the word before it.
+        if c >= 0x17d4u32 { return false }
+        let (a, b) = (0u64, words.len())
+        while a < b { let m = (a + b) / 2u64; if words[m] < at { a = m + 1u64 } else { b = m } }
+        return a < words.len() && words[a] == at
+    }
     if c == 0x104au32 || c == 0x104bu32 { return false }
     // A letter with its vowel killed ends the syllable before it.
     let next = at + d.len

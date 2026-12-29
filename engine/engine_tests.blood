@@ -83,6 +83,25 @@ test "delete and the arrows take a Khmer syllable whole" {
     assert all(e) == "ក"
 }
 
+test "moving and erasing by words finds Khmer ones" {
+    let e = open("ប្រទេសកម្ពុជា។")
+    e.erase(false, true)
+    assert all(e) == "ប្រទេសកម្ពុជា"
+    e.erase(false, true)
+    assert all(e) == "ប្រទេស"
+    let e = open("គឺជា\u{200b}ប្រទេសមួយ")
+    e.erase(false, true)
+    assert all(e) == "គឺជា\u{200b}ប្រទេស"
+    e.travel(.WordLeft, false)
+    assert e.caret.at == "គឺជា\u{200b}".len()
+    e.travel(.WordLeft, false)
+    assert e.caret.at == 0u64
+    e.travel(.WordRight, false)
+    assert e.caret.at == "គឺជា\u{200b}".len()
+    e.select_word(doc.Pos { para: 0u64, at: "គឺជា\u{200b}ប្រ".len() })
+    assert e.selected_text() == "ប្រទេស"
+}
+
 test "up and down keep the column through a short line" {
     let e = open("a long first line\nhi\na long third line")
     e.set_caret(doc.Pos { para: 0u64, at: 10u64 }, false)

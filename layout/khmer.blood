@@ -1,0 +1,126 @@
+/// Where words begin in Khmer, which is written without spaces between them.
+namespace layout
+
+/// A byte of `KHMER_WORDS` for a letter, or 0 for what no word has.
+@inline
+priv fn khmer_byte(c: u32) -> u8 {
+    if c < 0x1780u32 || c > 0x17d3u32 { return 0u8 }
+    let b = c - 0x1780u32 + 0x25u32
+    (if b >= 0x5cu32 { b + 1u32 } else { b }).to_u8()
+}
+
+/// The first word from `lo` up to `hi` whose letter at `deep` is `want` or later. All these words
+/// are the same before `deep`. Words are given by where they begin.
+priv fn khmer_seek(lo: u64, hi: u64, deep: u64, want: u8) -> u64 {
+    let all: [u8] = KHMER_WORDS
+    let (a, b) = (lo, hi)
+    while a < b {
+        let m = (a + b) / 2u64
+        while m > a && all[m - 1u64] != 10u8 { m -= 1u64 }
+        // A word that ends here has the line's end for a letter, which comes before all others.
+        if all[m + deep] < want { a = m; while all[a] != 10u8 { a += 1u64 }; a += 1u64 } else { b = m }
+    }
+    a
+}
+
+/// What reaching the end of the text from a letter costs, where the next word begins, and whether
+/// it is one that isn't known.
+@derive(Copy)
+priv struct Way { cost: u32, to: u64, odd: bool }
+
+/// Adds to `out` where the words of a stretch of Khmer letters begin, `at` further on.
+priv fn khmer_stretch(mut out: Vec<u64>, all: Vec<(u8, u64)>) {
+    let n = all.len()
+    // Words begin only at a letter that isn't written below another.
+    let starts: Vec<bool> = []
+    for i in 0..n { starts.push(i == 0u64 || (all[i].0 <= khmer_byte(0x17b3u32) && all[i - 1u64].0 != khmer_byte(0x17d2u32))) }
+    starts.push(true)
+    let ways: Vec<Way> = []
+    for _ in 0..n + 1u64 { ways.push(Way { cost: 0u32, to: n, odd: false }) }
+    let i = n
+    while i > 0u64 {
+        i -= 1u64
+        if !starts[i] { continue }
+        let j = i + 1u64
+        while !starts[j] { j += 1u64 }
+        // A syllable of no known word; those after one another are taken for one word.
+        let best = Way { cost: ways[j].cost + (if ways[j].odd { 12u32 } else { 30u32 }), to: j, odd: true }
+        let (lo, hi) = (1u64, KHMER_WORDS.len())
+        let k = i
+        while k < n {
+            lo = khmer_seek(lo, hi, k - i, all[k].0)
+            hi = khmer_seek(lo, hi, k - i, all[k].0 + 1u8)
+            if lo >= hi { break }
+            k += 1u64
+            // The fewest words win, and of as many the longer first. Few letters are words alone.
+            if starts[k] && KHMER_WORDS.byte(lo + k - i) == 10u8 {
+                let cost = ways[k].cost + (if k - i > 1u64 { 10u32 } else { 28u32 })
+                if cost <= best.cost { best = Way { cost, to: k, odd: false } }
+            }
+        }
+        ways[i] = best
+    }
+    let odd = false
+    while i < n {
+        if !(odd && ways[i].odd) { out.push(all[i].1) }
+        odd = ways[i].odd
+        i = ways[i].to
+    }
+}
+
+/// What a character other than a letter is: 1 a digit, 2 a sign such as a full stop, 0 not Khmer.
+/// The sign that repeats a word belongs to that word, and is 3.
+priv fn khmer_kind(c: u32) -> u32 { if c >= 0x17e0u32 && c <= 0x17e9u32 { 1u32 } else if c == 0x17d7u32 { 3u32 } else if c >= 0x17d4u32 && c <= 0x17dau32 { 2u32 } else { 0u32 } }
+
+/// Where Khmer words begin between two places of a text, in order. Numbers and signs count as
+/// words too.
+pub fn khmer_words(text: str, from: u64, to: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let run: Vec<(u8, u64)> = []
+    let i = from
+    let before: u32 = 0u32
+    while i < to {
+        let d = std.text.decode_char(text, i)
+        let c = scalar(d)
+        let b = khmer_byte(c)
+        if b != 0u8 { run.push((b, i)) } else if !font.is_joiner(c) || run.is_empty() {
+            if !run.is_empty() { khmer_stretch(mut out, run); run = [] }
+            let kind = khmer_kind(c)
+            if (kind == 1u32 || kind == 2u32) && kind != before { out.push(i) }
+            before = kind
+        }
+        if b != 0u8 { before = 0u32 }
+        i += d.len
+    }
+    if !run.is_empty() { khmer_stretch(mut out, run) }
+    out
+}
+
+priv fn is_khmer(c: u32) -> bool { khmer_byte(c) != 0u8 || khmer_kind(c) != 0u32 || font.is_joiner(c) }
+
+/// The ends of the Khmer round a place in a text.
+priv fn khmer_round(text: str, at: u64) -> (u64, u64) {
+    let (a, b) = (at, at)
+    while a > 0u64 {
+        let i = std.text.floor_char_boundary(text, a - 1u64)
+        if !is_khmer(scalar(std.text.decode_char(text, i))) { break }
+        a = i
+    }
+    while b < text.len() {
+        let d = std.text.decode_char(text, b)
+        if !is_khmer(scalar(d)) { break }
+        b += d.len
+    }
+    (a, b)
+}
+
+/// The Khmer word that a place is in: of two that meet there the earlier one if `back`. `None` if
+/// there is no Khmer on that side.
+pub fn khmer_word(text: str, at: u64, back: bool) -> Option<(u64, u64)> {
+    let (a, b) = khmer_round(text, at)
+    if (if back { a == at } else { b == at }) { return .None }
+    let first = a
+    let last = b
+    for x in khmer_words(text, a, b) { if (if back { x < at } else { x <= at }) { first = x } else { last = x; break } }
+    .Some((first, last))
+}
