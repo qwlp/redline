@@ -1,0 +1,268 @@
+/// Earlier versions of a document on a line to slide along. The page shows what has changed since,
+/// and each paragraph can be taken back by itself.
+namespace app
+
+/// One place on the line: when it was, and the file that holds it.
+pub struct Then { pub when: str, pub path: str }
+
+pub struct Past { pub on: bool, pub all: Vec<Then>, pub at: u64
+    /// The paragraphs read so far, by their place on the line.
+    pub read: Map<u64, Vec<doc.Para>>
+    pub rows: Vec<engine.Row>, pub count: u64
+    /// Which change was gone to last, and where the pages were before.
+    pub hit: u64, pub scroll: f32, pub held: bool, pub media: u64, pub quiet: bool }
+
+pub fn Past.new() -> Past { Past { on: false, all: [], at: 0u64, read: Map.new(), rows: [], count: 0u64, hit: 0u64, scroll: 0.0, held: false, media: 0u64, quiet: false } }
+
+/// What the time in a version's file name says, for people: `2026-12-29 14.32.10`.
+pub fn when_of(name: str, now: engine.Today) -> str {
+    if name.len() < 16u64 { return name.clone() }
+    let (y, m, d) = (digits_at(name, 0u64, 4u64), digits_at(name, 5u64, 7u64), digits_at(name, 8u64, 10u64))
+    let time = name[11u64..16u64].clone().replace(".", ":")
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let gap = days_to(now.year, now.month, now.day) - days_to(y, m, d)
+    if gap == 0i64 { return "Today $time" }
+    if gap == 1i64 { return "Yesterday $time" }
+    let day = "$d ${months[std.num.clamp(m - 1i64, 0i64, 11i64).to_u64()]}"
+    if y == now.year { "$day $time" } else { "$day $y" }
+}
+
+priv fn digits_at(t: str, a: u64, b: u64) -> i64 { let n = 0i64; for i in a..b { let c = t.byte(i); if c >= '0' && c <= '9' { n = n * 10i64 + (c - 48u8).to_i64() } }; n }
+
+/// Days since a day long ago.
+pub fn days_to(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2i64 { year - 1i64 } else { year }
+    let m = if month > 2i64 { month - 3i64 } else { month + 9i64 }
+    365i64 * y + y / 4i64 - y / 100i64 + y / 400i64 + (153i64 * m + 2i64) / 5i64 + day
+}
+
+priv fn day_in(t: str) -> str { if t.len() >= 10u64 { t[0u64..10u64].clone() } else { t.clone() } }
+
+/// Which kept versions can go: the last twenty stay, and before them the last one of each day, sixty in all.
+pub fn spare_versions(names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let left: u64 = 0u64
+    for k in 0..names.len() {
+        // From the newest back.
+        let i = names.len() - 1u64 - k
+        if k < 20u64 || (left < 60u64 && day_in(names[i]) != day_in(names[i + 1u64])) { left += 1u64 } else { out.push(names[i].clone()) }
+    }
+    out
+}
+
+/// Opens the line, or goes to a place on it.
+pub fn State.time_travel(mut s: State, a: engine.Args) -> Result<str, str> needs { std.sys.Host } {
+    if s.past.on && !a.has("at") { s.leave_past(); return .Ok("") }
+    if !s.past.on {
+        if s.e.path.is_empty() { return .Err("Save the document first. Every save keeps the version before it") }
+        let all: Vec<Then> = []
+        let now = today()
+        let dir = versions_of(s.e.path)
+        for n in listed(dir, ".docx") { all.push(Then { when: when_of(n, now), path: std.path.join(dir, "$n.docx") }) }
+        let there = std.sys.Fs.exists(s.e.path) catch { std.sys.IoError { .. } => false }
+        if s.e.changed && there { all.push(Then { when: "Last saved", path: s.e.path.clone() }) }
+        if all.is_empty() { return .Err("There are no earlier versions yet. Every save keeps the one before it") }
+        s.close_beside()
+        s.e.open_story(0u32)
+        let at = all.len() - 1u64
+        s.past = Past { on: true, at, all: move all, scroll: s.scroll, media: s.e.d.media.len(), quiet: s.quiet_notes, ..Past.new() }
+        s.quiet_notes = false
+        s.status = ""
+    }
+    let at = std.num.min(a.int("at", s.past.at.to_i32()).to_i64().to_u64(), s.past.all.len())
+    s.past.at = at
+    if at < s.past.all.len() && s.past.read.lookup(at) is .None {
+        let path = s.past.all[at].path.clone()
+        let d = match open_with(path, s.e.d.secret) { .Ok(d) => move d, .Err(m) => { s.show_past(); return .Err(m) } }
+        for i in 1..d.media.len() { if d.media[i].bytes.is_empty() { let b = media_bytes(d, i); d.media[i].bytes = move b } }
+        let paras = s.e.take_old(d)
+        s.past.read.insert(at, paras)
+    }
+    s.show_past()
+    .Ok("")
+}
+
+priv fn State.show_past(mut s: State) {
+    let old: Option<Vec<doc.Para>> = if s.past.read.lookup(s.past.at) is .Some(p) { .Some(p.clone()) } else { .None }
+    let (rows, n) = s.e.look_back(old)
+    s.past.rows = move rows
+    s.past.count = n
+    s.past.hit = 0u64
+    s.tally.mark = 0u64
+    s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
+}
+
+/// Shows the text as it is again, and lets it be edited.
+pub fn State.leave_past(mut s: State) {
+    if !s.past.on { return }
+    s.e.come_back()
+    s.e.drop_old(s.past.media)
+    s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
+    s.quiet_notes = s.past.quiet
+    s.past = Past.new()
+    s.tally.mark = 0u64
+}
+
+/// Takes a row back, or all of them, and goes on showing what is still different.
+priv fn State.take_past(mut s: State, one: Option<u64>) {
+    let old: Vec<doc.Para> = if s.past.read.lookup(s.past.at) is .Some(p) { p.clone() } else { return }
+    s.e.come_back()
+    if s.e.locked("text.insert") is .Some(why) { s.status = move why; s.show_past(); return }
+    let _ = s.e.take_back(old, s.past.rows, one)
+    if one is .None { s.leave_past(); s.status = "The text is as it was then. Undo brings back what you had"; return }
+    s.show_past()
+    if s.past.count == 0u64 { s.leave_past(); s.status = "Everything is as it was then. Undo brings back what you had" }
+}
+
+/// Goes to the next change below, or the first.
+priv fn State.next_past(mut s: State) {
+    let n = s.past.rows.len()
+    let from = s.past.hit
+    for k in 0..n {
+        let i = (from + k) % n
+        if s.past.rows[i].same || (i > 0u64 && !s.past.rows[i - 1u64].same) { continue }
+        s.past.hit = i + 1u64
+        s.e.set_caret(doc.Pos { para: i, at: 0u64 }, false)
+        let (_, _, y, _) = s.caret_box()
+        s.roll_to(y - s.view_h * 0.3)
+        return
+    }
+}
+
+pub fn State.past_done(mut s: State, what: str, at: u64) {
+    match what {
+        "to" => { s.past.held = true; if at != s.past.at { s.seek_past(at) } }
+        "let go" => s.past.held = false
+        "row" => s.take_past(.Some(at))
+        "all" => s.take_past(.None)
+        "next" => s.next_past()
+        "copy" => if s.past.at < s.past.all.len() { let p = s.past.all[s.past.at].path.clone(); s.leave_past(); s.want = .Some(("file.copy", p)) }
+        _ => s.leave_past()
+    }
+}
+
+priv fn State.seek_past(mut s: State, at: u64) { s.past.at = at; s.given = engine.Args.none().with("at", "$at"); s.want = .Some(("file.timeline", "")) }
+
+/// While the line is open nothing is typed or changed. Returns whether the message ends here;
+/// commands put the text back first.
+pub fn State.past_first(mut s: State, m: Msg) -> bool {
+    match m {
+        .Key { key, mods } => {
+            let held = mods.ctrl || mods.cmd
+            match key {
+                .Left => if s.past.at > 0u64 { let k = s.past.at - 1u64; s.seek_past(k) }
+                .Right => if s.past.at < s.past.all.len() { let k = s.past.at + 1u64; s.seek_past(k) }
+                .Down | .PageDown | .Space => { let y = s.scroll + s.view_h * (if key is .Down { 0.15 } else { 0.85 }); s.roll_to(y) }
+                .Up | .PageUp => { let y = s.scroll - s.view_h * (if key is .Up { 0.15 } else { 0.85 }); s.roll_to(y) }
+                .Escape => s.leave_past()
+                // C-g, and the shortcut that opened it.
+                .Char { ch } if held && (ch | 32u32) == (if mods.opt { 122u32 } else { 103u32 }) => s.leave_past()
+                _ => {}
+            }
+            true
+        }
+        .Text { .. } | .Compose { .. } | .Down { .. } | .Drag { .. } | .Menu { .. } | .Grid { .. } | .Grip { .. } | .Tug { .. } | .Whole { .. } | .Retouch { .. } | .Tune { .. } => true
+        .Do { id } => { if !(id.starts_with("view.zoom") || id == "file.timeline") { s.leave_past() }; false }
+        .Leave | .TabTo { .. } | .TabShut { .. } | .TabHaul { .. } | .Run { .. } | .Take { .. } | .Choose { .. } | .Clip { .. } | .File { .. } | .Found { .. } | .Page { .. } | .Submit | .Cells { .. } | .GoBeside { .. } | .Land { .. } | .Snip { .. } | .Describe { .. } | .SaveHere | .Part { .. } => { s.leave_past(); false }
+        _ => false
+    }
+}
+
+/// A button to take a paragraph back beside each that changed.
+pub fn past_marks(s: State, mut v: ui.View<Msg>) {
+    if !s.past.on || s.past.rows.is_empty() { return }
+    let k = s.k()
+    let n = s.page_under(0.0)
+    let low: f32 = -1000.0
+    let (wid, tall): (f32, f32) = (66.0, 20.0)
+    while n < s.page_count() && !s.past(s.sheet(n)) {
+        let t = s.sheet(n)
+        for x in s.e.l.pages[n].slices {
+            let i = x.para.to_u64()
+            if x.first != 0u32 || i >= s.past.rows.len() || s.past.rows[i].same { continue }
+            let y = std.num.max(t.y + (t.top + x.y) * k, low + tall + 2.0)
+            low = y
+            if y < 0.0 - tall || y > s.view_h { continue }
+            let g = at(mut v, "back $i", std.num.min(t.x + t.w - wid - 6.0, s.view_w - wid - 16.0), y)
+            let st = v.style(ui.Style { radius: 7.0, bg: .Some(s.accent()), hover_bg: .Some(s.accent().with_alpha(0.82)), pressed_bg: .Some(s.accent().with_alpha(0.7)), overlay: true, blocks_input: true })
+            let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(wid, tall) })
+            words(mut v, "Restore", 0.0, 0.0, wid, tall, 11.5, rgb(readable(0xffffffu32, s.skin.accent, 4.5)), FIRM, .Center)
+            v.end(move b)
+            v.on_click(.Past { what: "row", at: i })
+            v.describe(0u8, "Restore this paragraph")
+            v.end(move g)
+        }
+        n += 1u64
+    }
+}
+
+/// The line itself, over the foot of the window.
+pub fn past_bar(s: State, mut v: ui.View<Msg>) {
+    if !s.past.on { return }
+    let (room, high) = (v.width(), v.height())
+    let wid = std.num.min(room - 40.0, 720.0)
+    let tall: f32 = 84.0
+    let n = s.past.all.len()
+    let g = at(mut v, "past", (room - wid) / 2.0, high - s.foot() - tall - 16.0)
+    let look = v.style(ui.Style { blocks_input: true, fade_enter: true, enter_dy: 14.0, ..s.glass(18.0) })
+    let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(wid, tall) })
+    let here = if s.past.at < n { s.past.all[s.past.at].when.clone() } else { "Now" }
+    words(mut v, here, 20.0, 8.0, 190.0, 30.0, 14.5, s.ink(), FIRM, .Left)
+    let from = 20.0 + wide(mut v, here, 14.5) + 16.0
+    let t = if s.past.at >= n { "The text as it is" } else if s.past.count == 0u64 { "The same words as now" } else { "${s.past.count} ${if s.past.count == 1u64 { "change" } else { "changes" }} since" }
+    if s.past.count > 0u64 {
+        let st = s.press_style(mut v, false, 7.0)
+        let w = wide(mut v, t, 13.0) + 34.0
+        let q = at(mut v, "count", from, 11.0)
+        let c = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 24.0) })
+        words(mut v, t, 8.0, 0.0, w, 24.0, 13.0, s.accent(), THIN, .Left)
+        s.glyph(mut v, s.icon("=down"), w - 22.0, 4.5, 15.0, s.accent())
+        v.end(move c)
+        v.on_click(.Past { what: "next", at: 0u64 })
+        v.describe(0u8, "$t. Go to the next")
+        v.end(move q)
+    } else { words(mut v, t, from + 8.0, 8.0, 220.0, 30.0, 13.0, s.quiet(), THIN, .Left) }
+    // From the right: close, and what to do with all of it.
+    let x = wid - 12.0
+    for i in 0..3u64 {
+        let (what, say, name) = if i == 0u64 { ("shut", "Close", "Done") } else if i == 1u64 { ("copy", "Open this version as a copy", "Open a copy") } else { ("all", "Make all of the text as it was then", "Restore all") }
+        if i > 0u64 && (s.past.at >= n || (i == 2u64 && s.past.count == 0u64)) { continue }
+        let w = wide(mut v, name, 12.5) + 22.0
+        x -= w
+        if x < from + 150.0 && i > 0u64 { break }
+        let main = i == 2u64
+        let st = if main { v.style(ui.Style { radius: 8.0, bg: .Some(s.tint()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) }) } else { s.press_style(mut v, false, 8.0) }
+        let q = at(mut v, what, x, 10.0)
+        let c = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
+        words(mut v, name, 0.0, 0.0, w, 26.0, 12.5, if main { s.accent() } else { s.ink() }, FIRM, .Center)
+        v.end(move c)
+        v.on_click(.Past { what: what.clone(), at: 0u64 })
+        v.describe(0u8, say)
+        v.end(move q)
+        x -= 4.0
+    }
+    let q = at(mut v, "line", 14.0, 44.0)
+    let long = wid - 28.0
+    let c = v.open_stack("track", ui.Box.fixed(long, 32.0))
+    let each = (long - 20.0) / n.to_f32()
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(10.0, 15.0, long - 20.0, 2.0), fill: s.press(), radius: 1.0 })
+    let on = 10.0 + each * s.past.at.to_f32()
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(on, 15.0, long - 10.0 - on, 2.0), fill: s.accent(), radius: 1.0 })
+    if n < 80u64 { for i in 0..n + 1u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(7.0 + each * i.to_f32(), 13.0, 6.0, 6.0), fill: if i >= s.past.at { s.accent() } else { s.quiet() }, radius: 3.0 }) } }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(on - 8.0, 8.0, 16.0, 16.0), fill: s.surface(), radius: 8.0, border_w: 2.5, border_color: s.accent() })
+    v.end(move c)
+    v.describe(0u8, "Versions. Left and Right go to the one before and after")
+    let held = s.past.held
+    v.on_input() { move e =>
+        let to = (std.num.clamp((e.x - 10.0) / (long - 20.0), 0.0, 1.0) * n.to_f32() + 0.5).to_u64()
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(.Past { what: "to", at: to })
+            .Move if held => .Send(.Past { what: "to", at: to })
+            .Up { .. } | .Cancel => .Send(.Past { what: "let go", at: 0u64 })
+            _ => .Pass
+        }
+    }
+    v.end(move q)
+    v.end(move b)
+    v.end(move g)
+}

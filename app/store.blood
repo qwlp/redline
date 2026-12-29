@@ -139,7 +139,10 @@ priv fn stamp() -> str needs { std.sys.Clock } {
     "${t.year}-${pair(t.month)}-${pair(t.day)} ${pair(t.hour)}.${pair(t.minute)}.${pair((ns / 1000000000i64) % 60i64)}"
 }
 
-/// Keeps the file as it was before it is written over: the last twenty of each.
+/// Where the earlier versions of a file are.
+pub fn versions_of(path: str) -> str needs { std.sys.Env } { state_dir("versions/${tag(path)}") }
+
+/// Keeps the file as it was before it is written over: the last twenty of each, and one a day before.
 pub fn keep_version(path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if kind_of(path) != "docx" { return }
     let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
@@ -147,8 +150,7 @@ pub fn keep_version(path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } 
     let old = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return }
     let dir = state_dir("versions/${tag(path)}")
     if !put(std.path.join(dir, "${stamp()}.docx"), old.view_of()) { return }
-    let all = listed(dir, ".docx")
-    if all.len() > 20u64 { for i in 0..all.len() - 20u64 { std.sys.Fs.remove(std.path.join(dir, "${all[i]}.docx")) catch { std.sys.IoError { .. } => {} } } }
+    for n in spare_versions(listed(dir, ".docx")) { std.sys.Fs.remove(std.path.join(dir, "$n.docx")) catch { std.sys.IoError { .. } => {} } }
 }
 
 /// Puts unsaved work by, so that a crash or a lost window loses little.

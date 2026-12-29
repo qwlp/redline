@@ -78,6 +78,7 @@ view.zoom|View|Zoom|Zoom to||percent:Percent:n:100
 view.onePage|View|Zoom|One page||
 view.pageWidth|View|Zoom|Page width||
 view.darkMode|View|Window|Light or dark||
+file.timeline|Review|Compare|Version timeline|Ctrl+Alt+Z|
 view.darkPage|View|Window|Dark page|Ctrl+Alt+K|
 view.printLayout|View|Views|Pages|Ctrl+Alt+P|
 view.webLayout|View|Views|Web page||
@@ -166,12 +167,12 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
 }
 
 /// Other words people use for a command: its id, then the words.
-priv const ALSO: [(str, str); 42] = [
+priv const ALSO: [(str, str); 43] = [
     ("file.exportPdf", "pdf save as"), ("file.print", "printer paper"), ("file.share", "mail send share"), ("file.encrypt", "password lock protect"),
     ("review.restrict", "protect read only lock"), ("insert.onlinePicture", "online internet image photo"), ("insert.picture", "image photo jpg png"), ("insert.screenshot", "screen capture snip"),
     ("format.strikethrough", "strike through cross out"), ("format.superscript", "raise power"), ("format.subscript", "lower"), ("format.highlight", "marker pen"),
     ("format.color", "font text colour"), ("format.font", "typeface family"), ("format.size", "font text size"), ("format.clear", "remove formatting plain"),
-    ("format.changeCase", "uppercase lowercase capitals"), ("edit.replace", "find and substitute change"), ("edit.find", "search look"), ("insert.quickParts", "saved pieces template block"), ("edit.goto", "jump page"), ("edit.jump", "go to heading find text comment document outline"),
+    ("format.changeCase", "uppercase lowercase capitals"), ("edit.replace", "find and substitute change"), ("edit.find", "search look"), ("insert.quickParts", "saved pieces template block"), ("file.timeline", "earlier versions history restore changes slider"), ("edit.goto", "jump page"), ("edit.jump", "go to heading find text comment document outline"),
     ("para.lineSpacing", "double space single"), ("para.bullets", "bulleted list points"), ("para.numbering", "numbered list"), ("para.alignCenter", "centre middle"),
     ("references.toc", "table of contents index headings"), ("references.citation", "cite reference source"), ("references.footnote", "note bottom"), ("insert.equation", "math maths formula"),
     ("insert.symbol", "special character emoji sign"), ("insert.link", "hyperlink url web address"), ("insert.textBox", "text box frame"), ("insert.pageNumber", "numbers footer"),
@@ -282,6 +283,7 @@ priv fn State.follow(mut s: State) {
 pub fn m_quiet(s: State) -> bool { s.leaving || s.asking || s.hunting || !s.finder.id.is_empty() || !s.page.part.is_empty() }
 
 priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
+    if s.past.on && s.past_first(m) { return }
     match move m {
         .Ready => {
             cmds.focus(pages_id())
@@ -478,6 +480,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Drop { what } => { s.bar.drop = if s.bar.drop == what { "" } else { move what }; s.bar.on = .None; s.bar.first = 0u64; s.bar.rows = 0u64; s.bar.cols = 0u64; cmds.focus(pages_id()) }
         .Take { ix } => take_line(mut s, ix, host, mut cmds)
         .Slide { by } => { let n = if s.hunting && s.jump.on { s.jump.all.len() } else if s.hunting { s.found().len() } else { s.lines().len() }; s.bar.first = std.num.clamp(s.bar.first.to_i64() + by, 0i64, std.num.max(n.to_i64() - (if s.hunting { MOST_FOUND.to_i64() } else { 5i64 }), 0i64)).to_u64() }
+        .Past { what, at } => { s.past_done(what, at); cmds.focus(pages_id()) }
         .Snip { ix } => { let _ = s.put_snip(ix); cmds.focus(pages_id()) }
         .Land { ix } => { s.land(ix); cmds.focus(pages_id()) }
         .Step { down } => { let n = if s.jump.on { s.jump.all.len() } else { s.found().len() }; if s.bar.on is .None { s.bar.on = .Some(0u64) }; s.step_line(down, n, MOST_FOUND, { _ => true }) }

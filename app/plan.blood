@@ -35,7 +35,7 @@ Review|Check|6|review.spelling! review.editor! review.wordCount review.thesaurus
 Review|Comments|5|review.newComment! review.previousComment review.nextComment review.deleteComment review.reply review.resolveComment review.commentsPane|Review/Comments
 Review|Track changes|8|review.trackChanges! review.markup review.changes review.trackingOptions|Review/Tracking
 Review|Accept or reject|7|review.accept! review.reject! review.previousChange review.nextChange review.acceptAll review.rejectAll|Review/Changes
-Review|More|3|review.compare review.readAloud review.restrict|Review/Compare Review/Speech Review/Protect
+Review|More|4|file.timeline! review.compare review.readAloud review.restrict|Review/Compare Review/Speech Review/Protect
 View|Views|7|view.printLayout! view.readMode! view.webLayout! view.outline view.draft view.immersive|View/Views
 View|Reading|8|view.readColumnWidth view.readPageColor|View/Reading
 View|Outline|8|outline.promote outline.demote outline.moveUp outline.moveDown outline.expand outline.collapse outline.close|View/Outline

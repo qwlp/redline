@@ -64,6 +64,8 @@ pub struct Editor {
     pub block: Option<Block> = .None
     pub strips: Vec<Strip> = []
     pub block_mode: bool = false
+    /// The text as it is, while an earlier one is looked at.
+    pub present: Option<Present> = .None
     /// Cursors besides the caret.
     pub many: Many = Many.new()
     /// The piece whose blanks are being filled in.

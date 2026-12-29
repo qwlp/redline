@@ -1,0 +1,14 @@
+namespace app
+
+test "times of versions read as people say them" {
+    let now = engine.Today { year: 2026i64, month: 3i64, day: 1i64, hour: 9i64, minute: 0i64 }
+    assert when_of("2026-03-01 08.05.10", now) == "Today 08:05" && when_of("2026-02-28 23.59.10", now) == "Yesterday 23:59"
+    assert when_of("2026-01-09 08.05.10", now) == "9 Jan 08:05" && when_of("2025-12-31 08.05.10", now) == "31 Dec 2025"
+}
+
+test "the last twenty versions stay, and one of each day before" {
+    let names: Vec<str> = []
+    for d in 10u64..14u64 { for h in 10u64..20u64 { names.push("2026-01-$d $h.00.00") } }
+    let gone = spare_versions(names)
+    assert gone.len() == 18u64 && !gone.contains("2026-01-11 19.00.00") && !gone.contains("2026-01-10 19.00.00") && gone.contains("2026-01-11 18.00.00")
+}

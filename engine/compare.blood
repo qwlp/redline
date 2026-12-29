@@ -93,78 +93,130 @@ priv fn Editor.stamp_all(mut e: Editor, move p: doc.Para, rev: u32, gone: bool) 
     q
 }
 
-/// Turns this document into `other`, with everything that differs marked. Returns how many places.
-pub fn Editor.compare(mut e: Editor, other: doc.Document, author: str) -> u64 {
-    e.open_story(0u32)
-    let t = e.today
-    let rev = e.d.rev(author, "${t.year}-${two(t.month)}-${two(t.day)}T${two(t.hour)}:${two(t.minute)}:00Z")
-    let paras = e.d.import(other)
-    let was: Vec<str> = []
-    let now: Vec<str> = []
-    for p in e.d.paras { was.push(p.text.clone()) }
-    for p in paras { now.push(p.text.clone()) }
-    let hunks = differences(was, now)
-    let count: u64 = 0u64
-    let made: Vec<doc.Para> = []
-    // 1 for paragraphs that are wholly new, 2 for those wholly gone.
-    let kinds: Vec<u32> = []
-    let at: u64 = 0u64
-    for h in hunks {
-        while at < h.0 { made.push(e.d.paras[at].clone()); kinds.push(0u32); at += 1u64 }
+/// A paragraph of one text and the one it became, or either alone. `before` is the paragraph a new
+/// one stands in front of.
+@derive(Copy)
+pub struct Row { pub a: Option<u64>, pub b: Option<u64>, pub same: bool, pub before: Option<u64> }
+
+/// Which paragraphs of two texts belong together, in order.
+priv fn matched(was: Vec<str>, now: Vec<str>) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let (at, to): (u64, u64) = (0u64, 0u64)
+    for h in differences(was, now) {
+        while at < h.0 { out.push(Row { a: .Some(at), b: .Some(to), same: true, before: .None }); at += 1u64; to += 1u64 }
         let j = h.2
         for i in h.0..h.1 {
             let old = pieces(was[i])
             // A paragraph pairs with the first later one that is much the same.
             let pair: Option<u64> = .None
             for k in j..std.num.min(h.3, j + 20u64) { if likeness(old, pieces(now[k])) > 0.4 { pair = .Some(k); break } }
-            let .Some(k) = pair else {
-                let p = e.d.paras[i].clone()
-                made.push(e.stamp_all(move p, rev, true))
-                kinds.push(2u32)
-                count += 1u64
-                continue
-            }
-            for x in j..k { let q = paras[x].clone(); q.cell = e.d.paras[i].cell; made.push(e.stamp_all(move q, rev, false)); kinds.push(1u32); count += 1u64 }
+            let .Some(k) = pair else { out.push(Row { a: .Some(i), b: .None, same: false, before: .None }); continue }
+            for x in j..k { out.push(Row { a: .None, b: .Some(x), same: false, before: .Some(i) }) }
             j = k + 1u64
-            let p = e.d.paras[i].clone()
-            let fresh = pieces(now[k])
-            let q = p.cut(0u64, 0u64)
-            q.spans.clear()
-            let (a, b) = (0u64, 0u64)
-            let (ai, bi) = (0u64, 0u64)
-            for w in differences(old, fresh) {
-                let from = b
-                while bi < w.2 { b += fresh[bi].len(); bi += 1u64 }
-                while ai < w.0 { a += old[ai].len(); ai += 1u64 }
-                doc.join(mut q, paras[k].cut(from, b))
-                let (a0, b0) = (a, b)
-                while ai < w.1 { a += old[ai].len(); ai += 1u64 }
-                while bi < w.3 { b += fresh[bi].len(); bi += 1u64 }
-                if a > a0 { let part = e.stamp_all(p.cut(a0, a), rev, true); doc.join(mut q, part) }
-                if b > b0 { let part = e.stamp_all(paras[k].cut(b0, b), rev, false); doc.join(mut q, part) }
-                count += 1u64
-            }
-            doc.join(mut q, paras[k].cut(b, paras[k].text.len()))
-            if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: p.format_at(0u64) }) }
-            q.props = doc.ParaProps { section: p.props.section, block: p.props.block, ..paras[k].props }
-            q.cell = p.cell
-            made.push(move q)
-            kinds.push(0u32)
+            out.push(Row { a: .Some(i), b: .Some(k), same: false, before: .None })
         }
+        for x in j..h.3 { out.push(Row { a: .None, b: .Some(x), same: false, before: .None }) }
         at = h.1
-        for x in j..h.3 {
-            let q = paras[x].clone()
-            // New rows and cells can't be told apart from here, so their text joins the cell before.
-            q.cell = if q.cell == 0u32 || made.is_empty() { 0u32 } else { made[made.len() - 1u64].cell }
-            if q.cell == 0u32 && !made.is_empty() && at < e.d.paras.len() && e.d.paras[at].cell != 0u32 && made[made.len() - 1u64].cell != 0u32 { q.cell = made[made.len() - 1u64].cell }
-            q.props.section = 0u32
-            made.push(e.stamp_all(move q, rev, false))
-            kinds.push(1u32)
-            count += 1u64
-        }
+        to = h.3
     }
-    while at < e.d.paras.len() { made.push(e.d.paras[at].clone()); kinds.push(0u32); at += 1u64 }
+    while at < was.len() { out.push(Row { a: .Some(at), b: .Some(to), same: true, before: .None }); at += 1u64; to += 1u64 }
+    out
+}
+
+/// One paragraph with what it lost and gained to become another marked. Returns how many places.
+priv fn Editor.woven(mut e: Editor, p: doc.Para, to: doc.Para, rev: u32) -> (doc.Para, u64) {
+    let (old, fresh) = (pieces(p.text), pieces(to.text))
+    // Two with little in common are shown one after the other.
+    if likeness(old, fresh) <= 0.4 { old = if p.text.is_empty() { [] } else { [p.text.clone()] }; fresh = if to.text.is_empty() { [] } else { [to.text.clone()] } }
+    let count: u64 = 0u64
+    let q = p.cut(0u64, 0u64)
+    q.spans.clear()
+    let (a, b) = (0u64, 0u64)
+    let (ai, bi) = (0u64, 0u64)
+    for w in differences(old, fresh) {
+        let from = b
+        while bi < w.2 { b += fresh[bi].len(); bi += 1u64 }
+        while ai < w.0 { a += old[ai].len(); ai += 1u64 }
+        doc.join(mut q, to.cut(from, b))
+        let (a0, b0) = (a, b)
+        while ai < w.1 { a += old[ai].len(); ai += 1u64 }
+        while bi < w.3 { b += fresh[bi].len(); bi += 1u64 }
+        if a > a0 { let part = e.stamp_all(p.cut(a0, a), rev, true); doc.join(mut q, part) }
+        if b > b0 { let part = e.stamp_all(to.cut(b0, b), rev, false); doc.join(mut q, part) }
+        count += 1u64
+    }
+    doc.join(mut q, to.cut(b, to.text.len()))
+    if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: p.format_at(0u64) }) }
+    q.props = doc.ParaProps { section: p.props.section, block: p.props.block, ..to.props }
+    q.cell = p.cell
+    (move q, count)
+}
+
+/// A paragraph's text, with where in its table it is.
+priv fn placed(d: doc.Document, p: doc.Para) -> str { if p.cell == 0u32 { p.text.clone() } else { let c: view doc.Cell = d.cells[p.cell.to_u64()]; "\u{1}${c.row}.${c.col} ${p.text}" } }
+
+/// Paragraphs that went and those that came in the same place, taken as one another's.
+priv fn zipped(rows: Vec<Row>) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let i: u64 = 0u64
+    while i < rows.len() {
+        if rows[i].same || (rows[i].a is .Some(_) && rows[i].b is .Some(_)) { out.push(rows[i]); i += 1u64; continue }
+        let (gone, fresh): (Vec<Row>, Vec<Row>) = ([], [])
+        while i < rows.len() && (rows[i].a is .None || rows[i].b is .None) { if rows[i].a is .Some(_) { gone.push(rows[i]) } else { fresh.push(rows[i]) }; i += 1u64 }
+        let k = std.num.min(gone.len(), fresh.len())
+        for j in 0..k { out.push(Row { a: gone[j].a, b: fresh[j].b, same: false, before: .None }) }
+        for j in k..gone.len() { out.push(gone[j]) }
+        for j in k..fresh.len() { out.push(fresh[j]) }
+    }
+    out
+}
+
+/// Both texts in one, a paragraph for each row, and in how many places they differ.
+pub fn Editor.weave(mut e: Editor, paras: Vec<doc.Para>, author: str, zip: bool) -> (Vec<doc.Para>, Vec<Row>, u64) {
+    let t = e.today
+    let rev = e.d.rev(author, "${t.year}-${two(t.month)}-${two(t.day)}T${two(t.hour)}:${two(t.minute)}:00Z")
+    let (was, now): (Vec<str>, Vec<str>) = ([], [])
+    for p in e.d.paras { was.push(if zip { placed(e.d, p) } else { p.text.clone() }) }
+    for p in paras { now.push(if zip { placed(e.d, p) } else { p.text.clone() }) }
+    let rows = matched(was, now)
+    if zip {
+        rows = zipped(rows)
+        for r in mut rows { if r.a is .Some(i) && r.b is .Some(k) && e.d.paras[i].text == paras[k].text { r.same = true } }
+    }
+    let made: Vec<doc.Para> = []
+    let count: u64 = 0u64
+    let after: u64 = 0u64
+    for r in rows {
+        if r.a is .Some(i) {
+            after = i + 1u64
+            let p = e.d.paras[i].clone()
+            if r.same { made.push(move p) } else if r.b is .Some(k) { let (q, n) = e.woven(p, paras[k], rev); made.push(move q); count += n } else { made.push(e.stamp_all(move p, rev, true)); count += 1u64 }
+            continue
+        }
+        let .Some(x) = r.b else { continue }
+        let q = paras[x].clone()
+        if r.before is .Some(i) { q.cell = e.d.paras[i].cell } else {
+            // New rows and cells can't be told apart from here, so their text joins the cell before.
+            let up = if made.is_empty() { 0u32 } else { made[made.len() - 1u64].cell }
+            q.cell = if q.cell == 0u32 { 0u32 } else { up }
+            if q.cell == 0u32 && after < e.d.paras.len() && e.d.paras[after].cell != 0u32 { q.cell = up }
+        }
+        q.props.section = 0u32
+        made.push(e.stamp_all(move q, rev, false))
+        count += 1u64
+    }
+    (move made, move rows, count)
+}
+
+/// Turns this document into `other`, with everything that differs marked. Returns how many places.
+pub fn Editor.compare(mut e: Editor, other: doc.Document, author: str) -> u64 {
+    e.open_story(0u32)
+    let paras = e.d.import(other)
+    let (made, rows, count) = e.weave(paras, author, false)
     if count == 0u64 { return 0u64 }
+    // 1 for paragraphs that are wholly new, 2 for those wholly gone.
+    let kinds: Vec<u32> = []
+    for r in rows { kinds.push(if r.a is .None { 1u32 } else if r.b is .None { 2u32 } else { 0u32 }) }
     made = settle_end(move made, kinds)
     let n = e.d.paras.len()
     e.put(0u64, n, move made)

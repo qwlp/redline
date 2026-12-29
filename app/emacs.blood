@@ -120,6 +120,7 @@ C-x C-+|view.zoomIn
 C-x C--|view.zoomOut
 C-x C-0|view.zoom100
 C-x C-q|view.readMode
+C-x v l|file.timeline
 C-x TAB|para.indent
 C-x =|where|Where the caret is
 M-=|review.wordCount

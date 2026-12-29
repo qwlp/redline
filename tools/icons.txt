@@ -376,6 +376,7 @@ review.rejectAll x-circle
 review.previousChange arrow-up
 review.nextChange arrow-down
 review.changes list-magnifying-glass
+file.timeline clock-counter-clockwise!
 review.compare *compare!
 review.combine arrows-merge
 review.restrict lock-simple!

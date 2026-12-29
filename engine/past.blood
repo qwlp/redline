@@ -1,0 +1,130 @@
+/// Looking at earlier versions of the text in place of it, and taking paragraphs back from them.
+namespace engine
+
+/// The text as it is, while another is shown.
+pub struct Present { paras: Vec<doc.Para>, undo: Vec<Step>, redo: Vec<Step>, changed: bool, anchor: doc.Pos, caret: doc.Pos, review: doc.Review, media: u64 }
+
+/// Takes over an earlier version's paragraphs. Pictures that are here already aren't kept twice.
+pub fn Editor.take_old(mut e: Editor, other: doc.Document) -> Vec<doc.Para> {
+    let (media, objects) = (e.d.media.len(), e.d.objects.len())
+    let paras = e.d.import(other)
+    for k in media..e.d.media.len() {
+        let there: Option<u64> = .None
+        for j in 1u64..k { if e.d.media[j].bytes.len() == e.d.media[k].bytes.len() && !e.d.media[j].bytes.is_empty() && e.d.media[j].bytes == e.d.media[k].bytes { there = .Some(j); break } }
+        let .Some(j) = there else { continue }
+        for i in objects..e.d.objects.len() { if e.d.objects[i].media == k.to_u32() { e.d.objects[i].media = j.to_u32(); let raw = e.d.objects[i].raw.replace("\"wc-media-$k\"", "\"wc-media-$j\""); e.d.objects[i].raw = move raw } }
+        e.d.media[k].bytes = []
+    }
+    paras
+}
+
+/// Shows what would come back and what would go if the text were as in `old` again, or the text as
+/// it is without it. Returns the rows shown, and in how many places they differ.
+pub fn Editor.look_back(mut e: Editor, old: Option<Vec<doc.Para>>) -> (Vec<Row>, u64) {
+    e.gather()
+    e.block = .None
+    if e.present is .None {
+        e.open_story(0u32)
+        e.present = .Some(Present { paras: e.d.paras.clone(), undo: std.mem.take(mut e.undo), redo: std.mem.take(mut e.redo), changed: e.changed, anchor: e.anchor, caret: e.caret, review: e.d.review, media: e.d.media.len() })
+        e.d.review = .All
+    } else if e.present is .Some(p) { let all = p.paras.clone(); e.d.paras = move all }
+    let (rows, count): (Vec<Row>, u64) = ([], 0u64)
+    if old is .Some(paras) {
+        let (made, all, n) = e.weave(paras, "Earlier version", true)
+        // The page set-up hangs on the last paragraph.
+        let (end, z) = (e.d.paras[e.d.paras.len() - 1u64].props.section, made.len() - 1u64)
+        if all[z].a is .None { for i in 0..z { if made[i].props.section == end && all[i].a == .Some(e.d.paras.len() - 1u64) { made[i].props.section = 0u32 } }; made[z].props.section = end }
+        for p in mut made { if p.tucked || p.shut { p.tucked = false; p.shut = false } }
+        for p in mut made { p.rev = e.d.stamp() }
+        e.d.paras = move made
+        rows = move all
+        count = n
+    }
+    e.anchor = doc.Pos { para: 0u64, at: 0u64 }
+    e.caret = e.anchor
+    e.pending = .None
+    e.changed = false
+    e.l.full(e.d, e.book, e.faces)
+    (move rows, count)
+}
+
+/// Goes back to the text as it is.
+pub fn Editor.come_back(mut e: Editor) {
+    let .Some(p) = std.mem.replace(mut e.present, .None) else { return }
+    let Present { paras, undo, redo, changed, anchor, caret, review, .. } = move p
+    e.d.paras = move paras
+    e.undo = move undo
+    e.redo = move redo
+    e.changed = changed
+    e.d.review = review
+    e.anchor = anchor
+    e.caret = caret
+    e.pending = .None
+    e.l.full(e.d, e.book, e.faces)
+}
+
+/// Makes one row of the text as it was in `old`, or all of them. The text itself has to be showing.
+/// It is one step to undo. Returns the paragraph that changed.
+pub fn Editor.take_back(mut e: Editor, old: Vec<doc.Para>, rows: Vec<Row>, one: Option<u64>) -> u64 {
+    let made: Vec<doc.Para> = []
+    let n = e.d.paras.len()
+    let place: u64 = 0u64
+    for i in 0..rows.len() {
+        let r = rows[i]
+        let mine = if one is .Some(k) { k == i } else { true }
+        if one == .Some(i) { place = made.len() }
+        if r.a is .Some(a) {
+            let p = e.d.paras[a].clone()
+            if !mine || r.same { made.push(move p); continue }
+            if r.b is .Some(b) {
+                let q = old[b].clone()
+                q.props.section = p.props.section
+                q.props.block = p.props.block
+                q.cell = p.cell
+                made.push(move q)
+                continue
+            }
+            // A cell keeps at least one paragraph, and so does the document.
+            let alone = p.cell != 0u32 && (a == 0u64 || e.d.paras[a - 1u64].cell != p.cell) && (a + 1u64 >= n || e.d.paras[a + 1u64].cell != p.cell)
+            if alone || (p.props.section != 0u32 && a + 1u64 < n) || (a + 1u64 == n && (made.is_empty() || made[made.len() - 1u64].cell != 0u32)) { let q = p.cut(0u64, 0u64); q.props = p.props; if q.spans.is_empty() { q.spans.push(doc.Span { end: 0u32, format: p.format_at(0u64) }) }; made.push(move q) }
+            continue
+        }
+        let .Some(b) = r.b else { continue }
+        if !mine { continue }
+        let q = old[b].clone()
+        q.props.section = 0u32
+        q.cell = if r.before is .Some(k) { e.d.paras[k].cell } else if made.is_empty() || q.cell == 0u32 && !(cell_after(e.d, rows, i) != 0u32 && made[made.len() - 1u64].cell == cell_after(e.d, rows, i)) { 0u32 } else { made[made.len() - 1u64].cell }
+        made.push(move q)
+    }
+    // Only what differs is put in, so the rest of the text keeps its layout.
+    let (from, to, end) = (0u64, n, made.len())
+    while from < n && from < end && one_text(e.d.paras[from], made[from]) { from += 1u64 }
+    while to > from && end > from && one_text(e.d.paras[to - 1u64], made[end - 1u64]) { to -= 1u64; end -= 1u64 }
+    if from == to && from == end { return std.num.min(place, n - 1u64) }
+    // The page set-up hangs on the last paragraph.
+    if to == n { let s = e.d.paras[n - 1u64].props.section; for i in from..made.len() { if made[i].props.section == s { made[i].props.section = 0u32 } }; made[made.len() - 1u64].props.section = s }
+    // At least one paragraph goes in, so a neighbor comes along where some only go.
+    if from == end || from == to { if from > 0u64 { from -= 1u64 } else if end < made.len() { to += 1u64; end += 1u64 } else { return place } }
+    let part: Vec<doc.Para> = []
+    for i in from..end { part.push(made[i].clone()) }
+    e.seal()
+    e.put(from, to - from, move part)
+    e.seal()
+    place = std.num.min(place, e.d.paras.len() - 1u64)
+    e.set_caret(doc.Pos { para: place, at: 0u64 }, false)
+    place
+}
+
+priv fn one_text(a: doc.Para, b: doc.Para) -> bool { a.rev == b.rev && a.text == b.text && a.cell == b.cell && a.props.section == b.props.section }
+
+/// The cell of the next paragraph that is in the text now.
+priv fn cell_after(d: doc.Document, rows: Vec<Row>, i: u64) -> u32 { for k in i..rows.len() { if rows[k].a is .Some(a) { return d.paras[a].cell } }; 0u32 }
+
+/// Lets go of pictures that came with earlier versions from `mark` on and that nothing here uses.
+pub fn Editor.drop_old(mut e: Editor, mark: u64) {
+    if !e.redo.is_empty() { return }
+    let used: Vec<u32> = []
+    for p in e.d.paras { for s in p.spans { let m = e.d.objects[e.d.formats[s.format.to_u64()].object.to_u64()].media; if m.to_u64() >= mark { used.push(m) } } }
+    for g in e.d.groups { for m in g { let k = e.d.objects[m.object.to_u64()].media; if k.to_u64() >= mark { used.push(k) } } }
+    for k in mark..e.d.media.len() { if !used.contains(k.to_u32()) { e.d.media[k].bytes = [] } }
+}

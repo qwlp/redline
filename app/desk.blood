@@ -75,7 +75,7 @@ pub struct Strip {
 
 pub fn Strip.new() -> Strip { Strip { order: [], slips: [], mark: Slip {}, end: Slip {}, queue: [] } }
 
-priv const DESK: str = " view.newWindow view.switchWindows view.nextTab view.previousTab view.moveToWindow view.dropTab view.sideBySide view.syncScroll file.close "
+priv const DESK: str = " view.newWindow view.switchWindows view.nextTab view.previousTab view.moveToWindow view.dropTab view.sideBySide view.syncScroll file.timeline file.close "
 pub fn is_desk(id: str) -> bool { DESK.contains(" $id ") }
 
 pub fn title_of(e: engine.Editor) -> str {
@@ -85,6 +85,7 @@ pub fn title_of(e: engine.Editor) -> str {
 
 /// Puts the document being edited aside, leaving an empty one with its fonts in its place.
 pub fn State.shelve(mut s: State) {
+    s.leave_past()
     s.e.open_story(0u32)
     let book = std.mem.replace(mut s.e.book, font.Book.new())
     let spell = std.mem.replace(mut s.e.spell, engine.Spell.new())
@@ -141,6 +142,7 @@ priv fn State.trade(mut s: State, i: u64) {
 /// Makes an open document the one being edited.
 pub fn State.take_up(mut s: State, i: u64) {
     if i >= s.others.len() { return }
+    s.leave_past()
     s.e.open_story(0u32)
     s.settle_open()
     s.zoom = s.aim()
@@ -533,6 +535,7 @@ priv fn launch(args: Vec<str>) -> bool needs { std.sys.Host } {
 pub fn State.desk_command(mut s: State, id: str, a: engine.Args) -> Result<str, str> needs { std.sys.Host } {
     let no = if a.has("no") { a.int("no", 0i32).to_u32() } else { s.no }
     match id {
+        "file.timeline" => return s.time_travel(a)
         "view.newWindow" => return if launch(["--new-window"]) { .Ok("") } else { .Err("Another window can't be started") }
         "view.moveToWindow" => {
             if s.others.is_empty() { return .Err("This is the only document in this window") }
