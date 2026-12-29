@@ -81,5 +81,69 @@ I = {
     'compare': lambda p: p.box(32, 40, 80, 176).box(144, 40, 80, 176).soft(148, 44, 72, 168).lines((56, 88, 88), (168, 200, 88), (56, 88, 128), (168, 200, 168)),
 }
 
+def curve(f, n=24): return [f(i / n) for i in range(n + 1)]
+def oval(cx, cy, rx, ry): return curve(lambda u: (cx + rx * math.cos(2 * math.pi * u), cy + ry * math.sin(2 * math.pi * u)), 40)
+def star(n, far, near): return [(128 + r * math.sin(math.pi * i / n), 128 - r * math.cos(math.pi * i / n)) for i in range(2 * n + 1) for r in [near if i % 2 else far]]
+def rows(p, step):
+    y = 128 - step * 1.5
+    while y <= 128 + step * 1.5 + 1: p.line(40, y, 216, y); y += step
+    return p
+def key(p, x, y, w, h, *cut): return p.box(32, 40, 192, 176).soft(x, y, w, h).line(*cut)
+def margins(p, m): return p.page().soft(48 + m, 32 + m, 160 - 2 * m, 192 - 2 * m).lines(*[(56 + m, 200 - m, y) for y in (100, 128, 156)])
+def brace(p, k):
+    x = lambda d: 128 + k * d
+    return p.path((x(32), 36), (x(8), 44), (x(0), 64), (x(0), 104), (x(-8), 120), (x(-28), 128), (x(-8), 136), (x(0), 152), (x(0), 192), (x(8), 212), (x(32), 220))
+def edges(p, on):
+    for i in range(5):
+        for j in range(5):
+            if i % 4 == 0 or j % 4 == 0 or i == 2 or j == 2: p.dot(48 + 40 * i, 48 + 40 * j, 7)
+    side = {'top': (48, 48, 208, 48), 'bottom': (48, 208, 208, 208), 'left': (48, 48, 48, 208), 'right': (208, 48, 208, 208), 'mid': (48, 128, 208, 128), 'half': (128, 48, 128, 208)}
+    for s in on.split(): p.line(*side[s])
+    return p
+
+I |= {
+    'text-across': lambda p: p.lines((40, 216, 64), (40, 216, 112), (40, 192, 184)).tip(208, 184, 'r', 28),
+    'text-up': lambda p: p.line(64, 40, 64, 216).line(112, 40, 112, 216).line(184, 48, 184, 216).tip(184, 40, 'u', 28),
+    'gap-none': lambda p: rows(p, 32), 'gap-tight': lambda p: rows(p, 40), 'gap-usual': lambda p: rows(p, 48), 'gap-open': lambda p: rows(p, 58),
+    'gap-double': lambda p: p.lines((40, 216, 40), (40, 216, 128), (40, 216, 216)),
+    'chart-column-stacked': lambda p: p.line(32, 208, 224, 208).box(56, 96, 48, 112, 4).box(152, 48, 48, 160, 4).lines((56, 104, 152), (152, 200, 128)).soft(60, 152, 40, 52).soft(156, 128, 40, 76),
+    'chart-bar-stacked': lambda p: p.line(48, 32, 48, 224).box(48, 56, 112, 48, 4).box(48, 152, 160, 48, 4).line(104, 56, 104, 104).line(128, 152, 128, 200).soft(52, 60, 52, 40).soft(52, 156, 76, 40),
+    'chart-area': lambda p: p.path((32, 208), (224, 208), (224, 72), (160, 128), (96, 80), (32, 144), (32, 208)).soft(40, 144, 176, 60),
+    'chart-area-stacked': lambda p: p.path((32, 208), (224, 208), (224, 48), (160, 96), (96, 56), (32, 112), (32, 208)).path((32, 168), (96, 128), (160, 160), (224, 120)).soft(40, 164, 176, 40),
+    'key-below': lambda p: key(p, 36, 164, 184, 48, 32, 160, 224, 160), 'key-above': lambda p: key(p, 36, 44, 184, 48, 32, 96, 224, 96),
+    'key-left': lambda p: key(p, 36, 44, 56, 168, 96, 40, 96, 216), 'key-right': lambda p: key(p, 164, 44, 56, 168, 160, 40, 160, 216),
+    'wrap-between': lambda p: p.box(88, 92, 80, 72).soft(92, 96, 72, 64).lines((32, 224, 48), (32, 224, 208)),
+    'frame-white': lambda p: p.box(32, 40, 192, 176).box(64, 72, 128, 112, 4).soft(68, 76, 120, 104),
+    'frame-thick': lambda p: p.box(36, 44, 184, 168).box(48, 56, 160, 144, 4).box(56, 64, 144, 128, 2),
+    'frame-shadow': lambda p: p.box(36, 44, 160, 144).soft(40, 48, 152, 136).path((72, 220), (228, 220), (228, 80)),
+    'shape-rounded': lambda p: p.box(32, 56, 192, 144, 48).soft(36, 60, 184, 136, 44),
+    'shape-ellipse': lambda p: p.path(*oval(128, 128, 100, 68)).soft(56, 80, 144, 96, 46),
+    'shape-right-triangle': lambda p: p.path((48, 40), (48, 208), (216, 208), (48, 40)).soft(56, 136, 72, 68),
+    'shape-trapezoid': lambda p: p.path((80, 64), (176, 64), (224, 192), (32, 192), (80, 64)).soft(76, 68, 104, 120),
+    'shape-cross': lambda p: p.path((96, 40), (160, 40), (160, 96), (216, 96), (216, 160), (160, 160), (160, 216), (96, 216), (96, 160), (40, 160), (40, 96), (96, 96), (96, 40)).soft(100, 44, 56, 168),
+    'shape-star8': lambda p: p.path(*star(8, 100, 66)).soft(80, 80, 96, 96, 44),
+    'shape-chevron': lambda p: p.path((48, 56), (144, 56), (212, 128), (144, 200), (48, 200), (112, 128), (48, 56)).soft(116, 64, 40, 128),
+    'shape-line': lambda p: p.line(48, 208, 208, 48),
+    'shape-ring': lambda p: p.path(*oval(128, 128, 96, 96)).path(*oval(128, 128, 48, 48)),
+    'shape-brace-left': lambda p: brace(p, 1), 'shape-brace-right': lambda p: brace(p, -1),
+    'bend-arch': lambda p: p.path(*curve(lambda u: (128 - 96 * math.cos(math.pi * u), 176 - 96 * math.sin(math.pi * u)))),
+    'bend-bulge': lambda p: p.path(*curve(lambda u: (32 + 192 * u, 96 - 48 * math.sin(math.pi * u)))).path(*curve(lambda u: (32 + 192 * u, 160 + 48 * math.sin(math.pi * u)))),
+    'bend-fade': lambda p: p.path((40, 48), (216, 100), (216, 156), (40, 208), (40, 48)).soft(48, 72, 72, 112),
+    'columns-1': lambda p: p.lines(*[(56, 200, y) for y in (56, 104, 152, 200)]),
+    'columns-2': lambda p: I['columns-text'](p),
+    'columns-3': lambda p: p.lines(*[(x, x + 40, y) for x in (32, 108, 184) for y in (56, 104, 152, 200)]),
+    'columns-4': lambda p: p.lines(*[(x, x + 22, y) for x in (28, 87, 146, 205) for y in (56, 104, 152, 200)]),
+    'margin-narrow': lambda p: margins(p, 12), 'margin-medium': lambda p: margins(p, 24), 'margin-usual': lambda p: margins(p, 34), 'margin-wide': lambda p: margins(p, 48),
+    'wide-1': lambda p: p.lines(*[(92, 164, y) for y in (56, 104, 152, 200)]), 'wide-2': lambda p: p.lines(*[(64, 192, y) for y in (56, 104, 152, 200)]),
+    'wide-3': lambda p: p.lines(*[(32, 224, y) for y in (56, 104, 152, 200)]),
+    'drop-margin': lambda p: p.soft(24, 44, 72, 88).letter(28, 92, 48, 128).lines(*[(128, 224, y) for y in (56, 96, 136, 176, 212)]),
+    'table-striped': lambda p: p.soft(32, 40, 192, 40, 2).soft(32, 128, 192, 40, 2).lines((32, 224, 40), (32, 224, 84), (32, 224, 212)),
+    'table-ruled': lambda p: p.lines((32, 224, 48), (32, 224, 96), (32, 224, 152), (32, 224, 208)),
+    'table-boxed': lambda p: p.box(32, 48, 192, 160).soft(36, 52, 184, 44).line(32, 100, 224, 100),
+    'table-solid': lambda p: p.box(32, 48, 192, 160).soft(36, 52, 184, 152).lines((32, 224, 100), (32, 224, 156)),
+    'edge-box': lambda p: edges(p, 'top bottom left right'), 'edge-all': lambda p: edges(p, 'top bottom left right mid half'), 'edge-inside': lambda p: edges(p, 'mid half'),
+    'edge-none': lambda p: edges(p, ''), 'edge-top': lambda p: edges(p, 'top'), 'edge-bottom': lambda p: edges(p, 'bottom'), 'edge-left': lambda p: edges(p, 'left'), 'edge-right': lambda p: edges(p, 'right'),
+}
+
 def drawn(name, w):
     p = Pen(w); I[name](p); return ''.join(p.d), ''.join(p.b)

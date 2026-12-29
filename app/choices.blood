@@ -1,0 +1,363 @@
+/// How the choices of a list look: what each is called, a word on the right, and a picture of it.
+namespace app
+
+pub struct Shown { pub label: str, pub hint: str, pub art: str }
+
+/// Commands, option, name, hint and picture. A picture is an icon's key, or: ' and some letters;
+/// # and colors; ~ and a kind of line; @ and a paper's width and height in millimetres.
+priv const CHOICES: str = "insert.pageNumber|header|Top of page|Header|+page-top
+insert.pageNumber|footer|Bottom of page|Footer|+page-bottom
+insert.pageNumber|here|At the cursor||+cursor
+format.underline|single|Single||~single
+format.underline|double|Double||~double
+format.underline|thick|Thick||~thick
+format.underline|dotted|Dotted||~dotted
+format.underline|dash|Dashed||~dash
+format.underline|wave|Wavy||+wave
+format.underline|words|Words only||format.underline
+format.emphasisMark|dot|Dot||'•
+format.emphasisMark|comma|Comma||',
+format.emphasisMark|circle|Circle||+circle
+format.emphasisMark|underDot|Dot below||'.
+format.changeCase|sentence|Sentence case.||
+format.changeCase|lower|lower case||
+format.changeCase|upper|UPPER CASE||
+format.changeCase|title|Title Case||
+format.changeCase|toggle|tOGGLE cASE||
+format.enclose shape.change insert.shape|circle|Circle||+circle
+format.enclose|square|Square||+square
+format.enclose shape.change insert.shape|triangle|Triangle||+triangle
+format.enclose shape.change insert.shape|diamond|Diamond||+diamond
+format.textEffects|shadow|Shadow||format.shadow
+format.textEffects|outline|Outline||format.outline
+format.textEffects|outline and shadow|Outline and shadow||format.textEffects
+format.textEffects|raised|Raised||format.emboss
+format.textEffects|pressed in|Pressed in||format.engrave
+table.fromText|tab|Tab||+tab
+table.fromText|comma|Comma||',
+table.fromText|semicolon|Semicolon||';
+list.multilevelPreset|legal|Legal|1.  1.1.  1.1.1.|para.numbering
+list.multilevelPreset|outline|Outline|I.  A.  1.|para.numbering
+list.multilevelPreset|parentheses|Parentheses|1)  a)  i)|para.numbering
+list.multilevelPreset|bullets|Bullets|•  ◦|para.bullets
+list.multilevelPreset|headings|Headings|1  1.1  1.1.1|para.multilevel
+list.multilevelPreset|chapters|Chapters|Chapter 1  1.1|para.multilevel
+equation.insertStructure|fraction|Fraction||+divide
+equation.insertStructure|superscript|Superscript||format.superscript
+equation.insertStructure|subscript|Subscript||format.subscript
+equation.insertStructure|both scripts|Both scripts||'x²₂
+equation.insertStructure|root|Root||+root
+equation.insertStructure|root with degree|Root with degree||'³√
+equation.insertStructure|integral|Integral||'∫
+equation.insertStructure|sum|Sum||+sum
+equation.insertStructure|product|Product||'∏
+equation.insertStructure|brackets|Brackets||+round
+equation.insertStructure|square brackets|Square brackets||+brackets
+equation.insertStructure|braces|Braces||+braces
+equation.insertStructure|bars|Bars||'|x|
+equation.insertStructure|cases|Cases||shape:brace-left
+equation.insertStructure|function|Function||+function
+equation.insertStructure|hat|Hat||'â
+equation.insertStructure|arrow|Arrow||+right
+equation.insertStructure|bar|Bar||'ā
+equation.insertStructure|limit|Limit||'lim
+equation.insertStructure|logarithm|Logarithm||'log
+equation.insertStructure|over arrow|Over arrow||+tab
+equation.insertStructure|matrix|Matrix||+nine
+equation.insertStructure|matrix in brackets|Matrix in brackets||+brackets
+equation.structure|add row|Add row||+add-row
+equation.structure|remove row|Remove row||table.deleteRow
+equation.structure|add column|Add column||+add-column
+equation.structure|remove column|Remove column||table.deleteColumn
+equation.structure|show or hide fraction bar|Show or hide the fraction bar||+divide
+equation.structure|slanted fraction|Slanted fraction||'a/b
+equation.structure|limits beside or below|Limits beside or below||+sum
+equation.structure|remove brackets|Remove brackets||+round
+equation.convert|in a line|In a line|a/b|=inline
+equation.convert|built up|Built up||+stack
+equation.justify table.align|left|Left||+text-left
+equation.justify table.align|center|Center||+text-center
+equation.justify table.align|right|Right||+text-right
+equation.inputFormat|unicode|Unicode|α/β|'α
+equation.inputFormat|latex|LaTeX|\\frac|'TeX
+design.effects|nothing|No effect||+none
+design.effects|shadow|Shadow||+frame-shadow
+view.numeral|western|Western|1 2 3|'12
+view.numeral|eastern|Eastern||view.numeral
+view.numeral|context|Follow the text||format.changeCase
+chart.type|column|Column||+chart-column
+chart.type|stacked column|Stacked column||+chart-column-stacked
+chart.type|bar|Bar||+chart-bar
+chart.type|stacked bar|Stacked bar||+chart-bar-stacked
+chart.type|line|Line||+chart-line
+chart.type|area|Area||+chart-area
+chart.type|stacked area|Stacked area||+chart-area-stacked
+chart.type|pie|Pie||+chart-pie
+chart.type|ring|Ring||+chart-ring
+chart.type|dots|Dots||+chart-dots
+chart.legend|below|Below||+key-below
+chart.legend|right|On the right||+key-right
+chart.legend|above|Above||+key-above
+chart.legend|left|On the left||+key-left
+smartArt.layout|list|List||+list
+smartArt.layout|process|Process||+flow
+smartArt.layout|cycle|Cycle||+cycle
+smartArt.layout|hierarchy|Hierarchy||+tree
+smartArt.layout|relationship|Relationship||+circles
+smartArt.layout|matrix|Matrix||+four
+smartArt.layout|pyramid|Pyramid||+triangle
+smartArt.colors|one color|One color||+one-color
+smartArt.colors|many colors|Many colors||+palette
+smartArt.colors|outlines|Outlines only||+square
+layout.size|Letter|Letter|216 × 279 mm|@216x279
+layout.size|A4|A4|210 × 297 mm|@210x297
+layout.size|Legal|Legal|216 × 356 mm|@216x356
+layout.size|A3|A3|297 × 420 mm|@297x420
+layout.size|A5|A5|148 × 210 mm|@148x210
+layout.size|B5|B5|182 × 257 mm|@182x257
+layout.size|Executive|Executive|184 × 267 mm|@184x267
+layout.size|Tabloid|Tabloid|279 × 432 mm|@279x432
+layout.break|page|Page||+break-page
+layout.break|column|Column||layout.columns
+layout.break|nextPage|New section, next page||+next-page
+layout.break|continuous|New section, same page||+break-here
+layout.break|evenPage|New section, even page||'2
+layout.break|oddPage|New section, odd page||'1
+layout.textDirection shape.textDirection table.textDirection|across|Across||+text-across
+layout.textDirection shape.textDirection table.textDirection|down|Downward||layout.textDirection
+layout.textDirection shape.textDirection table.textDirection|up|Upward||+text-up
+layout.verticalAlign shape.alignText table.cellAlign|top|Top||+align-top
+layout.verticalAlign shape.alignText table.cellAlign|center|Center||+align-middle
+layout.verticalAlign shape.alignText table.cellAlign|middle|Middle||+align-middle
+layout.verticalAlign shape.alignText table.cellAlign|bottom|Bottom||+align-bottom
+design.theme design.themeColors|Harbor|Harbor||#1d3b53.2a6f97.e08e45.4b9a8d
+design.theme design.themeColors|Meadow|Meadow||#2f4a2c.4f8a3c.b7862b.2e7d7a
+design.theme design.themeColors|Ember|Ember||#5a2a1e.b5472a.d98e32.7c5a3c
+design.theme design.themeColors|Slate|Slate||#343a42.505b68.7f8c99.3e7cb1
+design.theme design.themeColors|Plum|Plum||#46284f.7c4585.c2607a.4c6fa5
+design.theme design.themeColors|Coast|Coast||#124559.1b8a9a.f2a65a.4f6d7a
+design.theme design.themeColors|Plain|Plain||+circle
+design.styleSet|usual|Usual||+letter
+design.styleSet|small|Small||format.shrinkFont
+design.styleSet|bold|Bold||format.bold
+design.styleSet|centered|Centered||+text-center
+design.styleSet|lined|Lined||format.underline
+design.styleSet|black and white|Black and white||+half
+design.paragraphSpacing|usual|Usual||+gap-usual
+design.paragraphSpacing|none|None||+gap-none
+design.paragraphSpacing|compact|Compact||+gap-none
+design.paragraphSpacing|tight|Tight||+gap-tight
+design.paragraphSpacing|open|Open||+gap-usual
+design.paragraphSpacing|relaxed|Relaxed||+gap-open
+design.paragraphSpacing|double|Double||+gap-double
+references.tableOfFigures|Figure|Figures||=picture
+references.tableOfFigures|Table|Tables||+table
+references.tableOfFigures|Equation|Equations||+function
+references.citationStyle|APA|APA|(Lee, 2020, p. 4)|
+references.citationStyle|MLA|MLA|(Lee 4)|
+references.citationStyle|Chicago|Chicago|(Lee 2020, 4)|
+references.citationStyle|Harvard|Harvard|(Lee, 2020, p. 4)|
+references.citationStyle|Turabian|Turabian|(Lee 2020, 4)|
+references.citationStyle|IEEE|IEEE|[1]|
+references.citationStyle|ISO 690 (numbered)|ISO 690|[1]|
+review.deleteComment|this|This comment||review.deleteComment
+review.deleteComment|all|All comments||=delete
+file.inspect|nothing|Only look||tools.search
+file.inspect|comments|Remove comments||+chat-text
+file.inspect|changes|Remove tracked changes||review.trackChanges
+file.inspect|properties|Remove properties||file.info
+file.inspect|hidden text|Remove hidden text||format.hidden
+file.inspect|headers and footers|Remove headers and footers||+page-top
+file.inspect|everything|Remove everything||=delete
+review.markup|all|All changes||review.trackChanges
+review.markup|final|As if accepted||+done
+review.markup|original|As it was||+before
+arrange.wrap|around it|Around it||arrange.wrap
+arrange.wrap|above and below|Above and below||+wrap-between
+arrange.wrap|behind text|Behind the text||+wrap-behind
+arrange.wrap|in front of text|In front of the text||+wrap-front
+arrange.wrap|in line with text|In line with the text||=inline
+arrange.rotate|right 90|Turn right|90°|+turn-right
+arrange.rotate|left 90|Turn left|90°|+turn-left
+arrange.rotate|flip across|Flip across||+flip-across
+arrange.rotate|flip down|Flip down||+flip-down
+picture.color|as it is|As it is||=picture
+picture.color|greys|Greys||#3a3a3a.8a8a8a.d0d0d0
+picture.color|black and white|Black and white||#000000.ffffff
+picture.color|sepia|Sepia||#5b4226.a5845a.e6d3b0
+picture.color|washed out|Washed out||#c9dbe8.ecd9c6.d6e6d2
+picture.style|plain|Plain||=picture
+picture.style|thin frame|Thin frame||+frame-thin
+picture.style|white frame|White frame||+frame-white
+picture.style|thick black frame|Thick black frame||+frame-thick
+picture.style|rounded|Rounded||shape:rounded
+picture.style|oval|Oval||shape:ellipse
+picture.style|shadow|Shadow||+frame-shadow
+shape.change insert.shape|rectangle|Rectangle||+rectangle
+shape.change insert.shape|rounded rectangle|Rounded rectangle||shape:rounded
+shape.change insert.shape|ellipse|Ellipse||shape:ellipse
+shape.change insert.shape|right triangle|Right triangle||shape:right-triangle
+shape.change insert.shape|pentagon|Pentagon||+pentagon
+shape.change insert.shape|hexagon|Hexagon||+hexagon
+shape.change insert.shape|octagon|Octagon||+octagon
+shape.change insert.shape|parallelogram|Parallelogram||+parallelogram
+shape.change insert.shape|trapezoid|Trapezoid||shape:trapezoid
+shape.change insert.shape|cross|Cross||shape:cross
+shape.change insert.shape|star 5|Star||+star
+shape.change insert.shape|star 8|Star with 8 points||shape:star8
+shape.change insert.shape|arrow right|Arrow right||+fat-right
+shape.change insert.shape|arrow left|Arrow left||+fat-left
+shape.change insert.shape|arrow up|Arrow up||+fat-up
+shape.change insert.shape|arrow down|Arrow down||+fat-down
+shape.change insert.shape|arrow both ways|Arrow both ways||+both-ways
+shape.change insert.shape|chevron|Chevron||shape:chevron
+shape.change insert.shape|line|Line||shape:line
+shape.change insert.shape|line with arrow|Line with arrow||+slant-arrow
+shape.change insert.shape|heart|Heart||+heart
+shape.change insert.shape|cloud|Cloud||+cloud
+shape.change insert.shape|moon|Moon||+moon
+shape.change insert.shape|ring|Ring||shape:ring
+shape.change insert.shape|cylinder|Cylinder||+cylinder
+shape.change insert.shape|cube|Cube||+cube
+shape.change insert.shape|speech box|Speech box||+speech
+shape.change insert.shape|speech oval|Speech oval||+speech-round
+shape.change insert.shape|brace left|Left brace||shape:brace-left
+shape.change insert.shape|brace right|Right brace||shape:brace-right
+shape.change insert.shape|folded page|Folded page||+folded
+shape.change insert.shape|smiling face|Smiling face||+smile
+wordArt.style|blue|Blue||#2e5fa3
+wordArt.style|outline|Outline||format.outline
+wordArt.style|orange|Orange||#e07b2a
+wordArt.style|dark with light edge|Dark with a light edge||#26252a
+wordArt.transform|straight|Straight||+minus
+wordArt.transform|arch|Arch||bend:arch
+wordArt.transform|wave|Wave||+wave
+wordArt.transform|rising|Rising||+rising
+wordArt.transform|bulge|Bulge||bend:bulge
+wordArt.transform|fade right|Fade right||bend:fade
+wordArt.transform|triangle|Triangle||+triangle
+mailings.start|letters|Letters||+letter-mail
+mailings.start|labels|Labels||+tag
+mailings.start|list|List||+list
+insert.docProperty|title|Title||+letter
+insert.docProperty|author|Author||+person
+insert.docProperty|subject|Subject||insert.bookmark
+insert.docProperty|keywords|Keywords||+tag
+insert.docProperty|comments|Comments||+chat-text
+layout.hyphenation|automatic|Automatic||layout.hyphenation
+layout.hyphenation|off|Off||+none
+table.quick|calendar|Calendar||+calendar
+table.quick|schedule|Schedule||=recent
+table.quick|list|List||+list
+table.quick|invoice|Invoice||+receipt
+table.quick|matrix|Matrix||+nine
+table.deleteCells|left|Move cells left||+left
+table.deleteCells|up|Move cells up||+up
+table.deleteCells|row|Delete the row||table.deleteRow
+table.deleteCells|column|Delete the column||table.deleteColumn
+edit.pasteSpecial|everything|Everything||edit.paste
+edit.pasteSpecial|stress only|Bold and italic only||format.bold
+edit.pasteSpecial|words only|Words only||+letter
+insert.screenshot|the whole screen|The whole screen||=desktop
+insert.screenshot|part|Part of it||+part
+view.readColumnWidth|narrow|Narrow||+wide-1
+view.readColumnWidth|medium|Medium||+wide-2
+view.readColumnWidth|wide|Wide||+wide-3
+view.readPageColor|white|White||#ffffff
+view.readPageColor|sepia|Sepia||#f4ecd8
+view.readPageColor|dark|Dark||#1e1e20
+view.readLayout|columns|Columns||layout.columns
+view.readLayout|paper|Paper||=document
+insert.dropCap|in the text|In the text||insert.dropCap
+insert.dropCap|margin|In the margin||+drop-margin
+table.style|Striped Table|Striped||+table-striped
+table.style|Ruled Table|Ruled||+table-ruled
+table.style|Boxed Table|Boxed||+table-boxed
+table.style|Solid Table|Solid||+table-solid
+table.style|Table Grid|Grid||+table
+para.borders|box|Box||edge:box
+para.borders|top|Top||edge:top
+para.borders|bottom|Bottom||edge:bottom
+para.borders|left|Left||edge:left
+para.borders|right|Right||edge:right
+table.borders|outside|Outside||edge:box
+table.borders|inside|Inside||edge:inside
+para.borders table.borders|all|All||edge:all
+para.borders table.borders|none|None||edge:none
+layout.columns|1|One||+columns-1
+layout.columns|2|Two||+columns-2
+layout.columns|3|Three||+columns-3
+layout.columns|4|Four||+columns-4
+layout.margins|Usual|Usual|72 pt|+margin-usual
+layout.margins|Narrow|Narrow|36 pt|+margin-narrow
+layout.margins|Medium|Medium|54 pt|+margin-medium
+layout.margins|Wide|Wide|108 pt|+margin-wide
+para.lineSpacing|1|Single|1|+gap-none
+para.lineSpacing|1.15|Slightly open|1.15|+gap-tight
+para.lineSpacing|1.5|One and a half|1.5|+gap-usual
+para.lineSpacing|2|Double|2|+gap-open
+para.lineSpacing|2.5|Two and a half|2.5|+gap-double
+para.lineSpacing|3|Triple|3|+gap-double"
+
+/// How a choice of a command looks. One that isn't in the table is called what it is.
+pub fn looks_of(id: str, option: str) -> Shown {
+    let mid = "|$option|"
+    for l in CHOICES.split("\n") {
+        if !l.contains(mid) || !l.contains(id) { continue }
+        // Some pictures have a bar in them, so only the first four are counted.
+        let f = l.split("|")
+        if f.len() < 5u64 || f[1u64] != option || !" ${f[0u64]} ".contains(" $id ") { continue }
+        let art = f[4u64].clone()
+        for i in 5..f.len() { art.push("|"); art.push(f[i]) }
+        return Shown { label: f[2u64].clone(), hint: f[3u64].clone(), art }
+    }
+    Shown { label: first_large(option), hint: "", art: if option == "none" { "+none" } else { "" } }
+}
+
+/// The choice in force, where that is easy to tell.
+pub fn State.in_force(s: State, id: str) -> str {
+    let g = s.e.d.section_at(if s.e.active == 0u32 { s.e.caret.para } else { 0u64 })
+    match id {
+        "layout.columns" => "${g.columns}"
+        "layout.size" => {
+            let (w, h) = (std.num.min(g.width, g.height).to_f32() / 56.693, std.num.max(g.width, g.height).to_f32() / 56.693)
+            for x in [("Letter", 216.0f32, 279.0f32), ("A4", 210.0, 297.0), ("Legal", 216.0, 356.0), ("A3", 297.0, 420.0), ("A5", 148.0, 210.0), ("B5", 182.0, 257.0), ("Executive", 184.0, 267.0), ("Tabloid", 279.0, 432.0)] { if std.f32.abs(w - x.1) < 1.5 && std.f32.abs(h - x.2) < 1.5 { return x.0.clone() } }
+            ""
+        }
+        "view.readPageColor" => match s.panes.tone { 1u32 => "sepia", 2u32 => "dark", _ => "white" }
+        "view.readColumnWidth" => match s.panes.column { 0u32 => "narrow", 1u32 => "medium", _ => "wide" }
+        "review.markup" => match s.e.d.review { .All => "all", .Final => "final", .Original => "original" }
+        _ => ""
+    }
+}
+
+/// Draws a choice's picture in the 20 points from `x`, `y`.
+pub fn State.picture_of(s: State, mut v: ui.View<Msg>, art: str, x: f32, y: f32) {
+    if art.is_empty() { return }
+    let rest = art[1u64..art.len()].clone()
+    if art.starts_with("'") {
+        words(mut v, rest, x - 6.0, y, 32.0, 20.0, if std.text.next_grapheme(rest, 0u64) == rest.len() { 16.0 } else { 12.5 }, s.ink(), FIRM, .Center)
+    } else if art.starts_with("#") {
+        let all = rest.split(".")
+        let n = all.len()
+        // One is a round, more stand side by side as one strip.
+        if n == 1u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 2.0, y + 2.0, 16.0, 16.0), fill: rgb(hex_of(all[0u64]) ?? 0u32), radius: 8.0, border_w: 1.0, border_color: s.press() }); return }
+        let w = 20.0 / n.to_f32()
+        for i in 0..n { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + i.to_f32() * w, y + 3.0, w, 14.0), fill: rgb(hex_of(all[i]) ?? 0u32) }) }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y + 3.0, 20.0, 14.0), fill: ui.Color.clear(), border_w: 1.0, border_color: s.press() })
+    } else if art.starts_with("~") {
+        let ink = s.ink()
+        let bits: (f32, f32, f32) = match rest { "dotted" => (2.0, 4.5, 2.0), "dash" => (5.0, 7.5, 1.5), "thick" => (20.0, 20.0, 3.5), _ => (20.0, 20.0, 1.5) }
+        let at: f32 = 0.0
+        while at + bits.0 <= 20.5 {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + at, y + (if rest == "double" { 7.0 } else { 9.0 }), bits.0, bits.2), fill: ink })
+            if rest == "double" { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + at, y + 11.5, bits.0, bits.2), fill: ink }) }
+            at += bits.1
+        }
+    } else if art.starts_with("@") {
+        // All to one scale, so that they can be compared.
+        let p = rest.split("x")
+        let (w, h) = ((std.num.parse_u64(p[0u64]) ?? 0u64).to_f32() / 21.0, (std.num.parse_u64(p[1u64]) ?? 0u64).to_f32() / 21.0)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + (20.0 - w) / 2.0, y + (20.0 - h) / 2.0, w, h), fill: s.tint(), radius: 1.5, border_w: 1.25, border_color: s.ink() })
+    } else { s.glyph(mut v, s.icon(art), x, y, 20.0, s.ink()) }
+}
