@@ -73,7 +73,8 @@ priv fn card(s: State, mut v: ui.View<Msg>, key: str, name: str, under: str, con
     let st = v.style(ui.Style { radius: 10.0, bg: .Some(s.card()), border_w: 1.0, border: .Some(s.hair()), pad: ui.Insets { left: 16.0, top: 0.0, right: 14.0, bottom: 0.0 } })
     let tall: f32 = if under.is_empty() { 46.0 } else { 58.0 }
     v.row(key, ui.Box { h: .Fixed { pt: tall }, gap: 12.0, align: .Center, style: st }) { mut v =>
-        let g = v.open_stack("said", ui.Box { w: .Fill, h: .Fill })
+        // Words too long for a narrow window end before the control.
+        let g = v.open_stack("said", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) })
         words(mut v, name, 0.0, if under.is_empty() { 0.0 } else { 8.0 }, 460.0, if under.is_empty() { tall } else { 22.0 }, 13.5, s.ink(), FIRM, .Left)
         words(mut v, under, 0.0, 30.0, 620.0, 18.0, 12.0, s.quiet(), THIN, .Left)
         v.end(move g)
@@ -169,10 +170,10 @@ priv fn looks(s: State, mut v: ui.View<Msg>, across: f32) {
         }
     }
     title(s, mut v, "Details")
-    card(s, mut v, "size", "Size of the window's parts", "Buttons, lists and panels; the pages keep their own size") { mut v => choice(s, mut v, "size", s.prefs.get("size"), [("Small", "small"), ("Usual", ""), ("Large", "large"), ("Largest", "huge")]) }
-    card(s, mut v, "bar", "Commands at the top", "One slim row, or larger buttons with their names. Double-clicking the arrow at the top right changes it too") { mut v => choice(s, mut v, "bar", s.prefs.get("bar"), [("Slim", ""), ("Big", "big")]) }
+    card(s, mut v, "size", "Size of the window's parts", "Buttons, lists and panels, not the pages") { mut v => choice(s, mut v, "size", s.prefs.get("size"), [("Small", "small"), ("Usual", ""), ("Large", "large"), ("Largest", "huge")]) }
+    card(s, mut v, "bar", "Commands at the top", "One slim row, or larger buttons with their names") { mut v => choice(s, mut v, "bar", s.prefs.get("bar"), [("Slim", ""), ("Big", "big")]) }
     card(s, mut v, "glass", "Glass", "A hint of the page shows through the bars and panels") { mut v => toggle(s, mut v, "Glass", s.prefs.get("glass") != "no", "glass", "", "no") }
-    card(s, mut v, "accent", "Accent color", "For buttons, and what is switched on") { mut v =>
+    card(s, mut v, "accent", "Accent color", "Buttons and what is on") { mut v =>
         let now = s.prefs.get("accent")
         v.row("dots", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
             choice(s, mut v, "accent", if now.is_empty() { "" } else { "own" }, [("The theme's", "")])
@@ -187,7 +188,7 @@ priv fn looks(s: State, mut v: ui.View<Msg>, across: f32) {
             }
         }
     }
-    card(s, mut v, "pages", "Color of the pages", "Only how they look here. Printing and files stay as they are") { mut v => choice(s, mut v, "pages", s.prefs.get("pages"), [("White", ""), ("Dark", "dark"), ("As the theme", "theme")]) }
+    card(s, mut v, "pages", "Color of the pages", "Only on screen, not in print or files") { mut v => choice(s, mut v, "pages", s.prefs.get("pages"), [("White", ""), ("Dark", "dark"), ("As the theme", "theme")]) }
     card(s, mut v, "motion", "Motion", "How much slides and fades") { mut v => choice(s, mut v, "motion", s.prefs.get("motion"), [("Full", ""), ("Only fades", "less"), ("None", "none")]) }
 }
 
