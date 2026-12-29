@@ -273,8 +273,11 @@ priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run) {
     let drop = (std.f32.ceil(face.draw_ascent.to_f32() * size / face.units.to_f32()) - std.f32.ceil(face.draw_descent.to_f32() * size / face.units.to_f32()) + h) / 2.0
     let w = (r.w + r.size) / c
     // Shrinking is around the middle of the box; the text's start and base line stay.
-    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x + (w * c - w) / 2.0, r.base - (drop - h / 2.0) * c - h / 2.0, w, h), scale: c, color: rgb(s.toned(r.color)), font: ui.Font.sized(size, (SLOT_BASE + r.face).to_u8()) })
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x + (w * c - w) / 2.0, r.base - (drop - h / 2.0) * c - h / 2.0, w, h), scale: c, over: .Some(rgb(s.paper_color())), color: rgb(s.toned(r.color)), font: ui.Font.sized(size, (SLOT_BASE + r.face).to_u8()) })
 }
+
+/// The color of the page itself.
+priv fn State.paper_color(s: State) -> u32 { s.toned(if s.e.d.page_color & doc.COLOR_SET != 0u32 { s.e.d.page_color & 0xffffffu32 } else { 0xffffffu32 }) }
 
 /// The next of the sizes letters are kept in, each a quarter larger than the one before.
 priv fn rung(size: f32) -> f32 { std.f32.exp(std.f32.ceil(std.f32.ln(std.num.max(size, 1.0)) / 0.2231435 - 0.001) * 0.2231435) }

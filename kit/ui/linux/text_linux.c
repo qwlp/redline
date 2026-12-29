@@ -42,6 +42,8 @@ _Static_assert(SHAPE_CACHE_MAX_GLYPHS <= SHAPE_INIT_CAP, "SHAPE_CACHE_MAX_GLYPHS
 #define GLYPH_MAX_PX        (UI_ATLAS_DIM - 3u)
 // Above 128 px, keep one raster per glyph instead of four subpixel bins (matches metal_mac.m).
 #define GLYPH_SINGLE_BIN_PX 128u
+// Up to this size a document's letters move by a quarter pixel to where their stems are crisp.
+#define GLYPH_CRISP_PX 32u
 // The fallback face takes the slot after the last registrable one.
 #define FALLBACK_SLOT UI_FACE_SLOTS
 
@@ -69,6 +71,11 @@ typedef struct {
     uint64_t key;
     uint16_t x, y, w, h;
     int16_t  bx, by;
+    // How dark its pixels are, squared and summed: most where its stems fill whole pixels.
+    float    crisp;
+    // Quarter pixels to the place near this one where it is crispest, and whether that is known.
+    int8_t   move;
+    bool     moved;
     bool     used;
 } GlyphEntry;
 
@@ -397,6 +404,13 @@ static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t 
         size_t row = (size_t)(bm->pitch >= 0 ? r : gh - 1u - r) * stride;
         memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, bm->buffer + row, gw);
     }
+    float crisp = 0.0f;
+    for (uint32_t r = 0; r < gh; r++) {
+        for (uint32_t c = 0; c < gw; c++) {
+            float v = (float)t->atlas[(size_t)(ay + r) * UI_ATLAS_DIM + ax + c] / 255.0f;
+            crisp += v * v;
+        }
+    }
     t->shelf_x = ax + gw + 1u;
     t->shelf_y = ay;
     t->shelf_h = gh > sh ? gh : sh;
@@ -405,7 +419,7 @@ static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t 
     *e = (GlyphEntry){
         .key = key,
         .x = (uint16_t)ax, .y = (uint16_t)ay, .w = (uint16_t)gw, .h = (uint16_t)gh,
-        .bx = (int16_t)bl, .by = (int16_t)bt,
+        .bx = (int16_t)bl, .by = (int16_t)bt, .crisp = crisp,
         .used = true,
     };
     return e;
@@ -535,13 +549,42 @@ typedef struct {
     uint32_t    cap;
     // The run's TextRun.shift in pixels and its TextRun.loose: zero for a run at rest.
     float       shift_x, shift_y, loose, zoom, zoom_y;
+    // Whether its one letter may move to where it is crispest.
+    bool        crisp;
 } Emit;
+
+// Quarter pixels from quarter `bin` to the place beside it where the glyph's stems fill whole pixels
+// best, if that is worth it. Any further and the letters of a word would stand unevenly.
+static int crisp_move(UiText *t, SizedFont *f, uint32_t gid, uint32_t bin) {
+    const GlyphEntry *e = raster(t, f, gid, bin);
+    if (!e || e->w == 0) return 0;
+    if (e->moved) return e->move;
+    int best = 0;
+    float most = e->crisp;
+    for (int side = -1; side <= 1; side += 2) {
+        const GlyphEntry *o = raster(t, f, gid, (uint32_t)((int)bin + side) & 3u);
+        // The atlas is full: this frame's letters stay, and the next frame starts it over.
+        if (!o) return 0;
+        float c = o->crisp * 0.97f;
+        if (c > most) { most = c; best = side; }
+    }
+    GlyphEntry *mine = &t->glyphs[e - t->glyphs];
+    mine->move = (int8_t)best;
+    mine->moved = true;
+    return best;
+}
 
 static void emit_glyph(UiText *t, Emit *em, SizedFont *f, uint32_t gid, float gx, float base_px, float dy) {
     if (em->n >= em->cap || !isfinite(gx) || !isfinite(base_px) || !isfinite(dy)) return;
     bool single_bin = (f->key & 0xFFFFu) > GLYPH_SINGLE_BIN_PX * 4u;
     float fl = single_bin ? roundf(gx) : floorf(gx);
     uint32_t subbin = single_bin ? 0u : ((uint32_t)floorf((gx - fl) * 4.0f) & 3u);
+    if (em->crisp && (f->key & 0xFFFFu) <= GLYPH_CRISP_PX * 4u) {
+        int q = (int)floorf((gx - floorf(gx)) * 4.0f + 0.5f);
+        q += crisp_move(t, f, gid, (uint32_t)q & 3u);
+        fl = floorf(gx) + (float)(q >> 2);
+        subbin = (uint32_t)q & 3u;
+    }
     const GlyphEntry *e = raster(t, f, gid, subbin);
     if (!e || e->w == 0 || e->h == 0) return;
     float inv = 1.0f / (float)UI_ATLAS_DIM;
@@ -602,7 +645,12 @@ static void emit_line(UiText *t, Emit *em, SizedFont *f, SizedFont *fb, const ui
     float base = ((tr->align & UI_RUN_TRIM_CAP) != 0u && f->cap_px > 0.0f)
         ? (tr->rect[1] * sc + (tr->rect[3] * sc + f->cap_px) * 0.5f)
         : (tr->rect[1] * sc + (tr->rect[3] * sc + f->ascent_px - f->descent_px) * 0.5f);
+    // A letter or digit drawn by itself, in a document's own font. Those of scripts that join, and
+    // lines meant to meet, stay where they are.
+    uint32_t c = tr->face >= UI_FACE_USER && n == 1u && len <= 2u ? ui_utf8_scalar_at(s, len, 0u) : 0u;
+    em->crisp = (c >= '!' && c < 0x530u && c != '_' && c != '-' && c != '=') && em->zoom == 1.0f && em->zoom_y == 1.0f;
     emit_range(t, em, f, fb, shaped, 0, keep, ox, base);
+    em->crisp = false;
     if (keep < n && ell) {
         float pen = ox;
         for (uint32_t i = 0; i < keep; i++) pen += shaped[i].adv;
