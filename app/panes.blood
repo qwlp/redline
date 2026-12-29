@@ -156,14 +156,16 @@ pub fn State.toned(s: State, c: u32) -> u32 {
 priv fn flipped(x: u32, d: i32) -> u32 { 28u32 + std.num.clamp(x.to_i32() + d, 0i32, 255i32).to_u32() * 204u32 / 255u32 }
 
 /// The text's headings: paragraph, level and words.
-pub fn State.headings(s: State) -> Vec<(u64, u32, str)> {
+pub fn State.headings(s: State) -> Vec<(u64, u32, str)> { headings_of(s.e) }
+
+pub fn headings_of(e: engine.Editor) -> Vec<(u64, u32, str)> {
     let out: Vec<(u64, u32, str)> = []
     let levels: Vec<u32> = []
-    for i in 0..s.e.d.styles.len() { levels.push(s.e.d.resolve_para(doc.ParaProps { style: i.to_u32() }).outline) }
-    let paras: view Vec<doc.Para> = if s.e.active == 0u32 { s.e.d.paras } else { s.e.aside.paras }
+    for i in 0..e.d.styles.len() { levels.push(e.d.resolve_para(doc.ParaProps { style: i.to_u32() }).outline) }
+    let paras: view Vec<doc.Para> = if e.active == 0u32 { e.d.paras } else { e.aside.paras }
     for i in 0..paras.len() {
         let p: view doc.Para = paras[i]
-        let n = if p.props.outline != 0u32 { p.props.outline } else { levels[s.e.d.para_style(p.props).to_u64()] }
+        let n = if p.props.outline != 0u32 { p.props.outline } else { levels[e.d.para_style(p.props).to_u64()] }
         if n == 0u32 || n > 9u32 || p.text.is_empty() { continue }
         let t = p.text.replace("\u{fffc}", "").replace("\u{c}", "").replace("\u{e}", "").replace("\u{b}", " ").replace("\t", " ").trim().clone()
         if !t.is_empty() { out.push((i, n, move t)) }

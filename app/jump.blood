@@ -1,0 +1,231 @@
+/// The box that goes anywhere: open documents, headings, comments and words, found as one types.
+namespace app
+
+pub enum Place { Document, Heading, Comment, Words }
+
+pub struct Found {
+    pub kind: Place
+    /// The document's number, and where in it.
+    pub no: u32, pub from: doc.Pos, pub to: doc.Pos
+    /// What the line says, and which part of it was looked for.
+    pub text: str, pub lit: (u64, u64)
+    pub level: u32 = 0u32
+}
+
+pub struct Jump { pub on: bool, pub all: Vec<Found>, pub more: bool }
+
+pub fn Jump.new() -> Jump { Jump { on: false, all: [], more: false } }
+
+priv const MOST_HITS: u64 = 200u64
+
+/// Where `want`, in small letters, next is in a text at or after `from`. Capitals of plain letters don't matter.
+priv fn next_in(t: str, want: str, from: u64) -> Option<u64> {
+    let n = want.len()
+    let first = want.byte(0u64)
+    let i = from
+    while i + n <= t.len() {
+        let k: u64 = 0u64
+        while k < n {
+            let b = t.byte(i + k)
+            if b >= 'A' && b <= 'Z' { b |= 32u8 }
+            if b != (if k == 0u64 { first } else { want.byte(k) }) { break }
+            k += 1u64
+        }
+        if k == n && t.is_char_boundary(i) { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Small plain letters, and all others as they are, so that lengths stay the same.
+priv fn low_of(t: str) -> str { let out = ""; for c in t.chars() { let u: u32 = c; out.push(std.text.from_scalar(if u >= 65u32 && u <= 90u32 { u + 32u32 } else { u })) }; out }
+
+priv fn holds_all(t: str, words: Vec<str>) -> bool { for w in words { if next_in(t, w, 0u64) is .None { return false } }; true }
+
+/// The marks for pictures, breaks and tabs, as a space of the same length or nothing.
+priv fn shown_of(t: str) -> str { t.replace("\u{fffc}", "").replace("\u{c}", " ").replace("\u{e}", " ").replace("\u{b}", " ").replace("\t", " ") }
+
+/// A line that shows a place in a paragraph, with the words around it.
+priv fn line_round(t: str, from: u64, to: u64) -> (str, (u64, u64)) {
+    let a = if from > 42u64 { std.text.floor_char_boundary(t, from - 36u64) } else { 0u64 }
+    // It starts at a word where there is one.
+    if a > 0u64 { let k = a; while k < from && t.byte(k) != 32u8 { k += 1u64 }; if k < from { a = k + 1u64 } }
+    let z = std.text.floor_char_boundary(t, std.num.min(to + 160u64, t.len()))
+    let head = "${if a > 0u64 { "\u{2026}" } else { "" }}${shown_of(t[a..from].clone())}"
+    let mid = shown_of(t[from..to].clone())
+    let lit = (head.len(), head.len() + mid.len())
+    head.push(mid)
+    head.push(shown_of(t[to..z].clone()))
+    (move head, lit)
+}
+
+/// What is found in one document.
+priv fn look_in(e: engine.Editor, no: u32, want: str, words: Vec<str>, most: u64, mut out: Vec<Found>) -> bool {
+    let heads = headings_of(e)
+    let done: Vec<u64> = []
+    for h in heads {
+        if !holds_all(h.2, words) { continue }
+        let at = doc.Pos { para: h.0, at: 0u64 }
+        let lit = if want.is_empty() { (0u64, 0u64) } else { match next_in(h.2, want, 0u64) { .Some(i) => (i, i + want.len()), .None => (0u64, 0u64) } }
+        out.push(Found { kind: .Heading, no, from: at, to: at, text: h.2.clone(), lit, level: h.1 })
+        done.push(h.0)
+    }
+    if want.is_empty() { return false }
+    for i in 1..e.d.stories.len() {
+        let c: view doc.Story = e.d.stories[i]
+        if !(c.kind is .Comment) { continue }
+        let t = "${c.author}: "
+        for p in c.paras { t.push(shown_of(p.text)); t.push(" ") }
+        if !holds_all(t, words) { continue }
+        let at = e.comment_place(c.id) ?? continue
+        let hit = next_in(t, want, 0u64) ?? 0u64
+        let long = if next_in(t, want, 0u64) is .Some(_) { want.len() } else { 0u64 }
+        let (text, lit) = line_round(t, hit, hit + long)
+        out.push(Found { kind: .Comment, no, from: at, to: at, text, lit })
+    }
+    let paras: view Vec<doc.Para> = if e.active == 0u32 { e.d.paras } else { e.aside.paras }
+    let n: u64 = 0u64
+    let k: u64 = 0u64
+    for i in 0..paras.len() {
+        while k < done.len() && done[k] < i { k += 1u64 }
+        // A heading is listed already.
+        if k < done.len() && done[k] == i { continue }
+        let t: view str = paras[i].text
+        let from: u64 = 0u64
+        while next_in(t, want, from) is .Some(at) {
+            if n >= most { return true }
+            let (text, lit) = line_round(t, at, at + want.len())
+            out.push(Found { kind: .Words, no, from: doc.Pos { para: i, at }, to: doc.Pos { para: i, at: at + want.len() }, text, lit })
+            n += 1u64
+            from = at + want.len()
+        }
+    }
+    false
+}
+
+/// Looks again for what is typed. With nothing typed, the headings are listed, from the one the caret is under.
+pub fn State.seek_places(mut s: State) {
+    let want = low_of(s.hunt.value.trim())
+    let words: Vec<str> = []
+    for w in want.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    let out: Vec<Found> = []
+    let zero = doc.Pos { para: 0u64, at: 0u64 }
+    for no in s.row.order {
+        if no == s.no { continue }
+        let name = title_of(s.editor_of(no)).replace(" *", "")
+        if holds_all(name, words) { out.push(Found { kind: .Document, no, from: zero, to: zero, text: move name, lit: (0u64, 0u64) }) }
+    }
+    let first = out.len()
+    let more = look_in(s.e, s.no, want, words, MOST_HITS, mut out)
+    if !want.is_empty() { for o in s.others { if look_in(o.e, o.no, want, words, 20u64, mut out) { more = true } } }
+    s.bar.first = 0u64
+    s.bar.on = .Some(0u64)
+    if want.is_empty() {
+        let here = if s.e.active == 0u32 { s.e.caret.para } else { 0u64 }
+        for i in first..out.len() { if out[i].from.para <= here { s.bar.on = .Some(i) } }
+        let on = s.bar.on ?? 0u64
+        s.bar.first = if on > MOST_FOUND / 2u64 { on - MOST_FOUND / 2u64 } else { 0u64 }
+    }
+    s.jump.all = move out
+    s.jump.more = more
+}
+
+/// Opens the box, with the selected words in it if there are some.
+pub fn State.start_jump(mut s: State) {
+    let (a, b) = s.e.range()
+    let some = s.e.has_selection() && a.para == b.para && b.at - a.at < 80u64
+    s.hunt = ui.TextField { value: if some { shown_of(s.e.d.paras[a.para].text[a.at..b.at].clone()) } else { "" } }
+    s.hunt.select_all()
+    s.hunting = true
+    s.jump.on = true
+    s.seek_places()
+}
+
+/// Goes to a line of the box.
+pub fn State.land(mut s: State, ix: u64) {
+    if ix >= s.jump.all.len() { return }
+    s.hunting = false
+    let (no, from, to, whole) = (s.jump.all[ix].no, s.jump.all[ix].from, s.jump.all[ix].to, s.jump.all[ix].kind is .Document)
+    s.jump.all = []
+    if no != s.no { s.pick_tab(no) } else if s.emacs.on { s.push_mark(s.e.caret) }
+    if whole { return }
+    s.e.open_story(0u32)
+    let last = s.e.d.paras.len() - 1u64
+    let (a, b) = (doc.Pos { para: std.num.min(from.para, last), at: from.at }, doc.Pos { para: std.num.min(to.para, last), at: to.at })
+    a.at = std.num.min(a.at, s.e.d.paras[a.para].text.len())
+    b.at = std.num.min(b.at, s.e.d.paras[b.para].text.len())
+    s.e.set_caret(a, false)
+    if a != b { s.e.set_caret(b, true) }
+    s.show_line()
+}
+
+/// Brings the caret's line a third of the way down, unless it is well in view.
+pub fn State.show_line(mut s: State) {
+    s.reveal()
+    if s.lead_in() > 0.0 || s.panes.sideways { return }
+    let (_, _, y, h) = s.caret_box()
+    if y < 40.0 || y + h > s.view_h * 0.8 { s.roll_to(y - s.view_h * 0.33) }
+}
+
+pub fn jump_box(s: State, mut v: ui.View<Msg>) {
+    let (room, high) = (v.width(), v.height())
+    let across = std.num.min(room - 24.0, 680.0)
+    let row: f32 = 38.0
+    let all: view Vec<Found> = s.jump.all
+    let n = std.num.min(std.num.min(all.len(), MOST_FOUND), std.num.max((high - 160.0) / row, 1.0).to_u64())
+    let from = std.num.min(s.bar.first, all.len() - n)
+    let back = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.45 } else { 0.22 })), fade_enter: true, fade_exit: true })
+    let g = v.open_stack("hunt", ui.Box { style: back, ..ui.Box.fill() })
+    v.rect("away", ui.Box.fill())
+    v.on_click(.Close)
+    v.decorative()
+    let look = v.style(ui.Style { blocks_input: true, fade_enter: true, enter_dy: -12.0, pad: ui.Insets.xy(8.0, 8.0), ..s.glass(18.0) })
+    let h = at(mut v, "place", (room - across) / 2.0, std.num.min(high * 0.12, 96.0))
+    let b = v.open_col("panel", ui.Box { style: look, w: .Fixed { pt: across }, h: .Hug, gap: 0.0 })
+    v.describe_dialog()
+    v.key(.Escape, ui.Mods {}, .Close)
+    v.key(.Enter, ui.Mods {}, .Submit)
+    v.key(.Up, ui.Mods {}, .Step { down: false })
+    v.key(.Down, ui.Mods {}, .Step { down: true })
+    let top = v.open_row("top", ui.Box { h: .Fixed { pt: 42.0 }, align: .Center, gap: 4.0 })
+    let k = v.open_stack("lens", ui.Box.fixed(30.0, 30.0))
+    s.glyph(mut v, s.icon("edit.jump"), 7.0, 5.0, 20.0, s.accent())
+    v.end(move k)
+    let own = v.style(ui.Style { font: ui.Font.sized(16.0, THIN), color: .Some(s.ink()), pad: ui.Insets.xy(6.0, 7.0), bg: .Some(ui.Color.clear()) })
+    v.text_field("text", "Go to a heading, words, a comment or a document", s.hunt, .{ style: own }, { move e => .Hunt { edit: move e } })
+    v.end(move top)
+    let line = v.style(ui.Style { bg: .Some(s.hair()) })
+    v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
+    let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(11.0, FIRM), pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 4.0 } })
+    let typed = !s.hunt.value.trim().is_empty()
+    v.text("what", if all.is_empty() { if typed { "Nothing here has these words" } else { "No headings yet. Type words to look for" } } else if !typed { "Headings" } else if all.len() == 1u64 { "1 place" } else { "${all.len()}${if s.jump.more { "+" } else { "" }} places" }, small)
+    for i in from..from + n {
+        let f: view Found = all[i]
+        let on = (s.bar.on ?? 0u64) == i
+        let st = s.press_style(mut v, on, 7.0)
+        let q = v.open_stack_at("row", i, ui.Box { h: .Fixed { pt: row }, style: st })
+        s.glyph(mut v, s.icon(match f.kind { .Document => "=document", .Heading => "=heading", .Comment => "review.newComment", .Words => "=words" }), 11.0, 9.0, 20.0, if on { s.accent() } else { s.quiet() })
+        let e: view engine.Editor = s.editor_of(f.no)
+        let l: view layout.Layout = if e.active == 0u32 { e.l } else { e.aside.l }
+        let page = if f.kind is .Document || l.mode.seamless() || l.pages.is_empty() { "" } else { let d: view doc.Document = e.d; if e.active == 0u32 { "Page ${l.page_of(d, f.from.para.to_u32(), 0u32) + 1u64}" } else { "" } }
+        let name = if f.no != s.no && !(f.kind is .Document) { shortened(mut v, title_of(e).replace(" *", ""), 11.5, 150.0) } else { "" }
+        let note = if f.kind is .Document { "Open document" } else if name.is_empty() { page } else if page.is_empty() { name } else { "$name, ${page.replace("Page", "page")}" }
+        let right = wide(mut v, note, 11.5)
+        let x = 42.0 + (if f.level > 1u32 { std.num.min(f.level - 1u32, 6u32).to_f32() * 14.0 } else { 0.0 })
+        let room = across - 16.0 - x - right - 26.0
+        // What was looked for lies on a mark.
+        if f.lit.1 > f.lit.0 {
+            let (a, w) = (wide(mut v, f.text[0u64..f.lit.0], 14.0), wide(mut v, f.text[f.lit.0..f.lit.1], 14.0))
+            if a < room { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + a - 2.0, 9.0, std.num.min(w + 4.0, room - a + 2.0), row - 18.0), fill: s.tint(), radius: 4.0 }) }
+        }
+        words(mut v, shortened(mut v, f.text, 14.0, room), x, 0.0, room + 8.0, row, 14.0, s.ink(), if f.kind is .Heading && f.level == 1u32 { FIRM } else { THIN }, .Left)
+        words(mut v, note, across - 26.0 - right, 0.0, right + 2.0, row, 11.5, s.quiet(), THIN, .Left)
+        v.end(move q)
+        v.on_click(.Land { ix: i })
+        v.describe(if on { 1u8 } else { 0u8 }, "${f.text}. $note")
+    }
+    v.end(move b)
+    v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.Slide { by: if dy > 0.0 { 2i64 } else { -2i64 } }), _ => .Pass } }
+    v.end(move h)
+    v.end(move g)
+}

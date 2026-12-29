@@ -9,7 +9,7 @@ priv const PLAN: str = "Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.for
 Home|Font|8||Home/Font
 Home|Paragraph|7||Home/Paragraph
 Home|Styles|9||Home/Styles
-Home|Editing|2|edit.find! edit.replace edit.goto select.all|Home/Editing
+Home|Editing|2|edit.find! edit.jump! edit.replace edit.goto select.all|Home/Editing
 Insert|Pages|3|insert.pageBreak! insert.blankPage insert.coverPage|Insert/Pages
 Insert|Table|9|insert.table!|Insert/Tables
 Insert|Pictures|8|insert.picture! insert.shape! insert.chart! insert.onlinePicture insert.icon insert.smartArt|Insert/Illustrations

@@ -116,6 +116,7 @@ outline.close|View|Outline|Close outline||
 mailings.recipients|Mailings|Start|Choose recipients||path:List (CSV, XLSX, ODS or tab-separated text):t:
 mailings.finish|Mailings|Finish|Merge to a file||path:New file:t:merged.docx;from:From record:n:1;to:To record, or empty for the last:t:
 tools.search|||Search commands|Ctrl+Shift+P|
+edit.jump|Home|Editing|Jump to anything|Ctrl+Shift+O|
 tools.emacsKeys|File|Options|Emacs keys||
 edit.queryReplace|||Replace one by one||text:Find:t:;with:Replace with:t:
 view.toggleRibbon|View|Show|Hide the commands|Ctrl+F1|
@@ -159,18 +160,18 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
         }
         return
     }
-    if s.hunting { palette(s, mut v); return }
+    if s.hunting { if s.jump.on { jump_box(s, mut v) } else { palette(s, mut v) }; return }
     if s.asking { ask_form(s, mut v) }
     finder_box(s, mut v)
 }
 
 /// Other words people use for a command: its id, then the words.
-priv const ALSO: [(str, str); 40] = [
+priv const ALSO: [(str, str); 41] = [
     ("file.exportPdf", "pdf save as"), ("file.print", "printer paper"), ("file.share", "mail send share"), ("file.encrypt", "password lock protect"),
     ("review.restrict", "protect read only lock"), ("insert.onlinePicture", "online internet image photo"), ("insert.picture", "image photo jpg png"), ("insert.screenshot", "screen capture snip"),
     ("format.strikethrough", "strike through cross out"), ("format.superscript", "raise power"), ("format.subscript", "lower"), ("format.highlight", "marker pen"),
     ("format.color", "font text colour"), ("format.font", "typeface family"), ("format.size", "font text size"), ("format.clear", "remove formatting plain"),
-    ("format.changeCase", "uppercase lowercase capitals"), ("edit.replace", "find and substitute change"), ("edit.find", "search look"), ("edit.goto", "jump page"),
+    ("format.changeCase", "uppercase lowercase capitals"), ("edit.replace", "find and substitute change"), ("edit.find", "search look"), ("edit.goto", "jump page"), ("edit.jump", "go to heading find text comment document outline"),
     ("para.lineSpacing", "double space single"), ("para.bullets", "bulleted list points"), ("para.numbering", "numbered list"), ("para.alignCenter", "centre middle"),
     ("references.toc", "table of contents index headings"), ("references.citation", "cite reference source"), ("references.footnote", "note bottom"), ("insert.equation", "math maths formula"),
     ("insert.symbol", "special character emoji sign"), ("insert.link", "hyperlink url web address"), ("insert.textBox", "text box frame"), ("insert.pageNumber", "numbers footer"),
@@ -473,8 +474,9 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         }
         .Drop { what } => { s.bar.drop = if s.bar.drop == what { "" } else { move what }; s.bar.on = .None; s.bar.first = 0u64; s.bar.rows = 0u64; s.bar.cols = 0u64; cmds.focus(pages_id()) }
         .Take { ix } => take_line(mut s, ix, host, mut cmds)
-        .Slide { by } => { let n = if s.hunting { s.found().len() } else { s.lines().len() }; s.bar.first = std.num.clamp(s.bar.first.to_i64() + by, 0i64, std.num.max(n.to_i64() - (if s.hunting { MOST_FOUND.to_i64() } else { 5i64 }), 0i64)).to_u64() }
-        .Step { down } => { let all = s.found(); if s.bar.on is .None { s.bar.on = .Some(0u64) }; s.step_line(down, all.len(), MOST_FOUND, { _ => true }) }
+        .Slide { by } => { let n = if s.hunting && s.jump.on { s.jump.all.len() } else if s.hunting { s.found().len() } else { s.lines().len() }; s.bar.first = std.num.clamp(s.bar.first.to_i64() + by, 0i64, std.num.max(n.to_i64() - (if s.hunting { MOST_FOUND.to_i64() } else { 5i64 }), 0i64)).to_u64() }
+        .Land { ix } => { s.land(ix); cmds.focus(pages_id()) }
+        .Step { down } => { let n = if s.jump.on { s.jump.all.len() } else { s.found().len() }; if s.bar.on is .None { s.bar.on = .Some(0u64) }; s.step_line(down, n, MOST_FOUND, { _ => true }) }
         .Cells { rows, cols, put } => {
             s.bar.rows = rows; s.bar.cols = cols
             if put { s.bar.drop = ""; s.status = match s.perform("insert.table", engine.Args.none().with("rows", "$rows").with("columns", "$cols"), host) { .Ok(m) => m, .Err(m) => m }; s.reveal(); cmds.focus(pages_id()) }
@@ -524,13 +526,14 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         }
         .Change { ix, edit } => { let _ = s.form.values[ix].apply_change(edit); s.form.error = "" }
         .Pick { ix, value } => { s.form.values[ix].set(value); s.form.error = "" }
-        .Hunt { edit } => { let _ = s.hunt.apply_change(edit); s.bar.on = .None; s.bar.first = 0u64 }
+        .Hunt { edit } => { let _ = s.hunt.apply_change(edit); s.bar.on = .None; s.bar.first = 0u64; if s.jump.on { s.seek_places() } }
         .CloseReport => { s.report = ""; cmds.focus(pages_id()) }
         .Close => { s.going = false; s.shut = false; s.asking = false; s.hunting = false; s.finder.id = ""; s.bar.on = .None; cmds.focus(pages_id()) }
         .Into { path } => { s.finder.dir = move path; s.finder.stale = true; s.finder.note = ""; s.finder.seek = ui.TextField {} }
         .Seek { edit } => { let _ = s.finder.seek.apply_change(edit); s.finder.note = "" }
         .Found { path } => s.take_file(path, host, mut cmds)
         .Submit => {
+            if s.hunting && s.jump.on { s.land(s.bar.on ?? 0u64); cmds.focus(pages_id()); return }
             if s.hunting {
                 let found = s.found()
                 if found.is_empty() { return }
@@ -635,7 +638,13 @@ pub fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) n
     s.page.part = ""
     // A document without a file of its own needs a name first.
     let id = if id == "file.save" && s.e.path.is_empty() { "file.saveAs" } else { id }
+    if id == "edit.jump" {
+        s.start_jump()
+        cmds.focus(ui.key("root").child("hunt").child("place").child("panel").child("top").child("text"))
+        return
+    }
     if id == "tools.search" {
+        s.jump.on = false
         s.hunt = ui.TextField {}
         s.hunting = true
         cmds.focus(ui.key("root").child("hunt").child("place").child("panel").child("top").child("text"))

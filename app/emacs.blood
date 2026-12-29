@@ -37,6 +37,8 @@ M-r|window line|Middle, top or bottom line
 M-g g|edit.goto
 M-g M-g|edit.goto
 M-g n|review.spelling
+M-g i|edit.jump
+M-g j|edit.jump
 M-g h|view.navigationPane
 C-x [|page-|Previous page
 C-x ]|page+|Next page
@@ -312,7 +314,7 @@ priv fn State.same_text(mut s: State) {
     if s.emacs.text_of != here { s.emacs.text_of = here; s.emacs.marks.clear(); s.emacs.last = "" }
 }
 
-priv fn State.push_mark(mut s: State, p: doc.Pos) {
+pub fn State.push_mark(mut s: State, p: doc.Pos) {
     if s.emacs.marks.len() >= 16u64 { let _ = s.emacs.marks.remove(0u64) catch { _ => p } }
     s.emacs.marks.push(p)
 }

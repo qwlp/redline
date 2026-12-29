@@ -56,6 +56,7 @@ edit.advancedFind file-magnifying-glass
 edit.replace swap
 edit.replaceAll swap
 edit.goto arrow-right
+edit.jump compass!
 edit.goBack arrow-left
 select.all selection-all
 select.objects cursor
@@ -500,6 +501,8 @@ view.toggleRibbon caret-up
 =check check
 =folder folder
 =document file-text
+=heading text-h
+=words text-align-left
 =picture image
 =recent clock
 =blank file!

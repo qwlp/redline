@@ -1,0 +1,29 @@
+namespace app
+
+priv fn plan_text() -> engine.Editor {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let e = engine.Editor.new(doc.Document.blank(), move book, layout.Faces.new())
+    e.insert("The Plan\nWe plan to plant trees\nOther things, of another kind, that go on for quite a while before the PLAN is named\nភាសាខ្មែរ")
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    let _ = e.set_style("heading 1")
+    e
+}
+
+priv fn found_in(e: engine.Editor, want: str, most: u64 = 9u64) -> Vec<Found> { let out: Vec<Found> = []; let _ = look_in(e, 1u32, want, want.split(" "), most, mut out); out }
+
+test "a heading comes first and is listed once, then the words where they stand" {
+    let all = found_in(plan_text(), "plan")
+    assert all.len() == 4u64 && all[0u64].kind is .Heading && all[0u64].from.para == 0u64 && all[0u64].level == 1u32
+    assert all[1u64].from.at == 3u64 && all[2u64].from.at == 11u64 && all[3u64].from.para == 2u64
+    for f in all { assert low_of(f.text[f.lit.0..f.lit.1]) == "plan" }
+    // The start of a long line is left out, at a word.
+    assert all[3u64].text.starts_with("\u{2026}") && !all[3u64].text.contains("Other")
+}
+
+test "a heading is found by its words in any order, and Khmer by its letters" {
+    let e = plan_text()
+    assert found_in(e, "plan the").len() == 1u64 && found_in(e, "ខ្មែរ").len() == 1u64 && found_in(e, "nowhere").is_empty()
+    // No more than so many words, besides the heading.
+    assert found_in(e, "a", 3u64).len() == 4u64
+}

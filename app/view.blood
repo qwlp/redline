@@ -40,6 +40,8 @@ pub enum Msg {
     Cells { rows: u64, cols: u64, put: bool }
     /// Another line of the palette.
     Step { down: bool }
+    /// A line of the box that goes anywhere.
+    Land { ix: u64 }
     /// The pointer moved over the bar, and it has had time to rest there.
     Near { x: f32, y: f32 }
     Rest { moves: u64 }
@@ -166,6 +168,7 @@ pub struct State {
     pub asking: bool
     pub hunt: ui.TextField
     pub hunting: bool
+    pub jump: Jump
     pub marks: bool
     pub dark: bool
     /// The window's colors as they are now, and what they turn from and into.
