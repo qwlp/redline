@@ -55,6 +55,34 @@ test "backspace removes a whole emoji, not part of one" {
     assert all(e) == "a"
 }
 
+test "backspace takes a Khmer syllable apart sign by sign, a letter below with its sign" {
+    let e = open("ការសិ")
+    e.erase(false, false)
+    assert all(e) == "ការស"
+    e.erase(false, false)
+    assert all(e) == "ការ"
+    let e = open("ស្ត្រី")
+    for left in ["ស្ត្រ", "ស្ត", "ស", ""] { e.erase(false, false); assert all(e) == left }
+    e.undo_once()
+    assert all(e) == "ស្ត្រី"
+    let e = open("កស្")
+    e.erase(false, false)
+    assert all(e) == "កស"
+    let e = open("ที่")
+    e.erase(false, false)
+    assert all(e) == "ที"
+}
+
+test "delete and the arrows take a Khmer syllable whole" {
+    let e = open("ស្រីក")
+    e.travel(.LineStart, false)
+    e.travel(.Right, false)
+    assert e.caret.at == 12u64
+    e.travel(.Left, false)
+    e.erase(true, false)
+    assert all(e) == "ក"
+}
+
 test "up and down keep the column through a short line" {
     let e = open("a long first line\nhi\na long third line")
     e.set_caret(doc.Pos { para: 0u64, at: 10u64 }, false)

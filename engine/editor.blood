@@ -231,6 +231,8 @@ pub fn Editor.erase(mut e: Editor, forward: bool, word: bool) {
         let m: Move = if forward { if word { .WordRight } else { .Right } } else { if word { .WordLeft } else { .Left } }
         let to = e.target(m)
         if to == e.caret { return }
+        // Struck text stays on the page, where half a syllable can't be drawn.
+        if m is .Left && to.para == e.caret.para && !e.d.track { to.at = last_sign(e.d.paras[to.para].text, to.at, e.caret.at) }
         let caret = e.caret
         let (a, b) = if forward { (caret, to) } else { (to, caret) }
         // Backspace and Delete stop at a cell's edge.
@@ -254,6 +256,19 @@ pub fn Editor.erase(mut e: Editor, forward: bool, word: bool) {
     let (patch, end) = e.d.replace(a, b, "", 0u32)
     e.commit(move patch, anchor, caret, .Other)
     e.set_caret(end, false)
+}
+
+/// Where Backspace starts in the cluster `from..to`. Khmer, Thai and other scripts that build a
+/// syllable of several signs lose only the last one typed; a Khmer letter below goes with the sign
+/// that puts it there. Anything else, such as an emoji, goes whole.
+priv fn last_sign(text: str, from: u64, to: u64) -> u64 {
+    let at = std.text.floor_char_boundary(text, to - 1u64)
+    if at <= from { return from }
+    let c: u32 = std.text.decode_char(text, at).c
+    if font.script_of(c) == 0u32 { return from }
+    let under = std.text.floor_char_boundary(text, at - 1u64)
+    let sign: u32 = std.text.decode_char(text, under).c
+    if under >= from && sign == 0x17d2u32 { under } else { at }
 }
 
 /// Whether a range touches more than one cell, or a cell and the body.
