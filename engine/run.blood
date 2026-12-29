@@ -108,7 +108,8 @@ pub fn Editor.new_paragraph(mut e: Editor) {
     if e.locked("text.newParagraph") is .Some(_) { return }
     // A field in a line stays in one paragraph.
     if e.inside_held() { e.insert("\u{b}"); return }
-    e.finish_word(false, 0u64)
+    if e.mark_enter() { return }
+    if !e.in_code() { e.finish_word(false, 0u64) }
     let p = e.caret.para
     let props = e.d.resolve_at(p)
     if !e.has_selection() && e.d.paras[p].text.is_empty() && e.d.level_of(props) is .Some(_) {

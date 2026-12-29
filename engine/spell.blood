@@ -193,7 +193,7 @@ priv fn opens_sentence(t: str, at: u64) -> bool {
 pub fn Editor.type_text(mut e: Editor, text: str) {
     if e.locked("text.insert") is .Some(_) { return }
     e.note_typing(text)
-    if text.len() != 1u64 { e.insert(text); return }
+    if text.len() != 1u64 || e.in_code() { e.insert(text); return }
     let b = text.byte(0u64)
     if (b == 34u8 || b == 39u8) && e.habits.quotes {
         let before: u32 = 0u32
@@ -205,6 +205,7 @@ pub fn Editor.type_text(mut e: Editor, text: str) {
         return
     }
     e.insert(text)
+    if (b == '*' || b == '_' || b == '~' || b == 96u8 || b == ')') && e.mark_words(b) { return }
     if b == 32u8 || b == '.' || b == ',' || b == ';' || b == ':' || b == '!' || b == '?' || b == ')' { e.finish_word(b == 32u8, 1u64) }
 }
 
@@ -214,12 +215,13 @@ pub fn Editor.finish_word(mut e: Editor, spaced: bool, gap: u64) {
     if e.caret.at < gap || e.d.paras[p].text.len() < e.caret.at { return }
     let end = e.caret.at - gap
     let t = e.d.paras[p].text.clone()
-    let h: proof.Habits = proof.Habits { slips: e.habits.slips, capitals: e.habits.capitals, quotes: e.habits.quotes, signs: e.habits.signs, lists: e.habits.lists, ordinals: e.habits.ordinals, own: e.habits.own.clone(), never: e.habits.never.clone() }
+    let h: proof.Habits = proof.Habits { slips: e.habits.slips, capitals: e.habits.capitals, quotes: e.habits.quotes, signs: e.habits.signs, lists: e.habits.lists, ordinals: e.habits.ordinals, markdown: e.habits.markdown, own: e.habits.own.clone(), never: e.habits.never.clone() }
     let from = end
     while from > 0u64 && t.byte(from - 1u64) > 32u8 { from -= 1u64 }
     if from == end { return }
     let whole = t[from..end].clone()
     if spaced {
+        if e.mark_line(end, gap) { return }
         if h.lists && from == 0u64 && e.d.paras[p].text.len() == end + gap && !(e.d.level_of(e.d.resolve_at(p)) is .Some(_)) {
             let kind = match whole.clone() { "*" | "-" | "\u{2022}" => "para.bullets", "1." | "1)" => "para.numbering", _ => "" }
             if !kind.is_empty() {

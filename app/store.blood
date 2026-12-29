@@ -83,6 +83,7 @@ pub fn Prefs.apply(mut p: Prefs, mut e: engine.Editor) needs { std.sys.Fs, std.s
     h.signs = p.get("signs") != "no"
     h.lists = p.get("lists") != "no"
     h.ordinals = p.get("ordinals") != "no"
+    h.markdown = p.get("markdown") != "no"
     for x in p.all { if x.0.starts_with("fix ") { h.own.push((x.0[4u64..x.0.len()].clone(), x.1.clone())) }; if x.0.starts_with("never ") { h.never.push(x.0[6u64..x.0.len()].clone()) } }
     e.habits = move h
     e.spell.on = p.get("spelling") != "no"
@@ -244,7 +245,7 @@ pub fn store_command(mut p: Prefs, mut e: engine.Editor, id: str, a: engine.Args
             said("Options kept")
         }
         "tools.autocorrect" => {
-            for k in ["slips", "capitals", "quotes", "signs", "lists", "ordinals"] { if a.has(k) { p.set(k, yes_no(a.yes(k))) } }
+            for k in ["slips", "capitals", "quotes", "signs", "lists", "ordinals", "markdown"] { if a.has(k) { p.set(k, yes_no(a.yes(k))) } }
             let w = a.text("replace").trim().clone()
             if !w.is_empty() {
                 let to = a.text("with").clone()

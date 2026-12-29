@@ -30,6 +30,33 @@ priv fn is_divider(t: str) -> bool { t.contains("-") && t.contains("|") && t.rep
 
 pub fn read_markdown(bytes: [u8]) -> doc.Document { read_markdown_with(bytes, no_extras()) }
 
+/// Whether a text from elsewhere is likely Markdown. One sign that could be something else, such as a
+/// line of a script that starts with `#`, isn't enough.
+pub fn looks_markdown(text: str) -> bool {
+    let (signs, heads, items) = (0u64, 0u64, 0u64)
+    let lines = text.replace("\r\n", "\n").split("\n")
+    for i in 0..lines.len() {
+        let t = lines[i].trim()
+        if t.starts_with("```") || (is_divider(t) && i > 0u64) { signs += 1u64 }
+        let n: u64 = 0u64
+        while n < t.len() && t.byte(n) == '#' { n += 1u64 }
+        if n > 0u64 && n < 7u64 && n < t.len() && t.byte(n) == ' ' {
+            heads += 1u64
+            // A heading has an empty line after it, or nothing at all.
+            if n > 1u64 || lines.len() == 1u64 || (i + 1u64 < lines.len() && lines[i + 1u64].trim().is_empty()) { signs += 1u64 }
+        }
+        if bullet(t) is .Some(_) { items += 1u64 }
+        for mark in ["**", "`"] {
+            if seek(t, mark, 0u64) is .Some(a) {
+                let from = a + mark.len()
+                if from < t.len() && t.byte(from) != ' ' && t.byte(from) != mark.byte(0u64) { if seek(t, mark, from) is .Some(b) { if b > from && t.byte(b - 1u64) != ' ' { if mark == "**" { signs += 1u64 } else { items += 1u64 } } } }
+            }
+        }
+        if seek(t, "](", 0u64) is .Some(k) { if t.contains("[") && (t[k..t.len()].contains("://") || t[k..t.len()].contains(")")) { signs += 1u64 } }
+    }
+    signs > 0u64 || items > 1u64 || (heads > 0u64 && items > 0u64)
+}
+
 /// Names of the pictures a file shows.
 pub fn markdown_sources(bytes: [u8]) -> Vec<str> {
     let t = decode(bytes)

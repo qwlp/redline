@@ -1,0 +1,63 @@
+namespace engine
+
+priv fn marked_up(t: str) -> Editor { let e = start(""); typed(mut e, t); e }
+
+priv fn look_at(e: Editor, para: u64, word: str) -> doc.CharProps { let at = (try e.d.paras[para].text.find(word)).ok() ?? 0u64; e.d.formats[e.d.paras[para].format_at(at + 1u64).to_u64()] }
+
+test "marks at the start of a line make headings, quotes and boxes" {
+    let e = marked_up("## Title\nBody\n> Said\n")
+    assert e.d.paras[0u64].text == "Title" && e.d.resolve_at(0u64).outline == 2u32 && e.d.paras[1u64].text == "Body"
+    assert e.d.resolve_at(1u64).outline == 0u32 || e.d.resolve_at(1u64).outline > 9u32
+    assert e.d.paras[2u64].text == "Said" && e.d.styles[e.d.para_style(e.d.paras[2u64].props).to_u64()].name.lower() == "quote"
+    let f = marked_up("[] milk")
+    assert f.d.paras[0u64].text == "\u{2610} milk" || f.d.paras[0u64].text == "\u{2610} Milk"
+    let g = marked_up("- one\n[x] two")
+    assert g.d.level_of(g.d.resolve_at(1u64)) is .Some(_) && g.d.paras[1u64].text.starts_with("\u{2612} ")
+}
+
+test "marks round words turn into the look, which ends with them" {
+    let e = marked_up("A **big one** and *slanted*, ~~gone~~ `code_x` end")
+    assert e.d.paras[0u64].text == "A big one and slanted, gone code_x end"
+    assert look_at(e, 0u64, "big").bold is .On && look_at(e, 0u64, "slanted").italic is .On && look_at(e, 0u64, "gone").strike is .On && look_at(e, 0u64, "code").font != 0u32
+    for w in ["and", ", ", "end"] { let c = look_at(e, 0u64, w); assert !(c.bold is .On) && !(c.italic is .On) && !(c.strike is .On) && c.font == 0u32 }
+    let f = marked_up("**First** then")
+    assert f.d.paras[0u64].text == "First then" && look_at(f, 0u64, "First").bold is .On && !(look_at(f, 0u64, "then").bold is .On)
+}
+
+test "what could be ordinary writing stays as it was typed" {
+    for t in ["2*3*4 5 * 3 * 2", "A snake_case_name", "A ** b ** c", "A [note](here) b", "A #tag b"] { assert marked_up(t).d.paras[0u64].text == t }
+    let e = start("")
+    e.habits.markdown = false
+    typed(mut e, "# A **b** c")
+    assert e.d.paras[0u64].text == "# A **b** c"
+}
+
+test "undo gives back the marks as they were typed" {
+    let e = marked_up("A **b**")
+    e.undo_once()
+    assert e.d.paras[0u64].text == "A **b**"
+    let f = marked_up("# ")
+    f.undo_once()
+    assert f.d.paras[0u64].text == "# "
+}
+
+test "links, lines across and code" {
+    let e = marked_up("See [the site](https://example.org) now")
+    assert e.d.paras[0u64].text.contains("the site") && !e.d.paras[0u64].text.contains("](") && e.d.paras[0u64].text.ends_with(" now")
+    let f = marked_up("---\nAfter")
+    assert f.d.paras.len() == 2u64 && f.d.paras[0u64].props.borders != 0u32 && f.d.paras[1u64].text == "After" && f.d.paras[1u64].props.borders == 0u32
+    let g = marked_up("```\nif teh \"x\" *a* (c)\ni\n```\nAfter")
+    assert g.d.paras[0u64].text == "if teh \"x\" *a* (c)" && g.d.paras[1u64].text == "i" && g.d.paras[1u64].props.shade != 0u32
+    assert g.d.paras[2u64].text == "After" && g.d.paras[2u64].props.shade == 0u32
+    assert look_at(g, 1u64, "i").font != 0u32 && look_at(g, 2u64, "After").font == 0u32
+}
+
+test "typing marks anywhere keeps the layout and undo sound" (seed: u64, mut random: std.Tape) {
+    let e = start("")
+    let keys = ["*", "*", "_", "`", "~", "#", " ", " ", "a", "b", "\n", "[", "]", "(", ")", "-", ">", "ខ", "x"]
+    for _ in 0..random.pick(80u64) + 1u64 { typed(mut e, keys[random.pick(keys.len())]) }
+    assert_laid_out(e)
+    let n: u64 = 0u64
+    while n < 500u64 && e.undo.len() > 0u64 { e.undo_once(); n += 1u64 }
+    assert e.d.paras.len() == 1u64 && e.d.paras[0u64].text == ""
+}

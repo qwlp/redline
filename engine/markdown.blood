@@ -1,0 +1,155 @@
+/// Markdown as it is typed: marks at the start of a line or around words become what they stand for.
+namespace engine
+
+/// Letters and figures of plain Latin text, against which a mark is part of the word.
+priv fn in_word(b: u8) -> bool { (b >= '0' && b <= '9') || ((b | 32u8) >= 'a' && (b | 32u8) <= 'z') }
+
+/// Whether marks mean anything where the caret is. Struck text stays on the page, so tracking keeps them.
+priv fn Editor.marks_count(e: Editor) -> bool { e.habits.markdown && !e.d.track && !e.has_selection() && !e.in_code() }
+
+/// Whether the caret is in a line of code, whose words are left as they are.
+pub fn Editor.in_code(e: Editor) -> bool {
+    let p: view doc.Para = e.d.paras[e.caret.para]
+    if p.props.shade & doc.COLOR_SET == 0u32 { return false }
+    let c = e.d.formats[e.format_here().to_u64()]
+    c.font != 0u32 && e.d.fonts[c.font.to_u64()] == "Courier New"
+}
+
+priv fn Editor.code_look(mut e: Editor) -> u32 { let font = e.d.font_index("Courier New"); e.d.intern(doc.CharProps { font, size: 20u32, unproofed: .On }) }
+
+/// Takes away `[from, to)` of the caret's paragraph, as a step of its own.
+priv fn Editor.cut_marks(mut e: Editor, from: u64, to: u64) {
+    let p = e.caret.para
+    e.seal()
+    e.anchor = doc.Pos { para: p, at: from }
+    e.caret = doc.Pos { para: p, at: to }
+    e.erase(false, false)
+}
+
+/// What a mark at the start of a line makes of it, once a space follows. Returns whether it did.
+pub fn Editor.mark_line(mut e: Editor, end: u64, gap: u64) -> bool {
+    if !e.marks_count() { return false }
+    let p = e.caret.para
+    let mark = e.d.paras[p].text[0u64..end].clone()
+    let n = e.undo.len()
+    let box = match mark.clone() { "[]" | "[ ]" => "\u{2610} ", "[x]" | "[X]" => "\u{2612} ", _ => "" }
+    if !box.is_empty() {
+        e.cut_marks(0u64, end + gap)
+        e.insert(box)
+    } else {
+        let hashes = !mark.is_empty() && mark.len() < 7u64 && mark.replace("#", "").is_empty()
+        if (!hashes && mark != ">") || e.d.level_of(e.d.resolve_at(p)) is .Some(_) { return false }
+        e.cut_marks(0u64, end + gap)
+        let _ = e.set_style(if hashes { "heading ${mark.len()}" } else { "quote" })
+    }
+    e.join_steps(e.undo.len() - n)
+    e.seal()
+    true
+}
+
+/// What the mark just typed closes: `**bold**`, `*slanted*`, `~~struck~~`, code or a link. Returns
+/// whether it did.
+pub fn Editor.mark_words(mut e: Editor, b: u8) -> bool {
+    if !e.marks_count() { return false }
+    let p = e.caret.para
+    let end = e.caret.at
+    let t = e.d.paras[p].text.clone()
+    if b == ')' { return e.mark_link(t, end) }
+    let long: u64 = if end >= 2u64 && t.byte(end - 2u64) == b && b != 96u8 { 2u64 } else { 1u64 }
+    if b == '~' && long == 1u64 { return false }
+    if end < long * 2u64 + 1u64 { return false }
+    let stop = end - long
+    // What is marked starts and ends with something other than a space or another such mark.
+    if t.byte(stop - 1u64) == 32u8 || t.byte(stop - 1u64) == b { return false }
+    let i = stop - 1u64
+    let open: Option<u64> = .None
+    while i >= long {
+        i -= 1u64
+        if t.byte(i) != b { if i < long { break }; continue }
+        let from = i + 1u64 - long
+        let alone = (long == 1u64 || t.byte(from) == b) && (from == 0u64 || t.byte(from - 1u64) != b)
+        if !alone { return false }
+        if t.byte(i + 1u64) == 32u8 || (from > 0u64 && in_word(t.byte(from - 1u64))) { return false }
+        open = .Some(from)
+        break
+    }
+    let from = open ?? return false
+    let base = e.d.paras[p].format_at(std.num.max(from, 1u64))
+    if from == 0u64 { base = e.d.paras[p].format_at(end) }
+    let n = e.undo.len()
+    e.cut_marks(stop, end)
+    e.cut_marks(from, from + long)
+    e.anchor = doc.Pos { para: p, at: from }
+    e.caret = doc.Pos { para: p, at: stop - long }
+    if b == 96u8 { let look = e.code_look(); let c = e.d.formats[look.to_u64()]; e.format(doc.CharProps { font: c.font, size: c.size, unproofed: .On }) } else if b == '~' { e.format(doc.CharProps { strike: .On }) } else if long == 2u64 { e.format(doc.CharProps { bold: .On }) } else { e.format(doc.CharProps { italic: .On }) }
+    e.set_caret(doc.Pos { para: p, at: stop - long }, false)
+    e.join_steps(e.undo.len() - n)
+    e.seal()
+    // What is typed next looks as it did before.
+    e.pending = .Some(base)
+    true
+}
+
+/// `[words](address)` as a link.
+priv fn Editor.mark_link(mut e: Editor, t: str, end: u64) -> bool {
+    let mid = end - 1u64
+    while mid > 0u64 && t.byte(mid) != '(' { if t.byte(mid) == 32u8 { return false }; mid -= 1u64 }
+    if mid < 3u64 || t.byte(mid - 1u64) != ']' { return false }
+    let to = t[mid + 1u64..end - 1u64].clone()
+    if !(to.starts_with("#") || to.starts_with("mailto:") || to.contains("://") || to.starts_with("www.")) || to.len() < 2u64 { return false }
+    let from = mid - 1u64
+    while from > 0u64 && t.byte(from) != '[' { from -= 1u64 }
+    if t.byte(from) != '[' || from + 2u64 >= mid || (from > 0u64 && t.byte(from - 1u64) == '!') { return false }
+    let words = t[from + 1u64..mid - 1u64].clone()
+    if words.contains("\u{fffc}") { return false }
+    let n = e.undo.len()
+    e.cut_marks(from, end)
+    let r = e.run_as_is("insert.link", Args.none().with("address", if to.starts_with("www.") { "https://$to" } else { move to }).with("text", words))
+    e.join_steps(e.undo.len() - n)
+    e.seal()
+    r is .Ok(_)
+}
+
+/// Makes the caret's paragraph an empty one of the usual kind.
+priv fn Editor.plain_line(mut e: Editor) {
+    let p = e.caret.para
+    let q = new_para("", 0u32, 0u32)
+    q.cell = e.d.paras[p].cell
+    q.props.section = e.d.paras[p].props.section
+    q.props.block = e.d.paras[p].props.block
+    e.put(p, 1u64, [move q])
+    e.set_caret(doc.Pos { para: p, at: 0u64 }, false)
+}
+
+/// What Enter does after a line that is only a mark: three dashes draw a line across, and three
+/// backquotes start and end code. Returns whether it did.
+pub fn Editor.mark_enter(mut e: Editor) -> bool {
+    if !e.habits.markdown || e.d.track || e.has_selection() { return false }
+    let p = e.caret.para
+    let t = e.d.paras[p].text.clone()
+    if e.caret.at != t.len() { return false }
+    let code = e.in_code()
+    let n = e.undo.len()
+    if t.starts_with("```") {
+        for i in 3u64..t.len() { if !in_word(t.byte(i)) { return false } }
+        e.cut_marks(0u64, t.len())
+        if code { e.plain_line() } else {
+            let _ = e.set_style("Normal")
+            e.format_paras(doc.ParaProps { after: 0i32, line: 240i32, rule: .Multiple, shade: doc.COLOR_SET | 0xf2f2f2u32 })
+            e.pending = .Some(e.code_look())
+        }
+    } else if code && t.is_empty() && p > 0u64 && e.d.paras[p - 1u64].text.is_empty() && e.d.paras[p - 1u64].props.shade == e.d.paras[p].props.shade {
+        // Two empty lines end it as well.
+        e.plain_line()
+    } else if !code && (t == "---" || t == "***" || t == "___") {
+        e.cut_marks(0u64, t.len())
+        let _ = e.run_as_is("insert.horizontalLine", Args.none())
+        e.insert("\n")
+        e.plain_line()
+    } else { return false }
+    e.join_steps(e.undo.len() - n)
+    let look = e.pending
+    e.seal()
+    e.pending = look
+    true
+}

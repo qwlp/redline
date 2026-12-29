@@ -7,14 +7,14 @@ priv const SLIPS: str = "teh the|adn and|taht that|thsi this|hte the|wiht with|w
 priv const SIGNS: [(str, str); 14] = [("(c)", "©"), ("(r)", "®"), ("(tm)", "™"), ("...", "…"), ("-->", "→"), ("<--", "←"), ("==>", "⇒"), ("<=>", "⇔"), ("1/2", "½"), ("1/4", "¼"), ("3/4", "¾"), (":)", "☺"), (":(", "☹"), ("--", "–")]
 
 pub struct Habits {
-    pub slips: bool, pub capitals: bool, pub quotes: bool, pub signs: bool, pub lists: bool, pub ordinals: bool
+    pub slips: bool, pub capitals: bool, pub quotes: bool, pub signs: bool, pub lists: bool, pub ordinals: bool, pub markdown: bool
     /// The user's own replacements.
     pub own: Vec<(str, str)>
     /// Built-in ones the user has taken away.
     pub never: Vec<str>
 }
 
-pub fn Habits.usual() -> Habits { Habits { slips: true, capitals: true, quotes: true, signs: true, lists: true, ordinals: true, own: [], never: [] } }
+pub fn Habits.usual() -> Habits { Habits { slips: true, capitals: true, quotes: true, signs: true, lists: true, ordinals: true, markdown: true, own: [], never: [] } }
 
 /// What a finished word should be instead.
 pub fn Habits.fix(h: Habits, word: str) -> Option<str> {

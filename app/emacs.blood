@@ -748,7 +748,7 @@ priv fn State.yank(mut s: State, arg: Option<i32>, host: u64) needs { ui.WindowH
     // What another program copied since comes first.
     let t = clip_text(host)
     let n = s.clips.len()
-    if !t.is_empty() && (n == 0u64 || s.clips[n - 1u64].text != t) { s.e.clip = engine.Clip { text: t.clone(), paras: [] }; s.keep_clip(); n = s.clips.len() }
+    if !t.is_empty() && (n == 0u64 || s.clips[n - 1u64].text != t) { s.e.clip = engine.Clip { text: t.clone(), paras: s.from_markdown(t) }; s.keep_clip(); n = s.clips.len() }
     if n == 0u64 { s.status = "Nothing was cut or copied"; return }
     s.unmark()
     let nth = std.num.clamp(arg ?? 1i32, 1i32, 24i32).to_i64().to_u64()

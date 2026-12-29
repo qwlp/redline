@@ -224,3 +224,23 @@ test "Markdown notes, references, underlined headings and breaks in cells are re
         if turn == 0u32 { d = read_markdown(std.bytes.of_str(write_markdown(d))) }
     }
 }
+
+test "pasted Markdown is told from other text" {
+    for t in ["# Title\n\nSome words", "Some **bold** words", "- one\n- two", "a | b\n--- | ---\n1 | 2", "see [this](https://example.org)", "```\nx\n```", "## Part"] { assert looks_markdown(t) }
+    for t in ["Plain words, 2 * 3 * 4.", "#!/bin/sh\n# says hello\necho hi", "A - b", "x = a ** b ** c", "1. Only this", "tag #one", ""] { assert !looks_markdown(t) }
+}
+
+test "Markdown put into a document keeps the text around it" {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let e = engine.Editor.new(doc.Document.blank(), move book, layout.Faces.new())
+    e.insert("Before\n\nAfter")
+    e.set_caret(doc.Pos { para: 1u64, at: 0u64 }, false)
+    let made = e.d.import(read_markdown(std.bytes.of_str("## Part\n\nSome **bold** words\n\n- one\n- two\n\na | b\n--- | ---\n1 | 2\n")))
+    e.insert_paras(made)
+    assert e.d.paras[0u64].text == "Before" && e.d.paras[1u64].text == "Part" && e.d.resolve_at(1u64).outline == 2u32
+    assert e.d.paras[2u64].text == "Some bold words" && e.d.level_of(e.d.resolve_at(3u64)) is .Some(_) && e.d.level_of(e.d.resolve_at(4u64)) is .Some(_)
+    assert e.d.paras[5u64].cell != 0u32 && e.d.paras[e.d.paras.len() - 1u64].text == "After"
+    e.undo_once()
+    assert e.d.paras.len() == 3u64
+}
