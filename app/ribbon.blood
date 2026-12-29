@@ -455,7 +455,18 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             s.bar.waiting = false
             if s.bar.near_x >= 0.0 { if moves == s.bar.moves { s.bar.tip = true } else { s.bar.waiting = true; cmds.after(std.time.millis(450i64), .Rest { moves: s.bar.moves }) } }
         }
-        .Thin => { s.bar.thin = !s.bar.thin; s.bar.drop = ""; cmds.focus(pages_id()) }
+        .Thin => {
+            let now = s.prefs.busy
+            if now - std.num.min(s.bar.folded, now) < 400000000u64 {
+                // The second press of two: the other bar, and it shows.
+                s.wishes.push(("bar", if s.tall() { "" } else { "big" }))
+                s.bar.thin = false
+                s.bar.folded = 0u64
+            } else { s.bar.thin = !s.bar.thin; s.bar.folded = now }
+            s.bar.drop = ""
+            s.bar.tip = false
+            cmds.focus(pages_id())
+        }
         .Drop { what } => { s.bar.drop = if s.bar.drop == what { "" } else { move what }; s.bar.on = .None; s.bar.first = 0u64; s.bar.rows = 0u64; s.bar.cols = 0u64; cmds.focus(pages_id()) }
         .Take { ix } => take_line(mut s, ix, host, mut cmds)
         .Slide { by } => { let n = if s.hunting { s.found().len() } else { s.lines().len() }; s.bar.first = std.num.clamp(s.bar.first.to_i64() + by, 0i64, std.num.max(n.to_i64() - (if s.hunting { MOST_FOUND.to_i64() } else { 5i64 }), 0i64)).to_u64() }

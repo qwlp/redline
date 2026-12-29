@@ -130,7 +130,7 @@ pub struct Corner { pub id: str, pub say: str, pub key: str, pub x: f32, pub on:
 
 /// The buttons at the right of the second row that fit beside tabs ending at `used`.
 pub fn State.corners(s: State, room: f32, used: f32) -> Vec<Corner> {
-    let all: Vec<(str, str, str)> = [("=fold", if s.bar.thin { "Show the commands" } else { "Hide the commands" }, "Ctrl+F1"), ("edit.redo", "Redo", "Ctrl+Y"), ("edit.undo", "Undo", "Ctrl+Z"), ("file.save", "Save", "Ctrl+S"), ("view.sideBySide", "Two documents side by side", ""), ("review.commentsPane", "Comments pane", ""), ("view.darkMode", "Light or dark", ""), ("file.share", "Send by email", "")]
+    let all: Vec<(str, str, str)> = [("=fold", "${if s.bar.thin { "Show" } else { "Hide" }} the commands. Double-click: ${if s.tall() { "slim" } else { "big" }} bar", "Ctrl+F1"), ("edit.redo", "Redo", "Ctrl+Y"), ("edit.undo", "Undo", "Ctrl+Z"), ("file.save", "Save", "Ctrl+S"), ("view.sideBySide", "Two documents side by side", ""), ("review.commentsPane", "Comments pane", ""), ("view.darkMode", "Light or dark", ""), ("file.share", "Send by email", "")]
     let out: Vec<Corner> = []
     let x = room - 44.0
     for i in 0..all.len() {
