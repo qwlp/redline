@@ -47,6 +47,9 @@ pub fn State.move_on(mut s: State, ms: f32) {
     }
 }
 
+/// Whether the pages change size: a zoom under way, or the second pane opening or closing.
+pub fn State.sizing(s: State) -> bool { s.turn is .Some(_) || (s.beside.on && !s.beside.fit && s.beside.open != (if s.beside.shut { 0.0 } else { 1.0 }) && s.beside.sizes.0 != s.beside.sizes.1) }
+
 pub fn State.moving(s: State) -> bool { s.glide != 0.0 || s.pan_left != 0.0 || s.turn is .Some(_) }
 
 /// One drawing or picture that a scroll up or down would bring into view and that isn't ready,

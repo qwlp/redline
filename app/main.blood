@@ -499,7 +499,7 @@ priv fn load_looks(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, near: (
         s.load_outlines()
         let fresh = s.missing_plates()
         // Zooming leaves many sizes behind; drop them all once in a while.
-        if !fresh.is_empty() && s.plates.len() > 300u64 && s.turn is .None {
+        if !fresh.is_empty() && s.plates.len() > 300u64 && !s.sizing() {
             s.lasts = Map.new()
             let old = std.mem.replace(mut s.plates, Map.new())
             let _ = r.with_window(ui.app.MAIN) { mut w => for k in old.keys_view() { if old.lookup(k) is .Some(id) { w.release_image(id) } } }
