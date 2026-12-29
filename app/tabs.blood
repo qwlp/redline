@@ -78,7 +78,7 @@ priv fn one_tab(s: State, mut v: ui.View<Msg>, q: Slip, each: f32) {
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, TAB_H - 1.0) })
     let small = full < 70.0
     s.glyph(mut v, s.icon("=document"), if small { (full - 18.0) / 2.0 } else { 9.0 }, 6.0, 18.0, if on && !away { s.accent() } else { s.quiet() })
-    let near = !q.gone && s.bar.near_x >= q.x && s.bar.near_x < q.x + w && s.bar.near_y >= 4.0 + DROP && s.bar.near_y < 36.0 + DROP
+    let near = !q.gone && s.bar.near_x >= q.x && s.bar.near_x < q.x + w && s.bar.near_y >= 4.0 && s.bar.near_y < 36.0
     if !small {
         let t = shortened(mut v, q.name, 12.5, full - 33.0 - 30.0)
         words(mut v, t, 33.0, 0.0, full - 33.0 - 28.0, TAB_H - 1.0, 12.5, if on && !away { s.ink() } else { s.quiet() }, if on { FIRM } else { THIN }, .Left)

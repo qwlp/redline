@@ -1,15 +1,15 @@
-/// The bars at the top: the title row, the tabs, and the tab's groups of commands.
+/// The bars at the top: the title row, the tabs, and one row with the tab's commands.
 namespace app
 
-pub const TOP: f32 = 45.0
-pub const TABS: f32 = 33.0
-/// From the window's edge to what stands on the bar, and how much lower the row of documents is.
-pub const INSET: f32 = 18.0
-pub const DROP: f32 = 4.0
-priv const CARD: f32 = 96.0
-/// Height of a group's buttons, above its name.
-priv const DEEP: f32 = 70.0
-priv const THIRD: f32 = 23.0
+pub const TOP: f32 = 39.0
+pub const TABS: f32 = 31.0
+/// From the window's edge to what stands on the bar.
+pub const INSET: f32 = 16.0
+/// Where the commands are, down from the tabs, and how tall their buttons are.
+pub const INTO: f32 = 5.0
+pub const TOOL: f32 = 28.0
+/// The arrow at a group's end, which opens the rest of it.
+priv const ARROW_W: f32 = 18.0
 
 pub struct Bar {
     pub plan: Vec<Group> = []
@@ -41,16 +41,18 @@ pub struct Bar {
     pub tip: bool = false
 }
 
-/// Groups laid out as two rows of icons; `|` leaves a small gap.
-priv const ROWS: [(str, str, str); 2] = [
-    ("Font", "format.font format.size format.growFont format.shrinkFont | format.changeCase format.clear", "format.bold format.italic format.underline format.strikethrough format.subscript format.superscript | format.textEffects format.highlight format.color")
-    ("Paragraph", "para.bullets para.numbering para.multilevel | para.outdent para.indent | para.sort view.marks", "para.alignLeft para.alignCenter para.alignRight para.justify | para.lineSpacing para.shading para.borders")
+/// Home's groups by how much room there is: all of it, what is used often, and what can't be missed.
+/// `|` leaves a small gap.
+priv const ROWS: [(str, [str; 3]); 2] = [
+    ("Font", ["format.font format.size format.growFont format.shrinkFont | format.bold format.italic format.underline format.strikethrough format.subscript format.superscript | format.textEffects format.highlight format.color | format.changeCase format.clear", "format.font format.size format.growFont format.shrinkFont | format.bold format.italic format.underline format.strikethrough | format.highlight format.color format.clear", "format.font format.size | format.bold format.italic format.underline | format.highlight format.color"])
+    ("Paragraph", ["para.bullets para.numbering para.multilevel | para.outdent para.indent | para.alignLeft para.alignCenter para.alignRight para.justify | para.lineSpacing para.shading para.borders | para.sort view.marks", "para.bullets para.numbering | para.outdent para.indent | para.alignLeft para.alignCenter para.alignRight para.justify | para.lineSpacing", "para.bullets para.numbering | para.alignLeft para.alignCenter para.alignRight para.justify | para.lineSpacing"])
 ]
 
-pub enum Look { Large, Line, Bare, Box, Style, Whole }
+/// How a button looks: an icon with its name, an icon, a field, a style, or a whole group.
+pub enum Look { Line, Bare, Box, Style, Whole }
 
 /// One button, placed in the row of groups.
-pub struct Knob { pub ix: u64, pub look: Look, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+pub struct Knob { pub ix: u64, pub look: Look, pub x: f32, pub w: f32 }
 
 pub struct Part { pub name: str, pub x: f32, pub w: f32, pub tools: Vec<Knob>, pub more: bool
     /// How much of the group is folded away, as `fit_part` was told.
@@ -89,89 +91,62 @@ pub fn State.whole_group(s: State, name: str) -> Vec<u64> {
     []
 }
 
+/// The buttons a group has at a level, and whether each has its name on it: all of them with names
+/// (0), only the main ones with names (1), only the main ones (2), or none, as the group is one button (3).
+priv fn State.placed(s: State, g: Group, level: u32) -> Vec<(u64, bool)> {
+    let out: Vec<(u64, bool)> = []
+    if level >= 3u32 || g.name == "Styles" { return out }
+    if g.tab == "Home" { for r in ROWS { if r.0 == g.name { for id in r.1[level.to_u64()].split(" ") { if s.find_command(id) is .Some(i) { out.push((i, false)) } }; return out } } }
+    let all = s.shown_in(g)
+    let any = false
+    for t in all { if t.1 { any = true } }
+    for t in all {
+        if level == 2u32 && any && !t.1 { continue }
+        // One without an icon can't do without its name; everyone knows the one for pasting.
+        out.push((t.0, level == 0u32 || (t.1 && !(level == 2u32 && g.name == "Clipboard")) || s.icon(s.commands[t.0].id) == 0u32))
+    }
+    out
+}
+
 /// What of a group its part of the bar doesn't show, with the full settings last.
 pub fn State.hidden_in(s: State, name: str, level: u32) -> Vec<u64> {
     let out: Vec<u64> = []
     let last: Vec<u64> = []
     for g in s.bar.plan {
         if g.tab != s.tab || g.name != name { continue }
-        let shown: Vec<u64> = []
-        let any = false
-        let tools = s.shown_in(g)
-        for t in tools { if t.1 { any = true } }
-        if level < 2u32 && name != "Styles" {
-            for t in tools { if level == 0u32 || !any || t.1 { shown.push(t.0) } }
-            if s.tab == "Home" { for r in ROWS { if r.0 == name { shown.clear(); for id in "${r.1} ${r.2}".split(" ") { if s.find_command(id) is .Some(i) { shown.push(i) } } } } }
-        }
-        for i in g.all { if shown.contains(i) { continue }; let id: view str = s.commands[i].id; if id == "format.fontDialog" || id == "para.dialog" || id.ends_with("etDefault") { last.push(i) } else { out.push(i) } }
+        let shown = s.placed(g, level)
+        for i in g.all { let here = false; for t in shown { if t.0 == i { here = true } }; if here { continue }; let id: view str = s.commands[i].id; if id == "format.fontDialog" || id == "para.dialog" || id.ends_with("etDefault") { last.push(i) } else { out.push(i) } }
     }
     out.append_move(move last)
     out
 }
 
-priv fn far(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
-
-/// A name on one line or two, where that makes it narrower.
-priv fn halves(t: str) -> (str, str) {
-    if t.len() < 9u64 { return (t.clone(), "") }
-    let best: Option<u64> = .None
-    let mid = t.len() / 2u64
-    for i in 0..t.len() { if t.byte(i) == ' ' { if best is .Some(b) { if far(i, mid) < far(b, mid) { best = .Some(i) } } else { best = .Some(i) } } }
-    match best { .Some(b) => (t[0u64..b].clone(), t[b + 1u64..t.len()].clone()), .None => (t.clone(), "") }
-}
-
-/// Lays out a group with full names (0), icons only (1), or as one button (2).
-priv fn State.fit_part(s: State, mut v: ui.View<Msg>, g: Group, squeeze: u32) -> Part {
+/// Lays out a group at a level of `State.placed`.
+priv fn State.fit_part(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
     let name = g.name.clone()
-    let shown = s.shown_in(g)
-    let p = Part { name: name.clone(), x: 0.0, w: 0.0, tools: [], more: g.all.len() > shown.len(), level: std.num.min(squeeze, 2u32) }
-    let title = wide(mut v, name, 11.0) + 30.0
-    if squeeze >= 2u32 { p.w = std.num.max(title, 56.0); let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" => "para.alignLeft", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64].0 }); p.tools.push(Knob { ix: face, look: .Whole, x: 0.0, y: 0.0, w: p.w, h: DEEP }); return p }
-    if s.tab == "Home" { for r in ROWS { if r.0 == name {
-        let line: f32 = 0.0
-        for t in [r.1.clone(), r.2.clone()] {
-            let x: f32 = 0.0
-            for id in t.split(" ") {
-                if id == "|" { x += 7.0; continue }
-                let i = s.find_command(id) ?? continue
-                let w: f32 = if id == "format.font" { 138.0 } else if id == "format.size" { 58.0 } else if s.drops(i) { 38.0 } else { 28.0 }
-                p.tools.push(Knob { ix: i, look: if id == "format.font" || id == "format.size" { .Box } else { .Bare }, x, y: 3.0 + line * 34.0, w, h: 28.0 })
-                x += w + 2.0
-            }
-            p.w = std.num.max(p.w, x - 2.0)
-            line += 1.0
-        }
-        p.more = true
+    let p = Part { name: name.clone(), x: 0.0, w: 0.0, tools: [], more: false, level }
+    if level >= 3u32 {
+        let shown = s.shown_in(g)
+        let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" => "para.alignLeft", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64].0 })
+        p.w = wide(mut v, name, 12.0) + 49.0
+        p.tools.push(Knob { ix: face, look: .Whole, x: 0.0, w: p.w })
         return p
-    } } }
-    let (x, y): (f32, f32) = (0.0, 0.0)
-    let col: f32 = 0.0
-    let any = false
-    for t in shown { if t.1 { any = true } }
-    for t in shown {
-        // Short of room, the small buttons go into the group's list: every button keeps its name.
-        if squeeze == 1u32 && any && !t.1 { p.more = true; continue }
-        let i = t.0
-        let c: view engine.Command = s.commands[i]
-        let label = short(c.id, c.label)
-        let big = t.1 && match s.bar.art.lookup(c.id) { .Some(a) => a.1 != 0u32, .None => false }
-        if big {
-            if y > 0.0 { x += col + 2.0; y = 0.0; col = 0.0 }
-            let (a, b) = halves(label)
-            let w = std.num.max(std.num.max(wide(mut v, a, 12.0), wide(mut v, b, 12.0) + (if s.drops(i) && !b.is_empty() { 16.0 } else { 0.0 })) + 14.0, 50.0)
-            p.tools.push(Knob { ix: i, look: .Large, x, y: 0.0, w, h: DEEP })
-            x += w + 2.0
-        } else {
-            let w = wide(mut v, label, 12.0) + 38.0
-            let w = if s.drops(i) { w + 13.0 } else { w }
-            p.tools.push(Knob { ix: i, look: .Line, x, y: y * THIRD + 0.5, w, h: THIRD - 1.0 })
-            col = std.num.max(col, w)
-            y += 1.0
-            if y >= 3.0 { x += col + 2.0; y = 0.0; col = 0.0 }
-        }
     }
-    if y > 0.0 { x += col + 2.0 }
-    p.w = std.num.max(x - 2.0, title)
+    let gaps: Vec<str> = []
+    if g.tab == "Home" { for r in ROWS { if r.0 == name { for k in r.1[level.to_u64()].split(" | ") { gaps.push(k.split(" ")[0u64].clone()) } } } }
+    let shown = s.placed(g, level)
+    let x: f32 = 0.0
+    for t in shown {
+        let c: view engine.Command = s.commands[t.0]
+        if x > 0.0 && gaps.contains(c.id) { x += 7.0 }
+        let drops = s.drops(t.0)
+        let field = c.id == "format.font" || c.id == "format.size"
+        let w: f32 = if c.id == "format.font" { 124.0 } else if c.id == "format.size" { 56.0 } else if t.1 { wide(mut v, short(c.id, c.label), 12.0) + (if drops { 50.0 } else { 37.0 }) } else if drops { 38.0 } else { 28.0 }
+        p.tools.push(Knob { ix: t.0, look: if field { .Box } else if t.1 { .Line } else { .Bare }, x, w })
+        x += w + (if field { 4.0 } else { 2.0 })
+    }
+    p.more = !s.hidden_in(name, level).is_empty()
+    p.w = std.num.max(x - 2.0, 0.0) + (if p.more { ARROW_W } else { 0.0 })
     p
 }
 
@@ -186,24 +161,26 @@ pub fn State.parts(s: State, mut v: ui.View<Msg>, room: f32) -> Vec<Part> {
     for i in 0..s.bar.plan.len() {
         let g: view Group = s.bar.plan[i]
         if g.tab != s.tab || (g.tab == "View" && ((g.name == "Reading" && !read) || (g.name == "Outline" && !outline))) { continue }
-        let step: u32 = if g.rank == 0u32 { 2u32 } else { 0u32 }
-        let p = if g.name == "Styles" { Part { name: g.name.clone(), x: 0.0, w: 2.0 * TILE, tools: [], more: true } } else { s.fit_part(mut v, g, step) }
+        let step: u32 = if g.rank == 0u32 { 3u32 } else { 0u32 }
+        let p = if g.name == "Styles" { Part { name: g.name.clone(), x: 0.0, w: 2.0 * TILE + ARROW_W, tools: [], more: true } } else { s.fit_part(mut v, g, step) }
         sum += p.w + GAPS
         out.push(move p)
         tight.push(step)
         from.push(i)
     }
-    let room = room - 12.0
-    // The least important groups fold into one button first, then the others put their small
-    // buttons into their lists, and at last whatever still can folds.
-    for step in [(4u32, 2u32), (9u32, 1u32), (9u32, 2u32)] {
+    let room = room + GAPS
+    // Small buttons lose their names first. Then the least important groups fold into one button, the
+    // others put their small buttons into their lists, and at last whatever still can folds.
+    for step in [(9u32, 1u32), (4u32, 3u32), (9u32, 2u32), (9u32, 3u32)] {
+        // One style is enough before a group goes that is used all the time.
+        if step.0 == 9u32 && step.1 == 3u32 && sum > room { for i in 0..out.len() { if out[i].name == "Styles" { out[i].w -= TILE; sum -= TILE } } }
         for rank in 1..step.0 + 1u32 {
             for k in 0..out.len() {
                 let i = out.len() - 1u64 - k
                 let g: view Group = s.bar.plan[from[i]]
-                if sum <= room || g.rank != rank || tight[i] >= step.1 || g.name == "Styles" { continue }
+                if sum <= room || g.rank != rank || tight[i] >= step.1 || g.name == "Styles" || (step.1 == 3u32 && out[i].tools.len() == 1u64 && !out[i].more) { continue }
                 let p = s.fit_part(mut v, g, step.1)
-                if p.w < out[i].w { tight[i] = step.1; sum += p.w - out[i].w; out[i] = move p }
+                if p.w < out[i].w || step.1 < 3u32 { tight[i] = step.1; sum += p.w - out[i].w; out[i] = move p }
             }
         }
     }
@@ -211,23 +188,25 @@ pub fn State.parts(s: State, mut v: ui.View<Msg>, room: f32) -> Vec<Part> {
     for i in 0..out.len() {
         out[i].x = x
         if out[i].name == "Styles" {
-            // The looks of paragraphs take whatever room is left.
-            let n = std.num.clamp((out[i].w + room - sum) / TILE, 1.0, 9.0).to_u64()
+            // The looks of paragraphs take whatever room is left. The one in use is always there.
             let all = s.ready_styles()
+            let n = std.num.clamp((out[i].w - ARROW_W + room - sum) / TILE, 1.0, 9.0).to_u64()
             let n = std.num.max(std.num.min(n, all.len()), 1u64)
-            out[i].w = n.to_f32() * TILE
-            for k in 0..std.num.min(n, all.len()) { out[i].tools.push(Knob { ix: all[k], look: .Style, x: k.to_f32() * TILE, y: 4.0, w: TILE - 4.0, h: DEEP - 8.0 }) }
+            let now = s.e.d.para_style(s.e.d.paras[s.e.caret.para].props).to_u64()
+            for k in n..all.len() { if all[k] == now { all[n - 1u64] = now; break } }
+            out[i].w = n.to_f32() * TILE - 4.0 + ARROW_W
+            for k in 0..std.num.min(n, all.len()) { out[i].tools.push(Knob { ix: all[k], look: .Style, x: k.to_f32() * TILE, w: TILE - 4.0 }) }
         }
         x += out[i].w + GAPS
     }
     out
 }
 
-pub const BAR: f32 = 183.0
-pub fn State.bar_height(s: State) -> f32 { if s.bar.thin { TOP + TABS + 5.0 } else { BAR } }
+pub const BAR: f32 = 110.0
+pub fn State.bar_height(s: State) -> f32 { if s.bar.thin { TOP + TABS + 3.0 } else { BAR } }
 
-priv const GAPS: f32 = 17.0
-priv const TILE: f32 = 92.0
+priv const GAPS: f32 = 13.0
+priv const TILE: f32 = 90.0
 
 /// Paragraph styles worth a tile: those in use by name, usual ones first.
 priv fn State.ready_styles(s: State) -> Vec<u64> {
@@ -292,7 +271,7 @@ pub fn ribbon(s: State, mut v: ui.View<Msg>, tall: f32) {
     v.end(move g)
     let above = v.style(ui.Style { overlay: true, blocks_input: false })
     v.col("on it", ui.Box { w: .Fill, h: .Fill, style: above }) { mut v =>
-        let g = v.open_stack("title", ui.Box { h: .Fixed { pt: TOP }, pad: ui.Insets { left: 0.0, top: DROP } })
+        let g = v.open_stack("title", ui.Box { h: .Fixed { pt: TOP } })
         let row = v.open_stack("row", ui.Box.fill())
         title_row(s, mut v, room)
         v.end(move row)
@@ -303,14 +282,15 @@ pub fn ribbon(s: State, mut v: ui.View<Msg>, tall: f32) {
         v.end(move g)
         if tall > TOP + TABS + 12.0 {
             let card = v.style(ui.Style { clip_children: true })
-            let g = v.open_stack("holder", ui.Box { h: .Fill, pad: ui.Insets { left: INSET, top: 2.0, right: INSET, bottom: 6.0 } })
+            let g = v.open_stack("holder", ui.Box { h: .Fill, pad: ui.Insets { left: INSET, top: 0.0, right: INSET, bottom: 1.0 } })
             let b = v.open_stack("card", ui.Box { h: .Fill, style: card })
             let c = s.e.shared_look(3000u64)
             let p = s.e.d.resolve_at(s.e.caret.para)
             // Another tab's commands fade in and rise a little.
             let fresh = v.style(ui.Style { fade_enter: true, enter_dy: 7.0 })
             let own = v.open_stack("of ${s.tab}", ui.Box { w: .Fill, h: .Fill, style: fresh })
-            for x in s.parts(mut v, room - INSET * 2.0) { one_part(s, mut v, x, c, p) }
+            let all = s.parts(mut v, room - INSET * 2.0)
+            for i in 0..all.len() { one_part(s, mut v, all[i], c, p, i + 1u64 == all.len()) }
             v.end(move own)
             v.end(move b)
             v.end(move g)
@@ -329,7 +309,7 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
     if ny >= BELOW {
         let from = views_from(room)
         for i in 0..VIEWS.len() { let a = from + i.to_f32() * 28.0; if nx >= a && nx < a + 26.0 { say = VIEWS[i].1.clone(); x = a; y = v.height() - FOOT - 31.0 } }
-    } else if ny >= 5.0 + DROP && ny < 36.0 + DROP {
+    } else if ny >= 5.0 && ny < 36.0 {
         let (from, each) = s.tab_room(room)
         for i in 0..s.row.order.len() {
             let a = from + i.to_f32() * each
@@ -345,17 +325,23 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
         let used = s.row_end(mut v)
         for c in s.corners(room, used) { if nx >= c.x && nx < c.x + 26.0 { say = c.say.clone(); key = c.key.clone(); x = c.x; y = TOP + TABS + 2.0 } }
     } else if ny > TOP + TABS && !s.bar.thin {
-        for p in s.parts(mut v, room - INSET * 2.0) { for t in p.tools {
-            let (a, b) = (p.x + t.x + INSET, TOP + TABS + 7.0 + t.y)
-            if nx < a || nx >= a + t.w || ny < b || ny >= b + t.h || t.look is .Style | .Whole { continue }
-            let c: view engine.Command = s.commands[t.ix]
-            // A button with its name on it only has its keys to tell.
-            if t.look is .Large | .Line && c.key.is_empty() { continue }
-            say = c.label.clone()
-            key = c.key.clone()
-            x = a
-            y = b + t.h + 6.0
-        } }
+        let b = TOP + TABS + INTO
+        for p in s.parts(mut v, room - INSET * 2.0) {
+            if ny < b || ny >= b + TOOL { break }
+            let rest = p.x + INSET + p.w - ARROW_W
+            if p.more && nx >= rest && nx < rest + ARROW_W { say = "More for ${p.name.lower()}"; x = rest; y = b + TOOL + 6.0 }
+            for t in p.tools {
+                let a = p.x + t.x + INSET
+                if nx < a || nx >= a + t.w || t.look is .Style | .Whole { continue }
+                let c: view engine.Command = s.commands[t.ix]
+                // A button with all of its name on it only has its keys to tell.
+                if t.look is .Line && c.key.is_empty() && short(c.id, c.label) == c.label { continue }
+                say = c.label.clone()
+                key = c.key.clone()
+                x = a
+                y = b + TOOL + 6.0
+            }
+        }
     }
     if say.is_empty() { return }
     let (w, k) = (wide(mut v, say, 12.0), if key.is_empty() { 0.0 } else { wide(mut v, key, 11.5) + 12.0 })
@@ -406,27 +392,21 @@ priv fn tab_row(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn one_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: doc.ParaProps) {
-    let g = at(mut v, p.name, p.x, 5.0)
-    let b = v.open_stack("tools", ui.Box.fixed(p.w + 9.0, CARD - 14.0))
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w + 8.0, 3.0, 1.0, CARD - 22.0), fill: s.hair() })
-    if !p.more && !(p.tools.len() == 1u64 && p.tools[0u64].look is .Whole) { words(mut v, p.name, 0.0, DEEP + 0.5, p.w, 15.0, 11.0, s.quiet(), THIN, .Center) }
+priv fn one_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: doc.ParaProps, last: bool) {
+    let g = at(mut v, p.name, p.x, INTO)
+    let b = v.open_stack("tools", ui.Box.fixed(p.w + GAPS, TOOL))
+    if !last { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w + GAPS / 2.0 - 0.5, 4.0, 1.0, TOOL - 8.0), fill: s.hair() }) }
     for t in p.tools { one_tool(s, mut v, p, t, c, q) }
-    if !(p.tools.len() == 1u64 && p.tools[0u64].look is .Whole) {
-        if p.more {
-            // The name opens everything the group has.
-            let open = s.bar.drop == p.key()
-            let st = s.press_style(mut v, open, 6.0)
-            let w = wide(mut v, p.name, 11.0)
-            let h = at(mut v, "more", (p.w - w - 24.0) / 2.0, DEEP + 0.5)
-            let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w + 24.0, 15.0) })
-            words(mut v, p.name, 5.0, 0.0, w + 4.0, 15.0, 11.0, s.quiet(), THIN, .Left)
-            s.glyph(mut v, s.icon("=down"), w + 9.0, 2.0, 11.0, s.quiet())
-            v.end(move k)
-            v.on_click(.Drop { what: p.key() })
-            v.describe(0u8, "More of ${p.name}")
-            v.end(move h)
-        }
+    if p.more {
+        // The arrow opens everything else the group has.
+        let st = s.press_style(mut v, s.bar.drop == p.key(), 6.0)
+        let h = at(mut v, "more", p.w - ARROW_W + 2.0, 0.0)
+        let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(ARROW_W - 2.0, TOOL) })
+        s.glyph(mut v, s.icon("=down"), 2.0, 8.0, 12.0, s.quiet())
+        v.end(move k)
+        v.on_click(.Drop { what: p.key() })
+        v.describe(0u8, "More for ${p.name.lower()}")
+        v.end(move h)
     }
     v.end(move b)
     v.end(move g)
@@ -441,38 +421,29 @@ priv fn one_tool(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, c: doc.CharPro
     let on = (!whole && is_on(x.id, c, q, s)) || (drops && s.bar.drop == what)
     let ink = if on { s.accent() } else { s.ink() }
     let st = if t.look is .Box { v.style(ui.Style { radius: 8.0, bg: .Some(s.well()), border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()) }) } else { s.press_style(mut v, on, 8.0) }
-    let g = at(mut v, if whole { "whole" } else { x.id }, t.x, t.y)
-    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(t.w, t.h) })
+    let g = at(mut v, if whole { "whole" } else { x.id }, t.x, 0.0)
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(t.w, TOOL) })
     match t.look {
-        .Large | .Whole => {
-            s.glyph(mut v, s.icon_large(x.id), (t.w - 26.0) / 2.0, 5.0, 26.0, ink)
-            let (a, d) = halves(if whole { p.name.clone() } else { short(x.id, x.label) })
-            words(mut v, a, 0.0, 34.0, t.w, 16.0, 12.0, ink, THIN, .Center)
-            if d.is_empty() { if drops { s.glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 52.0, 12.0, s.quiet()) } } else {
-                words(mut v, d, 0.0, 49.0, if drops { t.w - 14.0 } else { t.w }, 16.0, 12.0, ink, THIN, .Center)
-                if drops { let w = wide(mut v, d, 12.0); s.glyph(mut v, s.icon("=down"), (t.w - 14.0 + w) / 2.0 + 2.0, 52.0, 12.0, s.quiet()) }
-            }
-        }
-        .Line => {
-            s.glyph(mut v, s.icon(x.id), 6.0, (t.h - 18.0) / 2.0, 18.0, ink)
-            words(mut v, short(x.id, x.label), 29.0, 0.0, t.w - 30.0, t.h, 12.0, ink, THIN, .Left)
-            if drops { s.glyph(mut v, s.icon("=down"), t.w - 16.0, (t.h - 12.0) / 2.0, 12.0, s.quiet()) }
+        .Line | .Whole => {
+            s.glyph(mut v, s.icon(x.id), 6.0, (TOOL - 18.0) / 2.0, 18.0, ink)
+            words(mut v, if whole { p.name.clone() } else { short(x.id, x.label) }, 29.0, 0.0, t.w - 30.0, TOOL, 12.0, ink, THIN, .Left)
+            if drops { s.glyph(mut v, s.icon("=down"), t.w - 17.0, (TOOL - 12.0) / 2.0, 12.0, s.quiet()) }
         }
         .Box => {
             let label = if x.id == "format.font" { if c.font == 0u32 { "Font" } else { s.e.d.fonts[c.font.to_u64()].clone() } } else if c.size % 2u32 == 0u32 { "${c.size / 2u32}" } else { "${c.size / 2u32}.5" }
-            words(mut v, label, 8.0, 0.0, t.w - 28.0, t.h, 12.5, s.ink(), THIN, .Left)
+            words(mut v, label, 8.0, 0.0, t.w - 28.0, TOOL, 12.5, s.ink(), THIN, .Left)
             s.glyph(mut v, s.icon("=down"), t.w - 17.0, 8.0, 12.0, s.quiet())
         }
         _ => {
-            let side = std.num.min(t.h - 2.0, 20.0)
+            let side = std.num.min(TOOL - 2.0, 20.0)
             let left = if drops { 5.0 } else { (t.w - side) / 2.0 }
             if x.id == "format.color" || x.id == "format.highlight" || x.id == "para.shading" {
                 // The strip under the icon is the color it gave last.
                 let color = s.bar.colors.lookup(x.id) ?? (if x.id == "format.highlight" { 0xffe600u32 } else if x.id == "format.color" { 0xd0021bu32 } else { 0xb9c4d0u32 })
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left + 1.5, t.h - 6.5, side - 3.0, 3.5), fill: rgb(color), radius: 1.0 })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left + 1.5, TOOL - 6.5, side - 3.0, 3.5), fill: rgb(color), radius: 1.0 })
                 s.glyph(mut v, s.icon(if x.id == "format.color" { "para.normal" } else { x.id }), left + 1.5, 2.0, side - 3.0, ink)
-            } else { s.glyph(mut v, s.icon(x.id), left, (t.h - side) / 2.0, side, ink) }
-            if drops { s.glyph(mut v, s.icon("=down"), t.w - 13.0, (t.h - 10.0) / 2.0, 10.0, s.quiet()) }
+            } else { s.glyph(mut v, s.icon(x.id), left, (TOOL - side) / 2.0, side, ink) }
+            if drops { s.glyph(mut v, s.icon("=down"), t.w - 13.0, (TOOL - 10.0) / 2.0, 10.0, s.quiet()) }
         }
     }
     v.end(move b)
@@ -481,18 +452,22 @@ priv fn one_tool(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, c: doc.CharPro
     v.end(move g)
 }
 
-/// A paragraph style, written the way it looks.
+/// A paragraph style, its name written the way it looks.
 priv fn style_tile(s: State, mut v: ui.View<Msg>, t: Knob) {
     let y: view doc.Style = s.e.d.styles[t.ix]
     let on = s.e.d.para_style(s.e.d.paras[s.e.caret.para].props) == t.ix.to_u32()
-    let st = v.style(ui.Style { radius: 10.0, bg: .Some(if on { s.tint() } else { s.card() }), border_w: if on { 1.5 } else { 1.0 }, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
-    let g = v.open_stack_at("style", t.ix, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: t.x, top: t.y } })
-    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(t.w, t.h) })
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(if on { s.tint() } else { s.card() }), border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
+    let g = v.open_stack_at("style", t.ix, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: t.x } })
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(t.w, TOOL) })
     let c = s.e.d.resolve_chars(0u32, doc.ParaProps { style: t.ix.to_u32(), ..doc.ParaProps {} })
-    let size = std.num.clamp(c.size.to_f32() / 2.0 * 1.05, 11.0, 21.0)
+    let size = std.num.clamp(c.size.to_f32() / 2.0 * 1.05, 12.5, 14.0)
     let ink = if c.color & doc.COLOR_SET != 0u32 { rgb(readable(c.color & 0xffffffu32, s.skin.surface, 5.5)) } else { s.ink() }
-    words(mut v, "AaBbCc", 8.0, 3.0, t.w - 10.0, 34.0, size, ink, (SLOT_BASE + s.e.faces.slot(c)).to_u8(), .Left)
-    words(mut v, first_large(y.name), 8.0, t.h - 20.0, t.w - 12.0, 16.0, 11.0, s.quiet(), THIN, .Left)
+    let face = (SLOT_BASE + s.e.faces.slot(c)).to_u8()
+    let name = first_large(y.name)
+    // Shrunk a little before it is cut.
+    let across = v.measure_text(name, ui.Font.sized(size, face))
+    let size = std.num.clamp(size * (t.w - 14.0) / std.num.max(across, 1.0), 11.0, size)
+    words(mut v, name, 7.0, 0.0, t.w - 9.0, TOOL, size, ink, face, .Left)
     v.end(move b)
     v.on_click(.Run { id: "styles.apply", name: "name", value: y.name.clone() })
     v.describe(if on { 1u8 } else { 0u8 }, "Style ${y.name}")
