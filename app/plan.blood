@@ -41,7 +41,7 @@ View|Reading|8|view.readColumnWidth view.readPageColor|View/Reading
 View|Outline|8|outline.promote outline.demote outline.moveUp outline.moveDown outline.expand outline.collapse outline.close|View/Outline
 View|Zoom|6|view.zoom100! view.pageWidth! view.onePage! view.zoomIn view.zoomOut view.multiplePages|View/Zoom
 View|Show|5|view.ruler view.gridlines view.navigationPane|View/Show
-View|Window|4|view.darkMode! view.darkPage! view.focus! view.typewriter! view.newWindow view.split view.sideBySide view.switchWindows view.moveToWindow view.fullScreenView|View/Window
+View|Window|4|view.darkMode! view.darkPage! view.sharpText view.focus! view.typewriter! view.newWindow view.split view.sideBySide view.switchWindows view.moveToWindow view.fullScreenView|View/Window
 View|Macros|0|tools.macros tools.recordMacro|View/Macros
 Draw|Tools|8|draw.select! draw.pen! draw.pencil! draw.highlighter! draw.eraser! draw.lasso! draw.addPen|Draw/Tools
 Draw|Turn into|5|draw.inkToShape draw.inkToMath insert.canvas|Draw/Turn_into

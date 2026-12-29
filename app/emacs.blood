@@ -4,6 +4,8 @@ namespace app
 
 extern service Keys {
     fn mode(kind: u32) -> u32 = "redline_keys"
+    /// How the edges of letters are drawn: 0 in greys, 1 by the colors of each pixel, 2 with those the other way around.
+    fn edges(kind: u32) -> u32 = "redline_edges"
 }
 
 /// One line each: `keys|what it does|name|the command it is the shortcut of`. What it does is a
@@ -317,6 +319,7 @@ pub fn State.listen(s: State) needs { Keys } {
     let m = s.emacs
     let kind = if !m.on { 0u32 } else if !s.setup.record.is_empty() { 3u32 } else if m_quiet(s) { 2u32 } else if !m.pre.is_empty() || m.arg is .Some(_) || m.swap is .Some(_) || (!m.ask.is_empty() && m.ask != "quote" && m.ask != "zap") { 3u32 } else { 1u32 }
     let _ = Keys.mode(kind)
+    let _ = Keys.edges(match s.prefs.get("edges") { "rgb" => 1u32, "bgr" => 2u32, _ => 0u32 })
 }
 
 /// Whether something is waiting for its next key.

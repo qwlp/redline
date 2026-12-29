@@ -80,6 +80,7 @@ view.pageWidth|View|Zoom|Page width||
 view.darkMode|View|Window|Light or dark||
 file.timeline|Review|Compare|Version timeline|Ctrl+Alt+Z|
 view.darkPage|View|Window|Dark page|Ctrl+Alt+K|
+view.sharpText|View|Window|Sharp text||
 view.printLayout|View|Views|Pages|Ctrl+Alt+P|
 view.webLayout|View|Views|Web page||
 view.draft|View|Views|Draft|Ctrl+Alt+N|
@@ -812,6 +813,7 @@ pub fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result
         "edit.queryReplace" => return s.start_swap(a.text("text"), a.text("with"))
         "view.marks" => s.marks = !s.marks
         "view.darkMode" => s.flip_theme()
+        "view.sharpText" => { let on = s.prefs.get("edges").is_empty(); s.wishes.push(("edges", if on { "rgb" } else { "" })); s.status = if on { "Letters are drawn sharper. Settings has another way if you see colors" } else { "Letters have smooth edges" } }
         "view.darkPage" => s.wishes.push(("pages", if s.night { "" } else { "dark" }))
         "view.zoomIn" => s.step_zoom(true)
         "view.zoomOut" => s.step_zoom(false)

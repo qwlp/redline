@@ -448,6 +448,8 @@ struct GlyphVOut {
     // How far right of and below the pixel grid the glyph sits, 0..1 pixels: zero for text at rest.
     @location(5) @interpolate(flat) frac: vec2<f32>,
     @location(6) @interpolate(flat) size: vec2<f32>,
+    // From the bitmap for red to those for green and blue; zero where one bitmap is for all.
+    @location(7) @interpolate(flat) stripe: f32,
 }
 
 // Corner vid of the two triangles (0,0) (1,0) (0,1) and (1,0) (1,1) (0,1) covering a unit square.
@@ -466,8 +468,10 @@ fn glyph_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) 
     let frac = g.pos - px0;
     let grow = ceil(frac);
     let sz = unpack2x16float(g.size);
-    let uvs = unpack2x16float(g.uv_size);
+    let signed_uvs = unpack2x16float(g.uv_size);
+    let uvs = abs(signed_uvs);
     var out: GlyphVOut;
+    out.stripe = max(-signed_uvs.x, 0.0);
     out.cell = o * sz + o * grow;
     out.pt = (px0 + out.cell) / max(u.scale, 1e-4);
     out.pos = to_ndc(out.pt);
@@ -507,8 +511,21 @@ fn txb_text_coverage(cov: f32, luminance: f32, pol: u32) -> f32 {
     return mix(txb_srgb_cov(a, ink_lin, ink_srgb, 0.94), txb_srgb_cov(a, ink_lin, ink_srgb, 0.06), t);
 }
 
+// Text is drawn once for each of red, green and blue, each time writing only that color, so that
+// each can cover its own share of the pixel.
 @fragment
-fn glyph_fs(in: GlyphVOut) -> @location(0) vec4<f32> {
+fn glyph_r_fs(in: GlyphVOut) -> @location(0) vec4<f32> { return glyph_ink(in, 0.0); }
+
+@fragment
+fn glyph_g_fs(in: GlyphVOut) -> @location(0) vec4<f32> { return glyph_ink(in, 1.0); }
+
+@fragment
+fn glyph_b_fs(in: GlyphVOut) -> @location(0) vec4<f32> { return glyph_ink(in, 2.0); }
+
+@fragment
+fn glyph_fs(in: GlyphVOut) -> @location(0) vec4<f32> { return glyph_ink(in, 0.0); }
+
+fn glyph_ink(in: GlyphVOut, plane: f32) -> vec4<f32> {
     var coverage_scale = 1.0;
     let pol = in.clip_ix >> 30u;
     let slot = in.clip_ix & 0xFFFFu;
@@ -524,7 +541,8 @@ fn glyph_fs(in: GlyphVOut) -> @location(0) vec4<f32> {
             coverage_scale = coverage_scale * clamp(edge * (64.0 / f32(feather)), 0.0, 1.0);
         }
     }
-    var cov = textureSampleLevel(atlas, atlas_samp, in.uv, 0.0).r;
+    let uv = in.uv + vec2<f32>(plane * in.stripe, 0.0);
+    var cov = textureSampleLevel(atlas, atlas_samp, uv, 0.0).r;
     if (in.frac.x > 0.0 || in.frac.y > 0.0) {
         // The glyph is frac of a pixel right of and below this pixel grid, so each pixel takes its
         // own texel and the ones to the left and above, weighted by frac: the bitmap moved by a
@@ -534,9 +552,9 @@ fn glyph_fs(in: GlyphVOut) -> @location(0) vec4<f32> {
         let here = step(in.cell, in.size);
         let back = step(vec2<f32>(1.0), in.cell);
         let c00 = cov * here.x * here.y;
-        let c10 = textureSampleLevel(atlas, atlas_samp, in.uv - vec2<f32>(texel.x, 0.0), 0.0).r * back.x * here.y;
-        let c01 = textureSampleLevel(atlas, atlas_samp, in.uv - vec2<f32>(0.0, texel.y), 0.0).r * here.x * back.y;
-        let c11 = textureSampleLevel(atlas, atlas_samp, in.uv - texel, 0.0).r * back.x * back.y;
+        let c10 = textureSampleLevel(atlas, atlas_samp, uv - vec2<f32>(texel.x, 0.0), 0.0).r * back.x * here.y;
+        let c01 = textureSampleLevel(atlas, atlas_samp, uv - vec2<f32>(0.0, texel.y), 0.0).r * here.x * back.y;
+        let c11 = textureSampleLevel(atlas, atlas_samp, uv - texel, 0.0).r * back.x * back.y;
         cov = mix(mix(c00, c10, in.frac.x), mix(c01, c11, in.frac.x), in.frac.y);
     }
     if (cov <= 0.002) { discard; }

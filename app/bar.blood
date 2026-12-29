@@ -241,7 +241,7 @@ priv fn is_on(id: str, c: doc.CharProps, p: doc.ParaProps, s: State) -> bool {
         "format.strikethrough" => c.strike is .On, "format.subscript" => c.vert is .Sub, "format.superscript" => c.vert is .Super
         "para.alignLeft" => p.align is .Left | .Inherit, "para.alignCenter" => p.align is .Center, "para.alignRight" => p.align is .Right, "para.justify" => p.align is .Justify
         "edit.formatPainter" => s.painter != 0u32, "review.commentsPane" => s.side == id, "draw.select" => s.hand.tool is .Text, "view.focus" => s.panes.focus, "view.typewriter" => s.panes.steady
-        "view.marks" => s.marks, "review.trackChanges" => s.e.d.track, "view.darkMode" => s.dark, "view.darkPage" => s.night, "view.ruler" => s.panes.ruler, "view.gridlines" => s.panes.grid, "view.navigationPane" => s.panes.nav, "view.split" => s.panes.split
+        "view.marks" => s.marks, "review.trackChanges" => s.e.d.track, "view.darkMode" => s.dark, "view.darkPage" => s.night, "view.sharpText" => !s.prefs.get("edges").is_empty(), "view.ruler" => s.panes.ruler, "view.gridlines" => s.panes.grid, "view.navigationPane" => s.panes.nav, "view.split" => s.panes.split
         "view.printLayout" => s.mode() is .Print, "view.webLayout" => s.mode() is .Web, "view.draft" => s.mode() is .Draft, "view.outline" => s.mode() is .Outline, "view.readMode" => s.mode() is .Read, _ => false
     }
 }

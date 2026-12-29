@@ -7,6 +7,17 @@
 #include "ui_linux.h"
 #include "../ui_ime.h"
 #include "../ui_clips.h"
+#include <stdatomic.h>
+
+// How the edges of letters are drawn: 0 in greys, 1 by the red, green and blue stripes of the screen
+// from the left, 2 with the stripes the other way around.
+static _Atomic uint32_t text_edges;
+
+uint32_t redline_edges(uint32_t kind) {
+    atomic_store_explicit(&text_edges, kind <= 2u ? kind : 0u, memory_order_relaxed);
+    return 0;
+}
+
 #if UI_LINUX_HAS_TEXT
 UI_LINUX_DEP_LIB("harfbuzz");
 UI_LINUX_DEP_LIB("fontconfig");
@@ -20,6 +31,7 @@ UI_LINUX_DEP_LIB("freetype");
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_TRUETYPE_TABLES_H
+#include FT_LCD_FILTER_H
 #include <hb.h>
 #include <hb-ft.h>
 #include "script_face.h"
@@ -41,6 +53,8 @@ _Static_assert(SHAPE_CACHE_MAX_GLYPHS <= SHAPE_INIT_CAP, "SHAPE_CACHE_MAX_GLYPHS
 // Largest glyph that fits an empty atlas with its 1 px border under `shelf + dim + 1 < UI_ATLAS_DIM`,
 // so an oversized glyph is cached empty instead of triggering an atlas_full reset every frame.
 #define GLYPH_MAX_PX        (UI_ATLAS_DIM - 3u)
+// Letters taller than this gain nothing from the stripes and would fill the atlas.
+#define GLYPH_STRIPES_PX 48u
 // Above 128 px, keep one raster per glyph instead of four subpixel bins (matches metal_mac.m).
 #define GLYPH_SINGLE_BIN_PX 128u
 // Up to this size a document's letters move by a quarter pixel to where their stems are crisp.
@@ -78,6 +92,7 @@ typedef struct {
     int8_t   move;
     bool     moved;
     bool     used;
+    bool     striped;
 } GlyphEntry;
 
 // One shaped glyph: its id in its face (the fallback face when fb), its advance and offsets in pixels.
@@ -124,6 +139,8 @@ struct UiText {
     uint32_t     dirty_y0, dirty_y1;
     // Set when a glyph did not fit: ui_text_begin_frame starts the atlas over.
     bool         atlas_full;
+    // What the atlas was filled for: text_edges as of this frame.
+    uint32_t     edges;
     hb_buffer_t *buf;
     Shaped      *shaped;
     uint32_t     shaped_cap;
@@ -209,6 +226,9 @@ UiText *ui_text_create(float scale) {
         return NULL;
     }
     t->scale = (isfinite(scale) && scale >= 0.25f) ? scale : 1.0f;
+    // Without it FreeType shifts the outline for each stripe instead, which looks much the same.
+    FT_Library_SetLcdFilter(t->ft, FT_LCD_FILTER_LIGHT);
+    t->edges = atomic_load_explicit(&text_edges, memory_order_relaxed);
     for (uint32_t w = 0; w < 4; w++) fc_find(FC_FAMILY, "sans-serif", fc_weight(w), false, &t->faces[w]);
     fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_MONO]);
     fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &t->faces[UI_FACE_LIGHT]);
@@ -251,7 +271,10 @@ void ui_text_set_scale(UiText *t, float scale) {
 }
 
 bool ui_text_begin_frame(UiText *t) {
-    if (!t || !t->atlas_full) return false;
+    if (!t) return false;
+    uint32_t edges = atomic_load_explicit(&text_edges, memory_order_relaxed);
+    if (edges != t->edges) { t->edges = edges; t->atlas_full = true; }
+    if (!t->atlas_full) return false;
     forget_glyphs(t);
     return true;
 }
@@ -380,23 +403,26 @@ static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t 
     FT_Vector delta = { (FT_Pos)(subbin * 16u), 0 };
     FT_Set_Transform(f->ft, NULL, &delta);
     FT_Error err = FT_Load_Glyph(f->ft, gid, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT);
-    if (!err) err = FT_Render_Glyph(f->ft->glyph, FT_RENDER_MODE_NORMAL);
+    // A letter drawn by stripes is three bitmaps side by side in the atlas: red, green and blue.
+    bool striped = t->edges != 0u && (f->key & 0xFFFFu) <= GLYPH_STRIPES_PX * 4u;
+    uint32_t planes = striped ? 3u : 1u;
+    if (!err) err = FT_Render_Glyph(f->ft->glyph, striped ? FT_RENDER_MODE_LCD : FT_RENDER_MODE_NORMAL);
     FT_Set_Transform(f->ft, NULL, NULL);
     const FT_Bitmap *bm = &f->ft->glyph->bitmap;
-    uint32_t gw = err ? 0u : bm->width;
+    uint32_t gw = err ? 0u : bm->width / planes;
     uint32_t gh = err ? 0u : bm->rows;
     size_t stride = bm->pitch >= 0 ? (size_t)bm->pitch : (size_t)(-(ptrdiff_t)bm->pitch);
     FT_Int bl = err ? 0 : f->ft->glyph->bitmap_left;
     FT_Int bt = err ? 0 : f->ft->glyph->bitmap_top;
     if (gw == 0 || gh == 0 || gw > GLYPH_MAX_PX || gh > GLYPH_MAX_PX ||
         bl < INT16_MIN || bl > INT16_MAX || bt < INT16_MIN || bt > INT16_MAX ||
-        !bm->buffer || stride < gw || bm->pixel_mode != FT_PIXEL_MODE_GRAY) {
+        !bm->buffer || stride < (size_t)gw * planes || bm->pixel_mode != (striped ? FT_PIXEL_MODE_LCD : FT_PIXEL_MODE_GRAY)) {
         // Nothing to draw (a space, a colour bitmap, or larger than the atlas): remember that, so it is not loaded again.
         *e = (GlyphEntry){ .key = key, .used = true };
         return e;
     }
     uint32_t ax = t->shelf_x, ay = t->shelf_y, sh = t->shelf_h;
-    if (ax + gw + 1u >= UI_ATLAS_DIM) {
+    if (ax + gw * planes + 1u >= UI_ATLAS_DIM) {
         ax = 1u;
         ay += sh + 1u;
         sh = 0u;
@@ -410,16 +436,20 @@ static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t 
         // A negative pitch is FreeType's bottom-up flow: the buffer holds the last row first, so
         // top row r sits (gh - 1 - r) rows of |pitch| bytes past the buffer, never before it.
         size_t row = (size_t)(bm->pitch >= 0 ? r : gh - 1u - r) * stride;
-        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, bm->buffer + row, gw);
+        uint8_t *to = t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax;
+        if (!striped) { memcpy(to, bm->buffer + row, gw); continue; }
+        for (uint32_t c = 0; c < gw; c++) {
+            for (uint32_t k = 0; k < 3u; k++) to[(t->edges == 2u ? 2u - k : k) * gw + c] = bm->buffer[row + c * 3u + k];
+        }
     }
     float crisp = 0.0f;
     for (uint32_t r = 0; r < gh; r++) {
-        for (uint32_t c = 0; c < gw; c++) {
+        for (uint32_t c = 0; c < gw * planes; c++) {
             float v = (float)t->atlas[(size_t)(ay + r) * UI_ATLAS_DIM + ax + c] / 255.0f;
-            crisp += v * v;
+            crisp += v * v / (float)planes;
         }
     }
-    t->shelf_x = ax + gw + 1u;
+    t->shelf_x = ax + gw * planes + 1u;
     t->shelf_y = ay;
     t->shelf_h = gh > sh ? gh : sh;
     if (ay < t->dirty_y0) t->dirty_y0 = ay;
@@ -428,7 +458,7 @@ static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t 
         .key = key,
         .x = (uint16_t)ax, .y = (uint16_t)ay, .w = (uint16_t)gw, .h = (uint16_t)gh,
         .bx = (int16_t)bl, .by = (int16_t)bt, .crisp = crisp,
-        .used = true,
+        .used = true, .striped = striped,
     };
     return e;
 }
@@ -664,7 +694,8 @@ static void emit_glyph(UiText *t, Emit *em, SizedFont *f, uint32_t gid, float gx
     g->color = em->color;
     g->size = (blood_f16x2){ (_Float16)(e->w * em->zoom), (_Float16)(e->h * em->zoom_y) };
     g->uv_pos = (blood_f16x2){ (_Float16)((float)e->x * inv), (_Float16)((float)e->y * inv) };
-    g->uv_size = (blood_f16x2){ (_Float16)((float)e->w * inv), (_Float16)((float)e->h * inv) };
+    // A width below zero tells glyph_vs that there are three bitmaps.
+    g->uv_size = (blood_f16x2){ (_Float16)((float)e->w * (e->striped ? -inv : inv)), (_Float16)((float)e->h * inv) };
     g->clip_ix = em->clip_ix;
 }
 
@@ -914,6 +945,10 @@ const uint8_t *ui_text_atlas(const UiText *t) {
     return t ? t->atlas : NULL;
 }
 
+bool ui_text_striped(const UiText *t) {
+    return t && t->edges != 0u;
+}
+
 // Matches ui.engine.size_pt_to_milli in pkg/ui/gpu/abi.blood for finite sizes; invalid/non-finite sizes return 0.
 static uint16_t ft_size_milli(float size_pt) {
     if (!(size_pt > 0.0f) || !isfinite(size_pt)) return 0u;
@@ -962,6 +997,11 @@ void ui_text_destroy(UiText *t) {
 
 void ui_text_set_scale(UiText *t, float scale) {
     (void)t; (void)scale;
+}
+
+bool ui_text_striped(const UiText *t) {
+    (void)t;
+    return false;
 }
 
 bool ui_text_begin_frame(UiText *t) {
