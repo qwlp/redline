@@ -209,7 +209,7 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
 
 priv fn writing(s: State, mut v: ui.View<Msg>) {
     title(s, mut v, "While you type")
-    for x in [("spelling", "Mark spelling mistakes", "A red line under words the dictionary lacks"), ("slips", "Fix common slips", "teh becomes the"), ("capitals", "Capitals", "At the start of sentences, and for two at once"), ("quotes", "Curly quotes", "\"so\" becomes \u{201c}so\u{201d}"), ("signs", "Signs", "(c) becomes \u{a9}, and --> an arrow"), ("lists", "Start lists", "After * or 1. at the start of a line"), ("ordinals", "Raised endings", "In 1st and 2nd"), ("markdown", "Markdown", "# starts a heading, **so** turns bold, and pasted Markdown arrives formatted")] {
+    for x in [("spelling", "Mark spelling mistakes", "A red line under words the dictionary lacks"), ("slips", "Fix common slips", "teh becomes the"), ("capitals", "Capitals", "At the start of sentences, and for two at once"), ("quotes", "Curly quotes", "\"so\" becomes \u{201c}so\u{201d}"), ("signs", "Signs", "(c) becomes \u{a9}, and --> an arrow"), ("lists", "Start lists", "After * or 1. at the start of a line"), ("ordinals", "Raised endings", "In 1st and 2nd"), ("markdown", "Markdown", "# starts a heading, **so** turns bold, and pasted Markdown arrives formatted"), ("snippets", "Snippets", ";table, ;sig and your own become whole pieces. Tab goes from blank to blank")] {
         card(s, mut v, x.0, x.1, x.2) { mut v => toggle(s, mut v, x.1, s.pref_on(x.0), x.0, "", "no") }
     }
     title(s, mut v, "Your own replacements")

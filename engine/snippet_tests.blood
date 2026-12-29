@@ -1,0 +1,50 @@
+namespace engine
+
+priv fn picked(e: Editor) -> str { let (a, b) = e.range(); if a.para == b.para { e.d.paras[a.para].text[a.at..b.at].clone() } else { "?" } }
+
+test "a short name counts only as a word of its own right before the caret" {
+    for x in [("say ;Sig", 4u64, "sig"), (";", 0u64, ""), ("say;sig", 99u64, ""), (";sig x", 99u64, "")] {
+        let g = start(x.0)
+        g.set_caret(doc.Pos { para: 0u64, at: x.0.len() }, false)
+        assert g.short_name() == (if x.1 == 99u64 { .None } else { .Some((x.1, x.2.clone())) })
+    }
+    let e = start(";sigh")
+    e.set_caret(doc.Pos { para: 0u64, at: 4u64 }, false)
+    assert e.short_name() is .None
+}
+
+test "Tab goes from blank to blank of a piece, then behind it" {
+    let e = start("see [this] ;s [that]")
+    e.set_caret(doc.Pos { para: 0u64, at: 11u64 }, false)
+    e.set_caret(doc.Pos { para: 0u64, at: 13u64 }, true)
+    let f = e.about_to_fill()
+    e.insert("Dear [Name],\nas in [12] and [ ]\n[Closing words] end")
+    e.start_filling(f)
+    assert picked(e) == "[Name]"
+    e.insert("Sok and all")
+    assert e.next_blank(false) && picked(e) == "[Closing words]"
+    assert e.next_blank(true) && picked(e) == "[Closing words]"
+    e.insert("Bye")
+    assert e.next_blank(false) && !e.has_selection() && e.caret == doc.Pos { para: 2u64, at: 7u64 }
+    assert e.fill is .None && !e.next_blank(false)
+    assert e.d.paras[2u64].text == "Bye end [that]"
+}
+
+test "blanks are over once the caret leaves the piece or it is undone" {
+    let e = start("before\n\nafter")
+    e.set_caret(doc.Pos { para: 1u64, at: 0u64 }, false)
+    let f = e.about_to_fill()
+    e.insert("[One] and [Two]")
+    e.seal()
+    e.start_filling(f)
+    assert picked(e) == "[One]"
+    e.set_caret(doc.Pos { para: 0u64, at: 2u64 }, false)
+    assert !e.next_blank(false) && e.caret.para == 0u64
+    let g = start("")
+    let f = g.about_to_fill()
+    g.insert("[One] and [Two]")
+    g.seal()
+    g.start_filling(f)
+    g.undo_once()
+    assert !g.next_blank(false)
+}

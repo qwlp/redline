@@ -1,0 +1,88 @@
+/// Short names that turn into whole pieces of text, and the blanks to fill in within them. A blank
+/// is a few words in square brackets, such as `[Your name]`.
+namespace engine
+
+/// Where a piece was put, by what lies before and after it, as what is in it grows.
+pub struct Fill { pub story: u32, pub para: u64, pub at: u64, pub after: u64, pub tail: u64, pub steps: u64 }
+
+/// The `;name` that ends at the caret: where it starts, and the name in small letters.
+pub fn Editor.short_name(e: Editor) -> Option<(u64, str)> {
+    if e.has_selection() || e.block is .Some(_) || e.in_code() { return .None }
+    let t: view str = e.d.paras[e.caret.para].text
+    let end = e.caret.at
+    // Nothing of a word may follow.
+    if end < t.len() && t.byte(end) > 32u8 { return .None }
+    let i = end
+    while i > 0u64 && end - i < 60u64 {
+        i -= 1u64
+        let b = t.byte(i)
+        if b <= 32u8 { return .None }
+        if b != ';' { continue }
+        if i > 0u64 && t.byte(i - 1u64) > 32u8 { return .None }
+        return .Some((i, t[i + 1u64..end].lower()))
+    }
+    .None
+}
+
+/// Notes where a piece is about to go, in place of what is selected.
+pub fn Editor.about_to_fill(e: Editor) -> Fill {
+    let (a, b) = e.range()
+    Fill { story: e.active, para: a.para, at: a.at, after: e.d.paras.len() - 1u64 - b.para, tail: e.d.paras[b.para].text.len() - b.at, steps: 0u64 }
+}
+
+/// Goes to the first blank of the piece just put in, if it has one.
+pub fn Editor.start_filling(mut e: Editor, f: Fill) {
+    let end = e.caret
+    e.fill = .Some(Fill { steps: e.undo.len(), story: f.story, para: f.para, at: f.at, after: f.after, tail: f.tail })
+    e.caret = doc.Pos { para: f.para, at: f.at }
+    e.anchor = e.caret
+    if !e.next_blank(false) || !e.has_selection() { e.fill = .None; e.set_caret(end, false) }
+}
+
+/// The blanks of a paragraph within `[from, to)`.
+priv fn blanks_in(t: str, from: u64, to: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let open: Option<u64> = .None
+    let digits = true
+    for i in from..to {
+        let b = t.byte(i)
+        if b == '[' { open = .Some(i); digits = true; continue }
+        let Some(a) = open else { continue }
+        // `[12]` is a source, and `[]` and `[x]` are boxes.
+        if b == ']' { if !digits && i - a > 2u64 && i - a < 90u64 { out.push((a, i + 1u64)) }; open = .None } else if b < '0' || b > '9' { digits = false }
+    }
+    out
+}
+
+/// Selects the next blank of the piece being filled in, or the one before. After the last one the
+/// caret goes behind the piece. Returns false if there is nothing to fill in here.
+pub fn Editor.next_blank(mut e: Editor, back: bool) -> bool {
+    let Some(f) = std.mem.replace(mut e.fill, .None) else { return false }
+    let n = e.d.paras.len()
+    if f.story != e.active || e.undo.len() < f.steps || n < f.para + f.after + 1u64 { return false }
+    let last = n - 1u64 - f.after
+    let long = e.d.paras[last].text.len()
+    if long < f.tail { return false }
+    let end = doc.Pos { para: last, at: long - f.tail }
+    let (a, b) = e.range()
+    if a.para < f.para || (a.para == f.para && a.at < f.at) || b.para > end.para || (b.para == end.para && b.at > end.at) { return false }
+    let hit: Option<(u64, u64, u64)> = .None
+    for p in f.para..last + 1u64 {
+        let t: view str = e.d.paras[p].text
+        for q in blanks_in(t, if p == f.para { std.num.min(f.at, t.len()) } else { 0u64 }, if p == last { end.at } else { t.len() }) {
+            if back { if p < a.para || (p == a.para && q.0 < a.at) { hit = .Some((p, q.0, q.1)) } } else if hit is .None && (p > b.para || (p == b.para && q.0 >= b.at)) { hit = .Some((p, q.0, q.1)) }
+        }
+    }
+    e.seal()
+    if hit is .Some(h) {
+        e.set_caret(doc.Pos { para: h.0, at: h.1 }, false)
+        e.set_caret(doc.Pos { para: h.0, at: h.2 }, true)
+        e.fill = .Some(f)
+        return true
+    }
+    if back { e.fill = .Some(f); return true }
+    // The rest of a table is filled in cell by cell.
+    if e.d.paras[e.caret.para].cell != 0u32 { return false }
+    e.set_caret(end, false)
+    true
+}

@@ -1,0 +1,136 @@
+/// Typing `;name` puts a whole piece of text in: those that come with Redline, and one's own.
+namespace app
+
+pub struct Snip { pub word: str = "", pub on: Option<u64> = .None, pub shut: Option<doc.Pos> = .None }
+
+/// The pieces that are always there, as Markdown. A piece saved under the same name goes first.
+priv const READY: [(str, str, str); 9] = [
+    ("sig", "A closing with your name", "Kind regards,\n\n{me}\n\n[Your role]"),
+    ("table", "Three columns with headings", "| [Heading] | [Heading] | [Heading] |\n|---|---|---|\n| [Text] | [Text] | [Text] |\n| [Text] | [Text] | [Text] |"),
+    ("date", "Today", "{date}"),
+    ("todo", "Things to do", "\u{2610} [First thing]\n\n\u{2610} [Second thing]\n\n\u{2610} [Third thing]"),
+    ("letter", "A letter", "{me}\n\n[Your address]\n\n{date}\n\nDear [Name],\n\n[What you are writing about]\n\nKind regards,\n\n{me}"),
+    ("meeting", "Notes of a meeting", "## Meeting: [Subject]\n\n**When:** {date}, [time]\n\n**Who:** [names]\n\n### Talked about\n\n- [First point]\n- [Second point]\n\n### To do\n\n\u{2610} [Task], [who], by [when]"),
+    ("mail", "An email", "Hello [Name],\n\n[Your message]\n\nKind regards,\n\n{me}"),
+    ("quote", "Someone's words", "> [What was said]\n\n[Who said it]"),
+    ("code", "Lines of code", "```\n[Your code]\n```"),
+]
+
+const MOST_SNIPS: u64 = 7u64
+
+/// A saved piece's name as it is typed.
+pub fn typed_name(n: str) -> str { n.trim().lower().replace(" ", "-") }
+
+/// What may be meant by a beginning: its name, what it is, and the saved piece it stands for.
+pub fn snippets_for(start: str, saved: Vec<str>) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    for n in saved { let t = typed_name(n); if t.starts_with(start) { out.push((move t, "Your own", n.clone())) } }
+    for r in READY { if r.0.starts_with(start) { let there = false; for o in out { if o.0 == r.0 { there = true } }; if !there { out.push((r.0.clone(), r.1.clone(), "")) } } }
+    out
+}
+
+/// The pieces to choose from while a name is being typed, and where the name starts.
+pub fn State.snips(s: State) -> (u64, str, Vec<(str, str, str)>) {
+    let none: Vec<(str, str, str)> = []
+    if s.mode() is .Read || s.prefs.get("snippets") == "no" || s.chording() || m_quiet(s) || !s.touch.menu.is_empty() { return (0u64, "", none) }
+    let Some(w) = s.e.short_name() else { return (0u64, "", none) }
+    if s.snip.shut == .Some(doc.Pos { para: s.e.caret.para, at: w.0 }) { return (0u64, "", none) }
+    let all = snippets_for(w.1, s.prefs.pieces)
+    (w.0, w.1.clone(), move all)
+}
+
+/// The line chosen: none while only `;` is there, as a line may well end in one.
+priv fn State.snip_on(s: State, word: str) -> Option<u64> { if s.snip.word == word && s.snip.on is .Some(_) { s.snip.on } else if word.is_empty() { .None } else { .Some(0u64) } }
+
+/// Keys for the list of pieces, and Tab for the blanks of one. Returns whether the key was used.
+pub fn State.snip_key(mut s: State, key: ui.KeyIn, shift: bool) -> bool {
+    if key is .Tab && s.e.next_blank(shift) { s.reveal(); return true }
+    if !(key is .Up | .Down | .Enter | .Tab | .Escape | .Space) { return false }
+    let (from, word, all) = s.snips()
+    if all.is_empty() { return false }
+    let on = s.snip_on(word)
+    let n = all.len()
+    match key {
+        .Escape => { s.snip.shut = .Some(doc.Pos { para: s.e.caret.para, at: from }); true }
+        .Up => { s.snip = Snip { word, on: .Some(match on { .Some(i) if i > 0u64 => i - 1u64, _ => n - 1u64 }), shut: s.snip.shut }; true }
+        .Down => { s.snip = Snip { word, on: .Some(match on { .Some(i) if i + 1u64 < n => i + 1u64, _ => 0u64 }), shut: s.snip.shut }; true }
+        .Space => s.snip_word()
+        _ => if on is .Some(i) { s.put_snip(i); true } else { false }
+    }
+}
+
+/// Puts a piece in once a space follows its whole name.
+pub fn State.snip_word(mut s: State) -> bool {
+    let (_, word, all) = s.snips()
+    if word.is_empty() { return false }
+    for i in 0..all.len() { if all[i].0 == word { return s.put_snip(i) } }
+    false
+}
+
+/// Puts the piece on a line of the list in place of its name.
+pub fn State.put_snip(mut s: State, ix: u64) -> bool {
+    let (from, _, all) = s.snips()
+    if ix >= all.len() || s.e.locked("text.insert") is .Some(_) || s.e.held_shut() is .Some(_) { return false }
+    s.snip = Snip {}
+    s.e.seal()
+    let c = s.e.caret
+    s.e.anchor = doc.Pos { para: c.para, at: from }
+    let own = all[ix].2.clone()
+    if !own.is_empty() {
+        s.given = engine.Args.none().with("name", own).with("do", "put in")
+        s.want = .Some(("insert.quickParts", ""))
+        return true
+    }
+    for r in READY { if r.0 == all[ix].0 { s.write_out(r.2); break } }
+    s.reveal()
+    true
+}
+
+/// Puts Markdown in, with today and the writer's name where they belong.
+priv fn State.write_out(mut s: State, text: str) {
+    let me = s.e.author.trim().clone()
+    let day = s.e.field_value("DATE \\@ \"d MMMM yyyy\"", 0u64) ?? ""
+    let t = text.replace("{date}", day).replace("{me}", if me.is_empty() || me == "Author" { "[Your name]" } else { me })
+    let f = s.e.about_to_fill()
+    if !text.contains("\n") { s.e.insert(t) } else {
+        let paras = s.e.d.import(formats.read_markdown(std.bytes.of_str(t)))
+        s.e.insert_paras(paras)
+    }
+    s.e.seal()
+    s.e.start_filling(f)
+}
+
+/// The list below the caret.
+pub fn snip_box(s: State, mut v: ui.View<Msg>) {
+    let (_, word, all) = s.snips()
+    if all.is_empty() { return }
+    let on = s.snip_on(word)
+    let n = std.num.min(all.len(), MOST_SNIPS)
+    let first = if on is .Some(i) && i >= n { i + 1u64 - n } else { 0u64 }
+    let (wid, row): (f32, f32) = (330.0, 32.0)
+    let tall = n.to_f32() * row + 12.0
+    let c = s.caret_rect().1
+    let x = std.num.clamp(c.x - 14.0, 8.0, std.num.max(v.width() - wid - 8.0, 8.0))
+    let below = c.y + c.h + 6.0
+    let y = if below + tall > s.view_h - 8.0 && c.y - tall - 6.0 > 0.0 { c.y - tall - 6.0 } else { below }
+    let g = at(mut v, "snips", x, y)
+    let look = v.style(ui.Style { blocks_input: true, fade_enter: true, enter_dy: 5.0, ..s.glass(13.0) })
+    let b = v.open_stack("list", ui.Box { style: look, ..ui.Box.fixed(wid, tall) })
+    for i in first..first + n {
+        let lit = on == .Some(i)
+        let q = at(mut v, "at $i", 6.0, 6.0 + (i - first).to_f32() * row)
+        let st = s.press_style(mut v, lit, 8.0)
+        let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(wid - 12.0, row) })
+        let name = ";${all[i].0}"
+        let w = std.num.min(wide(mut v, name, 13.5), 170.0)
+        words(mut v, shortened(mut v, name, 13.5, 170.0), 10.0, 0.0, w + 8.0, row, 13.5, if lit { s.accent() } else { s.ink() }, FIRM, .Left)
+        words(mut v, all[i].1, 22.0 + w, 0.0, wid - 44.0 - w, row, 12.5, s.quiet(), THIN, .Left)
+        if lit { words(mut v, "Tab", wid - 62.0, 0.0, 40.0, row, 11.0, s.quiet(), THIN, .Right) }
+        v.end(move k)
+        v.on_click(.Snip { ix: i })
+        v.describe(if lit { 1u8 } else { 0u8 }, "${all[i].0}. ${all[i].1}")
+        v.end(move q)
+    }
+    v.end(move b)
+    v.end(move g)
+}

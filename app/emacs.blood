@@ -362,6 +362,8 @@ pub fn State.emacs_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mu
         if to is .Some(k) { return on_key(mut s, k, ui.Mods {}, host, mut cmds) }
         return false
     }
+    // So does the list of snippets.
+    if name == "C-n" || name == "C-p" || name == "C-g" { if s.snip_key(match name { "C-n" => ui.KeyIn.Down, "C-p" => ui.KeyIn.Up, _ => ui.KeyIn.Escape }, false) { return true } }
     s.same_text()
     if s.emacs.taping && !s.emacs.playing { s.emacs.tape.push(Stroke { key, mods, text: "" }) }
     if s.emacs.swap is .Some(_) { s.swap_key(name); return true }
@@ -453,7 +455,7 @@ priv fn State.feed_key(mut s: State, name: str, key: ui.KeyIn, mods: ui.Mods, ho
         if s.emacs.map.lookup(k) is .Some(_) || s.emacs.opens(k) { shift = true; act = s.emacs.map.lookup(k); keys = move k }
     }
     // On a heading TAB closes and opens it, and with Shift all of them.
-    if act is .None && s.emacs.pre.is_empty() && !s.e.has_selection() && s.e.on_heading() { if name == "TAB" { act = .Some("outline.cycle") } else if name == "S-TAB" { act = .Some("outline.cycleAll") } }
+    if act is .None && s.emacs.pre.is_empty() && !s.e.has_selection() && s.e.fill is .None && s.e.on_heading() { if name == "TAB" { act = .Some("outline.cycle") } else if name == "S-TAB" { act = .Some("outline.cycleAll") } }
     let Some(what) = act else {
         if s.emacs.opens(keys) { s.emacs.pre = move keys; s.await_key(mut cmds); return true }
         // Asking for help in the middle of a chord lists what may follow.

@@ -42,6 +42,8 @@ pub enum Msg {
     Step { down: bool }
     /// A line of the box that goes anywhere.
     Land { ix: u64 }
+    /// A piece from the list below `;`.
+    Snip { ix: u64 }
     /// The pointer moved over the bar, and it has had time to rest there.
     Near { x: f32, y: f32 }
     Rest { moves: u64 }
@@ -169,6 +171,7 @@ pub struct State {
     pub hunt: ui.TextField
     pub hunting: bool
     pub jump: Jump
+    pub snip: Snip = Snip {}
     pub marks: bool
     pub dark: bool
     /// The window's colors as they are now, and what they turn from and into.
@@ -531,6 +534,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             rail_box(s, mut v, 2u32, mut zones)
             front_marks(s, mut v)
             menu_box(s, mut v)
+            snip_box(s, mut v)
             v.end(move g)
             v.on_input() { move e => { if (e.kind is .Move || (e.kind is .Leave && s.bar.drop.is_empty() && zone_at(zones, e.x, e.y) is .Some(_))) && !s.pressed { if !s.touch.menu.is_empty() { return if s.touch.shape != ARROW { .Send(.Over { shape: ARROW }) } else { .Take } }; if zone_at(zones, e.x, e.y) is .Some(q) { return if q.0 != s.touch.shape || q.1 != s.grid.hot { .Send(.Lit { shape: q.0, name: q.1.clone() }) } else { .Take } } }; let want = if e.kind is .Move { s.shape_at(chosen, spots, e.x, e.y, tables) } else { 0u32 }; if e.kind is .Move && !s.pressed { let near = table_near(tables, e.x, e.y); if near != s.grid.near || s.grid.quiet || !s.grid.hot.is_empty() { return .Send(.Beside { shape: want, table: near }) } }; route(e, s.pressed, s.panes.low, s.touch.shape, want) } }
             if s.panes.split && !s.panes.low { other_pane(s, mut v, area) }

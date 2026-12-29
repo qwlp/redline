@@ -64,6 +64,8 @@ pub struct Editor {
     pub block: Option<Block> = .None
     pub strips: Vec<Strip> = []
     pub block_mode: bool = false
+    /// The piece whose blanks are being filled in.
+    pub fill: Option<Fill> = .None
     /// What a block's pieces all start from, while a command runs on each.
     pub lead: Option<doc.CharProps> = .None
     /// Story being edited; 0 is the body.

@@ -1,0 +1,16 @@
+namespace app
+
+test "one's own piece hides one of the same name that is always there" {
+    let all = snippets_for("s", ["My Sig", "Sig", "Sale note"])
+    assert all.len() == 2u64 && all[0u64].0 == "sig" && all[0u64].2 == "Sig" && all[1u64].0 == "sale-note"
+    assert snippets_for("tab", []).len() == 1u64 && snippets_for("nothing", []).is_empty()
+}
+
+test "every piece that is always there has the blanks it shows" {
+    for r in READY {
+        let d = formats.read_markdown(std.bytes.of_str(r.2))
+        let t = ""
+        for p in d.paras { t.push(p.text); t.push("\n") }
+        assert t.split("[").len() == r.2.split("[").len() && !t.contains("**") && !t.contains("|")
+    }
+}

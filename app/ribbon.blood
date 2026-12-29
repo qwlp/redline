@@ -66,7 +66,7 @@ view.formatShapePane|Shape|Style|Shape pane||
 picture.compress|Picture|Adjust|Make files smaller||which:Which:c=all pictures/this one:all pictures;dpi:Dots an inch:n:220
 picture.removeBackground|Picture|Adjust|Clear background||near:How near in color (1 to 100):n:12
 mailings.printDocuments|Mailings|Finish|Print all||from:From record:n:1;to:To record, or empty for the last:t:;printer:Printer (blank for the usual one):t:
-insert.quickParts|Insert|Text|Saved pieces||name:Name (blank lists them):t:;do:Do:c=put in/keep selection/delete:put in
+insert.quickParts|Insert|Text|Snippets||name:Name (blank lists them):t:;do:Do:c=put in/keep selection/delete:put in
 insert.autoText|Insert|Text|Finish saved word|F3|
 edit.cut|Home|Clipboard|Cut|Ctrl+X|
 edit.copy|Home|Clipboard|Copy|Ctrl+C|
@@ -166,12 +166,12 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
 }
 
 /// Other words people use for a command: its id, then the words.
-priv const ALSO: [(str, str); 41] = [
+priv const ALSO: [(str, str); 42] = [
     ("file.exportPdf", "pdf save as"), ("file.print", "printer paper"), ("file.share", "mail send share"), ("file.encrypt", "password lock protect"),
     ("review.restrict", "protect read only lock"), ("insert.onlinePicture", "online internet image photo"), ("insert.picture", "image photo jpg png"), ("insert.screenshot", "screen capture snip"),
     ("format.strikethrough", "strike through cross out"), ("format.superscript", "raise power"), ("format.subscript", "lower"), ("format.highlight", "marker pen"),
     ("format.color", "font text colour"), ("format.font", "typeface family"), ("format.size", "font text size"), ("format.clear", "remove formatting plain"),
-    ("format.changeCase", "uppercase lowercase capitals"), ("edit.replace", "find and substitute change"), ("edit.find", "search look"), ("edit.goto", "jump page"), ("edit.jump", "go to heading find text comment document outline"),
+    ("format.changeCase", "uppercase lowercase capitals"), ("edit.replace", "find and substitute change"), ("edit.find", "search look"), ("insert.quickParts", "saved pieces template block"), ("edit.goto", "jump page"), ("edit.jump", "go to heading find text comment document outline"),
     ("para.lineSpacing", "double space single"), ("para.bullets", "bulleted list points"), ("para.numbering", "numbered list"), ("para.alignCenter", "centre middle"),
     ("references.toc", "table of contents index headings"), ("references.citation", "cite reference source"), ("references.footnote", "note bottom"), ("insert.equation", "math maths formula"),
     ("insert.symbol", "special character emoji sign"), ("insert.link", "hyperlink url web address"), ("insert.textBox", "text box frame"), ("insert.pageNumber", "numbers footer"),
@@ -475,6 +475,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Drop { what } => { s.bar.drop = if s.bar.drop == what { "" } else { move what }; s.bar.on = .None; s.bar.first = 0u64; s.bar.rows = 0u64; s.bar.cols = 0u64; cmds.focus(pages_id()) }
         .Take { ix } => take_line(mut s, ix, host, mut cmds)
         .Slide { by } => { let n = if s.hunting && s.jump.on { s.jump.all.len() } else if s.hunting { s.found().len() } else { s.lines().len() }; s.bar.first = std.num.clamp(s.bar.first.to_i64() + by, 0i64, std.num.max(n.to_i64() - (if s.hunting { MOST_FOUND.to_i64() } else { 5i64 }), 0i64)).to_u64() }
+        .Snip { ix } => { let _ = s.put_snip(ix); cmds.focus(pages_id()) }
         .Land { ix } => { s.land(ix); cmds.focus(pages_id()) }
         .Step { down } => { let n = if s.jump.on { s.jump.all.len() } else { s.found().len() }; if s.bar.on is .None { s.bar.on = .Some(0u64) }; s.step_line(down, n, MOST_FOUND, { _ => true }) }
         .Cells { rows, cols, put } => {
@@ -859,6 +860,7 @@ pub fn State.type_in(mut s: State, text: str, host: u64, mut cmds: ui.Cmds<Msg>)
     if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }
     if s.e.held_shut() is .Some(why) { s.status = move why; return }
     s.grid.quiet = true
+    if text == " " && s.snip_word() { return }
     s.e.type_text(text)
     s.inked(text)
     s.typed.push(text)
@@ -876,6 +878,7 @@ pub fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: u
     if (s.emacs.on || s.emacs.swap is .Some(_)) && s.emacs_key(key, mods, host, mut cmds) { s.after_answer(host); return true }
     let shift = mods.shift
     let word = mods.cmd || mods.ctrl
+    if !word && !mods.opt && s.snip_key(key, shift) { return true }
     if key is .F { n: 10u8 } && shift { let r = s.caret_rect().1; s.open_menu(r.x, r.y + r.h); s.menu_step(true); return true }
     if !s.touch.menu.is_empty() {
         match key {

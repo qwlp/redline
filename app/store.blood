@@ -3,6 +3,8 @@
 namespace app
 
 pub struct Prefs { pub all: Vec<(str, str)>, pub words: u64
+    /// Names of the saved pieces.
+    pub pieces: Vec<str>
     /// When unsaved work was last put by, in nanoseconds, and how much had changed.
     pub put_by: u64, pub busy: u64, pub mark: u64 }
 
@@ -55,7 +57,7 @@ priv fn plain_name(t: str) -> Option<str> {
 }
 
 pub fn Prefs.read() -> Prefs needs { std.sys.Fs, std.sys.Env } {
-    let p = Prefs { all: [], words: 0u64, put_by: 0u64, busy: 0u64, mark: 0u64 }
+    let p = Prefs { all: [], words: 0u64, pieces: listed(config("pieces"), ".docx"), put_by: 0u64, busy: 0u64, mark: 0u64 }
     for line in read_or(config("settings"), "").split("\n") { if (try line.find("=")).ok() is .Some(at) { p.all.push((line[0u64..at].clone(), line[at + 1u64..line.len()].clone())) } }
     p
 }
@@ -334,6 +336,7 @@ pub fn store_command(mut p: Prefs, mut e: engine.Editor, id: str, a: engine.Args
         }
         "insert.quickParts" | "insert.autoText" => {
             let all = listed(config("pieces"), ".docx")
+            p.pieces = all.clone()
             let name = a.text("name").trim().clone()
             if id == "insert.autoText" {
                 // The word before the caret names the piece.
@@ -349,7 +352,7 @@ pub fn store_command(mut p: Prefs, mut e: engine.Editor, id: str, a: engine.Args
                 e.anchor = doc.Pos { para: p, at: from }
             }
             if name.is_empty() {
-                if all.is_empty() { return said("No saved pieces yet. Select something and keep it under a name") }
+                if all.is_empty() { return said("None of your own yet. Select something and keep it under a name") }
                 let t = "Saved pieces"
                 for n in all { t.push("\n$n") }
                 return said(t)
@@ -361,11 +364,13 @@ pub fn store_command(mut p: Prefs, mut e: engine.Editor, id: str, a: engine.Args
                 if e.active != 0u32 { return .Err("Pieces are kept from the document's own text") }
                 let bytes = piece(mut e)
                 if bytes.is_empty() || !put(file, bytes.view_of()) { return .Err("The piece can't be written") }
-                return said("Kept $name. Type its name and press F3 to put it in")
+                p.pieces = listed(config("pieces"), ".docx")
+                return said("Kept $name. Type ;${typed_name(name)} to put it in. Words in [square brackets] are blanks to fill in")
             }
             if !all.contains(name) { return .Err("There is no saved piece called $name") }
-            if a.text("do") == "delete" { std.sys.Fs.remove(file) catch { std.sys.IoError { .. } => return .Err("The piece can't be deleted") }; return said("Deleted $name") }
-            match file_command(mut e, "insert.textFromFile", engine.Args.none().with("path", file)) { .Ok(_) => said(""), .Err(m) => .Err(m) }
+            if a.text("do") == "delete" { std.sys.Fs.remove(file) catch { std.sys.IoError { .. } => return .Err("The piece can't be deleted") }; p.pieces = listed(config("pieces"), ".docx"); return said("Deleted $name") }
+            let f = e.about_to_fill()
+            match file_command(mut e, "insert.textFromFile", engine.Args.none().with("path", file)) { .Ok(_) => { e.start_filling(f); said("") }, .Err(m) => .Err(m) }
         }
         "file.listTemplates" => {
             let t = "Templates"
