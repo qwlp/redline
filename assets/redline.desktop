@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Redline
+GenericName=Word Processor
+Comment=Write and design documents; open and save Word files
+Exec=redline %F
+TryExec=redline
+Icon=redline
+Terminal=false
+StartupWMClass=redline
+Categories=Office;WordProcessor;
+Keywords=word;processor;document;docx;writer;text;letter;report;

@@ -1,7 +1,7 @@
 /// Redline: a word processor for Linux on Wayland.
 Package {
     name: "redline"
-    version: "0.1.0"
+    version: "0.0.1-alpha"
     entry: "app.main"
     ffi: Ffi {
         symbols: ["redline_*"]
