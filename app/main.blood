@@ -420,6 +420,11 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse } 
                         s.drawable = []
                         s.scroll = 0.0
                         fonts = s.e.d.fonts.len()
+                        // Work fetched back is this window's to keep from now on, so it isn't offered again.
+                        if w.0 == "file.copy" && w.1.starts_with(state_dir("unsaved/")) {
+                            put_by(mut s.e, s.no)
+                            if has_copy(own_name(s.no)) { drop_copy(stem(docx.leaf(w.1))) }
+                        }
                         s.status = if w.0 == "file.copy" { "This is a copy. Save as gives it a name" } else if !s.e.d.notice.is_empty() { s.e.d.notice.clone() } else { "" }
                     }
                 }
@@ -458,6 +463,8 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse } 
                 if s.going { s.going = false; if !s.e.changed { let _ = r.send(mut s, ui.app.MAIN, .Leave, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) } }
             }
             if !s.orders.is_empty() { let _ = r.send(mut s, ui.app.MAIN, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
+            // What was said just now goes away by itself too.
+            if s.status != s.tally.said { let _ = r.send(mut s, ui.app.MAIN, .Hush { turn: 0u64 }, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
             r.invalidate(ui.app.MAIN)
         }
         if !more {
@@ -479,7 +486,7 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse } 
             if door is .Some(d) { let fd = d.borrow().raw_fd(); let _ = r.with_window(ui.app.MAIN) { mut w => bell = w.watch_fd(fd) } }
             if front { in_front() }
             if !r.is_open(ui.app.MAIN) { std.sys.Stdio.eprintln("Can't open a window"); close_door(move door); return 2u8 }
-            if s.e.spell.on { load_dictionaries(mut s.e); s.check_words() }
+            if s.e.spell.on { load_dictionaries(mut s.e); s.check_words(); s.tally.mark = 0u64 }
             let _ = r.send(mut s, ui.app.MAIN, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) })
         }
     }

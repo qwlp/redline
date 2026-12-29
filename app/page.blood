@@ -12,6 +12,8 @@ pub struct Page {
     pub recent: Vec<Leaf> = []
     pub places: Vec<Leaf> = []
     pub models: Vec<str> = []
+    /// Copies of documents that weren't saved last time, in the order `file.recover` counts them.
+    pub left: Vec<Leaf> = []
     /// What is listed must be read again. The main loop does it, as it has the files.
     pub stale: bool = false
     /// The file name being typed, the kind it is saved as, and a file that would be written over.
@@ -47,6 +49,8 @@ pub fn State.open_page(mut s: State, part: str) {
         if part == "Export PDF" { s.page.kind = "pdf"; s.page.name = ui.TextField { value: "${stem(s.page.name.value)}.pdf" } }
         s.page.name.select(0u64, stem(s.page.name.value).len())
     } else { s.page.name = ui.TextField {} }
+    // They are listed there, so there is no more need to tell of them.
+    if part == "Home" { s.tally.left = 0u64 }
     if part == "Settings" { s.setup.name = ui.TextField { value: s.e.author.clone() }; s.setup.seek = ui.TextField {} }
     if part == "Print" { s.page.sheet = std.num.min(s.caret_box().0, std.num.max(s.page_count(), 1u64) - 1u64); s.page.shot_of = .None }
 }
@@ -84,6 +88,11 @@ pub fn State.look_round(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.C
     s.page.recent = []
     for f in recent_files() { if when(f) is .Some(t) { s.page.recent.push(Leaf { folder: false, name: docx.leaf(f), path: f.clone(), when: move t }) } }
     s.page.models = template_names()
+    s.page.left = []
+    for n in left_behind() {
+        let from = read_or(state_dir("unsaved/$n.from"), "")
+        s.page.left.push(Leaf { folder: false, name: if from.starts_with("/") { docx.leaf(from) } else { "New document" }, path: if from.starts_with("/") { folder_of(from) } else { "Never saved" }, when: when(state_dir("unsaved/$n.docx")) ?? "" })
+    }
     s.page.places = [Leaf { folder: true, name: "Home folder", path: home.clone(), when: "=home" }]
     for x in [("Documents", "=document"), ("Downloads", "=downloads"), ("Desktop", "=desktop")] { let p = std.path.join(home, x.0); if there(p) { s.page.places.push(Leaf { folder: true, name: x.0.clone(), path: move p, when: x.1.clone() }) } }
     if s.page.dir.is_empty() || !there(s.page.dir) {
@@ -203,12 +212,30 @@ priv fn part_new(s: State, mut v: ui.View<Msg>) {
         }
     }
     if s.page.part == "New" { list_part(s, mut v, [("file.newFromTemplate", "Starts from a document you keep as a pattern."), ("file.saveTemplate", "Keeps the open document as a pattern.")]); return }
+    if !s.page.left.is_empty() { left_list(s, mut v) }
     heading(s, mut v, "Recent")
     if s.page.recent.is_empty() { note(s, mut v, "Documents you open or save are listed here"); return }
     recent_list(s, mut v)
 }
 
 priv fn note(s: State, mut v: ui.View<Msg>, t: str) { let st = v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.quiet()) }); v.text("note", t, st) }
+
+priv const LEFT: u64 = 4u64
+
+/// What wasn't saved last time: each opens as a copy, and all can be let go of, after a second click.
+priv fn left_list(s: State, mut v: ui.View<Msg>) {
+    let n = s.page.left.len()
+    let sure = s.page.over == "=left"
+    v.col("left", ui.Box { h: .Hug, gap: 2.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            heading(s, mut v, if n == 1u64 { "Not saved last time" } else { "Not saved last time ($n)" })
+            let st = v.style(ui.Style { pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, font: ui.Font.sized(12.0, THIN), color: .Some(if sure { s.accent() } else { s.quiet() }), bg: if sure { .Some(s.tint()) } else { .Some(ui.Color.clear()) }, hover_bg: .Some(s.over()) })
+            v.button_styled("forget", if sure { "Delete for good?" } else if n == 1u64 { "Discard" } else { "Discard all" }, st, if sure { Msg.Run { id: "file.recover", name: "do", value: "forget" } } else { Msg.Set { what: "forget", value: "" } })
+        }
+        for i in 0..std.num.min(n, LEFT) { let x: view Leaf = s.page.left[i]; wide_row(s, mut v, i, "file.recover", x.name, x.path, x.when, false, .Run { id: "file.recover", name: "open", value: "${i + 1u64}" }) }
+        if n > LEFT { note(s, mut v, "${n - LEFT} more show once these are opened") }
+    }
+}
 
 priv fn recent_list(s: State, mut v: ui.View<Msg>) {
     v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>

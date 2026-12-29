@@ -155,7 +155,7 @@ pub fn State.wheel(mut s: State, dy: f32, zoom: bool, aside: bool, x: f32, y: f3
 
 // The slider in the corner
 
-priv const TRACK: f32 = 110.0
+priv const TRACK: f32 = 96.0
 
 /// 100% is in the middle; each half goes by equal shares.
 priv fn slide_of(z: f32) -> f32 { if z < 1.0 { 0.5 - 0.5 * std.f32.ln(z) / std.f32.ln(SMALLEST) } else { 0.5 + 0.5 * std.f32.ln(z) / std.f32.ln(LARGEST) } }
@@ -172,8 +172,7 @@ pub fn zoom_bar(s: State, mut v: ui.View<Msg>) {
             let k = v.open_stack("track", ui.Box.fixed(TRACK, 20.0))
             let at = slide_of(s.zoom) * (TRACK - 12.0)
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(6.0, 9.0, TRACK - 12.0, 2.0), fill: s.press(), radius: 1.0 })
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(TRACK / 2.0 - 0.5, 6.0, 1.0, 8.0), fill: s.press() })
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at, 4.0, 12.0, 12.0), fill: s.accent(), radius: 6.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at + 1.0, 5.0, 10.0, 10.0), fill: s.quiet(), radius: 5.0 })
             v.end(move k)
             let held = s.sliding
             v.on_input() { move e => match e.kind {
@@ -187,8 +186,8 @@ pub fn zoom_bar(s: State, mut v: ui.View<Msg>) {
         let st = s.press_style(mut v, false, 7.0)
         let k = v.open_stack_at("step", i, ui.Box { style: st, ..ui.Box.fixed(22.0, 20.0) })
         // Drawn, as a minus and a plus this small are only a line or two.
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(6.0, 9.0, 10.0, 1.5), fill: s.ink() })
-        if i == 2u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(10.25, 5.0, 1.5, 10.0), fill: s.ink() }) }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(6.0, 9.0, 10.0, 1.5), fill: s.quiet() })
+        if i == 2u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(10.25, 4.75, 1.5, 10.0), fill: s.quiet() }) }
         v.end(move k)
         v.on_click(.Do { id: if i == 0u64 { "view.zoomOut" } else { "view.zoomIn" } })
         v.describe(0u8, if i == 0u64 { "Zoom out" } else { "Zoom in" })
@@ -196,7 +195,7 @@ pub fn zoom_bar(s: State, mut v: ui.View<Msg>) {
     let st = s.press_style(mut v, false, 7.0)
     let k = v.open_stack("size", ui.Box { style: st, ..ui.Box.fixed(48.0, 20.0) })
     let t = "${(s.zoom * 100.0 + 0.5).to_u64()}%"
-    words(mut v, t, 0.0, 0.0, 48.0, 20.0, 12.0, s.ink(), THIN, .Center)
+    words(mut v, t, 0.0, 0.0, 48.0, 20.0, 12.0, s.quiet(), THIN, .Center)
     v.end(move k)
     v.on_click(.Do { id: "view.zoom" })
     v.describe(0u8, "Zoom, $t")

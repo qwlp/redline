@@ -280,6 +280,8 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
     match move m {
         .Ready => {
             cmds.focus(pages_id())
+            // The File page goes on listing them.
+            if s.tally.left > 0u64 { cmds.after(std.time.millis(12000i64), .Set { what: "later", value: "" }) }
             // One that needs the main loop goes before the ones after it.
             while !s.orders.is_empty() && s.want is .None {
                 let x = s.orders.remove(0u64) catch { _ => break }
