@@ -63,6 +63,11 @@ select.objects cursor
 select.similar selection-plus
 select.extend arrows-out-simple
 select.column selection
+select.lineBelow arrow-line-down
+select.lineAbove arrow-line-up
+select.nextSame selection-plus
+select.allSame selection-all
+select.oneCursor cursor-text
 format.font text-t
 format.size text-aa
 format.growFont *grow

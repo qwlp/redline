@@ -6,6 +6,11 @@ pub struct Clip { pub text: str, pub paras: Vec<doc.Para> }
 
 /// The selection's paragraphs. Tables only partly selected come as their text.
 pub fn Editor.copied(e: Editor) -> Vec<doc.Para> {
+    if e.scattered() {
+        let out: Vec<doc.Para> = []
+        for s in e.spots().0 { let (a, b) = s.span(); for i in a.para..b.para + 1u64 { let p: view doc.Para = e.d.paras[i]; let q = p.cut(if i == a.para { a.at } else { 0u64 }, if i == b.para { b.at } else { p.text.len() }); q.cell = 0u32; q.props.section = 0u32; out.push(move q) } }
+        return out
+    }
     let (a, b) = e.range()
     if e.has_cells() {
         let r = e.block()
@@ -116,6 +121,15 @@ fn Editor.own_text(mut e: Editor, mut paras: Vec<doc.Para>) {
 
 /// Pastes: our own copy with its formatting if that is what the clipboard still holds, else the text.
 pub fn Editor.paste(mut e: Editor, text: str, plain: bool) {
+    if e.has_block() && !e.has_cells() && e.clip.text == text && !plain { let _ = e.spread_block() }
+    if e.scattered() {
+        // A line for each cursor, or all of it at every one.
+        let lines = text.replace("\r\n", "\n").split("\n")
+        let k = e.many.all.len() + 1u64
+        let share = lines.len() == k
+        e.at_each(0u32) { mut t => k -= 1u64; if share { t.insert(lines[k]) } else { t.paste(text, plain) } }
+        return
+    }
     if e.drop_block() { let n = e.undo.len(); e.paste(text, plain); if e.undo.len() > n { e.join_steps(e.undo.len() - n + 1u64) }; return }
     if plain || text != e.clip.text || e.clip.paras.is_empty() { e.insert(text.replace("\r\n", "\n").replace("\r", "\n")); return }
     let all: Vec<doc.Para> = []

@@ -349,6 +349,7 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
     // A chosen picture has its frame, and blue would show behind it when it is turned or made smaller.
     let framed = if s.touch.lift is .Some(g) { g.pic is .Some(_) } else if s.e.chosen_object() is .Some(o) { s.e.d.objects[o.to_u64()].media != 0u32 || s.e.d.objects[o.to_u64()].drawing != 0u32 } else { false }
     let selecting = live && from != to && !framed
+    let many = live && s.window && s.e.scattered()
     for f in l.pages[page].floats { paint_float(s, mut v, f, (oy - s.sheet(b.page).y) / k, b) }
     // The page's own objects stay as they are; its text turns around a corner of the text area.
     let turned = b.turn
@@ -415,6 +416,22 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
                     if xb > xa { v.shape(paper.Shape { x: ox + xa * k, y: top + ln.skip * k, w: (xb - xa) * k, h: std.num.max(ln.height - ln.skip, 12.0) * k, fill: (0xb7d3fbu32) }) }
                 }
             }
+            if many { for sp in s.e.many.all {
+                let (a, z) = sp.span()
+                if para < a.para || para > z.para { continue }
+                let (lo, hi) = (std.num.max(if para == a.para { a.at } else { 0u64 }, ln.from.to_u64()), std.num.min(if para == z.para { z.at } else { paras[para].text.len() }, ln.to.to_u64()))
+                if lo > hi { continue }
+                let xa = l.x_at(s.e.d, s.e.book, para, li.to_u64(), lo)
+                if a != z {
+                    let xb = l.x_at(s.e.d, s.e.book, para, li.to_u64(), hi)
+                    if hi > lo { v.shape(paper.Shape { x: ox + std.num.min(xa, xb) * k, y: top + ln.skip * k, w: std.f32.abs(xb - xa) * k, h: std.num.max(ln.height - ln.skip, 12.0) * k, fill: 0xb7d3fbu32 }) }
+                } else if lo < ln.to.to_u64() || li.to_u64() + 1u64 == q.lines.len() {
+                    // As the caret is drawn, but without the glide.
+                    let size = s.e.d.resolve_text(paras[para].format_at(lo), paras[para]).size.to_f32() / 2.0
+                    let h = std.num.max(size * 1.22 * k, 4.0)
+                    v.shape(paper.Shape { x: s.snap(ox + xa * k), y: s.snap(top + (ln.base - size * 0.93) * k), w: s.snap(std.num.clamp(h * 0.07, 1.5, 3.0)), h, radius: 0.8, fill: s.toned(readable(s.skin.accent, 0xffffffu32, 4.5)) })
+                }
+            } }
             if !s.window {
                 for h in hot_in(s.e.d, paras[para]) {
                     if h.1 <= ln.from.to_u64() || h.0 >= ln.to.to_u64() { continue }

@@ -64,6 +64,8 @@ pub struct Editor {
     pub block: Option<Block> = .None
     pub strips: Vec<Strip> = []
     pub block_mode: bool = false
+    /// Cursors besides the caret.
+    pub many: Many = Many.new()
     /// The piece whose blanks are being filled in.
     pub fill: Option<Fill> = .None
     /// What a block's pieces all start from, while a command runs on each.
@@ -198,6 +200,7 @@ priv fn Editor.after_change(mut e: Editor, p: doc.Patch) {
 pub fn Editor.insert(mut e: Editor, text: str) {
     if e.locked("text.insert") is .Some(_) || e.held_shut() is .Some(_) { return }
     if e.d.drawings.len() > 1u64 { e.step_past_nested() }
+    if e.scattered() { e.at_each(if text == " " { 0u32 } else { 1u32 }) { mut t => t.insert(text) }; return }
     if e.drop_block() { let n = e.undo.len(); e.insert(text); if e.undo.len() > n { e.join_steps(2u64) }; return }
     if e.leave_prompt() { e.insert(text); e.join_steps(2u64); return }
     // Text typed beside a picture is text, not another picture.
@@ -228,6 +231,7 @@ pub fn Editor.insert(mut e: Editor, text: str) {
 
 pub fn Editor.erase(mut e: Editor, forward: bool, word: bool) {
     if e.locked("text.delete") is .Some(_) || e.held_shut() is .Some(_) || e.holds_fast() { return }
+    if e.scattered() { e.at_each(2u32) { mut t => t.erase(forward, word) }; return }
     if e.drop_block() { return }
     if !e.has_selection() {
         let m: Move = if forward { if word { .WordRight } else { .Right } } else { if word { .WordLeft } else { .Left } }
@@ -288,6 +292,7 @@ pub fn Editor.set_caret(mut e: Editor, to: doc.Pos, extend: bool) {
 }
 
 pub fn Editor.travel(mut e: Editor, m: Move, shift: bool) {
+    if e.scattered() { e.at_each(0u32) { mut t => t.travel(m, shift) }; return }
     e.seal()
     let extend = shift || e.extending || e.block_mode
     // Left and Right first collapse a selection to its edge.
@@ -497,6 +502,7 @@ pub fn Editor.format_paras(mut e: Editor, patch: doc.ParaProps) {
 
 pub fn Editor.selected_text(e: Editor) -> str {
     if e.has_block() { return e.block_text() }
+    if e.scattered() { let t = ""; for s in e.spots().0 { if !t.is_empty() { t.push("\n") }; let (a, b) = s.span(); t.push(e.d.text_of(a, b)) }; return t }
     let (a, b) = e.range()
     e.d.text_of(a, b)
 }

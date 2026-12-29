@@ -302,6 +302,11 @@ edit.spike|Home|Clipboard|Cut to spike|Ctrl+F3|
 edit.insertSpike|Home|Clipboard|Paste spike|Ctrl+Shift+F3|keep:Keep it on the spike:b:no
 edit.goBack|Home|Editing|Go back|Shift+F5|
 select.column|Home|Editing|Select a block|Ctrl+Shift+F8|
+select.lineBelow|Home|Editing|Cursor on the line below|Ctrl+Alt+Down|
+select.lineAbove|Home|Editing|Cursor on the line above|Ctrl+Alt+Up|
+select.nextSame|Home|Editing|Select the same words again|Alt+J|
+select.allSame|Home|Editing|Select all of the same words|Ctrl+Alt+J|
+select.oneCursor|Home|Editing|One cursor again||
 select.extend|Home|Editing|Extend selection|F8|
 table.selectColumn|Table|Select|Select column||
 insert.header|Insert|Header & footer|Header with text||text:Text:t:;align:Align:c=left/center/right:left

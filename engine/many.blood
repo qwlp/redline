@@ -1,0 +1,295 @@
+/// Several cursors at once: what is typed or done happens at each of them, as one step to undo.
+/// The caret is one of them; the others end as soon as anything moves it by itself.
+namespace engine
+
+/// A cursor and what it selects.
+@derive(Copy)
+pub struct Spot { pub anchor: doc.Pos, pub caret: doc.Pos, pub goal: f32 = -1.0 }
+
+pub fn Spot.span(s: Spot) -> (doc.Pos, doc.Pos) { if s.caret.before(s.anchor) { (s.caret, s.anchor) } else { (s.anchor, s.caret) } }
+priv fn Spot.is(s: Spot, o: Spot) -> bool { s.anchor == o.anchor && s.caret == o.caret }
+
+/// The cursors besides the caret, and how things were when they were last right.
+pub struct Many { pub all: Vec<Spot>, pub at: Option<(doc.Pos, doc.Pos)>, pub rev: (u64, u64, u32)
+    /// How many steps there were after the last burst, and whether it was typing (1) or erasing (2).
+    pub run: (u64, u32) }
+
+pub fn Many.new() -> Many { Many { all: [], at: .None, rev: (0u64, 0u64, 0u32), run: (0u64, 0u32) } }
+
+/// The cursors while something is done at each, first to last: how far they are from the end of the text once done.
+pub struct Round { pub spots: Vec<Spot>, pub main: u64, pub steps: u64, pub done: Vec<(u64, u64, u64, u64, f32)> }
+
+/// Most cursors there can be.
+pub const MOST_SPOTS: u64 = 1000u64
+
+priv fn Editor.now_rev(e: Editor) -> (u64, u64, u32) { (e.d.next_rev, e.undo.len(), e.active) }
+
+pub fn Editor.scattered(e: Editor) -> bool { !e.many.all.is_empty() && e.many.at == .Some((e.anchor, e.caret)) && e.many.rev == e.now_rev() }
+
+/// The other cursors.
+pub fn Editor.others(e: Editor) -> Vec<Spot> { if e.scattered() { e.many.all.clone() } else { [] } }
+
+/// All cursors, from the first to the last, and which is the caret.
+pub fn Editor.spots(e: Editor) -> (Vec<Spot>, u64) {
+    let all = e.others()
+    let me = Spot { anchor: e.anchor, caret: e.caret, goal: e.goal }
+    let i: u64 = 0u64
+    while i < all.len() && all[i].caret.before(me.caret) { i += 1u64 }
+    all.insert(i, me) catch { std.NotFound { .. } => {} }
+    (all, i)
+}
+
+/// Leaves only the caret.
+pub fn Editor.gather(mut e: Editor) { e.many.all.clear(); e.many.at = .None }
+
+/// Sets the cursors: `main` of them becomes the caret. Those that touch become one.
+pub fn Editor.scatter(mut e: Editor, all: Vec<Spot>, main: u64) {
+    if all.is_empty() { return }
+    let me = all[std.num.min(main, all.len() - 1u64)]
+    let sorted: Vec<(Spot, bool)> = []
+    for i in 0..all.len() {
+        // They come nearly in order, so the place is near the end.
+        let k = sorted.len()
+        while k > 0u64 && all[i].span().0.before(sorted[k - 1u64].0.span().0) { k -= 1u64 }
+        sorted.insert(k, (all[i], i == main)) catch { std.NotFound { .. } => {} }
+    }
+    let out: Vec<(Spot, bool)> = []
+    for x in sorted {
+        let n = out.len()
+        if n > 0u64 {
+            let (a, b) = out[n - 1u64].0.span()
+            let (c, d) = x.0.span()
+            if c.before(b) || c == a || (c == b && (a == b || c == d)) {
+                let end = if b.before(d) { d } else { b }
+                let back = if a == b { x.0.caret.before(x.0.anchor) } else { out[n - 1u64].0.caret.before(out[n - 1u64].0.anchor) }
+                out[n - 1u64] = (Spot { anchor: if back { end } else { a }, caret: if back { a } else { end }, goal: x.0.goal }, out[n - 1u64].1 || x.1)
+                continue
+            }
+        }
+        if n < MOST_SPOTS || x.1 { out.push(x) }
+    }
+    e.many.all.clear()
+    for x in out { if x.1 { me = x.0 } else { e.many.all.push(x.0) } }
+    e.set_caret(me.caret, false)
+    e.anchor = me.anchor
+    e.goal = me.goal
+    e.block = .None
+    e.block_mode = false
+    e.many.at = .Some((e.anchor, e.caret))
+    e.many.rev = e.now_rev()
+}
+
+/// Begins doing something at every cursor. `load` each from the last to the first, do it, and `keep` it.
+pub fn Editor.begin_round(mut e: Editor) -> Round {
+    let (spots, main) = e.spots()
+    e.gather()
+    Round { spots, main, steps: e.undo.len(), done: [] }
+}
+
+pub fn Editor.load(mut e: Editor, r: Round, i: u64) {
+    let s = r.spots[i]
+    e.set_caret(s.caret, false)
+    e.anchor = s.anchor
+    e.goal = s.goal
+}
+
+/// What is done nearer the start leaves the distance to the end as it is.
+pub fn Editor.keep(mut e: Editor, mut r: Round) {
+    let n = e.d.paras.len()
+    r.done.push((n - e.anchor.para, e.d.paras[e.anchor.para].text.len() - e.anchor.at, n - e.caret.para, e.d.paras[e.caret.para].text.len() - e.caret.at, e.goal))
+}
+
+/// Ends the round. A burst of typing is undone as one.
+pub fn Editor.end_round(mut e: Editor, r: Round, burst: u32) {
+    let n = e.d.paras.len()
+    let all: Vec<Spot> = []
+    let i = r.done.len()
+    while i > 0u64 {
+        i -= 1u64
+        let (ap, aa, cp, ca, goal) = r.done[i]
+        let (a, c) = (n - std.num.min(ap, n), n - std.num.min(cp, n))
+        let (la, lc) = (e.d.paras[a].text.len(), e.d.paras[c].text.len())
+        all.push(Spot { anchor: doc.Pos { para: a, at: la - std.num.min(aa, la) }, caret: doc.Pos { para: c, at: lc - std.num.min(ca, lc) }, goal })
+    }
+    let now = e.undo.len()
+    if now > r.steps {
+        e.join_steps(now - r.steps)
+        if burst != 0u32 && r.steps > 0u64 && e.many.run == (r.steps, burst) { let g = e.undo[r.steps - 1u64].group; for k in r.steps..now { e.undo[k].group = g } }
+    }
+    e.many.run = (now, burst)
+    e.scatter(all, r.main)
+}
+
+/// Does something at every cursor. `burst` is 1 for typing, 2 for erasing and 0 for anything else.
+pub fn Editor.at_each(mut e: Editor, burst: u32, work: |mut Editor| -> ()) {
+    let r = e.begin_round()
+    let i = r.spots.len()
+    while i > 0u64 { i -= 1u64; e.load(r, i); work(mut e); e.keep(mut r) }
+    e.end_round(r, burst)
+}
+
+/// Turns a block into a cursor on each of its lines, with the line's piece selected. Returns whether there was one.
+pub fn Editor.spread_block(mut e: Editor) -> bool {
+    if !e.has_block() || e.has_cells() { return false }
+    let some = false
+    for s in e.strips { if s.to > s.from { some = true } }
+    let all: Vec<Spot> = []
+    for s in e.strips {
+        // Lines that end before the block have nothing to do with it.
+        if if some { s.from == s.to } else { s.short } { continue }
+        all.push(Spot { anchor: doc.Pos { para: s.para, at: s.from }, caret: doc.Pos { para: s.para, at: s.to } })
+    }
+    if all.is_empty() { return false }
+    e.seal()
+    let main = if e.caret.before(e.anchor) { 0u64 } else { all.len() - 1u64 }
+    e.block = .None
+    e.block_mode = false
+    e.extending = false
+    e.scatter(all, main)
+    true
+}
+
+/// Another cursor on the line below the last, or above the first.
+pub fn Editor.add_line(mut e: Editor, up: bool) -> bool {
+    let (all, main) = e.spots()
+    e.seal()
+    let from = all[if up { 0u64 } else { all.len() - 1u64 }]
+    e.gather()
+    let was = (e.anchor, e.caret, e.goal)
+    e.set_caret(from.caret, false)
+    e.goal = from.goal
+    let goal = if from.goal >= 0.0 { from.goal } else { e.caret_x() }
+    let (p, k) = (e.caret.para, e.caret_line())
+    let mode = e.extending
+    e.extending = false
+    e.goal = goal
+    e.travel(if up { .Up } else { .Down }, false)
+    e.extending = mode
+    if e.caret.para == p && e.caret_line() == k { e.anchor = was.0; e.caret = was.1; e.goal = was.2; e.scatter(all, main); return false }
+    let new = Spot { anchor: e.caret, caret: e.caret, goal }
+    for s in mut all { if s.is(from) { s.goal = goal } }
+    let at = if up { 0u64 } else { all.len() }
+    all.insert(at, new) catch { std.NotFound { .. } => {} }
+    e.scatter(all, at)
+    true
+}
+
+/// Adds a cursor where there was none, or takes one away. `was` are the cursors before the click that set the caret.
+pub fn Editor.add_spot(mut e: Editor, was: Vec<Spot>) {
+    let me = Spot { anchor: e.caret, caret: e.caret }
+    let all: Vec<Spot> = []
+    let hit = false
+    for s in was {
+        let (a, b) = s.span()
+        if a == me.caret || b == me.caret || (a.before(me.caret) && me.caret.before(b)) { hit = true } else { all.push(s) }
+    }
+    if !hit || all.is_empty() { all.push(me) }
+    e.seal()
+    e.scatter(all, all.len() - 1u64)
+}
+
+/// Selects the same words again further on, or all of them. Without a selection the word at the caret is taken first.
+pub fn Editor.add_same(mut e: Editor, every: bool) -> Result<str, str> {
+    if e.has_block() { return .Err("Select some words first") }
+    let fresh = !e.has_selection()
+    if fresh { let _ = e.run_as_is("select.word", Args.none()); if !e.has_selection() { return .Err("Put the caret in a word first") } }
+    let (a, b) = e.range()
+    if a.para != b.para { return .Err("Select words within one paragraph") }
+    if fresh && !every { return done() }
+    let want = e.d.paras[a.para].text[a.at..b.at].clone()
+    let (all, main) = e.spots()
+    let me = all[main]
+    let end = all[all.len() - 1u64].span().1
+    let n = e.d.paras.len()
+    let found: Vec<Spot> = []
+    // From the last one on, around to it again.
+    for i in 0..n + 1u64 {
+        let p = (end.para + i) % n
+        if e.d.paras[p].tucked { continue }
+        let t: view str = e.d.paras[p].text
+        let at = if i == 0u64 { end.at } else { 0u64 }
+        let stop = if i == n { std.num.min(end.at, t.len()) } else { t.len() }
+        while (try t[at..stop].find(want)).ok() is .Some(k) {
+            let (x, y) = (doc.Pos { para: p, at: at + k }, doc.Pos { para: p, at: at + k + want.len() })
+            let there = false
+            for s in all { let (c, d) = s.span(); if x.before(d) && c.before(y) { there = true } }
+            if !there { found.push(Spot { anchor: x, caret: y }); if !every || found.len() + all.len() >= MOST_SPOTS { break } }
+            at += k + want.len()
+        }
+        if !found.is_empty() && (!every || found.len() + all.len() >= MOST_SPOTS) { break }
+    }
+    if found.is_empty() { return .Err("There are no more of these") }
+    e.seal()
+    let k = all.len()
+    for f in found { all.push(f) }
+    // The view follows the one just added, but stays when all are.
+    let _ = me
+    e.scatter(all, if every { main } else { k })
+    done()
+}
+
+/// Makes the selection a block between its two ends.
+pub fn Editor.as_block(mut e: Editor) -> bool {
+    if e.has_block() { return true }
+    if !e.has_selection() { return false }
+    let (from, to) = (e.anchor, e.caret)
+    let bx = e.caret_x()
+    e.caret = from
+    let ax = e.caret_x()
+    e.block_to(from, ax, to, bx)
+    true
+}
+
+/// Puts the lines of a block that was cut below one another, from the caret down.
+pub fn Editor.put_block(mut e: Editor, rows: Vec<doc.Para>) {
+    if rows.is_empty() { return }
+    e.seal()
+    let steps = e.undo.len()
+    let x = e.caret_x()
+    let all: Vec<Spot> = [Spot { anchor: e.caret, caret: e.caret }]
+    for _ in 1u64..rows.len() {
+        let (p, k) = (e.caret.para, e.caret_line())
+        e.goal = x
+        e.travel(.Down, false)
+        if e.caret.para == p && e.caret_line() == k {
+            // The text ends here, so it goes on.
+            e.set_caret(doc.Pos { para: p, at: e.d.paras[p].text.len() }, false)
+            e.insert("\n")
+        }
+        all.push(Spot { anchor: e.caret, caret: e.caret })
+    }
+    let i = all.len()
+    while i > 0u64 {
+        i -= 1u64
+        e.set_caret(all[i].caret, false)
+        if rows[i].text.is_empty() { continue }
+        e.insert_paras([rows[i].clone()])
+    }
+    e.join_steps(e.undo.len() - steps)
+    e.seal()
+}
+
+/// Puts a blank as wide as the block before it on each line, or numbers the lines.
+pub fn Editor.pad_block(mut e: Editor, number: bool) -> bool {
+    let wide: u64 = 0u64
+    for s in e.strips { let n: u64 = 0u64; for _ in e.d.paras[s.para].text[s.from..s.to].chars() { n += 1u64 }; wide = std.num.max(wide, n) }
+    if !e.spread_block() { return false }
+    let blank = ""
+    for _ in 0u64..wide { blank.push(" ") }
+    let i = e.spots().0.len()
+    e.at_each(0u32) { mut t =>
+        let (a, _) = t.range()
+        t.set_caret(a, false)
+        t.insert(if number { "$i " } else { blank })
+        i -= 1u64
+    }
+    true
+}
+
+/// Turns what is selected at each cursor into as many spaces.
+pub fn Editor.blank_out(mut e: Editor) {
+    e.at_each(0u32) { mut t =>
+        let (a, b) = t.range()
+        if a.para == b.para && a != b { let blank = ""; for _ in t.d.paras[a.para].text[a.at..b.at].chars() { blank.push(" ") }; t.insert(blank) }
+    }
+}

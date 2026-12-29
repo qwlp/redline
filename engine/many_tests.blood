@@ -1,0 +1,107 @@
+namespace engine
+
+priv fn text_in(e: Editor) -> str { let t = ""; for p in e.d.paras { if !t.is_empty() { t.push("/") }; t.push(p.text) }; t }
+priv fn at_place(para: u64, at: u64) -> doc.Pos { doc.Pos { para, at } }
+
+test "typing over a block goes on each of its lines, and is undone as one" {
+    let e = start("abcdef\nab\nabcdef")
+    let _ = e.run("select.column", Args.none().with("from", "0").with("fromAt", "2").with("to", "2").with("toAt", "4"))
+    for c in ["x", "y"] { e.type_text(c) }
+    assert text_in(e) == "abxyef/ab/abxyef" && e.scattered() && e.others().len() == 1u64
+    e.erase(false, false)
+    assert text_in(e) == "abxef/ab/abxef"
+    e.undo_once()
+    e.undo_once()
+    assert text_in(e) == "abcdef/ab/abcdef" && !e.scattered()
+    assert_laid_out(e)
+}
+
+test "the same words are selected one after another, around the end, and changed together" {
+    let e = start("cat dog cat\ncat")
+    e.set_caret(at_place(0u64, 9u64), false)
+    assert e.run("select.nextSame", Args.none()) is .Ok(_) && e.selected_text() == "cat" && !e.scattered()
+    let _ = e.run("select.nextSame", Args.none())
+    assert e.caret == at_place(1u64, 3u64) && e.selected_text() == "cat\ncat"
+    let _ = e.run("select.nextSame", Args.none())
+    assert e.caret == at_place(0u64, 3u64) && e.others().len() == 2u64
+    assert e.run("select.nextSame", Args.none()) is .Err(_) && e.scattered()
+    let _ = e.run("format.bold", Args.none())
+    assert e.d.paras[1u64].spans.len() == 1u64 && e.d.formats[e.d.paras[1u64].spans[0u64].format.to_u64()].bold is .On
+    e.type_text("o")
+    assert text_in(e) == "o dog o/o"
+    e.travel(.Left, false)
+    e.new_paragraph()
+    assert text_in(e) == "o dog /o//o" && e.d.paras.len() == 5u64 && e.others().len() == 2u64
+    assert_laid_out(e)
+}
+
+test "cursors go on the lines below, and end when the caret goes elsewhere" {
+    let e = start("one\n\nthree")
+    e.set_caret(at_place(0u64, 2u64), false)
+    assert e.add_line(false) && e.add_line(false) && !e.add_line(false)
+    assert e.caret == at_place(2u64, 2u64) && e.others().len() == 2u64
+    e.insert("-")
+    assert text_in(e) == "on-e/-/th-ree"
+    e.paste("1\n2\n3", true)
+    assert text_in(e) == "on-1e/-2/th-3ree"
+    e.set_caret(at_place(0u64, 0u64), false)
+    assert !e.scattered()
+    e.insert("z")
+    assert text_in(e) == "zon-1e/-2/th-3ree"
+    assert_laid_out(e)
+}
+
+test "a click adds a cursor, and another there takes it away" {
+    let e = start("some words here")
+    e.set_caret(at_place(0u64, 4u64), false)
+    let was = e.spots().0
+    e.set_caret(at_place(0u64, 10u64), false)
+    e.add_spot(was)
+    e.insert("!")
+    assert text_in(e) == "some! words! here"
+    let was = e.spots().0
+    e.set_caret(at_place(0u64, 5u64), false)
+    e.add_spot(was)
+    assert !e.scattered() && e.caret == at_place(0u64, 12u64)
+}
+
+test "a block that was cut goes in below itself, on new lines where the text ends" {
+    let e = start("abcd\nabcd")
+    let _ = e.run("select.column", Args.none().with("from", "0").with("fromAt", "1").with("to", "1").with("toAt", "3"))
+    let rows = e.block_paras()
+    let _ = e.drop_block()
+    assert text_in(e) == "ad/ad"
+    e.set_caret(at_place(1u64, 2u64), false)
+    e.put_block(rows)
+    assert text_in(e) == "ad/adbc/bc"
+    e.undo_once()
+    assert text_in(e) == "ad/ad"
+    let _ = e.run("select.column", Args.none().with("from", "0").with("fromAt", "0").with("to", "1").with("toAt", "1"))
+    assert e.pad_block(true) && text_in(e) == "1 ad/2 ad"
+    assert_laid_out(e)
+}
+
+test "whatever is done at several cursors, they stay in the text and in order" (seed: u64, mut random: std.Tape) {
+    let e = start("some words here\nand more words\n\nthe last of the words")
+    for _ in 0..25 {
+        match random.pick(9u64) {
+            0 => { let _ = e.add_line(random.pick(2u64) == 0u64) }
+            1 => { let _ = e.add_same(random.pick(2u64) == 0u64) }
+            2 => { let was = e.spots().0; let p = random.pick(e.d.paras.len()); let at = random.pick(e.d.paras[p].text.len() + 1u64); e.set_caret(at_place(p, at), false); e.add_spot(was) }
+            3 => e.type_text("a")
+            4 => e.erase(random.pick(2u64) == 0u64, random.pick(2u64) == 0u64)
+            5 => e.travel(match random.pick(4u64) { 0 => .Left, 1 => .WordRight, 2 => .Up, _ => .LineEnd }, random.pick(2u64) == 0u64)
+            6 => e.new_paragraph()
+            7 => e.undo_once()
+            _ => e.insert("b c")
+        }
+        let last: Option<doc.Pos> = .None
+        for s in e.spots().0 {
+            let (a, b) = s.span()
+            assert b.para < e.d.paras.len() && b.at <= e.d.paras[b.para].text.len() && a.at <= e.d.paras[a.para].text.len()
+            if last is .Some(l) { assert !a.before(l) }
+            last = .Some(b)
+        }
+        assert_laid_out(e)
+    }
+}

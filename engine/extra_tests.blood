@@ -78,7 +78,7 @@ test "a block of columns is made bold, copied and deleted line by line" {
     for i in 0..3 { assert e.d.paras[i].spans.len() == 1u64 }
     assert e.run("select.column", a) is .Ok(_)
     e.type_text("X")
-    assert e.d.paras[0u64].text == "abXef" && e.d.paras[1u64].text == "abef" && e.d.paras[2u64].text == "abef"
+    assert e.d.paras[0u64].text == "abXef" && e.d.paras[1u64].text == "abXef" && e.d.paras[2u64].text == "abXef"
     e.undo_once()
     assert e.d.paras[0u64].text == "abcdef" && e.d.paras[2u64].text == "abcdef"
 }

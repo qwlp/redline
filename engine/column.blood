@@ -9,7 +9,9 @@ pub struct Block { pub from: doc.Pos, pub to: doc.Pos, pub ax: f32, pub bx: f32
 
 /// A piece of one line in a block.
 @derive(Copy, Eq, Show)
-pub struct Strip { pub para: u64, pub from: u64, pub to: u64 }
+pub struct Strip { pub para: u64, pub from: u64, pub to: u64
+    /// The line ends before the block.
+    pub short: bool = false }
 
 /// Most lines a block takes in.
 priv const MOST: u64 = 20000u64
@@ -31,7 +33,7 @@ pub fn Editor.block_to(mut e: Editor, from: doc.Pos, ax: f32, to: doc.Pos, bx: f
             let ox = e.l.find(e.d, p.to_u32(), k.to_u32()).1.x
             let ln = e.l.lines[p].lines[k]
             // A line that ends before the block starts has none of it.
-            if ox + ln.x + ln.width < left - 0.5 { e.strips.push(Strip { para: p, from: ln.to.to_u64(), to: ln.to.to_u64() }); continue }
+            if ox + ln.x + ln.width < left - 0.5 { e.strips.push(Strip { para: p, from: ln.to.to_u64(), to: ln.to.to_u64(), short: true }); continue }
             let (x, y) = (e.l.near(e.d, e.book, p, k, left - ox), e.l.near(e.d, e.book, p, k, right - ox))
             e.strips.push(Strip { para: p, from: std.num.min(x, y), to: std.num.max(x, y) })
         }
@@ -116,7 +118,13 @@ pub fn Editor.drop_block(mut e: Editor) -> bool {
 
 /// Commands that work on a block piece by piece.
 pub fn Editor.run_block(mut e: Editor, id: str, a: Args) -> Option<Result<str, str>> {
-    if !e.has_block() { return .None }
+    if !e.has_block() {
+        if !e.scattered() || !id.starts_with("format.") || id == "format.enclose" || id == "format.phonetic" { return .None }
+        let said = done()
+        let lead = e.chars_here()
+        e.at_each(0u32) { mut t => if t.has_selection() { t.lead = .Some(lead); let r = t.run_as_is(id, a); t.lead = .None; if r is .Err(_) { said = r } } }
+        return .Some(said)
+    }
     if id == "text.delete" || id == "text.backspace" { let _ = e.drop_block(); return .Some(done()) }
     if id.starts_with("format.") && id != "format.enclose" && id != "format.phonetic" || id == "review.language" || id == "edit.pasteFormat" || (id.starts_with("para.") && e.has_cells()) { return .Some(e.each_strip(id, a)) }
     .None

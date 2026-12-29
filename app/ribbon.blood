@@ -344,7 +344,10 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             s.blocking = block && clicks == 1u32
             s.click_away()
             s.e.block_mode = false
+            // With Alt held a click adds a cursor.
+            let was: Vec<engine.Spot> = if s.blocking && !shift { s.e.spots().0 } else { [] }
             click(mut s, x, y, shift, clicks)
+            if !was.is_empty() && s.grab is .None && s.touch.lift is .None && !s.e.has_selection() { s.e.add_spot(was) }
             if s.touch.lift is .Some(_) { s.pressed = true; return }
             // Double and triple clicks keep the word or paragraph they chose.
             s.pressed = clicks == 1u32 || s.grab is .Some(_)
@@ -930,6 +933,7 @@ pub fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: u
             .Escape if s.panes.focus && s.e.active == 0u32 => s.panes.focus = false
             .Escape if !(s.hand.tool is .Text) => { s.hand.tool = .Text; s.hand.line = []; s.status = "" }
             .Escape if s.painter != 0u32 => { s.painter = 0u32; s.status = "" }
+            .Escape if s.e.scattered() => s.e.gather()
             .Escape if s.e.block_mode => { s.e.block_mode = false; let c = s.e.caret; s.e.set_caret(c, false); s.status = "" }
             .Escape if s.e.extending => { s.e.extending = false; s.status = "" }
             .Escape if s.e.active != 0u32 => if s.e.d.stories[s.e.active.to_u64()].kind is .Box { s.e.leave_box() } else { s.e.open_story(0u32) }

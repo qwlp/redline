@@ -130,6 +130,20 @@ C-x )|tape end|Stop recording
 C-x e|play|Play the keys
 <f3>|tape|Record keys
 <f4>|tape or play|Stop recording, or play
+C-x r t|rect type|Type on every line of the block
+C-x r k|rect cut|Cut the block
+C-x r M-w|rect copy|Copy the block
+C-x r d|rect drop|Delete the block
+C-x r y|rect put|Put the block in
+C-x r o|rect open|Blank space before the block
+C-x r c|rect blank|Turn the block into spaces
+C-x r N|rect number|Number the lines of the block
+C->|select.nextSame
+C-<|select.oneCursor
+C-c C->|select.allSame
+C-c C-<|select.allSame
+C-M-<down>|select.lineBelow
+C-M-<up>|select.lineAbove
 C-x r SPC|ask point|Keep this place
 C-x r j|ask jump|Go to a kept place
 C-x r s|ask keep|Keep the selection
@@ -172,7 +186,10 @@ C-h x|tools.search
 "
 
 /// What the keys above that change nothing are, for documents only read.
-priv const HARMLESS: str = " mark copy first recenter where leave other split beside search+ search- "
+priv const HARMLESS: str = " mark copy rect copy first recenter where leave other split beside search+ search- "
+
+/// What is done at every cursor in turn.
+priv const EACH: str = " word sentence para first kill word kill line kill sentence case upper case lower case title gap one space swap signs swap words join "
 
 priv struct Bound { pub keys: str, pub act: str, pub name: str, pub of: str }
 
@@ -227,13 +244,15 @@ pub struct Emacs {
     pub taping: bool = false
     pub playing: bool = false
     pub kept: Map<str, Kept>
+    /// The lines of the block cut last.
+    pub rect: Vec<doc.Para>
     pub ends: Vec<str>
     pub end: u64 = 0u64
 }
 
 pub fn Emacs.new() -> Emacs {
     let zero = doc.Pos { para: 0u64, at: 0u64 }
-    Emacs { map: Map.new(), names: Map.new(), marks: [], text_of: (0u32, 0u32), put: (zero, zero), tape: [], kept: Map.new(), ends: [] }
+    Emacs { map: Map.new(), names: Map.new(), marks: [], text_of: (0u32, 0u32), put: (zero, zero), tape: [], kept: Map.new(), rect: [], ends: [] }
 }
 
 /// Whether a shortcut is written the Emacs way.
@@ -407,6 +426,7 @@ priv fn State.feed_key(mut s: State, name: str, key: ui.KeyIn, mods: ui.Mods, ho
     if !s.emacs.ask.is_empty() && s.emacs.ask != "describe" { s.answer_key(name); return true }
     let name = name.clone()
     if name == "C-g" {
+        if !s.chording() && s.e.scattered() { s.e.gather(); s.unmark(); s.status = ""; return true }
         let busy = s.chording()
         s.drop_chord()
         s.emacs.last = ""
@@ -507,7 +527,7 @@ priv fn State.run_keys(mut s: State, what: str, arg: Option<i32>, shift: bool, h
 priv fn State.changes(s: State) -> (u64, u64, u64) { (s.e.d.next_rev, s.e.undo.len(), s.e.redo.len()) }
 
 /// Moving starts from the caret, not from the edge of what is selected.
-priv fn State.settle_point(mut s: State, shift: bool) { if !shift && !s.e.extending && s.e.has_selection() { let c = s.e.caret; s.e.set_caret(c, false) } }
+priv fn State.settle_point(mut s: State, shift: bool) { if !shift && !s.e.scattered() && !s.e.extending && s.e.has_selection() { let c = s.e.caret; s.e.set_caret(c, false) } }
 
 priv fn State.go_to(mut s: State, p: doc.Pos, shift: bool) {
     s.e.seal()
@@ -529,6 +549,14 @@ priv fn State.act(mut s: State, what: str, arg: Option<i32>, shift: bool, host: 
     // What has a direction goes the other way for a number below zero.
     let back = what.ends_with("-") != (n < 0i32)
     let bare = if what.ends_with("+") || what.ends_with("-") { what[0u64..what.len() - 1u64].clone() } else { what.clone() }
+    // With several cursors, each does what one would.
+    if s.e.scattered() && EACH.contains(" $bare ") {
+        let r = s.e.begin_round()
+        let i = r.spots.len()
+        while i > 0u64 { i -= 1u64; s.e.load(r, i); s.act(what, arg, shift, host, mut cmds); s.e.keep(mut r) }
+        s.e.end_round(r, 0u32)
+        return
+    }
     match bare {
         "char" | "line" => {
             s.settle_point(shift)
@@ -632,12 +660,12 @@ priv fn State.act(mut s: State, what: str, arg: Option<i32>, shift: bool, host: 
             let block = s.e.block_mode
             s.e.extending = false
             if !s.e.has_selection() { s.status = "Nothing is selected"; return }
-            if bare == "copy" && !block && s.e.chosen_object() is .None {
+            if bare == "copy" && !block && !s.e.scattered() && s.e.chosen_object() is .None {
                 s.e.clip = engine.Clip { text: s.e.selected_text(), paras: s.e.copied() }
                 s.keep_clip()
                 let _ = ui.WindowHost.clipboard_write(host, std.bytes.of_str(s.e.clip.text))
                 s.unmark()
-            } else if bare == "copy" || block || s.e.chosen_object() is .Some(_) {
+            } else if bare == "copy" || block || s.e.scattered() || s.e.chosen_object() is .Some(_) {
                 if s.perform(if bare == "copy" { "edit.copy" } else { "edit.cut" }, engine.Args.none(), host) is .Err(m) { s.status = move m; return }
                 if bare == "copy" { s.e.block_mode = false; s.unmark() }
             } else { let to = s.e.anchor; s.kill(to, true, host) }
@@ -693,6 +721,23 @@ priv fn State.act(mut s: State, what: str, arg: Option<i32>, shift: bool, host: 
         }
         "heading" => {
             for _ in 0i32..times { let k = s.e.next_heading(back) ?? break; s.go_to(doc.Pos { para: k, at: 0u64 }, shift) }
+        }
+        "rect type" | "rect cut" | "rect copy" | "rect drop" | "rect open" | "rect blank" | "rect number" => {
+            s.e.extending = false
+            if !s.e.as_block() || s.e.has_cells() { s.status = "Select from one corner of a block to the other first"; return }
+            if bare == "rect copy" || bare == "rect cut" { s.emacs.rect = s.e.block_paras() }
+            match bare {
+                "rect copy" => { s.e.block_mode = false; s.unmark(); s.status = "Copied the block. C-x r y puts it in" }
+                "rect cut" | "rect drop" => { let _ = s.e.drop_block() }
+                "rect open" => { let _ = s.e.pad_block(false); s.e.gather(); s.unmark() }
+                "rect number" => { let _ = s.e.pad_block(true); s.e.gather(); s.unmark() }
+                "rect blank" => { let _ = s.e.spread_block(); s.e.blank_out(); s.e.gather(); s.unmark() }
+                _ => if s.e.spread_block() { s.status = "Type on every line. C-g ends it" }
+            }
+        }
+        "rect put" => {
+            s.unmark()
+            if s.emacs.rect.is_empty() { s.status = "No block was cut. C-x r k cuts one" } else { let rows: Vec<doc.Para> = []; for p in s.emacs.rect { rows.push(p.clone()) }; s.e.put_block(rows) }
         }
         "gap" => { s.unmark(); s.e.close_gap(false) }
         "one space" => { s.unmark(); s.e.close_gap(true) }

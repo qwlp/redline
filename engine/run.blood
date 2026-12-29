@@ -56,6 +56,10 @@ priv fn Editor.run_edit(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         "select.paragraph" => { e.anchor = doc.Pos { para: here.para, at: 0u64 }; e.caret = doc.Pos { para: here.para, at: e.d.paras[here.para].text.len() } }
         "select.range" => { e.anchor = e.place(a.int("from", 0i32), a.int("fromAt", 0i32)); e.caret = e.place(a.int("to", 0i32), a.int("toAt", 0i32)) }
         "select.column" => return e.start_block(a)
+        "select.lineBelow" | "select.lineAbove" => { let _ = e.spread_block(); if !e.add_line(id == "select.lineAbove") { return .Err("There is no line further on") } }
+        "select.nextSame" => return e.add_same(false)
+        "select.allSame" => return e.add_same(true)
+        "select.oneCursor" => e.gather()
         "select.similar" => return e.select_similar()
         "edit.undo" => { if e.undo.is_empty() { return .Err("Nothing to undo") }; e.undo_once() }
         "edit.redo" => { if e.redo.is_empty() { return .Err("Nothing to redo") }; e.redo_once() }
@@ -106,6 +110,7 @@ pub fn Editor.place(e: Editor, para: i32, at: i32) -> doc.Pos {
 /// Enter. An empty list item leaves the list, and a heading is followed by its next style.
 pub fn Editor.new_paragraph(mut e: Editor) {
     if e.locked("text.newParagraph") is .Some(_) { return }
+    if e.scattered() { e.at_each(0u32) { mut t => t.new_paragraph() }; return }
     // A field in a line stays in one paragraph.
     if e.inside_held() { e.insert("\u{b}"); return }
     if e.mark_enter() { return }

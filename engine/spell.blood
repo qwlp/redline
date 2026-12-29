@@ -193,6 +193,13 @@ priv fn opens_sentence(t: str, at: u64) -> bool {
 pub fn Editor.type_text(mut e: Editor, text: str) {
     if e.locked("text.insert") is .Some(_) { return }
     e.note_typing(text)
+    // Typed over a block, it goes on each of its lines.
+    let _ = e.spread_block()
+    if e.scattered() { e.at_each(if text == " " { 0u32 } else { 1u32 }) { mut t => t.type_plain(text) }; return }
+    e.type_plain(text)
+}
+
+priv fn Editor.type_plain(mut e: Editor, text: str) {
     if text.len() != 1u64 || e.in_code() { e.insert(text); return }
     let b = text.byte(0u64)
     if (b == 34u8 || b == 39u8) && e.habits.quotes {
