@@ -111,7 +111,7 @@ pub fn State.wanted_skin(s: State) -> Skin {
 /// Turns to the theme asked for, at once or over a moment.
 pub fn State.take_skin(mut s: State, at_once: bool) {
     let want = s.wanted_skin()
-    s.night = s.prefs.get("pages") == "theme" && want.dark
+    s.night = match s.prefs.get("pages") { "dark" => true, "theme" => want.dark, _ => false }
     s.still = s.prefs.get("motion") == "none"
     if want == s.skin_to { return }
     s.skin_from = s.skin

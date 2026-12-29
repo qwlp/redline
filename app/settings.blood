@@ -187,7 +187,7 @@ priv fn looks(s: State, mut v: ui.View<Msg>, across: f32) {
             }
         }
     }
-    card(s, mut v, "pages", "Pages in dark themes", "Only how they look here. Printing and files stay as they are") { mut v => choice(s, mut v, "pages", s.prefs.get("pages"), [("White", ""), ("Dark", "theme")]) }
+    card(s, mut v, "pages", "Color of the pages", "Only how they look here. Printing and files stay as they are") { mut v => choice(s, mut v, "pages", s.prefs.get("pages"), [("White", ""), ("Dark", "dark"), ("As the theme", "theme")]) }
     card(s, mut v, "motion", "Motion", "How much slides and fades") { mut v => choice(s, mut v, "motion", s.prefs.get("motion"), [("Full", ""), ("Only fades", "less"), ("None", "none")]) }
 }
 

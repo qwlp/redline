@@ -394,6 +394,7 @@ view.pageWidth arrows-out-line-horizontal!
 view.sideToSide book-open
 view.vertical arrows-vertical
 view.darkMode circle-half!
+view.darkPage moon!
 view.fullScreenView corners-out
 view.newWindow app-window!
 view.split square-split-vertical

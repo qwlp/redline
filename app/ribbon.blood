@@ -78,6 +78,7 @@ view.zoom|View|Zoom|Zoom to||percent:Percent:n:100
 view.onePage|View|Zoom|One page||
 view.pageWidth|View|Zoom|Page width||
 view.darkMode|View|Window|Light or dark||
+view.darkPage|View|Window|Dark page|Ctrl+Alt+K|
 view.printLayout|View|Views|Pages|Ctrl+Alt+P|
 view.webLayout|View|Views|Web page||
 view.draft|View|Views|Draft|Ctrl+Alt+N|
@@ -790,6 +791,7 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
         }
         "view.marks" => s.marks = !s.marks
         "view.darkMode" => s.flip_theme()
+        "view.darkPage" => s.wishes.push(("pages", if s.night { "" } else { "dark" }))
         "view.zoomIn" => s.step_zoom(true)
         "view.zoomOut" => s.step_zoom(false)
         "view.zoom100" => s.set_zoom(1.0)
