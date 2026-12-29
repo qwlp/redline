@@ -308,17 +308,20 @@ pub fn palette(s: State, mut v: ui.View<Msg>) {
     v.end(move g)
 }
 
+/// The keys of a shortcut, each for a cap of its own.
+priv fn caps_of(key: str) -> Vec<str> { if emacs_way(key) { key.split(" ") } else { key.replace("++", "+Plus").split("+") } }
+
 /// How wide a shortcut is as key caps.
 pub fn keys_wide(mut v: ui.View<Msg>, key: str) -> f32 {
     let out: f32 = 0.0
-    for t in key.replace("++", "+Plus").split("+") { out += std.num.max(wide(mut v, if t == "Plus" { "+" } else { t.clone() }, 11.0) + 12.0, 20.0) + 4.0 }
+    for t in caps_of(key) { out += std.num.max(wide(mut v, if t == "Plus" { "+" } else { t.clone() }, 11.0) + 12.0, 20.0) + 4.0 }
     out - 4.0
 }
 
 /// A shortcut as key caps that end at `right`.
 pub fn keys_at(s: State, mut v: ui.View<Msg>, key: str, right: f32, y: f32) {
     if key.is_empty() { return }
-    let all = key.replace("++", "+Plus").split("+")
+    let all = caps_of(key)
     let x = right
     let i = all.len()
     while i > 0u64 {

@@ -655,6 +655,8 @@ static void push_text(LinuxShell *s, uint32_t ch, uint32_t mods, uint64_t ts) {
     }
 }
 
+#include "emacs_keys.h"
+
 // One resolved keysym (with its Unicode scalar for plain text, or 0) as a HostEvent.
 UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint32_t text_ch, bool is_repeat) {
     if (!s->xkb_st) return;
@@ -666,7 +668,8 @@ UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint
     // The chords the shell owns, as the Mac's menu bar owns Quit and Enter Full Screen, run here
     // and nowhere else.
     bool primary = (mods & MOD_PRIMARY) != 0;
-    if (primary && (mods & MOD_SUPER) == 0 && (sym == XKB_KEY_q || sym == XKB_KEY_Q)) {
+    if (g_keys_mode == KEYS_FIELD && field_key(s, xkb_keysym_to_utf32(sym), named, mods, ev_mods & MOD_REPEAT, ts)) return;
+    if (g_keys_mode == KEYS_USUAL && primary && (mods & MOD_SUPER) == 0 && (sym == XKB_KEY_q || sym == XKB_KEY_Q)) {
         push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = ts });
     } else if ((sym == XKB_KEY_F11 && mods == 0u) || ((mods & (MOD_PRIMARY | MOD_SUPER)) == (MOD_PRIMARY | MOD_SUPER) && (sym == XKB_KEY_f || sym == XKB_KEY_F))) {
         (void)toggle_fullscreen(s);
@@ -687,7 +690,13 @@ UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint
 UI_LINUX_INTERNAL void key_down_repeat(LinuxShell *s, uint32_t key, bool is_repeat) {
     if (!s->xkb_st) return;
     xkb_keysym_t sym = xkb_state_key_get_one_sym(s->xkb_st, key);
-    key_down_sym_repeat(s, sym, xkb_state_key_get_utf32(s->xkb_st, key), is_repeat);
+    uint32_t ch = xkb_state_key_get_utf32(s->xkb_st, key), mods = xkb_mods(s->xkb_st);
+    // Shortcuts go by the Latin letter of the key while Khmer or another script is typed.
+    if (((mods & (MOD_PRIMARY | MOD_ALT | MOD_SUPER)) != 0 || g_keys_mode == KEYS_CHORD) && xkb_keysym_to_utf32(sym) > 126u && named_key_code(sym) == 0) {
+        uint32_t plain = latin_key(s, key, (mods & MOD_SHIFT) != 0);
+        if (plain) { ch = plain; sym = (xkb_keysym_t)plain; }
+    }
+    key_down_sym_repeat(s, sym, ch, is_repeat);
 }
 
 UI_LINUX_INTERNAL void key_down(LinuxShell *s, uint32_t key) {

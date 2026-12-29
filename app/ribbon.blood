@@ -115,6 +115,8 @@ outline.close|View|Outline|Close outline||
 mailings.recipients|Mailings|Start|Choose recipients||path:List (CSV, XLSX, ODS or tab-separated text):t:
 mailings.finish|Mailings|Finish|Merge to a file||path:New file:t:merged.docx;from:From record:n:1;to:To record, or empty for the last:t:
 tools.search|||Search commands|Ctrl+Shift+P|
+tools.emacsKeys|File|Options|Emacs keys||
+edit.queryReplace|||Replace one by one||text:Find:t:;with:Replace with:t:
 view.toggleRibbon|View|Show|Hide the commands|Ctrl+F1|
 "
 
@@ -209,7 +211,7 @@ pub fn State.matches(s: State, text: str) -> Vec<u64> {
 priv fn pages_id() -> ui.Id { ui.key("root").child("main").child("middle").child("sheets").child("pages") }
 
 /// Makes one of two panes the one with the caret.
-priv fn State.use_pane(mut s: State, low: bool) {
+pub fn State.use_pane(mut s: State, low: bool) {
     if !s.panes.split || low == s.panes.low { return }
     s.panes.low = low
     s.panes.other = std.mem.replace(mut s.scroll, s.panes.other)
@@ -246,7 +248,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
 }
 
 /// Closes the window, once nothing in it is unsaved or what is has been answered for.
-priv fn State.leave(mut s: State, mut cmds: ui.Cmds<Msg>) {
+pub fn State.leave(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.shut { s.shut = false; s.want = .Some(("file.close", "")); return }
     if !s.e.changed {
         let k: Option<u64> = .None
@@ -292,9 +294,8 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             }
         }
         .Text { text } if !s.page.part.is_empty() => { let _ = text }
-        .Text { text } if s.mode() is .Read => { let _ = text; s.status = "Reading. Esc goes back to editing" }
         .Go { para } => { s.e.open_story(0u32); s.e.set_caret(doc.Pos { para, at: 0u64 }, false); let (_, _, y, _) = s.caret_box(); s.roll_to(y - 40.0); if s.panes.sideways { s.reveal() }; cmds.focus(pages_id()) }
-        .Text { text } => { s.touch.composing = ""; if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }; if s.e.held_shut() is .Some(why) { s.status = move why; return }; s.grid.quiet = true; s.e.type_text(text); s.inked(text); s.typed.push(text); s.reveal() }
+        .Text { text } => { s.type_in(text, host, mut cmds); s.reveal() }
         .Key { key, .. } if !s.page.part.is_empty() => if key is .Escape { s.page.part = ""; s.going = false }
         .Key { key, mods } => { let was = m_quiet(s); if on_key(mut s, key, mods, host, mut cmds) && !was { s.follow() } }
         .Leave => s.leave(mut cmds)
@@ -339,6 +340,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             // Pressed on selected text, the button drags it; let go without moving, it is a click.
             if clicks == 1u32 && !shift && !block && !follow && s.on_selected(x, y) && s.e.chosen_object() is .None { s.touch.lift = .Some(Lift { x, y, anchor: s.e.anchor, caret: s.e.caret, moved: false, mark: s.mark_of(s.e.anchor, s.e.caret) }); s.pressed = true; return }
             s.blocking = block && clicks == 1u32
+            s.click_away()
             s.e.block_mode = false
             click(mut s, x, y, shift, clicks)
             if s.touch.lift is .Some(_) { s.pressed = true; return }
@@ -509,7 +511,8 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
                 _ => { let _ = s.setup.right.apply_change(edit) }
             }
         }
-        .Keyed { key, mods } => { s.record_keys(combo(key, mods)); if s.setup.record.is_empty() { cmds.focus(ui.key("root").child("page").child("side")) } }
+        .Keyed { key, mods } => { if s.emacs.on { s.record_chord(key_name(key, mods)) } else { s.record_keys(combo(key, mods)) }; if s.setup.record.is_empty() { cmds.focus(ui.key("root").child("page").child("side")) } }
+        .Chord { turn } => if turn == s.emacs.turn && !s.emacs.pre.is_empty() { s.emacs.show = true }
         .Hush { turn } => if turn == s.tally.turn && s.status == s.tally.said { s.status = ""; s.tally.said = "" }
         .Leafing { on } => { let n = std.num.max(s.page_count(), 1u64); s.page.sheet = if on { std.num.min(s.page.sheet + 1u64, n - 1u64) } else if s.page.sheet > 0u64 { s.page.sheet - 1u64 } else { 0u64 } }
         .Do { id } => {
@@ -622,7 +625,7 @@ priv fn State.lately(mut s: State, id: str) {
 }
 
 /// Opens a command's settings, or runs it if it has none.
-priv fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+pub fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
     s.hunting = false
     s.asking = false
     s.bar.drop = ""
@@ -703,7 +706,7 @@ pub fn State.now(s: State, id: str, x: engine.Field) -> str {
         ("format.size", _) => "${c.size.to_f64() / 2.0}"
         ("layout.margins", "top") => pts(g.top), ("layout.margins", "bottom") => pts(g.bottom), ("layout.margins", "left") => pts(g.left), ("layout.margins", "right") => pts(g.right)
         ("layout.pageSetup", "header") => pts(g.header), ("layout.pageSetup", "footer") => pts(g.footer), ("layout.pageSetup", "gutter") => pts(g.gutter)
-        ("edit.find" | "edit.replace" | "edit.replaceAll", "text") => if s.e.has_selection() && s.e.range().0.para == s.e.range().1.para { s.e.selected_text() } else { s.e.query.text.clone() }
+        ("edit.find" | "edit.replace" | "edit.replaceAll" | "edit.queryReplace", "text") => if s.e.has_selection() && s.e.range().0.para == s.e.range().1.para { s.e.selected_text() } else { s.e.query.text.clone() }
         ("file.open", "path") => s.asks.clone()
         ("file.options", "name") => s.e.author.clone()
         ("file.options", "spelling") => if s.e.spell.on { "yes" } else { "no" }
@@ -729,7 +732,7 @@ pub fn State.now(s: State, id: str, x: engine.Field) -> str {
 }
 
 /// Carries out a command of the window or the editor.
-priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result<str, str> needs { ui.WindowHost } {
+pub fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result<str, str> needs { ui.WindowHost } {
     if id == "view.numeral" { s.typed.push("٠١٢٣٤٥٦٧٨٩") }
     if s.mode() is .Read && !only_looks(id) { return .Err("Reading. Esc goes back to editing") }
     // Headers and footers are only on pages.
@@ -780,15 +783,14 @@ priv fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Resul
             return .Ok(if s.painter == 2u32 { "Drag over text to give it this look. Esc stops" } else { "Drag over text to give it this look" })
         }
         "edit.paste" | "edit.pasteText" | "edit.pasteMerge" | "edit.pasteSpecial" => {
-            let buf = std.Vec.zeroed_u8(4194304u64)
-            let n = ui.WindowHost.clipboard_read(host, mut buf.view_of_mut())
-            buf.truncate(std.num.min(n, buf.len()))
-            let t = buf.to_str() catch { std.Malformed { .. } => "" }
+            let t = clip_text(host)
             if t.is_empty() { return .Err("There is no text to paste") }
             let fit = id == "edit.pasteMerge" || (id == "edit.pasteSpecial" && a.text("keep") == "stress only")
             if fit { s.e.paste_fitting(t) } else { s.e.paste(t, id == "edit.pasteText" || (id == "edit.pasteSpecial" && a.text("keep") == "words only")) }
             s.typed.push(t)
         }
+        "tools.emacsKeys" => { let on = s.prefs.get("keys") == "emacs"; s.wishes.push(("keys", if on { "" } else { "emacs" })); return .Ok(if on { "The usual keys are back" } else { "Emacs keys are on. C-h b lists them" }) }
+        "edit.queryReplace" => return s.start_swap(a.text("text"), a.text("with"))
         "view.marks" => s.marks = !s.marks
         "view.darkMode" => s.flip_theme()
         "view.darkPage" => s.wishes.push(("pages", if s.night { "" } else { "dark" }))
@@ -813,7 +815,7 @@ priv fn combo(key: ui.KeyIn, mods: ui.Mods) -> str {
         .Char { ch } => {
             let u = layout.upper(ch)
             // Shifted keys arrive as the plain key on some layouts and as the symbol on others.
-            let w = if !mods.shift { u } else { match u { 46u32 => 62u32, 44u32 => 60u32, 61u32 => 43u32, 56u32 => 42u32, _ => u } }
+            let w = if mods.opt && u == 95u32 { 45u32 } else if !mods.shift { u } else { match u { 46u32 => 62u32, 44u32 => 60u32, 61u32 => 43u32, 56u32 => 42u32, _ => u } }
             engine.from_code(w) ?? ""
         }
         .F { n } => "F$n", .Left => "Left", .Right => "Right", .Up => "Up", .Down => "Down", .Enter => "Enter", .Tab => "Tab", .Space => "Space", .Escape => "Esc"
@@ -837,7 +839,29 @@ priv fn choose(mut s: State, ix: u64, host: u64, mut cmds: ui.Cmds<Msg>) needs {
     s.reveal()
 }
 
-priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: ui.Cmds<Msg>) -> bool needs { ui.WindowHost } {
+/// Puts typed text in, unless it is for a chord.
+pub fn State.type_in(mut s: State, text: str, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    if s.emacs_text(text, host, mut cmds) { s.after_answer(host); return }
+    if s.mode() is .Read { s.status = "Reading. Esc goes back to editing"; return }
+    s.touch.composing = ""
+    if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }
+    if s.e.held_shut() is .Some(why) { s.status = move why; return }
+    s.grid.quiet = true
+    s.e.type_text(text)
+    s.inked(text)
+    s.typed.push(text)
+}
+
+/// The text on the clipboard.
+pub fn clip_text(host: u64) -> str needs { ui.WindowHost } {
+    let buf = std.Vec.zeroed_u8(4194304u64)
+    let n = ui.WindowHost.clipboard_read(host, mut buf.view_of_mut())
+    buf.truncate(std.num.min(n, buf.len()))
+    buf.to_str() catch { std.Malformed { .. } => "" }
+}
+
+pub fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: ui.Cmds<Msg>) -> bool needs { ui.WindowHost } {
+    if (s.emacs.on || s.emacs.swap is .Some(_)) && s.emacs_key(key, mods, host, mut cmds) { s.after_answer(host); return true }
     let shift = mods.shift
     let word = mods.cmd || mods.ctrl
     if key is .F { n: 10u8 } && shift { let r = s.caret_rect().1; s.open_menu(r.x, r.y + r.h); s.menu_step(true); return true }

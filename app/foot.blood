@@ -138,7 +138,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
 /// tells once of documents left from last time, which the File page lists.
 pub fn toast(s: State, mut v: ui.View<Msg>) {
     let left = s.status.is_empty() && s.tally.left > 0u64 && s.page.part.is_empty()
-    if s.status.is_empty() && !left { return }
+    if (s.status.is_empty() && !left) || s.chording() { return }
     let t = if !left { s.status.clone() } else if s.tally.left == 1u64 { "A document wasn't saved last time" } else { "${s.tally.left} documents weren't saved last time" }
     let most = std.num.max(std.num.min(v.width() - 48.0, 560.0), 120.0)
     v.col("toast", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: s.foot() + 18.0 }, align: .Center, ..ui.Box.fill() }) { mut v =>

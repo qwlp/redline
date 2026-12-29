@@ -238,6 +238,7 @@ priv fn State.keys_for(s: State, c: engine.Command) -> (str, str) {
 
 priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
     let st = s.field_style(mut v)
+    card(s, mut v, "keys", "Kind of keys", if s.emacs.on { "Chords such as C-x C-s, everywhere. Pause after C-x to see what follows" } else { "The usual ones, or those of Emacs" }) { mut v => choice(s, mut v, "keys", s.prefs.get("keys"), [("Usual", ""), ("Emacs", "emacs")]) }
     v.text_field("seek", "Find a command", s.setup.seek, .{ style: st }, { move e => .Typed { field: 1u32, edit: move e } })
     let all = if s.setup.seek.value.trim().is_empty() { let out: Vec<u64> = []; for i in 0..s.commands.len() { let c: view engine.Command = s.commands[i]; if s.keys_for(c).1 != "" { out.push(i) } }; for i in 0..s.commands.len() { if !s.commands[i].key.is_empty() && !s.commands[i].id.starts_with("caret.") && !out.contains(i) { out.push(i) } }; out } else { s.matches(s.setup.seek.value) }
     if all.is_empty() { title(s, mut v, "No command has that name") }
@@ -278,13 +279,23 @@ pub fn record_box(s: State, mut v: ui.View<Msg>) {
     let q = at(mut v, "place", std.num.max((v.width() - w) / 2.0, 0.0), std.num.max((v.height() - h) / 2.0, 0.0))
     let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(w, h) })
     words(mut v, "Press the keys for $name", 0.0, 18.0, w, 26.0, 15.0, s.ink(), STRONG, .Center)
-    if s.setup.keys.is_empty() { words(mut v, "Such as Ctrl+Alt+K", 0.0, 62.0, w, 24.0, 13.0, s.quiet(), THIN, .Center) } else { let k = keys_wide(mut v, s.setup.keys); keys_at(s, mut v, s.setup.keys, (w + k) / 2.0, 64.0) }
+    if s.setup.keys.is_empty() { words(mut v, if s.emacs.on { "Such as C-c k" } else { "Such as Ctrl+Alt+K" }, 0.0, 62.0, w, 24.0, 13.0, s.quiet(), THIN, .Center) } else { let k = keys_wide(mut v, s.setup.keys); keys_at(s, mut v, s.setup.keys, (w + k) / 2.0, 64.0) }
     words(mut v, if s.setup.clash.is_empty() { "Esc leaves it as it is" } else { s.setup.clash }, 10.0, 116.0, w - 20.0, 24.0, 12.5, if s.setup.clash.is_empty() { s.quiet() } else { s.accent() }, THIN, .Center)
     v.end(move b)
     v.end(move q)
     v.end(move g)
-    v.on_input() { move e => match e.kind { .Key { key, .. } => .Send(.Keyed { key, mods: e.mods }), .Down { .. } => .Send(.Set { what: "record", value: "" }), .Text { .. } | .Wheel { .. } => .Take, _ => .Pass } }
+    v.on_input() { move e => match e.kind { .Key { key, .. } => .Send(.Keyed { key, mods: e.mods }), .Text { text } if e.mods.opt || text.len() == 1u64 => .Send(.Keyed { key: .Char { ch: std.text.scalar_at(text, 0u64) }, mods: e.mods }), .Down { .. } => .Send(.Set { what: "record", value: "" }), .Text { .. } | .Wheel { .. } => .Take, _ => .Pass } }
     v.describe(0u8, "Press the keys for $name")
+}
+
+/// The same for Emacs keys, of which several may follow one another.
+pub fn State.record_chord(mut s: State, name: str) {
+    if name.is_empty() { return }
+    if name == "ESC" || name == "C-g" { s.record_keys("Esc"); return }
+    let first = s.setup.keys.is_empty() || !s.emacs.opens(s.setup.keys)
+    let keys = if first { name.clone() } else { "${s.setup.keys} $name" }
+    if s.emacs.opens(keys) { s.setup.keys = move keys; s.setup.clash = "And the next key"; return }
+    s.record_keys(keys)
 }
 
 /// Keys pressed for a command that is to get new ones.
@@ -296,13 +307,12 @@ pub fn State.record_keys(mut s: State, name: str) {
     s.setup.clash = ""
     let last = name.split("+")
     let one = last[last.len() - 1u64].clone()
-    let special = one.len() > 1u64 && one.starts_with("F")
+    let special = (one.len() > 1u64 && one.starts_with("F")) || emacs_way(name)
     if !name.contains("Ctrl+") && !name.contains("Alt+") && !special { s.setup.clash = "Add Ctrl or Alt, or it couldn't be typed any more"; s.setup.keys = ""; return }
-    if s.keys.lookup(name) is .Some(id) {
+    if (if s.emacs.on { s.emacs.map.lookup(name) } else { s.keys.lookup(name) }) is .Some(id) {
         if id == s.setup.record { s.setup.record = ""; s.setup.keys = ""; return }
         if !again {
-            let what = id.clone()
-            for c in s.commands { if c.id == id { what = c.label.clone() } }
+            let what = s.label_of(id)
             s.setup.clash = "$name is for $what now. Press it again to take it"
             return
         }

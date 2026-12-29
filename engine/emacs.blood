@@ -1,0 +1,257 @@
+/// What the Emacs keys do to the text: finding the edges of things, cutting up to them, and
+/// swapping them.
+namespace engine
+
+priv fn sign_at(t: str, i: u64) -> (u32, u64) { let d = std.text.decode_char(t, i); (layout.scalar(d), d.len) }
+
+/// Whether a character is part of a word in any script.
+priv fn wordy(c: u32) -> bool {
+    if c < 128u32 { return is_word(c.to_u8()) }
+    c != 0xa0u32 && !(c >= 0x2000u32 && c <= 0x206fu32) && !(c >= 0x3000u32 && c <= 0x303fu32) && (c == 0x17d7u32 || !(c >= 0x17d4u32 && c <= 0x17dau32))
+}
+
+priv fn stops(c: u32) -> bool { c == '.' || c == '!' || c == '?' || c == 0x17d4u32 || c == 0x17d5u32 || c == 0x3002u32 }
+priv fn closes(c: u32) -> bool { c == '"' || c == ')' || c == ']' || c == 39u32 || c == 0x201du32 || c == 0x2019u32 }
+priv fn empty_sign(c: u32) -> bool { c == ' ' || c == 9u32 || c == 0x200bu32 || c == 0xa0u32 }
+
+/// The end of the word from a place on, or the start of the one before it.
+pub fn Editor.word_edge(e: Editor, from: doc.Pos, back: bool) -> doc.Pos {
+    let p = from.para
+    let i = from.at
+    if back {
+        loop {
+            let t: view str = e.d.paras[p].text
+            while i > 0u64 { let k = std.text.floor_char_boundary(t, i - 1u64); if wordy(sign_at(t, k).0) { break }; i = k }
+            if i > 0u64 { break }
+            if p == 0u64 { return doc.Pos { para: 0u64, at: 0u64 } }
+            p -= 1u64
+            i = e.d.paras[p].text.len()
+        }
+        let t: view str = e.d.paras[p].text
+        if layout.khmer_word(t, i, true) is .Some(w) { return doc.Pos { para: p, at: w.0 } }
+        while i > 0u64 && layout.khmer_word(t, i, true) is .None { let k = std.text.floor_char_boundary(t, i - 1u64); if !wordy(sign_at(t, k).0) { break }; i = k }
+        return doc.Pos { para: p, at: i }
+    }
+    loop {
+        let t: view str = e.d.paras[p].text
+        while i < t.len() { let c = sign_at(t, i); if wordy(c.0) { break }; i += c.1 }
+        if i < t.len() { break }
+        if p + 1u64 >= e.d.paras.len() { return doc.Pos { para: p, at: i } }
+        p += 1u64
+        i = 0u64
+    }
+    let t: view str = e.d.paras[p].text
+    if layout.khmer_word(t, i, false) is .Some(w) { return doc.Pos { para: p, at: w.1 } }
+    while i < t.len() && layout.khmer_word(t, i, false) is .None { let c = sign_at(t, i); if !wordy(c.0) { break }; i += c.1 }
+    doc.Pos { para: p, at: i }
+}
+
+/// The end of the sentence from a place on, or the start of the one before it.
+pub fn Editor.sentence_edge(e: Editor, from: doc.Pos, back: bool) -> doc.Pos {
+    let p = from.para
+    let upto = from.at
+    if back {
+        while upto == 0u64 && p > 0u64 { p -= 1u64; upto = e.d.paras[p].text.len() }
+    } else { while upto == e.d.paras[p].text.len() && p + 1u64 < e.d.paras.len() { p += 1u64; upto = 0u64 } }
+    let t: view str = e.d.paras[p].text
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < t.len() {
+        let (c, n) = sign_at(t, i)
+        i += n
+        if !stops(c) { continue }
+        while i < t.len() && (stops(sign_at(t, i).0) || closes(sign_at(t, i).0)) { i += sign_at(t, i).1 }
+        // A dot inside a number or a name ends nothing.
+        if i < t.len() && !empty_sign(sign_at(t, i).0) && c < 128u32 { continue }
+        if !back && i > upto { return doc.Pos { para: p, at: i } }
+        while i < t.len() && empty_sign(sign_at(t, i).0) { i += sign_at(t, i).1 }
+        if back && i < upto { start = i }
+    }
+    doc.Pos { para: p, at: if back { start } else { t.len() } }
+}
+
+/// The end of the paragraph, or its start; from there, the next one's that has text.
+pub fn Editor.para_edge(e: Editor, from: doc.Pos, back: bool) -> doc.Pos {
+    let p = from.para
+    if back {
+        if from.at > 0u64 { return doc.Pos { para: p, at: 0u64 } }
+        while p > 0u64 { p -= 1u64; if !e.d.paras[p].text.is_empty() { break } }
+        return doc.Pos { para: p, at: 0u64 }
+    }
+    if from.at < e.d.paras[p].text.len() { return doc.Pos { para: p, at: e.d.paras[p].text.len() } }
+    while p + 1u64 < e.d.paras.len() { p += 1u64; if !e.d.paras[p].text.is_empty() { break } }
+    doc.Pos { para: p, at: e.d.paras[p].text.len() }
+}
+
+/// Where a cut to the end of the line ends: past the space it breaks at, or over the end of the paragraph.
+pub fn Editor.line_cut(e: Editor) -> doc.Pos {
+    let c = e.caret
+    let t = e.d.paras[c.para].text.len()
+    if c.at == t { return if c.para + 1u64 < e.d.paras.len() { doc.Pos { para: c.para + 1u64, at: 0u64 } } else { c } }
+    doc.Pos { para: c.para, at: std.num.min(e.l.lines[c.para].lines[e.caret_line()].to.to_u64(), t) }
+}
+
+/// The first character of the paragraph that isn't a space.
+pub fn Editor.first_sign(e: Editor) -> doc.Pos {
+    let t: view str = e.d.paras[e.caret.para].text
+    let i: u64 = 0u64
+    while i < t.len() && empty_sign(sign_at(t, i).0) { i += sign_at(t, i).1 }
+    doc.Pos { para: e.caret.para, at: i }
+}
+
+/// A place from before, on text there still is.
+pub fn Editor.settled(e: Editor, p: doc.Pos) -> doc.Pos {
+    let para = std.num.min(p.para, e.d.paras.len() - 1u64)
+    let t: view str = e.d.paras[para].text
+    doc.Pos { para, at: t.floor_char_boundary(std.num.min(p.at, t.len())) }
+}
+
+/// Cuts from the caret to a place and hands back what was there. Nothing goes over a cell's edge
+/// unless `wide`, for what was chosen by hand.
+pub fn Editor.sweep(mut e: Editor, to: doc.Pos, wide: bool) -> Option<Clip> {
+    let from = e.caret
+    if to == from { return .None }
+    if !wide && (e.d.paras[from.para].cell != e.d.paras[to.para].cell || e.beside_nested(std.num.min(from.para, to.para), std.num.max(from.para, to.para))) { return .None }
+    e.seal()
+    let (a, b) = if to.before(from) { (to, from) } else { (from, to) }
+    e.anchor = a
+    e.caret = b
+    let c = Clip { text: e.selected_text(), paras: e.copied() }
+    e.erase(false, false)
+    // Text that may not be changed is only copied.
+    if e.has_selection() { e.set_caret(from, false) }
+    e.seal()
+    .Some(move c)
+}
+
+/// Two things cut one after the other, as one.
+pub fn join_clips(a: Clip, b: Clip) -> Clip {
+    let out = Clip { text: "${a.text}${b.text}", paras: [] }
+    if a.paras.is_empty() || b.paras.is_empty() { return out }
+    for p in a.paras { if p.cell != 0u32 { return out } }
+    for p in b.paras { if p.cell != 0u32 { return out } }
+    for p in a.paras { out.paras.push(p.clone()) }
+    let n = out.paras.len() - 1u64
+    if out.paras[n].text.is_empty() { out.paras[n] = b.paras[0u64].clone() } else { doc.join(mut out.paras[n], b.paras[0u64]) }
+    for i in 1u64..b.paras.len() { out.paras.push(b.paras[i].clone()) }
+    out
+}
+
+/// Swaps two stretches of a paragraph, each keeping its look.
+priv fn Editor.swap_parts(mut e: Editor, para: u64, a: (u64, u64), b: (u64, u64)) {
+    if e.locked("text.insert") is .Some(_) || e.held_shut() is .Some(_) || e.holds_fast() { return }
+    e.seal()
+    let p = e.d.paras[para].clone()
+    let q = p.cut(0u64, a.0)
+    for x in [(b.0, b.1), (a.1, b.0), (a.0, a.1), (b.1, p.text.len())] { doc.join(mut q, p.cut(x.0, x.1)) }
+    q.props = p.props
+    q.rev = e.d.stamp()
+    let patch = e.d.swap(para, 1u64, [move q])
+    e.did(move patch)
+    e.set_caret(doc.Pos { para, at: b.1 }, false)
+}
+
+/// Swaps the characters on both sides of the caret, or the last two at the end of the text.
+pub fn Editor.swap_signs(mut e: Editor) {
+    let c = e.caret
+    let t = e.d.paras[c.para].text.clone()
+    let at = if c.at == t.len() && c.at > 0u64 { std.text.prev_grapheme(t, c.at) } else { c.at }
+    if at == 0u64 { return }
+    e.swap_parts(c.para, (std.text.prev_grapheme(t, at), at), (at, std.text.next_grapheme(t, at)))
+}
+
+/// Swaps the word at the caret with the one before it.
+pub fn Editor.swap_words(mut e: Editor) {
+    let end = e.word_edge(e.caret, false)
+    if end.para != e.caret.para { end = e.word_edge(doc.Pos { para: e.caret.para, at: e.d.paras[e.caret.para].text.len() }, true); end = e.word_edge(end, false) }
+    let b = e.word_edge(end, true)
+    let a = e.word_edge(b, true)
+    if a.para != b.para || a == b { a = b; end = e.word_edge(end, false); b = e.word_edge(end, true) }
+    let stop = e.word_edge(a, false)
+    if a.para != end.para || b.para != end.para || b.at < stop.at || a == b { return }
+    e.swap_parts(end.para, (a.at, stop.at), (b.at, end.at))
+}
+
+/// Takes away the spaces round the caret, or all but one.
+pub fn Editor.close_gap(mut e: Editor, one: bool) {
+    let c = e.caret
+    let (a, b) = (c.at, c.at)
+    {
+        let t: view str = e.d.paras[c.para].text
+        while a > 0u64 { let k = std.text.floor_char_boundary(t, a - 1u64); if !empty_sign(sign_at(t, k).0) { break }; a = k }
+        while b < t.len() && empty_sign(sign_at(t, b).0) { b += sign_at(t, b).1 }
+    }
+    e.set_caret(doc.Pos { para: c.para, at: a }, false)
+    e.set_caret(doc.Pos { para: c.para, at: b }, true)
+    if one { e.insert(" ") } else if a != b { e.erase(false, false) }
+}
+
+/// Joins the paragraph to the one before it, with one space between.
+pub fn Editor.join_up(mut e: Editor) {
+    let p = e.caret.para
+    if p == 0u64 || e.d.paras[p - 1u64].cell != e.d.paras[p].cell { return }
+    let n = e.undo.len()
+    e.set_caret(doc.Pos { para: p, at: 0u64 }, false)
+    e.erase(false, false)
+    let at = e.caret.at
+    if e.caret.para < p { e.close_gap(at > 0u64 && at < e.d.paras[p - 1u64].text.len()) }
+    if e.undo.len() > n { e.join_steps(e.undo.len() - n) }
+}
+
+/// Finds text from a place on, or the last that starts at it or before; before it if `past`.
+pub fn Editor.seek(mut e: Editor, text: str, case: bool, from: doc.Pos, back: bool, past: bool) -> Option<(doc.Pos, doc.Pos)> {
+    if text.is_empty() { return .None }
+    e.query = Query { text: text.clone(), case, word: false }
+    let n = e.d.paras.len()
+    let p = from.para
+    loop {
+        let got: Option<(u64, u64)> = .None
+        for h in e.hits(p) {
+            if back { if p < from.para || h.0 < from.at || (h.0 == from.at && !past) { got = .Some((h.0, h.1)) } } else if got is .None && (p > from.para || h.0 > from.at || (h.0 == from.at && !past)) { got = .Some((h.0, h.1)) }
+        }
+        if got is .Some(h) { return .Some((doc.Pos { para: p, at: h.0 }, doc.Pos { para: p, at: h.1 })) }
+        if back { if p == 0u64 { return .None }; p -= 1u64 } else { p += 1u64; if p >= n { return .None } }
+    }
+}
+
+/// Which one of the found texts starts at a place, and how many there are.
+pub fn Editor.found_of(e: Editor, at: doc.Pos) -> (u64, u64) {
+    let (k, n): (u64, u64) = (0u64, 0u64)
+    for p in 0..e.d.paras.len() { for h in e.hits(p) { n += 1u64; if p < at.para || (p == at.para && h.0 <= at.at) { k = n } } }
+    (k, n)
+}
+
+/// Where a page starts, counted from 0.
+pub fn Editor.page_start(e: Editor, n: u64) -> Option<doc.Pos> {
+    if n >= e.l.pages.len() || e.l.pages[n].slices.is_empty() { return .None }
+    let x = e.l.pages[n].slices[0u64]
+    .Some(doc.Pos { para: x.para.to_u64(), at: e.l.lines[x.para.to_u64()].lines[x.first.to_u64()].from.to_u64() })
+}
+
+/// Words of the text that go on from a beginning, those nearest before the caret first. Capitals
+/// don't matter; the beginning stays as it was typed.
+pub fn Editor.words_from(e: Editor, start: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if start.is_empty() { return out }
+    let low = start.lower()
+    // Only letters that stay as long in small are safe to cut at.
+    if low.len() != start.len() { return out }
+    let n = e.d.paras.len()
+    for k in 0..n {
+        let p = (e.caret.para + n - k) % n
+        let t: view str = e.d.paras[p].text
+        let here: Vec<str> = []
+        let i: u64 = 0u64
+        while i < t.len() {
+            let (c, w) = sign_at(t, i)
+            if !wordy(c) { i += w; continue }
+            let from = i
+            while i < t.len() && wordy(sign_at(t, i).0) { i += sign_at(t, i).1 }
+            if i - from > start.len() && t[from..i].lower().starts_with(low) { let x = "$start${t[from + start.len()..i]}"; here.push(move x) }
+        }
+        here.reverse()
+        for x in here { if !out.contains(x) { out.push(x.clone()) } }
+        if out.len() > 40u64 { break }
+    }
+    out
+}

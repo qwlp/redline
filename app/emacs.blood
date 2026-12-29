@@ -1,0 +1,1122 @@
+/// The Emacs keys: chords, numbers before a command, marks, what was cut, searching as it is
+/// typed, and macros. Fields and lists get theirs from `kit/ui/linux/emacs_keys.h`.
+namespace app
+
+extern service Keys {
+    fn mode(kind: u32) -> u32 = "redline_keys"
+}
+
+/// One line each: `keys|what it does|name|the command it is the shortcut of`. What it does is a
+/// command, or something done here; a command needs no name.
+priv const KEYMAP: str = "
+C-f|char+|Forward a letter
+C-b|char-|Back a letter
+M-f|word+|Forward a word
+M-b|word-|Back a word
+C-n|line+|Next line
+C-p|line-|Previous line
+C-a|line start|Start of the line|caret.home
+C-e|line end|End of the line|caret.end
+M-m|first|First letter of the paragraph
+M-a|sentence-|Back a sentence
+M-e|sentence+|Forward a sentence
+M-{|para-|Back a paragraph|caret.paraUp
+M-}|para+|Forward a paragraph|caret.paraDown
+C-<up>|para-|Back a paragraph
+C-<down>|para+|Forward a paragraph
+C-v|screen+|Next screen|caret.pageDown
+M-v|screen-|Previous screen|caret.pageUp
+<next>|screen+|Next screen
+<prior>|screen-|Previous screen
+C-M-v|other+|Scroll the other pane
+C-M-S-v|other-|Scroll the other pane back
+M-<|caret.docStart
+M->|caret.docEnd
+C-l|recenter|Bring the line to the middle
+M-r|window line|Middle, top or bottom line
+M-g g|edit.goto
+M-g M-g|edit.goto
+M-g n|review.spelling
+M-g h|view.navigationPane
+C-x [|page-|Previous page
+C-x ]|page+|Next page
+C-SPC|mark|Start selecting
+C-@|mark|Start selecting
+C-x C-x|swap mark|Go to the other end
+C-x h|select.all
+M-h|mark para|Select the paragraph|select.paragraph
+M-@|mark word|Select to the end of the word
+C-x C-p|mark page|Select the page
+C-x SPC|select.column
+C-d|erase+|Delete a letter
+DEL|erase-|Delete back
+C-S-DEL|kill para|Cut the paragraph
+M-d|kill word+|Cut a word
+M-DEL|kill word-|Cut a word back
+C-<backspace>|kill word-|Cut a word back
+C-k|kill line|Cut to the end of the line
+M-k|kill sentence+|Cut a sentence
+C-x DEL|kill sentence-|Cut a sentence back
+C-w|kill region|Cut|edit.cut
+M-w|copy|Copy|edit.copy
+C-y|yank|Paste|edit.paste
+M-y|yank pop|Paste what was cut before|edit.clipboardPane
+M-z|ask zap|Cut up to a letter
+C-t|swap signs|Swap two letters
+M-t|swap words|Swap two words
+C-x C-t|swap paras|Swap two paragraphs|para.moveUp
+M-u|case upper|Capitals
+M-l|case lower|Small letters
+M-c|case title|Capital first letter
+C-x C-u|region upper|Selection in capitals
+C-x C-l|region lower|Selection in small letters
+C-o|open line|New paragraph after the caret
+C-j|enter|New paragraph
+C-m|enter|New paragraph
+C-i|tab|Tab
+M-i|tab|Tab
+C-q|ask quote|Type the next key as it is
+M-\\|gap|Remove spaces here
+M-SPC|one space|Leave one space
+M-^|join|Join to the paragraph before
+M-/|finish|Finish the word
+C-/|edit.undo
+C-_|edit.undo
+C-z|edit.undo
+C-x u|edit.undo
+C-?|edit.redo
+M-_|edit.redo
+C-M-_|edit.redo
+C-x z|edit.repeat
+C-s|search+|Search|edit.find
+C-r|search-|Search back|edit.findPrevious
+C-M-s|edit.advancedFind
+M-%|edit.queryReplace||edit.replace
+C-M-%|edit.advancedFind
+M-x|tools.search
+C-x C-f|file.open
+C-x C-r|file.open
+C-x C-s|file.save
+C-x s|file.save
+C-x C-w|file.saveAs
+C-x C-e|file.exportPdf
+C-x k|file.close
+C-x C-c|leave|Close the window
+C-x b|view.switchWindows
+C-x C-b|view.switchWindows
+C-x <right>|view.nextTab
+C-x <left>|view.previousTab
+C-x o|other|Other pane
+C-x 0|only other|Close this pane
+C-x 1|only this|Close the other pane
+C-x 2|split|Split in two|view.split
+C-x 3|beside|Two side by side|view.sideBySide
+C-x 5 2|view.newWindow
+C-x 5 0|leave|Close the window
+C-x C-=|view.zoomIn
+C-x C-+|view.zoomIn
+C-x C--|view.zoomOut
+C-x C-0|view.zoom100
+C-x C-q|view.readMode
+C-x TAB|para.indent
+C-x =|where|Where the caret is
+M-=|review.wordCount
+M-$|review.spelling
+M-;|review.newComment
+C-x (|tape|Record keys
+C-x )|tape end|Stop recording
+C-x e|play|Play the keys
+<f3>|tape|Record keys
+<f4>|tape or play|Stop recording, or play
+C-x r SPC|ask point|Keep this place
+C-x r j|ask jump|Go to a kept place
+C-x r s|ask keep|Keep the selection
+C-x r i|ask put|Put in what was kept
+M-o b|format.bold
+M-o i|format.italic
+M-o u|format.underline
+M-o s|format.strikethrough
+M-o d|format.clear
+M-o c|para.alignCenter
+M-o l|para.alignLeft
+M-o r|para.alignRight
+M-o j|para.justify
+C-c b|format.bold
+C-c i|format.italic
+C-c u|format.underline
+C-c 0|para.normal
+C-c 1|para.heading1
+C-c 2|para.heading2
+C-c 3|para.heading3
+C-c -|para.bullets
+C-c .|insert.dateTime
+C-c t|insert.table
+C-c p|insert.picture
+C-c C-l|insert.link
+C-h k|ask describe|What a key does
+C-h b|tools.customizeKeyboard
+C-h a|tools.search
+C-h f|tools.search
+C-h x|tools.search
+"
+
+/// What the keys above that change nothing are, for documents only read.
+priv const HARMLESS: str = " mark copy first recenter where leave other split beside search+ search- "
+
+priv struct Bound { pub keys: str, pub act: str, pub name: str, pub of: str }
+
+priv fn keymap() -> Vec<Bound> {
+    let out: Vec<Bound> = []
+    for line in KEYMAP.split("\n") {
+        if line.is_empty() { continue }
+        let p = line.split("|")
+        out.push(Bound { keys: p[0u64].clone(), act: p[1u64].clone(), name: if p.len() > 2u64 { p[2u64].clone() } else { "" }, of: if p.len() > 3u64 { p[3u64].clone() } else { p[1u64].clone() } })
+    }
+    out
+}
+
+pub struct Stroke { pub key: ui.KeyIn, pub mods: ui.Mods, pub text: str }
+
+/// A search as it was after each letter, to go back to.
+pub struct Trail { pub text: str, pub anchor: doc.Pos, pub caret: doc.Pos, pub fail: bool, pub over: bool }
+
+pub struct Hunt { pub text: str = "", pub back: bool = false, pub fail: bool = false, pub over: bool = false, pub case: bool = false, pub from: doc.Pos, pub count: (u64, u64), pub trail: Vec<Trail> }
+
+/// Text being replaced one by one.
+pub struct Swap { pub text: str, pub with: str, pub done: u64 = 0u64, pub from: doc.Pos }
+
+pub struct Kept { pub at: Option<doc.Pos>, pub clip: engine.Clip }
+
+pub struct Emacs {
+    pub on: bool = false
+    pub map: Map<str, str>
+    /// The names of what isn't a command.
+    pub names: Map<str, str>
+    /// The keys of a chord so far, a number before the command, and what the next key answers.
+    pub pre: str = ""
+    pub arg: Option<i32> = .None
+    pub digits: bool = false
+    pub ask: str = ""
+    /// The keys that may follow are listed after a moment.
+    pub show: bool = false
+    pub turn: u64 = 0u64
+    /// Places marked, the newest last, in one text of one document.
+    pub marks: Vec<doc.Pos>
+    pub text_of: (u32, u32)
+    /// What the last key did and what this one does: cutting twice makes one piece.
+    pub last: str = ""
+    pub now: str = ""
+    pub again: u32 = 0u32
+    pub pick: u64 = 0u64
+    pub put: (doc.Pos, doc.Pos)
+    pub hunt: Option<Hunt> = .None
+    pub lately: str = ""
+    pub swap: Option<Swap> = .None
+    pub tape: Vec<Stroke>
+    pub taping: bool = false
+    pub playing: bool = false
+    pub kept: Map<str, Kept>
+    pub ends: Vec<str>
+    pub end: u64 = 0u64
+}
+
+pub fn Emacs.new() -> Emacs {
+    let zero = doc.Pos { para: 0u64, at: 0u64 }
+    Emacs { map: Map.new(), names: Map.new(), marks: [], text_of: (0u32, 0u32), put: (zero, zero), tape: [], kept: Map.new(), ends: [] }
+}
+
+/// Whether a shortcut is written the Emacs way.
+pub fn emacs_way(k: str) -> bool { k.starts_with("C-") || k.starts_with("M-") || k.starts_with("S-") || k.starts_with("<") || k == "DEL" }
+
+/// Takes up the keys, or puts them away. Commands show the ones they have.
+pub fn State.adopt_keys(mut s: State) {
+    s.emacs.on = s.prefs.get("keys") == "emacs"
+    let usual = all_commands()
+    for i in 0..std.num.min(usual.len(), s.commands.len()) { s.commands[i].key = usual[i].key.clone() }
+    s.emacs.map = Map.new()
+    s.emacs.names = Map.new()
+    if !s.emacs.on { s.emacs.pre = ""; s.emacs.arg = .None; s.emacs.ask = ""; s.emacs.hunt = .None; s.e.extending = false; return }
+    for b in keymap() {
+        s.emacs.map.insert(b.keys.clone(), b.act.clone())
+        if !b.name.is_empty() { s.emacs.names.insert(b.act.clone(), b.name.clone()) }
+    }
+    for x in s.prefs.all { if x.0.starts_with("key ") && emacs_way(x.0[4u64..x.0.len()]) { s.emacs.map.insert(x.0[4u64..x.0.len()].clone(), x.1.clone()) } }
+    let given: Map<str, str> = Map.new()
+    for b in keymap() { if given.lookup(b.of) is .None && (s.emacs.map.lookup(b.keys) ?? "") == b.act { given.insert(b.of.clone(), b.keys.clone()) } }
+    for i in 0..s.commands.len() {
+        if given.lookup(s.commands[i].id) is .Some(k) { s.commands[i].key = k.clone(); continue }
+        // The usual one stays if Emacs has no other use for it.
+        let k = s.commands[i].key.clone()
+        if !k.is_empty() && taken(k) { s.commands[i].key = "" }
+    }
+}
+
+/// Whether Emacs has a use for a usual shortcut.
+priv fn taken(k: str) -> bool {
+    if k == "F3" || k == "F4" { return true }
+    if !k.starts_with("Ctrl+") || k.contains("Shift+") || k.contains("Alt+") { return false }
+    let c = k[5u64..k.len()]
+    c.len() == 1u64 && c != "," || c == "Space"
+}
+
+/// A key as Emacs writes it.
+pub fn key_name(key: ui.KeyIn, mods: ui.Mods) -> str {
+    let letter = false
+    let name = match key {
+        .Char { ch } => { let low = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }; letter = low >= 97u32 && low <= 122u32; engine.from_code(low) ?? "" }
+        .F { n } => "<f$n>", .Left => "<left>", .Right => "<right>", .Up => "<up>", .Down => "<down>", .Enter => "RET", .Tab => "TAB", .Space => "SPC", .Escape => "ESC"
+        .Backspace => "DEL", .Delete => "<delete>", .Home => "<home>", .End => "<end>", .PageUp => "<prior>", .PageDown => "<next>", _ => ""
+    }
+    if name.is_empty() { return "" }
+    let plain = key is .Char { .. } && !letter
+    "${if mods.cmd || mods.ctrl { "C-" } else { "" }}${if mods.opt { "M-" } else { "" }}${if mods.shift && !plain { "S-" } else { "" }}$name"
+}
+
+/// Whether more keys follow these.
+pub fn Emacs.opens(m: Emacs, keys: str) -> bool {
+    if keys == "C-c" { return true }
+    let head = "$keys "
+    for (k, _) in m.map.entries() { if k.starts_with(head) { return true } }
+    false
+}
+
+/// How the window's keys come in: as usual, as they are, as plain keys for fields, or by the Latin
+/// letters for the rest of a chord.
+pub fn State.listen(s: State) needs { Keys } {
+    let m = s.emacs
+    let kind = if !m.on { 0u32 } else if !s.setup.record.is_empty() { 3u32 } else if m_quiet(s) { 2u32 } else if !m.pre.is_empty() || m.arg is .Some(_) || m.swap is .Some(_) || (!m.ask.is_empty() && m.ask != "quote" && m.ask != "zap") { 3u32 } else { 1u32 }
+    let _ = Keys.mode(kind)
+}
+
+/// Whether something is waiting for its next key.
+pub fn State.chording(s: State) -> bool { !s.emacs.pre.is_empty() || s.emacs.arg is .Some(_) || !s.emacs.ask.is_empty() || s.emacs.hunt is .Some(_) || s.emacs.swap is .Some(_) }
+
+pub fn State.label_of(s: State, act: str) -> str {
+    if s.emacs.names.lookup(act) is .Some(n) { return n.clone() }
+    for c in s.commands { if c.id == act { return c.label.clone() } }
+    act.clone()
+}
+
+priv fn State.drop_chord(mut s: State) { s.emacs.pre = ""; s.emacs.arg = .None; s.emacs.digits = false; s.emacs.show = false; s.emacs.ask = "" }
+
+/// Shows what may follow, if nothing does for a moment.
+priv fn State.await_key(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.emacs.turn += 1u64
+    s.status = ""
+    if !s.emacs.playing && !s.emacs.pre.is_empty() && !s.emacs.show { cmds.after(std.time.millis(650i64), .Chord { turn: s.emacs.turn }) }
+}
+
+/// Marks hold for one text only.
+priv fn State.same_text(mut s: State) {
+    let here = (s.no, s.e.active)
+    if s.emacs.text_of != here { s.emacs.text_of = here; s.emacs.marks.clear(); s.emacs.last = "" }
+}
+
+priv fn State.push_mark(mut s: State, p: doc.Pos) {
+    if s.emacs.marks.len() >= 16u64 { let _ = s.emacs.marks.remove(0u64) catch { _ => p } }
+    s.emacs.marks.push(p)
+}
+
+/// A press of the mouse ends whatever the keys had begun.
+pub fn State.click_away(mut s: State) {
+    if !s.emacs.on && s.emacs.swap is .None { return }
+    s.hunt_end(false)
+    s.end_swap()
+    s.drop_chord()
+    s.emacs.last = ""
+    s.e.extending = false
+}
+
+/// Lets go of what was selected, with the caret where it is.
+priv fn State.unmark(mut s: State) { s.e.extending = false; let c = s.e.caret; if s.e.has_selection() { s.e.set_caret(c, false) } }
+
+/// Keeps the marks on their text after it changed at the caret.
+priv fn State.shift_marks(mut s: State, was: doc.Pos, paras: u64, len: u64) {
+    let now = s.e.d.paras.len()
+    let long = s.e.d.paras[std.num.min(was.para, now - 1u64)].text.len()
+    for i in 0..s.emacs.marks.len() {
+        let m = s.emacs.marks[i]
+        if now != paras { if m.para > was.para { m.para = if now > paras { m.para + (now - paras) } else { m.para - std.num.min(paras - now, m.para) } } } else if m.para == was.para && m.at > was.at && long != len { m.at = if long > len { m.at + (long - len) } else { m.at - std.num.min(len - long, m.at) } }
+        s.emacs.marks[i] = s.e.settled(m)
+    }
+}
+
+/// A key over the pages. False if it does what it always does.
+pub fn State.emacs_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: ui.Cmds<Msg>) -> bool needs { ui.WindowHost } {
+    let name = key_name(key, mods)
+    if name.is_empty() { return false }
+    // Open lists take the keys that move.
+    if !s.touch.menu.is_empty() || !s.bar.drop.is_empty() {
+        let to: Option<ui.KeyIn> = match name { "C-n" | "C-s" => .Some(ui.KeyIn.Down), "C-p" | "C-r" => .Some(ui.KeyIn.Up), "C-g" => .Some(ui.KeyIn.Escape), "C-m" | "C-j" => .Some(ui.KeyIn.Enter), _ => .None }
+        if to is .Some(k) { return on_key(mut s, k, ui.Mods {}, host, mut cmds) }
+        return false
+    }
+    s.same_text()
+    if s.emacs.taping && !s.emacs.playing { s.emacs.tape.push(Stroke { key, mods, text: "" }) }
+    if s.emacs.swap is .Some(_) { s.swap_key(name); return true }
+    if !s.emacs.on { return false }
+    if s.emacs.hunt is .Some(_) && s.hunt_key(name, host) { return true }
+    s.feed_key(name, key, mods, host, mut cmds)
+}
+
+/// Letters typed over the pages. True if they were for a chord or a search.
+pub fn State.emacs_text(mut s: State, text: str, host: u64, mut cmds: ui.Cmds<Msg>) -> bool needs { ui.WindowHost } {
+    s.same_text()
+    if s.emacs.taping && !s.emacs.playing { s.emacs.tape.push(Stroke { key: .Space, mods: ui.Mods {}, text: text.clone() }) }
+    let name = if text == " " { "SPC" } else { text.clone() }
+    if s.emacs.swap is .Some(_) { s.swap_key(name); return true }
+    if !s.emacs.on { return false }
+    if s.emacs.hunt is .Some(_) { s.hunt_add(text); return true }
+    if !s.emacs.ask.is_empty() || !s.emacs.pre.is_empty() { let _ = s.feed_key(name, .Space, ui.Mods {}, host, mut cmds); return true }
+    if s.emacs.arg is .Some(n) {
+        let b = text.byte(0u64)
+        if text.len() == 1u64 && ((b >= '0' && b <= '9') || (b == '-' && !s.emacs.digits && n >= 0i32)) { s.count_on(b); return true }
+        s.drop_chord()
+        s.unmark()
+        // The last one is typed as usual.
+        for _ in 1i32..std.num.min(n, 2000i32) { s.e.type_text(text) }
+        if n < 1i32 { return true }
+    }
+    if s.e.extending { s.unmark() }
+    s.emacs.last = ""
+    false
+}
+
+priv fn State.count_on(mut s: State, b: u8) {
+    if b == '-' { s.emacs.arg = .Some(-1i32); s.emacs.digits = false; return }
+    let d = (b - 48u8).to_i32()
+    let was = s.emacs.arg ?? 0i32
+    s.emacs.arg = .Some(if s.emacs.digits { std.num.clamp(was * 10i32 + (if was < 0i32 { 0i32 - d } else { d }), -10000i32, 10000i32) } else if was < 0i32 { 0i32 - d } else { d })
+    s.emacs.digits = true
+}
+
+priv fn State.feed_key(mut s: State, name: str, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: ui.Cmds<Msg>) -> bool needs { ui.WindowHost } {
+    if !s.emacs.ask.is_empty() && s.emacs.ask != "describe" { s.answer_key(name); return true }
+    let name = name.clone()
+    if name == "C-g" {
+        let busy = s.chording()
+        s.drop_chord()
+        s.emacs.last = ""
+        if busy { s.status = "Stopped"; return true }
+        if s.emacs.taping { s.emacs.taping = false; s.emacs.tape.clear(); s.status = "Stopped recording"; return true }
+        if s.e.extending || s.e.has_selection() { s.unmark(); s.status = ""; return true }
+        s.status = ""
+        let _ = on_key(mut s, .Escape, ui.Mods {}, host, mut cmds)
+        return true
+    }
+    // Esc closes what is open, and otherwise stands for Alt with the next key.
+    if name == "ESC" {
+        if s.emacs.pre == "ESC" { s.drop_chord(); return true }
+        if s.emacs.pre.is_empty() && s.emacs.ask.is_empty() && s.emacs.arg is .None {
+            if s.e.extending || s.e.has_selection() { s.unmark(); return true }
+            let was = s.emacs.on
+            s.emacs.on = false
+            let done = on_key(mut s, key, mods, host, mut cmds)
+            s.emacs.on = was
+            if done { return true }
+        }
+        if s.emacs.pre.is_empty() { s.emacs.pre = "ESC"; s.await_key(mut cmds); return true }
+    }
+    if s.emacs.pre == "ESC" { s.emacs.pre = ""; if !name.contains("M-") { name = if name.starts_with("C-") { "C-M-${name[2u64..name.len()]}" } else { "M-$name" } } }
+    let asked = s.emacs.ask == "describe"
+    if s.emacs.pre.is_empty() && !asked {
+        if name == "C-u" {
+            // Again is four times as many; after a number it only ends it.
+            if !s.emacs.digits { s.emacs.arg = .Some(std.num.clamp((s.emacs.arg ?? 1i32) * 4i32, -10000i32, 10000i32)) }
+            s.await_key(mut cmds)
+            return true
+        }
+        let last = name.byte(name.len() - 1u64)
+        if (name.starts_with("C-") || name.starts_with("M-")) && (last == '-' || (last >= '0' && last <= '9')) && (name.len() == 3u64 || (name.len() == 5u64 && name.starts_with("C-M-"))) {
+            s.count_on(last)
+            s.await_key(mut cmds)
+            return true
+        }
+    }
+    let keys = if s.emacs.pre.is_empty() { name.clone() } else { "${s.emacs.pre} $name" }
+    let shift = false
+    let act = s.emacs.map.lookup(keys)
+    if act is .None && name.contains("S-") {
+        let plain = name.replace("S-", "")
+        let k = if s.emacs.pre.is_empty() { move plain } else { "${s.emacs.pre} $plain" }
+        if s.emacs.map.lookup(k) is .Some(_) || s.emacs.opens(k) { shift = true; act = s.emacs.map.lookup(k); keys = move k }
+    }
+    let Some(what) = act else {
+        if s.emacs.opens(keys) { s.emacs.pre = move keys; s.await_key(mut cmds); return true }
+        // Asking for help in the middle of a chord lists what may follow.
+        if !s.emacs.pre.is_empty() && name == "C-h" { s.emacs.show = true; return true }
+        let lone = s.emacs.pre.is_empty() && !asked
+        s.drop_chord()
+        if !lone { s.status = "$keys does nothing"; return true }
+        s.emacs.last = ""
+        if s.e.extending && key is .Enter | .Space | .Tab { s.unmark() }
+        return false
+    }
+    let what = what.clone()
+    if asked { s.drop_chord(); s.status = "$keys: ${s.label_of(what)}"; return true }
+    let arg = s.emacs.arg
+    s.drop_chord()
+    s.run_keys(what, arg, shift, host, mut cmds)
+    true
+}
+
+/// Does what keys stand for, and sees to what goes with every command.
+priv fn State.run_keys(mut s: State, what: str, arg: Option<i32>, shift: bool, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    if s.mode() is .Read && !what.contains(".") && !HARMLESS.contains(" $what ") && !((what.ends_with("+") || what.ends_with("-") || what.starts_with("line ") || what.starts_with("mark") || what.starts_with("only") || what == "swap mark" || what == "window line") && !what.starts_with("kill") && !what.starts_with("erase")) { s.status = "Reading. Esc goes back to editing"; return }
+    s.emacs.now = ""
+    if s.status != "" && s.tally.said == s.status { s.status = "" }
+    let (mark, was, paras) = (s.changes(), s.e.range().0, s.e.d.paras.len())
+    let len = s.e.d.paras[was.para].text.len()
+    let no = s.no
+    if what.contains(".") {
+        let n = arg ?? 1i32
+        if what == "caret.docStart" || what == "caret.docEnd" {
+            if !s.e.extending && !shift { let c = s.e.caret; s.push_mark(c) }
+            s.settle_point(shift)
+            s.e.travel(if what == "caret.docStart" { .DocStart } else { .DocEnd }, shift)
+        } else if what == "edit.undo" || what == "edit.redo" {
+            s.unmark()
+            for _ in 0i32..std.num.clamp(n, 1i32, 200i32) { if what == "edit.undo" { s.e.undo_once() } else { s.e.redo_once() } }
+            let c = s.e.caret
+            s.e.set_caret(c, false)
+        } else { start_command(mut s, what, host, mut cmds) }
+    } else { s.act(what, arg, shift, host, mut cmds) }
+    s.emacs.last = s.emacs.now.clone()
+    if s.no == no && s.changes() != mark {
+        if s.e.extending { s.unmark() }
+        s.shift_marks(was, paras, len)
+    }
+}
+
+/// Differs once anything in the text did, wherever the caret is.
+priv fn State.changes(s: State) -> (u64, u64, u64) { (s.e.d.next_rev, s.e.undo.len(), s.e.redo.len()) }
+
+/// Moving starts from the caret, not from the edge of what is selected.
+priv fn State.settle_point(mut s: State, shift: bool) { if !shift && !s.e.extending && s.e.has_selection() { let c = s.e.caret; s.e.set_caret(c, false) } }
+
+priv fn State.go_to(mut s: State, p: doc.Pos, shift: bool) {
+    s.e.seal()
+    let on = shift || s.e.extending
+    s.e.set_caret(p, on)
+    if on { s.e.take_cells() }
+}
+
+/// The place some words, sentences or paragraphs away.
+priv fn State.away(s: State, unit: str, back: bool, n: i32) -> doc.Pos {
+    let p = s.e.caret
+    for _ in 0i32..std.num.min(n, 2000i32) { p = match unit { "word" => s.e.word_edge(p, back), "sentence" => s.e.sentence_edge(p, back), _ => s.e.para_edge(p, back) } }
+    p
+}
+
+priv fn State.act(mut s: State, what: str, arg: Option<i32>, shift: bool, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    let n = arg ?? 1i32
+    let times = std.num.clamp(if n < 0i32 { 0i32 - n } else { n }, 0i32, 2000i32)
+    // What has a direction goes the other way for a number below zero.
+    let back = what.ends_with("-") != (n < 0i32)
+    let bare = if what.ends_with("+") || what.ends_with("-") { what[0u64..what.len() - 1u64].clone() } else { what.clone() }
+    match bare {
+        "char" | "line" => {
+            s.settle_point(shift)
+            let m: engine.Move = if bare == "char" { if back { .Left } else { .Right } } else if back { .Up } else { .Down }
+            for _ in 0i32..times { s.e.travel(m, shift) }
+        }
+        "word" | "sentence" | "para" => { let p = s.away(bare, back, times); s.go_to(p, shift) }
+        "line start" | "line end" => { s.settle_point(shift); s.e.travel(if bare == "line start" { .LineStart } else { .LineEnd }, shift) }
+        "first" => { let p = s.e.first_sign(); s.go_to(p, shift) }
+        "screen" => { if arg is .Some(_) { s.settle_point(shift); for _ in 0i32..times { s.e.travel(if back { .Up } else { .Down }, shift) } } else { s.turn_screen(back, shift) } }
+        "other" if what == "other" => { if s.shows_beside() && !s.beside.ghost { s.go_beside() } else if s.panes.split { let low = s.panes.low; s.use_pane(!low) } else { s.status = "There is only one pane" } }
+        "other" => {
+            let by = (s.view_h - 60.0) * (if back { -1.0 } else { 1.0 }) + 0.37
+            if s.shows_beside() { s.roll_beside(by, false) } else if s.panes.split { s.panes.other = std.num.clamp(s.panes.other + by, 0.0, s.max_scroll()) } else { s.status = "There is only one pane" }
+        }
+        "page" => {
+            let k = s.e.caret_place().0
+            let to = if back { k - std.num.min(k, times.to_i64().to_u64()) } else { std.num.min(k + times.to_i64().to_u64(), s.page_count() - 1u64) }
+            if s.e.active == 0u32 { if s.e.page_start(to) is .Some(p) { let c = s.e.caret; s.push_mark(c); s.go_to(p, shift) } }
+        }
+        "recenter" => {
+            s.emacs.again = if s.emacs.last == "recenter" { (s.emacs.again + 1u32) % 3u32 } else { 0u32 }
+            let r = s.caret_rect().1
+            s.roll_to(r.y - s.stop_line(r.h))
+            s.emacs.now = "recenter"
+        }
+        "window line" => {
+            s.emacs.again = if s.emacs.last == "window line" { (s.emacs.again + 1u32) % 3u32 } else { 0u32 }
+            s.settle_point(shift)
+            let want = s.stop_line(s.caret_rect().1.h)
+            for _ in 0..300u64 {
+                let r = s.caret_rect().1
+                if std.f32.abs(r.y - want) <= r.h * 0.7 { break }
+                let (c, up) = (s.e.caret, r.y > want)
+                s.e.travel(if up { .Up } else { .Down }, shift)
+                let y = s.caret_rect().1.y
+                if s.e.caret == c || (y > want) != up { break }
+            }
+            s.emacs.now = "window line"
+        }
+        "mark" => {
+            let c = s.e.caret
+            if arg is .Some(_) {
+                let Some(p) = s.emacs.marks.try_pop() else { s.status = "Nothing is marked"; return }
+                s.unmark()
+                s.emacs.marks.reverse()
+                s.emacs.marks.push(c)
+                s.emacs.marks.reverse()
+                let to = s.e.settled(p)
+                s.e.set_caret(to, false)
+            } else if s.e.extending && s.e.anchor == c { s.unmark() } else { s.e.set_caret(c, false); s.push_mark(c); s.e.extending = true; s.emacs.now = "mark" }
+        }
+        "swap mark" => {
+            let (a, c) = (s.e.anchor, s.e.caret)
+            if a == c { let Some(p) = s.emacs.marks.try_pop() else { s.status = "Nothing is marked"; return }; a = s.e.settled(p); s.push_mark(c) }
+            s.e.set_caret(c, false)
+            s.e.set_caret(a, true)
+            s.e.extending = true
+        }
+        "mark word" => {
+            let c = s.e.caret
+            let to = s.e.word_edge(if s.e.has_selection() { s.e.anchor } else { c }, false)
+            s.e.anchor = to
+            s.e.extending = true
+        }
+        "mark para" => {
+            let c = s.e.caret
+            let from = if s.emacs.last == "mark para" { s.e.anchor } else { s.push_mark(c); c }
+            let end = s.e.para_edge(doc.Pos { para: from.para, at: from.at }, false)
+            if s.emacs.last != "mark para" { end = doc.Pos { para: c.para, at: s.e.d.paras[c.para].text.len() }; s.e.set_caret(doc.Pos { para: c.para, at: 0u64 }, false) }
+            s.e.anchor = end
+            s.e.extending = true
+            s.emacs.now = "mark para"
+        }
+        "mark page" => {
+            let k = s.e.caret_place().0
+            if s.e.active == 0u32 && s.e.page_start(k) is .Some(p) {
+                let last = s.e.d.paras.len() - 1u64
+                let end = s.e.page_start(k + 1u64) ?? doc.Pos { para: last, at: s.e.d.paras[last].text.len() }
+                let c = s.e.caret
+                s.push_mark(c)
+                s.e.set_caret(end, false)
+                s.e.set_caret(p, true)
+                s.e.extending = true
+            }
+        }
+        "erase" => { if s.e.has_selection() { s.e.erase(!back, false) } else if arg is .Some(_) { for _ in 0i32..times { s.kill_to_side(back, host) } } else { s.e.erase(!back, false) } }
+        "kill word" | "kill sentence" => { s.unmark(); let to = s.away(bare[5u64..bare.len()], back, times); s.kill(to, false, host) }
+        "kill line" => {
+            s.unmark()
+            if arg is .Some(0i32) { let c = s.e.caret; s.e.travel(.LineStart, false); let to = s.e.caret; s.e.set_caret(c, false); s.kill(to, false, host) } else { for _ in 0i32..times { let to = s.e.line_cut(); s.kill(to, false, host); s.emacs.last = s.emacs.now.clone() } }
+        }
+        "kill para" => {
+            let p = s.e.caret.para
+            s.e.set_caret(doc.Pos { para: p, at: 0u64 }, false)
+            let end = s.e.d.paras[p].text.len()
+            let next = p + 1u64 < s.e.d.paras.len() && s.e.d.paras[p + 1u64].cell == s.e.d.paras[p].cell
+            s.kill(if next { doc.Pos { para: p + 1u64, at: 0u64 } } else { doc.Pos { para: p, at: end } }, false, host)
+        }
+        "kill region" | "copy" => {
+            let block = s.e.block_mode
+            s.e.extending = false
+            if !s.e.has_selection() { s.status = "Nothing is selected"; return }
+            if bare == "copy" && !block && s.e.chosen_object() is .None {
+                s.e.clip = engine.Clip { text: s.e.selected_text(), paras: s.e.copied() }
+                s.keep_clip()
+                let _ = ui.WindowHost.clipboard_write(host, std.bytes.of_str(s.e.clip.text))
+                s.unmark()
+            } else if bare == "copy" || block || s.e.chosen_object() is .Some(_) {
+                if s.perform(if bare == "copy" { "edit.copy" } else { "edit.cut" }, engine.Args.none(), host) is .Err(m) { s.status = move m; return }
+                if bare == "copy" { s.e.block_mode = false; s.unmark() }
+            } else { let to = s.e.anchor; s.kill(to, true, host) }
+        }
+        "yank" => s.yank(arg, host)
+        "yank pop" => {
+            if s.emacs.last != "yank" { start_command(mut s, "edit.clipboardPane", host, mut cmds); return }
+            let k = s.clips.len()
+            if k < 2u64 { s.emacs.now = "yank"; s.status = "Nothing else was cut"; return }
+            s.emacs.pick = (s.emacs.pick + k - 1u64) % k
+            let (a, b) = s.emacs.put
+            s.e.set_caret(a, false)
+            s.e.set_caret(b, true)
+            s.lay_down(a)
+        }
+        "ask zap" | "ask quote" | "ask describe" | "ask point" | "ask jump" | "ask keep" | "ask put" => { s.emacs.ask = bare[4u64..bare.len()].clone(); s.emacs.arg = arg }
+        "swap signs" => { s.unmark(); s.e.swap_signs() }
+        "swap words" => { s.unmark(); s.e.swap_words() }
+        "swap paras" => {
+            s.unmark()
+            let (p, len) = (s.e.caret.para, s.e.d.paras.len())
+            if s.e.run("para.moveUp", engine.Args.none()) is .Err(m) { s.status = move m; return }
+            s.e.set_caret(if p + 1u64 < len { doc.Pos { para: p + 1u64, at: 0u64 } } else { doc.Pos { para: p, at: s.e.d.paras[p].text.len() } }, false)
+        }
+        "case upper" | "case lower" | "case title" => {
+            s.unmark()
+            let how = bare[5u64..bare.len()].clone()
+            let c = s.e.caret
+            let to = s.away("word", back, times)
+            s.e.set_caret(if back { to } else { c }, false)
+            s.e.set_caret(if back { c } else { to }, true)
+            if s.e.has_selection() && s.e.run("format.changeCase", engine.Args.none().with("to", how)) is .Err(m) { s.status = move m }
+            let end = s.e.settled(if back { c } else { to })
+            s.e.set_caret(end, false)
+        }
+        "region upper" | "region lower" => {
+            s.e.extending = false
+            if !s.e.has_selection() { s.status = "Nothing is selected"; return }
+            let how = bare[7u64..bare.len()].clone()
+            if s.e.run("format.changeCase", engine.Args.none().with("to", how)) is .Err(m) { s.status = move m }
+            s.unmark()
+        }
+        "open line" => { s.unmark(); let c = s.e.caret; for _ in 0i32..times { s.e.insert("\n") }; s.e.set_caret(c, false) }
+        "enter" => { s.unmark(); for _ in 0i32..times { s.e.new_paragraph() } }
+        "tab" => { let _ = on_key(mut s, .Tab, ui.Mods {}, host, mut cmds) }
+        "gap" => { s.unmark(); s.e.close_gap(false) }
+        "one space" => { s.unmark(); s.e.close_gap(true) }
+        "join" => { s.unmark(); s.e.join_up() }
+        "finish" => s.finish_from()
+        "search" => {
+            let from = s.e.caret
+            s.unmark()
+            s.emacs.hunt = .Some(Hunt { back, from, count: (0u64, 0u64), trail: [] })
+        }
+        "leave" => s.leave(mut cmds)
+        "only this" | "only other" => {
+            if s.shows_beside() && !s.beside.ghost { if bare == "only other" { s.go_beside() }; s.close_beside() } else if s.panes.split {
+                if bare == "only other" { let low = s.panes.low; s.use_pane(!low) }
+                s.status = match s.perform("view.split", engine.Args.none(), host) { .Ok(m) => m, .Err(m) => m }
+            } else { s.status = "There is only one pane" }
+        }
+        "split" | "beside" => { if !(if bare == "split" { s.panes.split } else { s.shows_beside() }) { start_command(mut s, if bare == "split" { "view.split" } else { "view.sideBySide" }, host, mut cmds) } }
+        "where" => {
+            let c = s.e.caret
+            let t: view str = s.e.d.paras[c.para].text
+            let sign = if c.at < t.len() { let d = std.text.decode_char(t, c.at); let u = layout.scalar(d); "${engine.from_code(u) ?? "?"} (character $u). " } else { "" }
+            s.status = "${sign}Paragraph ${c.para + 1u64} of ${s.e.d.paras.len()}, page ${s.e.caret_place().0 + 1u64} of ${s.page_count()}"
+        }
+        "tape" => { if s.emacs.taping { s.status = "Already recording" } else { s.emacs.tape.clear(); s.emacs.taping = true; s.status = "Recording keys. F4 stops" } }
+        "tape end" => s.end_tape(2u64)
+        "tape or play" => if s.emacs.taping { s.end_tape(1u64) } else { s.play(times, host, mut cmds) }
+        "play" => s.play(times, host, mut cmds)
+        _ => s.status = "$what isn't known"
+    }
+}
+
+/// The middle, top or bottom of the pages in view, for a line of a height.
+priv fn State.stop_line(s: State, h: f32) -> f32 { match s.emacs.again { 0u32 => (s.view_h - h) / 2.0, 1u32 => h, _ => s.view_h - h * 2.0 } }
+
+/// Moves on by what is in view, less two lines, and leaves the caret where it was in the window.
+priv fn State.turn_screen(mut s: State, back: bool, shift: bool) {
+    s.settle_point(shift)
+    let from = s.caret_rect().1
+    let far = std.num.max(s.view_h - from.h * 2.5, from.h)
+    let to = from.y
+    for _ in 0..400u64 {
+        let c = s.e.caret
+        s.e.travel(if back { .Up } else { .Down }, shift)
+        to = s.caret_rect().1.y
+        if s.e.caret == c || std.f32.abs(to - from.y) >= far { break }
+    }
+    s.roll_to(to - from.y)
+}
+
+// Cutting and pasting
+
+priv fn State.kill_to_side(mut s: State, back: bool, host: u64) needs { ui.WindowHost } {
+    let c = s.e.caret
+    s.e.travel(if back { .Left } else { .Right }, false)
+    let to = s.e.caret
+    s.e.set_caret(c, false)
+    s.kill(to, false, host)
+    s.emacs.last = s.emacs.now.clone()
+}
+
+/// Cuts up to a place. Cuts in a row are kept as one, and go to the clipboard too.
+priv fn State.kill(mut s: State, to: doc.Pos, wide: bool, host: u64) needs { ui.WindowHost } {
+    if s.e.locked("text.delete") is .Some(why) { s.status = move why; return }
+    let back = to.before(s.e.caret)
+    let Some(piece) = s.e.sweep(to, wide) else { return }
+    let n = s.clips.len()
+    if s.emacs.last == "kill" && n > 0u64 {
+        let all = if back { engine.join_clips(piece, s.clips[n - 1u64]) } else { engine.join_clips(s.clips[n - 1u64], piece) }
+        s.clips[n - 1u64] = engine.Clip { text: all.text.clone(), paras: all.paras.clone() }
+        s.e.clip = move all
+    } else { s.e.clip = move piece; s.keep_clip() }
+    let _ = ui.WindowHost.clipboard_write(host, std.bytes.of_str(s.e.clip.text))
+    s.emacs.now = "kill"
+}
+
+priv fn State.yank(mut s: State, arg: Option<i32>, host: u64) needs { ui.WindowHost } {
+    if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }
+    // What another program copied since comes first.
+    let t = clip_text(host)
+    let n = s.clips.len()
+    if !t.is_empty() && (n == 0u64 || s.clips[n - 1u64].text != t) { s.e.clip = engine.Clip { text: t.clone(), paras: [] }; s.keep_clip(); n = s.clips.len() }
+    if n == 0u64 { s.status = "Nothing was cut or copied"; return }
+    s.unmark()
+    let nth = std.num.clamp(arg ?? 1i32, 1i32, 24i32).to_i64().to_u64()
+    s.emacs.pick = n - 1u64 - (nth - 1u64) % n
+    let from = s.e.caret
+    s.push_mark(from)
+    s.lay_down(from)
+}
+
+/// Pastes the piece that is picked, at the caret or over what is selected.
+priv fn State.lay_down(mut s: State, from: doc.Pos) {
+    let k = s.emacs.pick
+    let (text, paras) = (s.clips[k].text.clone(), s.clips[k].paras.clone())
+    s.e.clip = engine.Clip { text: text.clone(), paras: move paras }
+    s.e.paste(text, false)
+    s.typed.push(text)
+    s.emacs.put = (from, s.e.caret)
+    s.emacs.now = "yank"
+}
+
+/// Finishes the word before the caret from others in the text; again takes the next.
+priv fn State.finish_from(mut s: State) {
+    s.unmark()
+    let c = s.e.caret
+    if s.emacs.last != "finish" {
+        let from = s.e.word_edge(c, true)
+        if from.para != c.para || from.at == c.at || s.e.word_edge(from, false).at < c.at { s.status = "No word to finish"; return }
+        let start = s.e.d.paras[c.para].text[from.at..c.at].clone()
+        s.emacs.ends = s.e.words_from(start)
+        s.emacs.ends.push(start)
+        s.emacs.end = 0u64
+        s.emacs.put = (from, c)
+    } else { s.emacs.end = (s.emacs.end + 1u64) % s.emacs.ends.len() }
+    if s.emacs.ends.len() < 2u64 { s.status = "No other word starts like that"; return }
+    let w = s.emacs.ends[s.emacs.end].clone()
+    let from = s.emacs.put.0
+    s.e.set_caret(from, false)
+    s.e.set_caret(c, true)
+    s.e.insert(w)
+    s.e.seal()
+    s.emacs.now = "finish"
+}
+
+/// The key that was asked for.
+priv fn State.answer_key(mut s: State, name: str) {
+    let ask = s.emacs.ask.clone()
+    let n = s.emacs.arg ?? 1i32
+    s.drop_chord()
+    if name == "C-g" || name == "ESC" { s.status = "Stopped"; return }
+    let sign = match name { "SPC" => " ", "RET" => "\n", "TAB" => "\t", _ => name.clone() }
+    match ask {
+        "quote" => { if sign.contains("-") && sign.len() > 1u64 || sign.starts_with("<") && sign.len() > 1u64 { s.status = "That key types nothing"; return }; s.unmark(); for _ in 0i32..std.num.clamp(n, 1i32, 2000i32) { s.e.insert(sign) }; s.typed.push(sign) }
+        "zap" => {
+            let c = s.e.caret
+            s.unmark()
+            let hit = s.e.seek(sign, false, c, n < 0i32, n < 0i32)
+            for _ in 1i32..std.num.clamp(n, 1i32, 200i32) { if hit is .Some(h) { hit = s.e.seek(sign, false, h.1, false, false) } }
+            let Some(h) = hit else { s.status = "There is no $sign further on"; return }
+            s.emacs.now = "zap"
+            s.emacs.put = (c, if n < 0i32 { h.0 } else { h.1 })
+        }
+        "point" => { let at = s.e.caret; s.emacs.kept.insert(name.clone(), Kept { at: .Some(at), clip: engine.Clip { text: "", paras: [] } }); s.status = "This place is kept as $name" }
+        "keep" => {
+            if !s.e.has_selection() { s.status = "Nothing is selected"; return }
+            let c = engine.Clip { text: s.e.selected_text(), paras: s.e.copied() }
+            s.emacs.kept.insert(name.clone(), Kept { at: .None, clip: move c })
+            s.unmark()
+            s.status = "Kept as $name"
+        }
+        "jump" => { let at: Option<doc.Pos> = if s.emacs.kept.lookup(name) is .Some(k) { k.at } else { .None }; if at is .Some(p) { let c = s.e.caret; s.push_mark(c); s.unmark(); let to = s.e.settled(p); s.e.set_caret(to, false) } else { s.status = "No place is kept as $name" } }
+        _ => {
+            let c = if s.emacs.kept.lookup(name) is .Some(k) { engine.Clip { text: k.clip.text.clone(), paras: k.clip.paras.clone() } } else { engine.Clip { text: "", paras: [] } }
+            if c.text.is_empty() { s.status = "No text is kept as $name"; return }
+            let t = c.text.clone()
+            s.unmark()
+            s.e.clip = move c
+            s.e.paste(t, false)
+            s.typed.push(t)
+        }
+    }
+}
+
+/// Cutting up to a letter needs the clipboard, which the answer hasn't got.
+pub fn State.after_answer(mut s: State, host: u64) needs { ui.WindowHost } {
+    if s.emacs.now != "zap" { return }
+    s.emacs.now = ""
+    let to = s.emacs.put.1
+    s.kill(to, false, host)
+    s.emacs.last = s.emacs.now.clone()
+}
+
+// Searching as it is typed
+
+priv fn State.hunt_from(mut s: State, move h: Hunt, from: doc.Pos, past: bool) {
+    let big = h.text.lower() != h.text
+    let got = s.e.seek(h.text, h.case || big, from, h.back, past)
+    h.fail = got is .None
+    if got is .Some(x) {
+        // The caret is at the end the search moves to.
+        s.e.set_caret(if h.back { x.1 } else { x.0 }, false)
+        s.e.set_caret(if h.back { x.0 } else { x.1 }, true)
+        h.count = s.e.found_of(x.0)
+    } else { h.count = (0u64, 0u64) }
+    s.emacs.hunt = .Some(move h)
+}
+
+priv fn State.leave_trail(s: State, mut h: Hunt) { h.trail.push(Trail { text: h.text.clone(), anchor: s.e.anchor, caret: s.e.caret, fail: h.fail, over: h.over }) }
+
+priv fn State.hunt_add(mut s: State, text: str) {
+    let Some(h) = std.mem.replace(mut s.emacs.hunt, .None) else { return }
+    s.leave_trail(mut h)
+    h.text.push(text)
+    s.typed.push(text)
+    let from = if s.e.has_selection() { s.e.range().0 } else { s.e.caret }
+    s.hunt_from(move h, from, false)
+}
+
+/// Ends the search where it is, or puts the caret back.
+priv fn State.hunt_end(mut s: State, back: bool) {
+    let Some(h) = std.mem.replace(mut s.emacs.hunt, .None) else { return }
+    if !h.text.is_empty() { s.emacs.lately = h.text.clone() }
+    let to = if back { s.e.settled(h.from) } else { s.e.caret }
+    if !back && to != h.from { s.push_mark(h.from) }
+    s.e.set_caret(to, false)
+}
+
+/// A key while searching. False if it ends the search and does what it always does.
+priv fn State.hunt_key(mut s: State, name: str, host: u64) -> bool needs { ui.WindowHost } {
+    match name {
+        "SPC" => s.hunt_add(" ")
+        "C-s" | "C-r" => {
+            let Some(h) = std.mem.replace(mut s.emacs.hunt, .None) else { return true }
+            let back = name == "C-r"
+            if h.text.is_empty() {
+                h.back = back
+                h.text = s.emacs.lately.clone()
+                if h.text.is_empty() { s.emacs.hunt = .Some(move h); return true }
+                let c = s.e.caret
+                s.hunt_from(move h, c, false)
+                return true
+            }
+            s.leave_trail(mut h)
+            let turned = h.back != back
+            h.back = back
+            let last = s.e.d.paras.len() - 1u64
+            // Once nothing is left, the search goes on from the other end.
+            let from = if h.fail && !turned { h.over = true; if back { doc.Pos { para: last, at: s.e.d.paras[last].text.len() } } else { doc.Pos { para: 0u64, at: 0u64 } } } else { s.e.range().0 }
+            let past = !(h.fail && !turned)
+            s.hunt_from(move h, from, past)
+        }
+        "DEL" => {
+            let Some(h) = std.mem.replace(mut s.emacs.hunt, .None) else { return true }
+            if h.trail.try_pop() is .Some(t) {
+                h.text = t.text.clone()
+                h.fail = t.fail
+                h.over = t.over
+                s.e.set_caret(t.anchor, false)
+                s.e.set_caret(t.caret, true)
+                h.count = (0u64, 0u64)
+                if !h.fail && !h.text.is_empty() {
+                    s.e.query = engine.Query { text: h.text.clone(), case: h.case || h.text.lower() != h.text, word: false }
+                    h.count = s.e.found_of(s.e.range().0)
+                }
+            }
+            s.emacs.hunt = .Some(move h)
+        }
+        "RET" | "C-m" | "ESC" => s.hunt_end(false)
+        "C-g" => {
+            // What wasn't found goes first, the search after that.
+            let Some(h) = std.mem.replace(mut s.emacs.hunt, .None) else { return true }
+            let stuck = h.fail && !h.text.is_empty()
+            if stuck {
+                while h.fail { let Some(t) = h.trail.try_pop() else { break }; h.text = t.text.clone(); h.fail = t.fail; h.over = t.over }
+                let c = s.e.range().0
+                s.hunt_from(move h, c, false)
+                return true
+            }
+            s.emacs.hunt = .Some(move h)
+            s.hunt_end(true)
+            s.status = "Stopped"
+        }
+        "C-w" => { let end = s.e.range().1; let to = s.e.word_edge(end, false); if to.para == end.para { let t = s.e.d.paras[end.para].text[end.at..to.at].clone(); if !t.is_empty() { s.hunt_add(t) } } }
+        "C-y" => { let t = clip_text(host); if !t.is_empty() && !t.contains("\n") { s.hunt_add(t) } }
+        "M-c" => { let Some(h) = std.mem.replace(mut s.emacs.hunt, .None) else { return true }; h.case = !h.case; let c = s.e.range().0; s.hunt_from(move h, c, false) }
+        _ => { s.hunt_end(false); return false }
+    }
+    true
+}
+
+// Replacing one by one
+
+/// Starts asking about each place some text is, from the caret on.
+pub fn State.start_swap(mut s: State, text: str, with: str) -> Result<str, str> {
+    if text.is_empty() { return .Err("Type something to find") }
+    let from = s.e.range().0
+    let past = s.e.seek(text, text.lower() != text, from, false, false)
+    if past is .None { return .Err("\"$text\" isn't further on in the document") }
+    s.push_mark(from)
+    s.emacs.swap = .Some(Swap { text: text.clone(), with: with.clone(), from })
+    s.next_swap(from)
+    .Ok("")
+}
+
+priv fn State.next_swap(mut s: State, from: doc.Pos) {
+    let Some(w) = std.mem.replace(mut s.emacs.swap, .None) else { return }
+    if s.e.seek(w.text, w.text.lower() != w.text, from, false, false) is .Some(h) {
+        s.e.set_caret(h.0, false)
+        s.e.set_caret(h.1, true)
+        s.emacs.swap = .Some(move w)
+    } else { s.unmark(); s.status = if w.done == 1u64 { "Replaced 1" } else { "Replaced ${w.done}" } }
+}
+
+/// Puts the new text in, and starts as the old one did: with a capital, or all in capitals.
+priv fn State.swap_one(mut s: State) {
+    let Some(w) = std.mem.replace(mut s.emacs.swap, .None) else { return }
+    let old = s.e.selected_text()
+    let with = w.with.clone()
+    if w.text.lower() == w.text && w.with.lower() == w.with && old != old.lower() && !with.is_empty() {
+        let n = std.text.next_grapheme(with, 0u64)
+        with = if old.len() > 1u64 && old == std.text.upper(old) { std.text.upper(with) } else if std.text.upper(old[0u64..std.text.next_grapheme(old, 0u64)]) == old[0u64..std.text.next_grapheme(old, 0u64)] { "${std.text.upper(with[0u64..n])}${with[n..with.len()]}" } else { move with }
+    }
+    let end = s.e.range().1
+    if with.is_empty() { s.e.erase(true, false) } else { s.e.insert(with) }
+    if s.e.has_selection() { s.e.set_caret(end, false) } else { w.done += 1u64 }
+    s.e.seal()
+    s.emacs.swap = .Some(move w)
+}
+
+priv fn State.swap_key(mut s: State, name: str) {
+    let next = s.e.range().1
+    match name {
+        "y" | "SPC" => { s.swap_one(); let c = s.e.caret; s.next_swap(c) }
+        "n" | "DEL" => s.next_swap(next)
+        "." => { s.swap_one(); s.end_swap() }
+        "!" => {
+            let was = s.e.undo.len()
+            while s.emacs.swap is .Some(_) { s.swap_one(); let c = s.e.caret; s.next_swap(c) }
+            if s.e.undo.len() > was + 1u64 { s.e.join_steps(s.e.undo.len() - was) }
+        }
+        "q" | "RET" | "ESC" | "C-g" | "C-m" => s.end_swap()
+        _ => {}
+    }
+}
+
+priv fn State.end_swap(mut s: State) { if std.mem.replace(mut s.emacs.swap, .None) is .Some(w) { s.unmark(); s.status = "Replaced ${w.done}" } }
+
+// Macros
+
+/// Stops recording, without the keys that said so.
+priv fn State.end_tape(mut s: State, keys: u64) {
+    if !s.emacs.taping { s.status = "Nothing is being recorded"; return }
+    s.emacs.taping = false
+    for _ in 0..keys { let _ = s.emacs.tape.try_pop() }
+    s.status = if s.emacs.tape.is_empty() { "Nothing was recorded" } else { "Recorded. F4 plays it" }
+}
+
+priv fn State.play(mut s: State, times: i32, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    if s.emacs.playing || s.emacs.taping { s.status = "Stop recording first"; return }
+    if s.emacs.tape.is_empty() { s.status = "Nothing was recorded. F3 starts"; return }
+    s.emacs.playing = true
+    let was = s.e.undo.len()
+    let no = s.no
+    let over = false
+    for _ in 0i32..std.num.min(times, 1000i32) {
+        if over { break }
+        for i in 0..s.emacs.tape.len() {
+            let (key, mods, text) = (s.emacs.tape[i].key, s.emacs.tape[i].mods, s.emacs.tape[i].text.clone())
+            s.emacs.now = ""
+            if text.is_empty() { let _ = on_key(mut s, key, mods, host, mut cmds) } else { s.type_in(text, host, mut cmds) }
+            // A question or another document isn't the text any more, and a search that finds nothing ends it.
+            if m_quiet(s) || s.no != no { over = true; break }
+            if s.emacs.hunt is .Some(h) && h.fail { s.hunt_end(false); s.status = "Stopped: not found"; over = true; break }
+        }
+    }
+    s.emacs.playing = false
+    s.emacs.now = ""
+    if s.no == no && s.e.undo.len() > was + 1u64 { s.e.join_steps(s.e.undo.len() - was) }
+}
+
+// What is shown
+
+/// A key as a cap. Returns where it ends.
+priv fn cap(s: State, mut v: ui.View<Msg>, t: str, x: f32, y: f32) -> f32 {
+    let w = std.num.max(wide(mut v, t, 12.0) + 14.0, 24.0)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, 22.0), fill: s.well(), radius: 6.0, border_w: 1.0, border_color: s.hair() })
+    words(mut v, t, x, y, w, 22.0, 12.0, s.ink(), FIRM, .Center)
+    x + w
+}
+
+/// What is waiting for a key, where things are said for a moment, and the keys that may follow.
+pub fn chord_box(s: State, mut v: ui.View<Msg>) {
+    if !s.chording() || m_quiet(s) { return }
+    let m = s.emacs
+    let caps: Vec<str> = []
+    let (lead, text, tail) = ("", "", "")
+    let bad = false
+    if m.hunt is .Some(h) {
+        lead = if h.back { "Search back" } else { "Search" }
+        text = if h.text.is_empty() { if m.lately.is_empty() { "" } else { " " } } else { h.text.clone() }
+        bad = h.fail && !h.text.is_empty()
+        tail = if h.text.is_empty() { if m.lately.is_empty() { "Type what to find" } else { "Again for \"${cut_line(m.lately, 24u64)}\"" } } else if bad { if h.over { "Not found" } else { "No more. Again starts over" } } else { "${h.count.0} of ${h.count.1}" }
+    } else if m.swap is .Some(w) {
+        lead = "Replace"
+        text = "${cut_line(w.text, 24u64)} \u{2192} ${if w.with.is_empty() { "nothing" } else { cut_line(w.with, 24u64) }}"
+        for k in ["y", "n", "!", "q"] { caps.push(k.clone()) }
+    } else if !m.ask.is_empty() {
+        lead = match m.ask { "zap" => "Cut up to which letter?", "quote" => "Type any key", "describe" => "Which key?", "point" => "Keep this place as which letter?", "jump" => "Go to which place?", "keep" => "Keep the selection as which letter?", _ => "Put in which?" }
+    }
+    if m.swap is .None && m.hunt is .None {
+        if m.arg is .Some(n) { caps.push("C-u"); if m.digits || n != 4i32 { caps.push("$n") } }
+        if !m.pre.is_empty() { for k in m.pre.split(" ") { caps.push(k.clone()) } }
+    }
+    let (room, high) = (v.width(), v.height())
+    let g = v.open_stack("chord", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: false }), ..ui.Box.fill() })
+    let tw = if text.is_empty() { 0.0 } else { std.num.min(wide(mut v, text, 14.0), room * 0.5) + 10.0 }
+    let lw = if lead.is_empty() { 0.0 } else { wide(mut v, lead, 13.0) + 12.0 }
+    let ew = if tail.is_empty() { 0.0 } else { wide(mut v, tail, 12.5) + 14.0 }
+    let cw: f32 = 0.0
+    for k in caps { cw += std.num.max(wide(mut v, k, 12.0) + 14.0, 24.0) + 5.0 }
+    let hint = m.swap is .Some(_)
+    let hw: f32 = if hint { wide(mut v, "yes", 12.0) + wide(mut v, "no", 12.0) + wide(mut v, "all", 12.0) + wide(mut v, "stop", 12.0) + 4.0 * 13.0 } else { 0.0 }
+    let w = (if caps.is_empty() { 28.0 } else if hint { 18.0 } else { 23.0 }) + lw + (if m.hunt is .Some(_) { std.num.max(tw, 90.0) } else { tw }) + ew + cw + hw
+    let y = high - s.foot() - 18.0 - 38.0
+    if m.show && !m.pre.is_empty() { s.follow_ups(mut v, room, y - 10.0) }
+    let q = at(mut v, "pill", std.num.max((room - w) / 2.0, 8.0), y)
+    let look = v.style(ui.Style { fade_enter: true, ..s.glass(12.0) })
+    let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(w, 38.0) })
+    let x: f32 = 14.0
+    if !lead.is_empty() { words(mut v, lead, x, 0.0, lw, 38.0, 13.0, s.quiet(), THIN, .Left); x += lw }
+    if m.hunt is .Some(_) {
+        words(mut v, text, x, 0.0, tw, 38.0, 14.0, if bad { s.accent() } else { s.ink() }, FIRM, .Left)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + std.num.max(tw - 8.0, 0.0), 10.0, 1.5, 18.0), fill: s.accent() })
+        words(mut v, tail, w - ew - 6.0, 0.0, ew, 38.0, 12.5, if bad { s.accent() } else { s.quiet() }, THIN, .Left)
+    } else if !text.is_empty() { words(mut v, text, x, 0.0, tw, 38.0, 14.0, s.ink(), FIRM, .Left); x += tw + 4.0 }
+    if hint { for i in 0..caps.len() { x = cap(s, mut v, caps[i], x, 8.0) + 6.0; let t = ["yes", "no", "all", "stop"][i]; let n = wide(mut v, t, 12.0); words(mut v, t, x, 0.0, n + 4.0, 38.0, 12.0, s.quiet(), THIN, .Left); x += n + 12.0 } } else { for k in caps { x = cap(s, mut v, k, x, 8.0) + 5.0 } }
+    v.end(move b)
+    v.describe(0u8, "$lead $text $tail ${m.pre}")
+    v.describe_live_polite()
+    v.end(move q)
+    v.end(move g)
+}
+
+/// The keys that may come next, in columns above the chord.
+priv fn State.follow_ups(s: State, mut v: ui.View<Msg>, room: f32, bottom: f32) {
+    let head = if s.emacs.pre == "ESC" { "M-" } else { "${s.emacs.pre} " }
+    let all: Vec<(str, str)> = []
+    for b in keymap() {
+        if !b.keys.starts_with(head) || (head == "M-" && b.keys.contains(" ")) { continue }
+        let act = s.emacs.map.lookup(b.keys) ?? continue
+        all.push((b.keys[head.len()..b.keys.len()].clone(), s.label_of(act)))
+    }
+    for x in s.prefs.all { if x.0.starts_with("key $head") && !x.1.is_empty() { let k = x.0[4u64 + head.len()..x.0.len()].clone(); let there = false; for y in all { if y.0 == k { there = true } }; if !there { all.push((move k, s.label_of(x.1))) } } }
+    if all.is_empty() { all.push(("C-g", "Your own keys go here, from Settings > Shortcuts")) }
+    let each: f32 = if all.len() == 1u64 { 380.0 } else { 236.0 }
+    let line: f32 = 27.0
+    let cols = std.num.clamp(((room - 60.0) / each).to_u64(), 1u64, std.num.max((all.len() + 7u64) / 8u64, 1u64))
+    let rows = (all.len() + cols - 1u64) / cols
+    let fit = std.num.max((bottom - 90.0) / line, 1.0).to_u64()
+    rows = std.num.min(rows, fit)
+    let (w, h) = (cols.to_f32() * each + 20.0, rows.to_f32() * line + 18.0)
+    let q = at(mut v, "next", std.num.max((room - w) / 2.0, 8.0), std.num.max(bottom - h, 8.0))
+    let look = v.style(ui.Style { fade_enter: true, enter_dy: 8.0, ..s.glass(14.0) })
+    let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(w, h) })
+    for i in 0..std.num.min(all.len(), rows * cols) {
+        let (x, y) = (14.0 + (i / rows).to_f32() * each, 9.0 + (i % rows).to_f32() * line)
+        let end = cap(s, mut v, all[i].0, x, y + 2.5)
+        words(mut v, all[i].1, end + 9.0, y, each - (end - x) - 18.0, line, 12.5, s.ink(), THIN, .Left)
+    }
+    v.end(move b)
+    v.end(move q)
+}

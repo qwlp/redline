@@ -100,6 +100,8 @@ pub enum Msg {
     Set { what: str, value: str }
     Typed { field: u32, edit: ui.FieldChange }
     Keyed { key: ui.KeyIn, mods: ui.Mods }
+    /// A chord has waited a moment for its next key.
+    Chord { turn: u64 }
     /// What was said last has been there long enough.
     Hush { turn: u64 }
 }
@@ -230,6 +232,7 @@ pub struct State {
     /// Text put in since the fonts were last checked.
     pub typed: str
     pub touch: Touch
+    pub emacs: Emacs
     /// Lines of generated lists and the paragraphs they are about, while a PDF is made.
     pub leads: Map<u64, u64>
 }
@@ -542,6 +545,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         haul_box(s, mut v)
         file_page(s, mut v)
         toast(s, mut v)
+        chord_box(s, mut v)
         forms(s, mut v)
         record_box(s, mut v)
     }
@@ -575,7 +579,7 @@ priv fn route(e: ui.InputEvent, pressed: bool, low: bool, shape: u32, want: u32)
         .Text { text } if e.mods.opt => {
             let ch: u32 = 0u32
             for c in text.lower().chars() { let u: u32 = c; ch = u }
-            .Send(.Key { key: .Char { ch: if ch == 95u32 { 45u32 } else { ch } }, mods: e.mods })
+            .Send(.Key { key: .Char { ch }, mods: e.mods })
         }
         .Text { text } => .Send(.Text { text: text.clone() })
         _ => .Pass

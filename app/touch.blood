@@ -113,7 +113,7 @@ pub fn State.put_down(mut s: State, g: Lift, copy: bool) {
     }
 }
 
-priv fn State.key_of(s: State, id: str) -> str { for c in s.commands { if c.id == id { return c.key.clone() } }; "" }
+pub fn State.key_of(s: State, id: str) -> str { for c in s.commands { if c.id == id { return c.key.clone() } }; "" }
 
 priv fn State.offer(mut s: State, label: str, id: str) { let key = s.key_of(id); s.touch.menu.push(Choice { label: label.clone(), key: move key, id: id.clone(), args: engine.Args.none() }) }
 

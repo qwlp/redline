@@ -1,0 +1,99 @@
+namespace engine
+
+priv fn put(mut e: Editor, para: u64, at: u64) { e.set_caret(doc.Pos { para, at }, false) }
+
+test "words end where they end" {
+    let e = start("Hello, big world.\nNext one")
+    let a = e.word_edge(doc.Pos { para: 0u64, at: 0u64 }, false)
+    assert a.at == 5u64
+    let b = e.word_edge(a, false)
+    assert b.at == 10u64
+    let c = e.word_edge(doc.Pos { para: 0u64, at: 17u64 }, false)
+    assert c.para == 1u64 && c.at == 4u64
+    let d = e.word_edge(doc.Pos { para: 1u64, at: 0u64 }, true)
+    assert d.para == 0u64 && d.at == 11u64
+}
+
+test "sentences have edges" {
+    let e = start("It cost 3.5 now. \"Really?\" Yes.\nMore")
+    assert e.sentence_edge(doc.Pos { para: 0u64, at: 0u64 }, false).at == 16u64
+    assert e.sentence_edge(doc.Pos { para: 0u64, at: 16u64 }, false).at == 26u64
+    assert e.sentence_edge(doc.Pos { para: 0u64, at: 27u64 }, true).at == 17u64
+    assert e.sentence_edge(doc.Pos { para: 0u64, at: 17u64 }, true).at == 0u64
+    let x = e.sentence_edge(doc.Pos { para: 1u64, at: 0u64 }, true)
+    assert x.para == 0u64 && x.at == 27u64
+}
+
+test "what is cut comes back whole" {
+    let e = start("one two three\nfour")
+    put(mut e, 0u64, 3u64)
+    let a = e.sweep(e.line_cut(), false) ?? Clip { text: "", paras: [] }
+    assert a.text == " two three"
+    let b = e.sweep(e.line_cut(), false) ?? Clip { text: "", paras: [] }
+    assert b.text == "\n"
+    assert e.d.paras[0u64].text == "onefour"
+    let both = join_clips(a, b)
+    assert both.text == " two three\n" && both.paras.len() == 2u64
+    e.clip = Clip { text: both.text.clone(), paras: both.paras.clone() }
+    e.paste(both.text, false)
+    assert e.d.paras.len() == 2u64
+    assert e.d.paras[0u64].text == "one two three" && e.d.paras[1u64].text == "four"
+}
+
+test "cutting backwards takes what is before" {
+    let e = start("one two")
+    put(mut e, 0u64, 7u64)
+    let to = e.word_edge(e.caret, true)
+    let a = e.sweep(to, false) ?? Clip { text: "", paras: [] }
+    assert a.text == "two" && e.d.paras[0u64].text == "one " && e.caret.at == 4u64
+    e.undo_once()
+    assert e.d.paras[0u64].text == "one two"
+}
+
+test "things are swapped" {
+    let e = start("teh big, cat")
+    put(mut e, 0u64, 2u64)
+    e.swap_signs()
+    assert e.d.paras[0u64].text == "the big, cat" && e.caret.at == 3u64
+    put(mut e, 0u64, 12u64)
+    e.swap_signs()
+    assert e.d.paras[0u64].text == "the big, cta"
+    put(mut e, 0u64, 8u64)
+    e.swap_words()
+    assert e.d.paras[0u64].text == "the cta, big" && e.caret.at == 12u64
+    e.undo_once()
+    assert e.d.paras[0u64].text == "the big, cta"
+    put(mut e, 0u64, 0u64)
+    e.swap_words()
+    assert e.d.paras[0u64].text == "big the, cta"
+}
+
+test "gaps close and paragraphs join" {
+    let e = start("a   b\n  c")
+    put(mut e, 0u64, 2u64)
+    e.close_gap(true)
+    assert e.d.paras[0u64].text == "a b"
+    put(mut e, 1u64, 3u64)
+    e.join_up()
+    assert e.d.paras.len() == 1u64 && e.d.paras[0u64].text == "a b c"
+    e.undo_once()
+    assert e.d.paras.len() == 2u64
+}
+
+test "searching goes both ways" {
+    let e = start("cat Cat\ndog cat")
+    let a = e.seek("cat", false, doc.Pos { para: 0u64, at: 0u64 }, false, true)
+    assert a is .Some(h) && h.0.para == 0u64 && h.0.at == 4u64
+    let b = e.seek("cat", true, doc.Pos { para: 0u64, at: 0u64 }, false, true)
+    assert b is .Some(k) && k.0.para == 1u64
+    let c = e.seek("cat", false, doc.Pos { para: 1u64, at: 4u64 }, true, true)
+    assert c is .Some(m) && m.0.para == 0u64 && m.0.at == 4u64
+    assert e.found_of(doc.Pos { para: 0u64, at: 4u64 }) == (2u64, 3u64)
+    assert e.seek("cow", false, doc.Pos { para: 0u64, at: 0u64 }, false, false) is .None
+}
+
+test "words are finished from the text" {
+    let e = start("Wonderful wonders\nwon")
+    let all = e.words_from("won")
+    assert all.len() == 2u64 && all[0u64] == "wonders" && all[1u64] == "wonderful"
+}
