@@ -383,6 +383,7 @@ view.ruler ruler
 view.gridlines grid-nine
 view.navigationPane sidebar-simple
 view.focus corners-out!
+view.typewriter keyboard!
 view.numeral hash
 view.zoomIn magnifying-glass-plus
 view.zoomOut magnifying-glass-minus

@@ -100,6 +100,7 @@ view.gridlines|View|Show|Gridlines||
 table.viewGridlines|Table|Look|Show cell edges||
 view.navigationPane|View|Show|Headings pane||
 view.focus|View|Show|Only the pages||
+view.typewriter|View|Show|Typewriter mode||
 view.vertical|View|Zoom|Pages one above another||
 view.sideToSide|View|Zoom|Pages in a row||
 view.multiplePages|View|Zoom|Several pages||pages:Side by side:n:2

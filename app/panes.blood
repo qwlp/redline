@@ -12,6 +12,8 @@ pub struct Panes {
     pub sideways: bool
     /// Nothing but the pages.
     pub focus: bool
+    /// The line being written stays in the middle, and the other paragraphs are pale.
+    pub steady: bool
     pub ruler: bool
     pub grid: bool
     pub nav: bool
@@ -25,7 +27,7 @@ pub struct Panes {
     pub table_lines: bool
 }
 
-pub fn Panes.new() -> Panes { Panes { across: 1u64, sideways: false, focus: false, ruler: false, grid: false, nav: false, split: false, low: false, other: 0.0, column: 1u32, tone: 0u32, table_lines: false } }
+pub fn Panes.new() -> Panes { Panes { across: 1u64, sideways: false, focus: false, steady: false, ruler: false, grid: false, nav: false, split: false, low: false, other: 0.0, column: 1u32, tone: 0u32, table_lines: false } }
 
 pub fn State.bar(s: State) -> f32 { if s.panes.focus { 0.0 } else { s.bar_height() } }
 
@@ -114,6 +116,11 @@ pub fn State.view_command(mut s: State, id: str, a: engine.Args) -> Option<Resul
         x if is_side(x) => s.side = if s.side == x { "" } else { x.clone() }
         "review.showMarkup" => match a.text("what") { "comments" => s.quiet_notes = !a.yes("on"), "changes" => { s.e.d.review = if a.yes("on") { .All } else { .Final }; s.e.relayout() }, _ => { s.quiet_notes = !a.yes("on"); s.e.d.review = if a.yes("on") { .All } else { .Final }; s.e.relayout() } }
         "view.focus" => s.panes.focus = !s.panes.focus
+        "view.typewriter" => {
+            s.keep_steady(!s.panes.steady)
+            s.wishes.push(("typewriter", if s.panes.steady { "yes" } else { "" }))
+            return .Some(.Ok(if s.panes.steady { "The line you write on stays in the middle" } else { "" }))
+        }
         "view.ruler" => s.panes.ruler = !s.panes.ruler
         "view.gridlines" => s.panes.grid = !s.panes.grid
         "table.viewGridlines" => s.panes.table_lines = !s.panes.table_lines
@@ -217,3 +224,14 @@ pub fn paint_ruler(s: State, mut v: ui.View<Msg>) {
 }
 
 priv fn block(x: f32, y: f32, w: f32, h: f32, c: u32) -> ui.PaintRect { ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: rgb(c), radius: 0.0, border_w: 0.0, border_color: rgb(c) } }
+
+/// How far down the line being written stays in typewriter mode; there is as much room above the first
+/// page, so that its first line gets there.
+pub fn State.lead_in(s: State) -> f32 { if s.panes.steady && s.window && !s.panes.sideways { std.f32.round(s.view_h * 0.42) } else { 0.0 } }
+
+/// Starts or ends typewriter mode without the pages jumping.
+pub fn State.keep_steady(mut s: State, on: bool) {
+    let was = s.lead_in()
+    s.panes.steady = on
+    s.scroll = std.num.clamp(s.scroll + s.lead_in() - was, 0.0, s.max_scroll())
+}

@@ -203,6 +203,7 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
     card(s, mut v, "autosave", "Keep a copy of unsaved work", "Minutes between copies. File > Recover has them after a crash") { mut v => choice(s, mut v, "autosave", every, [("Never", "0"), ("1", "1"), ("2", "2"), ("5", "5"), ("10", "10")]) }
     title(s, mut v, "What shows")
     card(s, mut v, "ruler", "Ruler", "Above the pages") { mut v => toggle(s, mut v, "Ruler", s.panes.ruler, "ruler", "yes", "") }
+    card(s, mut v, "steady", "Typewriter mode", "The line you write on stays in the middle, and the rest is pale") { mut v => toggle(s, mut v, "Typewriter mode", s.panes.steady, "typewriter", "yes", "") }
     card(s, mut v, "nav", "Headings pane", "The document's headings at the left") { mut v => toggle(s, mut v, "Headings pane", s.panes.nav, "nav", "yes", "") }
 }
 
@@ -370,6 +371,7 @@ pub fn State.set_up(mut s: State, what: str, value: str) {
         "tab" => s.setup.tab = value.clone()
         "record" => { s.setup.record = value.clone(); s.setup.keys = ""; s.setup.clash = "" }
         "nav" => { s.panes.nav = !value.is_empty(); s.wishes.push((what.clone(), value.clone())) }
+        "typewriter" => { s.keep_steady(!value.is_empty()); s.wishes.push((what.clone(), value.clone())) }
         "ruler" => { s.panes.ruler = !value.is_empty(); s.wishes.push((what.clone(), value.clone())) }
         "usual bar" => for x in s.prefs.all { if x.0.starts_with("show ") { s.wishes.push((x.0.clone(), "")) } }
         "add fix" => {

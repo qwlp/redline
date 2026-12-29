@@ -779,6 +779,7 @@ pub fn State.adopt_prefs(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     if s.emacs.on { let _ = s.keys.remove("Esc") }
     for x in s.prefs.all { if x.0.starts_with("key ") { s.keys.insert(x.0[4u64..x.0.len()].clone(), x.1.clone()) } }
     if s.prefs.get("nav") == "yes" { s.panes.nav = true }
+    s.panes.steady = s.prefs.get("typewriter") == "yes"
     s.desktop = desktop_skin()
     s.take_skin(false)
     if s.prefs.get("ruler") == "yes" { s.panes.ruler = true }

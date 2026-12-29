@@ -4,6 +4,8 @@ namespace app
 /// What every drawing function needs: where, and the page's numbers.
 @derive(Copy)
 pub struct Brush { pub k: f32, number: i32, pages: u64, numbers: doc.NumFormat, faint: bool, pub page: u64
+    /// Paragraphs other than the one being written, in typewriter mode.
+    far: bool = false
     /// Tracked changes are shown and there are some.
     review: bool
     /// Everything is drawn, for where it lands in the window isn't known yet.
@@ -366,12 +368,14 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
     }
     let margin = ox
     let flat = oy
+    let steady = live && s.window && s.panes.steady && s.e.active == 0u32
+    let near = (s.e.range().0.para, s.e.range().1.para)
     for sl in l.pages[page].slices {
         let ox = margin + (sl.px + sl.x) * k
         let oy = flat + sl.py * k
-        let b = Brush { whole: b.whole || sl.turn != 0u32, ..b }
-        let mark = v.mark()
         let para = sl.para.to_u64()
+        let b = Brush { whole: b.whole || sl.turn != 0u32, far: steady && (para < near.0 || para > near.1), ..b }
+        let mark = v.mark()
         let q: view layout.Lines = l.lines[para]
         let y = sl.y
         if q.shade & doc.COLOR_SET != 0u32 {
@@ -420,7 +424,7 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
                 if live { if s.leads.lookup(para) is .Some(to) { v.hot.push(paper.Hot { object: 0u32, para: to, x: ox + ln.x * k, y: top, w: ln.width * k, h: ln.height * k }) } }
             }
             if li == 0u32 && !q.label.is_empty() { paint_label(s, mut v, paras[para], q, ox, top + ln.base * k, b) }
-            if live && s.window && s.e.spell.on {
+            if live && s.window && s.e.spell.on && !b.far {
                 for m in s.e.marked(para) {
                     if m.1 <= ln.from || m.0 >= ln.to || m.1.to_u64() > paras[para].text.len() || (para == s.e.caret.para && !s.e.has_selection() && (m.1.to_u64() == s.e.caret.at || layout.khmer_fresh(paras[para].text, m.1.to_u64(), s.e.caret.at))) { continue }
                     let xa = l.x_at(s.e.d, s.e.book, para, li.to_u64(), std.num.max(m.0, ln.from).to_u64())
@@ -439,7 +443,7 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
             if ln.dash && ln.count > 0u32 {
                 let f = q.frags[(ln.first + ln.count - 1u32).to_u64()]
                 let c = s.e.d.resolve_text(f.format, paras[para])
-                paint_run(s, mut v, "-", f.face, f.size * k, c, ink_color(c.color, b.faint), ox + (if q.rtl { ln.x } else { f.x + f.width }) * k, top + ln.base * k, f.size * k, k)
+                paint_run(s, mut v, "-", f.face, f.size * k, c, ink_color(c.color, b.pale()), ox + (if q.rtl { ln.x } else { f.x + f.width }) * k, top + ln.base * k, f.size * k, k)
             }
         }
         if sl.turn != 0u32 { finish_turn(s, mut v, mark, sl.turn, margin + sl.px * k, oy) }
@@ -607,10 +611,13 @@ priv fn paint_words(s: State, mut v: paper.Ink, p: doc.Para, f: layout.Frag, siz
     }
 }
 
-priv fn ink_color(c: u32, faint: bool) -> u32 {
+/// How much of the way to white text is drawn.
+priv fn Brush.pale(b: Brush) -> f32 { if b.far { 0.72 } else if b.faint { 0.5 } else { 0.0 } }
+
+priv fn ink_color(c: u32, pale: f32) -> u32 {
     let n = if c & doc.COLOR_SET != 0u32 { c & 0xffffffu32 } else { 0u32 }
     // Text that isn't being edited is shown halfway to white.
-    if faint { n = ((n >> 1u32) & 0x7f7f7fu32) + 0x7f7f7fu32 }
+    if pale > 0.0 { n = blend(n, 0xffffffu32, pale) }
     (n)
 }
 
@@ -627,7 +634,7 @@ priv fn paint_label(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, ox
     let f = q.label_at
     let c = s.e.d.resolve_text(f.format, p)
     let plain = doc.CharProps { spacing: doc.UNSET, caps: .Off, small_caps: .Off }
-    let ink = ink_color(if f.leader != 0u32 { f.leader } else { c.color }, b.faint)
+    let ink = ink_color(if f.leader != 0u32 { f.leader } else { c.color }, b.pale())
     // A bullet may come from a spare font.
     let at: u64 = 0u64
     let x = ox + f.x * b.k
@@ -708,7 +715,7 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
         c.color = author_color(s.e.d, if c.del != 0u32 { c.del } else { c.ins })
         if c.del != 0u32 { c.strike = .On } else { c.underline = .Single }
     }
-    let ink = ink_color(c.color, b.faint)
+    let ink = ink_color(c.color, b.pale())
     if c.shade & doc.COLOR_SET != 0u32 { v.shape(paper.Shape { x: x, y: base - size * 0.9, w: w, h: size * 1.15, fill: (c.shade) }) }
     if c.highlight & doc.COLOR_SET != 0u32 { v.shape(paper.Shape { x: x, y: base - size * 0.9, w: w, h: size * 1.15, fill: (c.highlight) }) }
     // Letters this small can't be read, and a window full of them is a great many: a soft line stands for them.
@@ -823,7 +830,7 @@ priv fn paint_frag(s: State, mut v: paper.Ink, p: doc.Para, q: layout.Lines, fi:
         if !prev { v.shape(paper.Shape { x: x, y: t, w: 1.0, h: h, fill: ink }) }
         if !next { v.shape(paper.Shape { x: x + w, y: t, w: 1.0, h: h + 1.0, fill: ink }) }
     }
-    let line = if c.underline_color & doc.COLOR_SET != 0u32 { ink_color(c.underline_color, b.faint) } else { ink }
+    let line = if c.underline_color & doc.COLOR_SET != 0u32 { ink_color(c.underline_color, b.pale()) } else { ink }
     let wide = w
     // A line under text runs on under the space to the next word in the same format.
     if !(c.underline is .Words) && fi.to_u64() + 1u64 < q.frags.len() {

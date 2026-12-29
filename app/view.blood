@@ -263,7 +263,7 @@ priv fn sheet_of(l: layout.Layout, s: State, i: u64) -> Sheet {
     if g.turn != 0u32 && !l.mode.seamless() { base.height = std.num.max(g.page_h - p.top - std.f32.abs(g.bottom), 12.0); base.tall = base.height }
     if l.mode.seamless() {
         let end = if i + 1u64 < l.pages.len() { l.pages[i + 1u64].offset } else { p.offset + l.depth_of(i) + 60.0 }
-        return Sheet { y: 12.0 + p.offset * k - scroll, w: s.view_w, h: (end - p.offset) * k, ..base }
+        return Sheet { y: 12.0 + s.lead_in() + p.offset * k - scroll, w: s.view_w, h: (end - p.offset) * k, ..base }
     }
     // Text not set from the top is moved down, which leaves the foot of the area where it was.
     let rise = s.e.d.sections[g.section.to_u64()].rise
@@ -278,12 +278,12 @@ priv fn sheet_of(l: layout.Layout, s: State, i: u64) -> Sheet {
         let (w, h) = s.largest()
         let spare = (s.view_w - n.to_f32() * w * k - (n - 1u64).to_f32() * GAP) / 2.0
         let side = if spare >= GAP { spare } else { GAP - pan }
-        return Sheet { x: side + (i % n).to_f32() * (w * k + GAP), y: GAP + (i / n).to_f32() * (h * k + GAP) - scroll, ..put }
+        return Sheet { x: side + (i % n).to_f32() * (w * k + GAP), y: GAP + s.lead_in() + (i / n).to_f32() * (h * k + GAP) - scroll, ..put }
     }
     // A page wider than the window can be moved sideways, as far as it is too wide.
     let spare = (s.view_w - g.page_w * k) / 2.0
     Sheet {
-        x: if spare >= GAP { s.snap(spare) } else { GAP - std.num.min(pan, (GAP - spare) * 2.0) }, y: GAP + p.offset * k + i.to_f32() * GAP - scroll
+        x: if spare >= GAP { s.snap(spare) } else { GAP - std.num.min(pan, (GAP - spare) * 2.0) }, y: GAP + s.lead_in() + p.offset * k + i.to_f32() * GAP - scroll
         w: g.page_w * k, h: g.page_h * k, geo: g, top: p.top + drop, height: base.height - drop, area: p.top, tall: base.tall, number: p.number, first: p.first
     }
 }
@@ -293,7 +293,7 @@ pub fn State.sheet(s: State, i: u64) -> Sheet { if s.e.active == 0u32 { sheet_of
 pub fn State.max_scroll(s: State) -> f32 {
     let last = s.sheet(s.page_count() - 1u64)
     if s.panes.sideways { return std.num.max(last.x + s.snap(s.scroll) + last.w + GAP - s.view_w, 0.0) }
-    std.num.max(last.y + s.snap(s.scroll) + last.h + GAP - s.view_h, 0.0)
+    std.num.max(last.y + s.snap(s.scroll) + last.h + GAP + s.lead_in() - s.view_h, 0.0)
 }
 
 /// Page under a point of the window.
@@ -492,6 +492,8 @@ pub fn State.reveal(mut s: State) {
     // Counted from where the pages will come to rest.
     let end = std.num.clamp(s.scroll + s.glide, 0.0, s.max_scroll()) - s.scroll
     let y = y - end
+    // The mouse picks a place without the page moving away under it.
+    if s.lead_in() > 0.0 && !s.pressed { let by = y + h / 2.0 - s.lead_in(); if std.f32.abs(by) > 1.0 { s.roll_to(end + by) }; return }
     if y - 24.0 < 0.0 { s.roll_to(end + y - 24.0) } else if y + h + 24.0 > s.view_h { s.roll_to(end + y + h + 24.0 - s.view_h) }
 }
 
