@@ -30,7 +30,18 @@ priv fn Editor.book_for(e: Editor, lang: u32) -> Option<u64> {
 pub fn Editor.mistakes(e: Editor, para: u64) -> Vec<(u32, u32)> {
     let p: view doc.Para = e.d.paras[para]
     let out: Vec<(u32, u32)> = []
-    if e.spell.books.is_empty() || p.text.is_empty() { return out }
+    if p.text.is_empty() { return out }
+    // Khmer needs no dictionary installed: its words are known here.
+    let slips = if layout.has_khmer(p.text) { layout.khmer_slips(p.text, e.known_here()) } else { [] }
+    if !slips.is_empty() {
+        let sp: u64 = 0u64
+        for w in slips {
+            while sp + 1u64 < p.spans.len() && p.spans[sp].end.to_u64() <= w.0 { sp += 1u64 }
+            let c = e.d.resolve_text(p.spans[sp].format, p)
+            if !(c.unproofed is .On || c.object != 0u32 || c.del != 0u32 || c.hidden is .On) { out.push((w.0.to_u32(), w.1.to_u32())) }
+        }
+    }
+    if e.spell.books.is_empty() { return out }
     let usual = e.tongue()
     let sp: u64 = 0u64
     let known: Option<(u32, Option<u64>)> = .None
@@ -47,7 +58,23 @@ pub fn Editor.mistakes(e: Editor, para: u64) -> Vec<(u32, u32)> {
         if e.spell.own.contains(t) || e.spell.ignored.contains(t) || e.spell.own.contains(std.text.lower(t)) { continue }
         out.push((w.0.to_u32(), w.1.to_u32()))
     }
+    if !slips.is_empty() { out.sort() }
     out
+}
+
+/// Khmer words to leave alone, here and always.
+priv fn Editor.known_here(e: Editor) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in e.spell.own { if layout.has_khmer(w) { out.push(w.clone()) } }
+    for w in e.spell.ignored { if layout.has_khmer(w) { out.push(w.clone()) } }
+    out
+}
+
+/// Whether there is anything to check the text with.
+pub fn Editor.can_spell(e: Editor) -> bool {
+    if !e.spell.books.is_empty() { return true }
+    for p in e.d.paras { if layout.has_khmer(p.text) { return true } }
+    false
 }
 
 /// Looks through paragraphs that haven't been since they last changed. Returns whether any was new.
@@ -87,12 +114,13 @@ pub fn Editor.next_mistake(mut e: Editor) -> bool {
 pub fn Editor.guesses(e: Editor) -> Vec<str> {
     let (a, b) = e.range()
     if a.para != b.para || a == b { return [] }
+    if layout.has_khmer(e.d.paras[a.para].text[a.at..b.at]) { return layout.khmer_guesses(e.selected_text()) }
     let c = e.d.resolve_text(e.d.paras[a.para].format_at(a.at), e.d.paras[a.para])
     match e.book_for(if c.lang == 0u32 { e.tongue() } else { c.lang }) { .Some(i) => e.spell.books[i].1.suggest(e.selected_text()), .None => [] }
 }
 
 pub fn Editor.run_spelling(mut e: Editor, a: Args) -> Result<str, str> {
-    if e.spell.books.is_empty() { return .Err("No spelling dictionary is installed. Install a Hunspell one, such as hunspell-en_us") }
+    if !e.can_spell() { return .Err("No spelling dictionary is installed. Install a Hunspell one, such as hunspell-en_us") }
     let action = a.text("action")
     if action.is_empty() || action == "list" {
         let out = ""
@@ -101,7 +129,7 @@ pub fn Editor.run_spelling(mut e: Editor, a: Args) -> Result<str, str> {
             n += 1u64
             if n > 200u64 { continue }
             let w = e.d.paras[i].text[m.0.to_u64()..m.1.to_u64()].clone()
-            let near = match e.book_for(e.tongue()) { .Some(b) => e.spell.books[b].1.suggest(w), .None => [] }
+            let near = if layout.has_khmer(w) { layout.khmer_guesses(w) } else { match e.book_for(e.tongue()) { .Some(b) => e.spell.books[b].1.suggest(w), .None => [] } }
             out.push("\n$w")
             for k in 0..std.num.min(near.len(), 3u64) { out.push("${if k == 0u64 { ": " } else { ", " }}${near[k]}") }
         } }

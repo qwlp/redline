@@ -411,6 +411,7 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, K
                         for x in cover(mut next, mut faces, mut known, mut s.hopeless, all_text(d)) { extra.push(x.clone()) }
                         for x in extra { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
                         s.e = engine.Editor.new(move d, move next, move faces)
+                        s.tally.mark = 0u64
                         sums = s.e.d.sums.len()
                         s.e.path = if w.0 == "file.open" { w.1.clone() } else { "" }
                         if w.0 == "file.open" { remember_file(w.1) }
@@ -791,7 +792,7 @@ pub fn State.settle_status(mut s: State) {
 
 /// Checks the words on the pages in view that changed since last time.
 pub fn State.check_words(mut s: State) {
-    if !s.e.spell.on || s.e.spell.books.is_empty() { return }
+    if !s.e.spell.on { return }
     let all: Vec<u64> = []
     if s.e.active != 0u32 { for i in 0..std.num.min(s.e.d.paras.len(), 400u64) { all.push(i) } } else {
         let n = s.page_under(0.0)

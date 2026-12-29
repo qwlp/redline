@@ -2373,6 +2373,7 @@ UI_LINUX_DEP_LIB("freetype");
 #include FT_FREETYPE_H
 #include <hb.h>
 #include <hb-ft.h>
+#include "script_face.h"
 
 #define MEASURE_PATH_CAP  1024u
 #define MEASURE_FONT_CAP  64u
@@ -2411,6 +2412,7 @@ typedef struct {
     hb_buffer_t      *buf;
     MeasureFaceFile   sys_faces[UI_FACE_USER];
     MeasureFaceFile   fallback;
+    ScriptFace        scripts[SCRIPT_FACES];
     MeasureRegFace    reg_faces[MEASURE_REG_CAP];
     MeasureSizedFont  fonts[MEASURE_FONT_CAP];
     uint64_t          clock;
@@ -2717,16 +2719,41 @@ float ui_text_measure(
         if (!ff) ff = &g_measure.sys_faces[0];
     }
 
-    MeasureSizedFont *fb = ui_measure_get_sized_locked(&g_measure.fallback, px_q4);
     MeasureSizedFont *f = ui_measure_get_sized_locked(ff, px_q4);
     if (!f) {
         pthread_mutex_unlock(&g_measure_mu);
         return 0.0f;
     }
-    if (fb && (!fb->used || fb->px_q4 != px_q4 || fb->path_hash != g_measure.fallback.path_hash ||
-               fb->face_ix != g_measure.fallback.face_ix || strcmp(fb->path, g_measure.fallback.path) != 0)) {
-        fb = NULL;
+    // As drawing does it: a face for the script of what f lacks, or the usual fallback. f was used just
+    // now, so making another doesn't evict it.
+    double w_px = 0.0;
+    uint32_t odd = script_missing(f->ft, text, (uint32_t)text_len);
+    uint32_t script = odd != 0u ? script_find(g_measure.scripts, odd) : SCRIPT_FACES;
+    MeasureSizedFont *fb = NULL;
+    if (script < SCRIPT_FACES) {
+        MeasureFaceFile sf = { .face_ix = g_measure.scripts[script].index, .set = true };
+        int nw = snprintf(sf.path, sizeof(sf.path), "%s", g_measure.scripts[script].path);
+        if (nw > 0 && (size_t)nw < sizeof(sf.path)) {
+            sf.path_hash = ui_measure_fnv1a((const uint8_t *)sf.path, (size_t)nw);
+            fb = ui_measure_get_sized_locked(&sf, px_q4);
+        }
     }
+    if (fb && fb != f) {
+        for (uint32_t at = 0; at < (uint32_t)text_len;) {
+            bool other = false;
+            uint32_t end = script_stretch(f->ft, fb->ft, text, (uint32_t)text_len, at, &other);
+            hb_buffer_clear_contents(g_measure.buf);
+            hb_buffer_add_utf8(g_measure.buf, (const char *)text, (int)text_len, at, (int)(end - at));
+            hb_buffer_guess_segment_properties(g_measure.buf);
+            hb_shape(other ? fb->hb : f->hb, g_measure.buf, NULL, 0);
+            unsigned int parts = 0;
+            const hb_glyph_position_t *each = hb_buffer_get_glyph_positions(g_measure.buf, &parts);
+            for (unsigned int i = 0; i < parts; i++) w_px += (double)each[i].x_advance / 64.0;
+            at = end;
+        }
+        goto measured;
+    }
+    fb = ui_measure_get_sized_locked(&g_measure.fallback, px_q4);
     if (fb == f) fb = NULL;
 
     hb_buffer_clear_contents(g_measure.buf);
@@ -2736,7 +2763,6 @@ float ui_text_measure(
     unsigned int count = 0;
     const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(g_measure.buf, &count);
     const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(g_measure.buf, &count);
-    double w_px = 0.0;
     for (unsigned int i = 0; i < count; i++) {
         if (info[i].codepoint == 0u && fb && fb->used) {
             FT_UInt fg = FT_Get_Char_Index(fb->ft, ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster));
@@ -2747,6 +2773,7 @@ float ui_text_measure(
         }
         w_px += (double)pos[i].x_advance / 64.0;
     }
+measured:;
     float out_pt = w_px > 0.0 ? (float)(w_px / (double)sc) : 0.0f;
     if (cacheable) {
         ui_measure_width_store(

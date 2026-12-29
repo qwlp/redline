@@ -1,0 +1,319 @@
+/// Khmer words that aren't spelled right, what was likely meant, and how many words there are.
+namespace layout
+
+/// A sign that shows where a line may break. It is often left inside words too, so it's looked past here.
+priv const UNSEEN: u32 = 0x200bu32
+
+priv fn khmer_run(text: str, from: u64, to: u64) -> (Vec<(u8, u64)>, u64) {
+    let out: Vec<(u8, u64)> = []
+    let i = from
+    while i < to {
+        let d = std.text.decode_char(text, i)
+        let c = scalar(d)
+        let b = khmer_byte(c)
+        if b != 0u8 { out.push((b, i)) } else if !font.is_joiner(c) && c != UNSEEN { break }
+        i += d.len
+    }
+    (move out, i)
+}
+
+/// Where a letter's bytes end; each is three long.
+priv fn after(x: (u8, u64)) -> u64 { x.1 + 3u64 }
+
+pub fn has_khmer(text: str) -> bool {
+    // All of them start with these two bytes.
+    let i: u64 = 0u64
+    while i + 2u64 < text.len() { if text.byte(i) == 0xe1u8 && (text.byte(i + 1u64) == 0x9eu8 || text.byte(i + 1u64) == 0x9fu8) { return true }; i += 1u64 }
+    false
+}
+
+/// How many words a stretch of text has. Khmer ones are told apart; elsewhere spaces do it.
+pub fn count_words(text: str, from: u64, to: u64) -> u64 {
+    let n: u64 = 0u64
+    // Of what stands without a space: whether anything does, has a letter in it, and touches Khmer.
+    let (some, real, beside) = (false, false, false)
+    let i = from
+    while i < to {
+        let d = std.text.decode_char(text, i)
+        let c = scalar(d)
+        if khmer_byte(c) != 0u8 {
+            // A bracket or a quote round Khmer isn't a word.
+            if some && real { n += 1u64 }
+            let (all, end) = khmer_run(text, i, to)
+            n += khmer_split(all).len()
+            i = end
+            some = false
+            real = false
+            beside = true
+            continue
+        }
+        i += d.len
+        if c == 0xfffcu32 || c == UNSEEN { continue }
+        let gap = c == 32u32 || (c >= 9u32 && c <= 14u32) || c == 0xa0u32
+        let wide = c >= 0x3040u32 && c < 0xa000u32
+        let sign = khmer_kind(c) == 2u32 || khmer_kind(c) == 3u32
+        if gap || wide || sign {
+            if some && (real || !beside) { n += 1u64 }
+            // Each Chinese or Japanese character counts as a word.
+            if wide { n += 1u64 }
+            some = false
+            real = false
+            beside = sign
+            continue
+        }
+        some = true
+        if (c >= 48u32 && c <= 57u32) || (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32) || (c >= 0xc0u32 && !(c >= 0x2000u32 && c < 0x2070u32)) { real = true }
+    }
+    if some && (real || !beside) { n += 1u64 }
+    n
+}
+
+/// A known word that the letters up to `to` nearly are: where it is in the list, how long, and how far off in tenths.
+@derive(Copy)
+priv struct Near { to: u64, at: u64, len: u64, off: u32 }
+
+/// The words that begin with those from `lo` to `hi` and then the letter `b`.
+priv fn khmer_step(lo: u64, hi: u64, deep: u64, b: u8) -> (u64, u64) {
+    if lo >= hi { return (lo, lo) }
+    let a = khmer_seek(lo, hi, deep, b)
+    if a >= hi { return (a, a) }
+    (a, khmer_seek(a, hi, deep, b + 1u8))
+}
+
+/// Follows the letters from `from` on without another change.
+priv fn khmer_follow(mut out: Vec<Near>, all: Vec<(u8, u64)>, set: (u64, u64), long: u64, from: u64, off: u32) {
+    let (lo, hi) = set
+    let deep = long
+    let k = from
+    while lo < hi {
+        if deep > 1u64 && KHMER_WORDS.byte(lo + deep) == 10u8 { out.push(Near { to: k, at: lo, len: deep, off }) }
+        if k >= all.len() { return }
+        let (a, b) = khmer_step(lo, hi, deep, all[k].0)
+        lo = a
+        hi = b
+        deep += 1u64
+        k += 1u64
+    }
+}
+
+/// Known words one change away from the letters that start at `i`.
+priv fn khmer_near(all: Vec<(u8, u64)>, i: u64) -> Vec<Near> {
+    let out: Vec<Near> = []
+    let last = khmer_byte(0x17b3u32)
+    let below = khmer_byte(0x17d2u32)
+    let (tick, dots, low) = (khmer_byte(0x17cau32), khmer_byte(0x17c9u32), khmer_byte(0x17bbu32))
+    let (da, ta) = (khmer_byte(0x178au32), khmer_byte(0x178fu32))
+    let n = all.len()
+    let (lo, hi) = (1u64, KHMER_WORDS.len())
+    let deep: u64 = 0u64
+    let k = i
+    while lo < hi {
+        // A letter that was left out, or another in place of this one.
+        let a = lo
+        while a < hi {
+            let b = KHMER_WORDS.byte(a + deep)
+            let (x, y) = khmer_step(a, hi, deep, b)
+            a = y
+            if b == 10u8 { continue }
+            khmer_follow(mut out, all, (x, y), deep + 1u64, k, 10u32)
+            if k < n && b != all[k].0 {
+                // These two marks look the same as the vowel below when there is another above.
+                let alike = all[k].0 == low && (b == tick || b == dots)
+                // These two are the same below another letter, and either will do.
+                let same = k > i && all[k - 1u64].0 == below && (b == da || b == ta) && (all[k].0 == da || all[k].0 == ta)
+                khmer_follow(mut out, all, (x, y), deep + 1u64, k + 1u64, if same { 1u32 } else if alike { 6u32 } else if (b <= last) == (all[k].0 <= last) { 10u32 } else { 13u32 })
+            }
+        }
+        if k + 1u64 < n && deep > 0u64 {
+            // One too many, or two the wrong way round.
+            khmer_follow(mut out, all, (lo, hi), deep, k + 1u64, 10u32)
+            if all[k].0 != all[k + 1u64].0 {
+                let (x, y) = khmer_step(lo, hi, deep, all[k + 1u64].0)
+                khmer_follow(mut out, all, khmer_step(x, y, deep + 1u64, all[k].0), deep + 2u64, k + 2u64, 7u32)
+            }
+            // A vowel typed before the letter below, which looks nearly right.
+            if k + 2u64 < n && all[k].0 > last && all[k + 1u64].0 == below {
+                let (x, y) = khmer_step(lo, hi, deep, below)
+                let (x, y) = khmer_step(x, y, deep + 1u64, all[k + 2u64].0)
+                khmer_follow(mut out, all, khmer_step(x, y, deep + 2u64, all[k].0), deep + 3u64, k + 3u64, 4u32)
+            }
+        }
+        if k >= n { break }
+        let (x, y) = khmer_step(lo, hi, deep, all[k].0)
+        lo = x
+        hi = y
+        deep += 1u64
+        k += 1u64
+    }
+    out
+}
+
+/// Whether a known word is one of the commonest.
+priv fn khmer_usual(at: u64, len: u64) -> bool {
+    let all: [u8] = KHMER_COMMON
+    let word: [u8] = KHMER_WORDS
+    let (a, b) = (1u64, all.len)
+    while a < b {
+        let m = (a + b) / 2u64
+        while m > a && all[m - 1u64] != 10u8 { m -= 1u64 }
+        let i: u64 = 0u64
+        while i < len && all[m + i] == word[at + i] { i += 1u64 }
+        if i == len && all[m + i] == 10u8 { return true }
+        // The line's end comes before every letter.
+        let less = i < len && all[m + i] < word[at + i]
+        if less { a = m; while all[a] != 10u8 { a += 1u64 }; a += 1u64 } else { b = m }
+    }
+    false
+}
+
+/// What it costs to take these letters for this word.
+priv fn Near.cost(x: Near) -> u32 { 20u32 + x.off * 22u32 / 10u32 + (if x.len > 3u64 { 0u32 } else { 6u32 }) - (if khmer_usual(x.at, x.len) { 10u32 } else { 0u32 }) }
+
+/// Two letters look the same when written below another, and both spellings are in use.
+priv fn khmer_alike(all: Vec<(u8, u64)>, from: u64, x: Near) -> bool {
+    if x.to - from != x.len { return false }
+    let (da, ta) = (khmer_byte(0x178au32), khmer_byte(0x178fu32))
+    for i in 0..x.len {
+        let (a, b) = (all[from + i].0, KHMER_WORDS.byte(x.at + i))
+        if a != b && !(i > 0u64 && all[from + i - 1u64].0 == khmer_byte(0x17d2u32) && (a == da || a == ta) && (b == da || b == ta)) { return false }
+    }
+    true
+}
+
+@derive(Copy)
+priv struct Mended { cost: u32, to: u64, odd: bool, word: Option<Near> }
+
+/// Tells words apart as `khmer_split` does, but takes letters for a word they nearly are where that
+/// leaves less unexplained. Gives where each part starts and ends, and the word it should be.
+priv fn khmer_mend(all: Vec<(u8, u64)>) -> Vec<(u64, u64, bool, Option<Near>)> {
+    let n = all.len()
+    let starts = khmer_starts(all)
+    let ways: Vec<Mended> = []
+    for _ in 0..n + 1u64 { ways.push(Mended { cost: 0u32, to: n, odd: false, word: .None }) }
+    let i = n
+    while i > 0u64 {
+        i -= 1u64
+        if !starts[i] { continue }
+        let j = i + 1u64
+        while !starts[j] { j += 1u64 }
+        let best = Mended { cost: ways[j].cost + (if ways[j].odd { 16u32 } else { 34u32 }), to: j, odd: true, word: .None }
+        let whole: Vec<Near> = []
+        khmer_follow(mut whole, all, khmer_step(1u64, KHMER_WORDS.len(), 0u64, all[i].0), 1u64, i + 1u64, 0u32)
+        for x in whole { if starts[x.to] { let c = ways[x.to].cost + 10u32; if c <= best.cost { best = Mended { cost: c, to: x.to, odd: false, word: .None } } } }
+        // A letter that is a word by itself.
+        let (lo, hi) = khmer_step(1u64, KHMER_WORDS.len(), 0u64, all[i].0)
+        if lo < hi && starts[i + 1u64] && KHMER_WORDS.byte(lo + 1u64) == 10u8 { let c = ways[i + 1u64].cost + 28u32; if c < best.cost { best = Mended { cost: c, to: i + 1u64, odd: false, word: .None } } }
+        for x in khmer_near(all, i) {
+            if x.to == i || !starts[x.to] || x.len < 3u64 { continue }
+            // Only looked up when it could win even as a common word.
+            if ways[x.to].cost + 10u32 + x.off * 22u32 / 10u32 >= best.cost { continue }
+            let c = ways[x.to].cost + x.cost()
+            if c < best.cost { best = Mended { cost: c, to: x.to, odd: false, word: .Some(x) } }
+        }
+        ways[i] = best
+    }
+    let out: Vec<(u64, u64, bool, Option<Near>)> = []
+    let odd = false
+    while i < n {
+        let w = ways[i]
+        let last = out.len()
+        if odd && w.odd { out[last - 1u64].1 = w.to } else { out.push((i, w.to, w.odd, w.word)) }
+        odd = w.odd
+        i = w.to
+    }
+    out
+}
+
+/// Letters that often stand alone, as words or in short names.
+priv fn khmer_lone(b: u8) -> bool { for c in [0x17acu32, 0x17aeu32, 0x17afu32, 0x17b1u32, 0x1780u32, 0x1782u32, 0x178fu32] { if khmer_byte(c) == b { return true } }; false }
+
+/// Khmer in a text that no known word explains, or that is nearly one. `own` are words to leave alone.
+pub fn khmer_slips(text: str, own: Vec<str>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if !has_khmer(text) { return out }
+    let known: Vec<(u64, u64)> = []
+    for w in own {
+        if w.is_empty() || !has_khmer(w) { continue }
+        let from: u64 = 0u64
+        while (try text[from..text.len()].find(w)).ok() is .Some(at) { known.push((from + at, from + at + w.len())); from += at + w.len() }
+    }
+    let i: u64 = 0u64
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        if khmer_byte(scalar(d)) == 0u8 { i += d.len; continue }
+        let (all, end) = khmer_run(text, i, text.len())
+        i = end
+        // One letter alone is a short form, or numbers a list.
+        if all.len() < 2u64 { continue }
+        khmer_check(mut out, all, known)
+    }
+    out
+}
+
+priv fn inside(known: Vec<(u64, u64)>, a: u64, b: u64) -> bool { for k in known { if k.0 <= a && b <= k.1 { return true } }; false }
+
+priv fn khmer_check(mut out: Vec<(u64, u64)>, all: Vec<(u8, u64)>, known: Vec<(u64, u64)>) {
+    let words = khmer_split(all)
+    let n = words.len()
+    let edge: Vec<u64> = []
+    for w in words { edge.push(w.0) }
+    edge.push(all.len())
+    let bad: Vec<bool> = []
+    for k in 0..n {
+        let one = edge[k + 1u64] - edge[k] == 1u64
+        bad.push((words[k].1 || (one && n > 1u64 && !khmer_lone(all[edge[k]].0))) && !inside(known, all[edge[k]].1, after(all[edge[k + 1u64] - 1u64])))
+    }
+    let k: u64 = 0u64
+    while k < n {
+        if !bad[k] { k += 1u64; continue }
+        // Looked at with two words on either side, since a slip may have split the word it is in.
+        let lo = if k > 2u64 { k - 2u64 } else { 0u64 }
+        let hi = k + 1u64
+        while hi < n && (bad[hi] || (hi + 1u64 < n && bad[hi + 1u64])) { hi += 1u64 }
+        hi = std.num.min(hi + 2u64, n)
+        let base = edge[lo]
+        let some = all[base..edge[hi]].to_vec()
+        for m in khmer_mend(some) {
+            if !m.2 && m.3 is .None { continue }
+            if m.3 is .Some(x) { if khmer_alike(some, m.0, x) { continue } } else if m.1 - m.0 == 1u64 { continue }
+            let (a, b) = (some[m.0].1, after(some[m.1 - 1u64]))
+            if inside(known, a, b) || (out.len() > 0u64 && a < out[out.len() - 1u64].1) { continue }
+            out.push((a, b))
+        }
+        k = hi
+    }
+}
+
+priv fn khmer_text(at: u64, len: u64) -> str {
+    let out = ""
+    for i in at..at + len { let b = KHMER_WORDS.byte(i).to_u32(); out.push(std.text.from_scalar((if b > 0x5cu32 { b - 1u32 } else { b }) - 0x25u32 + 0x1780u32)) }
+    out
+}
+
+/// What a Khmer word that isn't known was likely meant to be, the likeliest first.
+pub fn khmer_guesses(word: str) -> Vec<str> {
+    let (all, end) = khmer_run(word, 0u64, word.len())
+    let out: Vec<str> = []
+    if all.is_empty() || end < word.len() { return out }
+    let near: Vec<(u32, u64, Near)> = []
+    for x in khmer_near(all, 0u64) { if x.to == all.len() { near.push((x.cost(), x.at, x)) } }
+    near.sort_by_key() { x => (x.0, x.1) }
+    for x in near { let t = khmer_text(x.1, x.2.len); if out.len() < 8u64 && !out.contains(t) { out.push(move t) } }
+    if !out.is_empty() { return out }
+    // More than one word, each to be put right.
+    let whole = ""
+    for m in khmer_mend(all) {
+        if m.2 { return out }
+        if m.3 is .Some(x) { whole.push(khmer_text(x.at, x.len)) } else { for i in m.0..m.1 { whole.push(word[all[i].1..after(all[i])]) } }
+    }
+    if whole != word { out.push(move whole) }
+    out
+}
+
+/// Whether a place is so soon after a Khmer word that it may still be being typed.
+pub fn khmer_fresh(text: str, end: u64, at: u64) -> bool {
+    if at < end || at > end + 24u64 || at > text.len() { return false }
+    let i = end
+    while i < at { let d = std.text.decode_char(text, i); if khmer_byte(scalar(d)) == 0u8 { return false }; i += d.len }
+    true
+}

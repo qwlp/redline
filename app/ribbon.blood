@@ -657,7 +657,7 @@ pub fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) n
         return
     }
     if id == "review.spelling" {
-        if s.e.spell.books.is_empty() { s.status = "No spelling dictionary is installed. Install a Hunspell one, such as hunspell-en_us"; return }
+        if !s.e.can_spell() { s.status = "No spelling dictionary is installed. Install a Hunspell one, such as hunspell-en_us"; return }
         if !s.e.next_mistake() { s.status = "No spelling mistakes"; cmds.focus(pages_id()); return }
         s.reveal()
     }
@@ -937,7 +937,7 @@ pub fn State.about_file(s: State) -> str {
     let t = if s.e.path.is_empty() { "A new document" } else { s.e.path.clone() }
     for i in 0..6u64 { if !s.e.d.about[i].is_empty() { t.push("\n${doc.ABOUT[i]}: ${s.e.d.about[i]}") } }
     let (words, letters) = (0u64, 0u64)
-    for p in s.e.d.paras { words += proof.words_in(p.text).len(); letters += p.text.len() }
+    for p in s.e.d.paras { words += layout.count_words(p.text, 0u64, p.text.len()); letters += p.text.len() }
     t.push("\nPages: ${s.page_count()}\nParagraphs: ${s.e.d.paras.len()}\nWords: $words\nBytes of text: $letters\nTables: ${s.e.d.tables.len() - 1u64}\nPictures: ${s.e.d.media.len() - 1u64}")
     t.push(match s.e.d.guard { .Open => "\nAnyone can edit it", .Reading => "\nOnly for reading", .Comments => "\nOnly comments are allowed", .Changes => "\nChanges are always tracked", .Forms => "\nOnly forms can be filled in" })
     if s.e.changed { t.push("\nThere are changes that aren't saved") }

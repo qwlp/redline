@@ -1,0 +1,51 @@
+namespace layout
+
+priv fn slips(t: str) -> str { let out = ""; for m in khmer_slips(t, []) { if !out.is_empty() { out.push("|") }; out.push(t[m.0..m.1]) }; out }
+
+priv fn tally(t: str) -> u64 { count_words(t, 0u64, t.len()) }
+
+test "Khmer words are counted one by one, and signs and brackets aren't words" {
+    assert tally("ការបញ្ចេញសំឡេងខ្មែរ") == 4u64
+    assert tally("ប្រទេសកម្ពុជា ។") == 2u64 && tally("«ប្រទេសកម្ពុជា» (ខ្មែរ)។") == 3u64
+    assert tally("ទី៧២ក្នុង ១.០០០") == 4u64
+    assert tally("ការ\u{200b}បញ្ចេញ\u{200b} \u{200b}") == 2u64 && tally("Khmer ខ្មែរ word") == 3u64
+}
+
+test "other text is counted by its spaces, as before" {
+    assert tally("one two,  three - it's\tfive.") == 6u64 && tally("") == 0u64 && tally("日本 x") == 3u64
+}
+
+test "good Khmer has nothing to put right" {
+    for t in ["ព្រះរាជាណាចក្រកម្ពុជា", "គឺជាប្រទេសមួយស្ថិតនៅផ្នែកខាងត្បូងនៃឧបទ្វីបឥណ្ឌូចិន", "ម.ស. ១៣ គ.ស", "កុមា\u{200b}រ\u{200b} តែង", "បណ្តឹង បណ្ដឹង", "plain words"] { assert slips(t) == "" }
+}
+
+test "Khmer slips are found, and what was meant comes first" {
+    for x in [("នៅកុ្នងប្រទេស", "នៅក្នុង"), ("ប្រទេសកម្ពជា", "កម្ពុជា"), ("ជាគណៈកម្មាធិការគុម្មុយនីស្ត", "កុម្មុយនីស្ត"), ("នៅអុឺរ៉ុប", "អឺរ៉ុប")] {
+        let m = khmer_slips(x.0, [])
+        assert m.len() == 1u64
+        assert khmer_guesses(x.0[m[0u64].0..m[0u64].1])[0u64] == x.1
+    }
+}
+
+test "words of one's own are left alone" {
+    let t = "លោកញ៉ូវយ៉កទៅ"
+    assert slips(t) != "" && khmer_slips(t, ["ញ៉ូវយ៉ក"]).is_empty()
+}
+
+test "any letters can be checked and counted, and marks stay in order between letters" (seed: u64, mut random: std.Tape) {
+    let t = ""
+    for _ in 0..random.pick(40u64) { t.push(std.text.from_scalar(0x1780u32 + random.pick(0x6au64).to_u32())); let k = random.pick(12u64); if k < 3u64 { t.push(["\u{200b}", " ", "a"][k]) } }
+    let last: u64 = 0u64
+    for m in khmer_slips(t, []) {
+        assert m.0 >= last && m.1 > m.0 && t.is_char_boundary(m.0) && t.is_char_boundary(m.1)
+        last = m.1
+        let _ = khmer_guesses(t[m.0..m.1])
+    }
+    let _ = tally(t)
+}
+
+test "a word is only just typed until a space or a few letters more" {
+    let t = "កុ្នងទេ ខ"
+    let end = "កុ្នង".len()
+    assert khmer_fresh(t, end, end) && khmer_fresh(t, end, "កុ្នងទេ".len()) && !khmer_fresh(t, end, t.len()) && !khmer_fresh(t, end, 0u64)
+}

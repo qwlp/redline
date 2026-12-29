@@ -16,9 +16,11 @@ pub struct Tally {
     pub left: u64 = 0u64
     pub said: str = ""
     pub turn: u64 = 0u64
+    /// How many words each paragraph has, by its revision.
+    known: Map<u64, u64>
 }
 
-pub fn Tally.new() -> Tally { Tally { place: (doc.Pos { para: 0u64, at: 0u64 }, doc.Pos { para: 0u64, at: 0u64 }) } }
+pub fn Tally.new() -> Tally { Tally { place: (doc.Pos { para: 0u64, at: 0u64 }, doc.Pos { para: 0u64, at: 0u64 }), known: Map.new() } }
 
 /// Counts words again if anything changed. Returns whether something new shows.
 pub fn State.tally_up(mut s: State) -> bool {
@@ -26,17 +28,20 @@ pub fn State.tally_up(mut s: State) -> bool {
     let new = mark != s.tally.mark || s.tally.words == 0u64
     if !new && place == s.tally.place { return false }
     let was = (s.tally.words, s.tally.part, s.tally.bad)
-    s.tally.mark = mark
     s.tally.place = place
-    let (a, c) = (s.e.anchor, s.e.caret)
     s.tally.part = if s.e.has_selection() { s.e.count().words } else { 0u64 }
     if new {
-        s.e.anchor = c
-        s.tally.words = s.e.count().words
-        s.e.anchor = a
+        // Only paragraphs that changed are counted again. Another document has revisions of its own.
+        if s.tally.mark == 0u64 || s.tally.known.len() > s.e.d.paras.len() * 3u64 + 1000u64 { s.tally.known.clear() }
+        s.tally.words = 0u64
+        for p in s.e.d.paras {
+            let n = s.tally.known.lookup(p.rev) ?? { let n = layout.count_words(p.text, 0u64, p.text.len()); if p.rev != 0u64 { s.tally.known.insert(p.rev, n) }; n }
+            s.tally.words += n
+        }
+        s.tally.mark = mark
     }
     s.tally.bad = 0u64
-    if s.e.spell.on && s.e.active == 0u32 && !s.e.spell.books.is_empty() {
+    if s.e.spell.on && s.e.active == 0u32 {
         let n = s.page_under(0.0)
         let seen: Vec<u64> = []
         while n < s.page_count() && !s.past(s.sheet(n)) { for x in s.e.l.pages[n].slices { if !seen.contains(x.para.to_u64()) { seen.push(x.para.to_u64()) } }; n += 1u64 }
@@ -88,7 +93,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
     if s.tally.words > 0u64 { all.push(Item { id: "review.wordCount", icon: "", text: if s.tally.part > 0u64 { "${thousands(s.tally.part)} of ${thousands(s.tally.words)} words" } else { "${thousands(s.tally.words)} ${if s.tally.words == 1u64 { "word" } else { "words" }}" }, say: "Count words, characters and lines", on: s.tally.part > 0u64 }) }
     if s.e.d.track { all.push(Item { id: "review.trackChanges", icon: "review.trackChanges", text: "Tracking changes", say: "Stop tracking changes", on: true }) }
     // Only when there is something to do about it.
-    if s.e.spell.on && !s.e.spell.books.is_empty() && s.e.active == 0u32 && s.tally.bad > 0u64 {
+    if s.e.spell.on && s.e.active == 0u32 && s.tally.bad > 0u64 {
         all.push(Item { id: "review.spelling", icon: "review.spelling", text: "${s.tally.bad} to check", say: "Words the dictionary lacks, on the pages in view", on: true })
     }
     let c = s.e.chars_here()

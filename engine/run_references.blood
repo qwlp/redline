@@ -48,7 +48,7 @@ pub fn Editor.count(e: Editor) -> Count {
         let t: view str = e.d.paras[i].text
         let at = if i == a.para { a.at } else { 0u64 }
         let end = if i == b.para { b.at } else { t.len() }
-        let inside = false
+        c.words += layout.count_words(t, at, end)
         if end > at { c.paras += 1u64 }
         c.lines += e.l.lines[i].lines.len()
         while at < end {
@@ -58,10 +58,7 @@ pub fn Editor.count(e: Editor) -> Count {
             if u == 0xfffcu32 { continue }
             c.spaced += 1u64
             let gap = u == 32u32 || (u >= 9u32 && u <= 14u32) || u == 0xa0u32
-            if gap { inside = false; continue }
-            c.letters += 1u64
-            // Each Chinese or Japanese character counts as a word.
-            if u >= 0x3040u32 && u < 0xa000u32 { c.words += 1u64; inside = false } else if !inside { c.words += 1u64; inside = true }
+            if !gap { c.letters += 1u64 }
         }
     }
     c

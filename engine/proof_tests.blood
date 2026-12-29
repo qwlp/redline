@@ -53,3 +53,15 @@ test "a restricted document refuses edits, survives a file, and opens again only
 }
 
 test "black on white is the greatest contrast" { assert contrast(0u32, 0xffffffu32) > 20.9 && contrast(0x777777u32, 0xffffffu32) < 4.5 }
+
+test "Khmer is checked without a dictionary, changed, and learnt" {
+    let e = start("នៅកុ្នងប្រទេស and teh")
+    assert e.can_spell() && e.next_mistake() && e.selected_text() == "នៅកុ្នង" && e.guesses()[0u64] == "នៅក្នុង"
+    let _ = e.run("review.spelling", Args.none().with("action", "change").with("with", "នៅក្នុង"))
+    assert e.d.paras[0u64].text == "នៅក្នុងប្រទេស and teh" && e.mistakes(0u64).is_empty()
+    let f = start("លោកញ៉ូវទៅ")
+    assert !f.mistakes(0u64).is_empty()
+    let _ = f.next_mistake()
+    let _ = f.run("review.spelling", Args.none().with("action", "add to dictionary"))
+    assert f.mistakes(0u64).is_empty() && !start("plain").can_spell()
+}

@@ -3,7 +3,7 @@ namespace layout
 
 /// A byte of `KHMER_WORDS` for a letter, or 0 for what no word has.
 @inline
-priv fn khmer_byte(c: u32) -> u8 {
+fn khmer_byte(c: u32) -> u8 {
     if c < 0x1780u32 || c > 0x17d3u32 { return 0u8 }
     let b = c - 0x1780u32 + 0x25u32
     (if b >= 0x5cu32 { b + 1u32 } else { b }).to_u8()
@@ -11,7 +11,7 @@ priv fn khmer_byte(c: u32) -> u8 {
 
 /// The first word from `lo` up to `hi` whose letter at `deep` is `want` or later. All these words
 /// are the same before `deep`. Words are given by where they begin.
-priv fn khmer_seek(lo: u64, hi: u64, deep: u64, want: u8) -> u64 {
+fn khmer_seek(lo: u64, hi: u64, deep: u64, want: u8) -> u64 {
     let all: [u8] = KHMER_WORDS
     let (a, b) = (lo, hi)
     while a < b {
@@ -26,15 +26,14 @@ priv fn khmer_seek(lo: u64, hi: u64, deep: u64, want: u8) -> u64 {
 /// What reaching the end of the text from a letter costs, where the next word begins, and whether
 /// it is one that isn't known.
 @derive(Copy)
-priv struct Way { cost: u32, to: u64, odd: bool }
+struct Way { cost: u32, to: u64, odd: bool }
 
-/// Adds to `out` where the words of a stretch of Khmer letters begin, `at` further on.
-priv fn khmer_stretch(mut out: Vec<u64>, all: Vec<(u8, u64)>) {
+/// The words of a stretch of Khmer letters: which letter each begins at, and whether it isn't known.
+fn khmer_split(all: Vec<(u8, u64)>) -> Vec<(u64, bool)> {
+    let out: Vec<(u64, bool)> = []
     let n = all.len()
     // Words begin only at a letter that isn't written below another.
-    let starts: Vec<bool> = []
-    for i in 0..n { starts.push(i == 0u64 || (all[i].0 <= khmer_byte(0x17b3u32) && all[i - 1u64].0 != khmer_byte(0x17d2u32))) }
-    starts.push(true)
+    let starts = khmer_starts(all)
     let ways: Vec<Way> = []
     for _ in 0..n + 1u64 { ways.push(Way { cost: 0u32, to: n, odd: false }) }
     let i = n
@@ -62,11 +61,23 @@ priv fn khmer_stretch(mut out: Vec<u64>, all: Vec<(u8, u64)>) {
     }
     let odd = false
     while i < n {
-        if !(odd && ways[i].odd) { out.push(all[i].1) }
+        if !(odd && ways[i].odd) { out.push((i, ways[i].odd)) }
         odd = ways[i].odd
         i = ways[i].to
     }
+    out
 }
+
+/// Whether a word may begin at each letter, and at the end.
+fn khmer_starts(all: Vec<(u8, u64)>) -> Vec<bool> {
+    let starts: Vec<bool> = []
+    for i in 0..all.len() { starts.push(i == 0u64 || (all[i].0 <= khmer_byte(0x17b3u32) && all[i - 1u64].0 != khmer_byte(0x17d2u32))) }
+    starts.push(true)
+    starts
+}
+
+/// Adds to `out` where the words of a stretch begin in the text.
+priv fn khmer_stretch(mut out: Vec<u64>, all: Vec<(u8, u64)>) { for w in khmer_split(all) { out.push(all[w.0].1) } }
 
 /// What a character other than a letter is: 1 a digit, 2 a sign such as a full stop, 0 not Khmer.
 /// The sign that repeats a word belongs to that word, and is 3.

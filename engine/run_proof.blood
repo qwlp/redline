@@ -11,7 +11,7 @@ pub fn Editor.run_proof(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         "review.editor" => {
             let n: u64 = 0u64
             for i in 0..e.d.paras.len() { n += e.mistakes(i).len() }
-            .Ok("${if e.spell.books.is_empty() { "Spelling: no dictionary installed" } else { "Spelling: $n words to check" }}\n${e.reading()}")
+            .Ok("${if !e.can_spell() { "Spelling: no dictionary installed" } else { "Spelling: $n words to check" }}\n${e.reading()}")
         }
         "review.language" => {
             let t = a.text("language").trim().clone()
