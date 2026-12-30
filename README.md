@@ -22,7 +22,7 @@ On Arch, from the AUR:
 
     yay -S redline-bin
 
-Or take `redline-0.0.1-alpha-x86_64-linux.tar.gz` from [Releases](https://github.com/qwlp/redline/releases), unpack it and run `bin/redline`.
+Or take `redline-0.0.2-alpha-x86_64-linux.tar.gz` from [Releases](https://github.com/qwlp/redline/releases), unpack it and run `bin/redline`.
 
 It needs Wayland, a Vulkan driver, glibc 2.44 or newer, and a processor with AVX2 (most since 2013).
 

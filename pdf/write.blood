@@ -121,18 +121,9 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
     for m in wanted {
         if names.lookup(m) is .Some(_) { continue }
         let .Some(f) = photos.lookup(m) else { continue }
-        let rgb: Vec<u8> = Vec.with_capacity(f.pixels.len() / 4u64 * 3u64)
-        let alpha: Vec<u8> = Vec.with_capacity(f.pixels.len() / 4u64)
-        let clear = false
-        let i: u64 = 0u64
-        while i + 3u64 < f.pixels.len() {
-            for k in 0..3u64 { rgb.push(f.pixels[i + k]) }
-            alpha.push(f.pixels[i + 3u64])
-            if f.pixels[i + 3u64] != 255u8 { clear = true }
-            i += 4u64
-        }
+        let (rgb, alpha) = planes(f.pixels.view_of())
         let size = "/Type /XObject /Subtype /Image /Width ${f.w} /Height ${f.h} /BitsPerComponent 8"
-        let mask = if clear { " /SMask ${out.stream("$size /ColorSpace /DeviceGray", alpha.view_of())} 0 R" } else { "" }
+        let mask = if !alpha.is_empty() { " /SMask ${out.stream("$size /ColorSpace /DeviceGray", alpha.view_of())} 0 R" } else { "" }
         names.insert(m, out.stream("$size /ColorSpace /DeviceRGB$mask", rgb.view_of()))
     }
     let clear: Vec<u32> = []
@@ -289,4 +280,33 @@ priv fn embed(mut out: Out, face: font.Face, s: font.Subset, chars: Map<u32, u32
     let kind = if s.cff { "/CIDFontType0" } else { "/CIDFontType2 /CIDToGIDMap /Identity" }
     let cid = out.object("<</Type /Font /Subtype $kind /BaseFont /$name /CIDSystemInfo <</Registry (Adobe) /Ordering (Identity) /Supplement 0>> /FontDescriptor $desc 0 R /DW 1000 /W [$widths]>>")
     out.object("<</Type /Font /Subtype /Type0 /BaseFont /$name /Encoding /Identity-H /DescendantFonts [$cid 0 R] /ToUnicode $uni 0 R>>")
+}
+
+/// PDF stores RGB and alpha separately. Opaque photos need no mask.
+/// Each store writes 24 or 8 useful bytes. The next store overwrites
+/// the padding, which is removed after the scalar tail.
+fn planes(px: [u8]) -> (Vec<u8>, Vec<u8>) {
+    let count = px.len() / 4u64
+    let clear = has_alpha(px)
+    let rgb = Vec.filled(count * 3u64 + 8u64, 0u8)
+    let alpha: Vec<u8> = if clear { Vec.filled(count + 24u64, 0u8) } else { [] }
+    let lanes = std.simd.u8x32.from_array([
+        0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8,
+        0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8])
+    let zero = std.simd.u8x32.splat(0u8)
+    let i = 0u64
+    while i + 8u64 <= count {
+        let block = std.simd.u8x32.load(px, i * 4u64)
+        std.simd.u8x32.store(std.simd.u8x32.compress(block, lanes == zero), mut rgb, i * 3u64)
+        if clear { std.simd.u8x32.store(std.simd.u8x32.compress(block, lanes != zero), mut alpha, i) }
+        i += 8u64
+    }
+    while i < count {
+        for c in 0..3u64 { rgb[i * 3u64 + c] = px[i * 4u64 + c] }
+        if clear { alpha[i] = px[i * 4u64 + 3u64] }
+        i += 1u64
+    }
+    rgb.truncate(count * 3u64)
+    if clear { alpha.truncate(count) }
+    (move rgb, move alpha)
 }

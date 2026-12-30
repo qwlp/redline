@@ -1,0 +1,80 @@
+namespace app
+
+priv fn sample_text() -> str {
+    let s = ""
+    for _ in 0..512u64 { s.push("A paragraph with several words and punctuation, repeated across the page. ") }
+    s.push("Needle")
+    s
+}
+
+pub fn bench_literal(mut b: std.perf.Bencher) -> u64 {
+    let t = sample_text()
+    let q = engine.Query { text: "needle", case: false, word: true }
+    let count = 0u64
+    while b.step() { count += q.all(t).len() }
+    count
+}
+
+pub fn bench_navigation(mut b: std.perf.Bencher) -> u64 {
+    let t = sample_text()
+    let count = 0u64
+    while b.step() { count += next_in(t, "needle", 0u64) ?? 0u64 }
+    count
+}
+
+priv fn sample_image() -> image.Image {
+    let px: Vec<u8> = Vec.with_capacity(1024u64 * 768u64 * 4u64)
+    for i in 0..1024u64 * 768u64 * 4u64 { px.push((i % 251u64).to_u8()) }
+    image.Image { w: 1024u32, h: 768u32, pixels: move px }
+}
+
+pub fn bench_thumbnail(mut b: std.perf.Bencher) -> u64 {
+    let p = sample_image()
+    let count = 0u64
+    while b.step() { count += small_of(p.clone(), 256u32).pixels[800u64].to_u64() }
+    count
+}
+
+pub fn bench_finish(mut b: std.perf.Bencher) -> u64 {
+    let p = sample_image()
+    let count = 0u64
+    while b.step() { count += finished(p, doc.Finish { turn: 15i32 }, 512.0, 384.0).pixels[400000u64].to_u64() }
+    count
+}
+
+test "SIMD navigation and shaping across UTF-8 block boundaries" {
+    let pad = ""
+    for i in 0..70u64 {
+        let t = "${pad}AbÉខ្មែរ"
+        assert next_in(t, "abÉ", 0u64) == .Some(i)
+        assert next_in(t, "abé", 0u64) is .None
+        assert next_in(t, "ខ្មែរ", 0u64) == .Some(i + 4u64)
+        assert layout.joins(t)
+        assert !layout.joins("${pad}É😀中א")
+        pad.push("x")
+    }
+}
+
+pub fn bench_spelling(mut b: std.perf.Bencher) -> u64 {
+    let t = sample_text()
+    let count = 0u64
+    while b.step() { count += proof.words_in(t).len() }
+    count
+}
+
+pub fn bench_shrink(mut b: std.perf.Bencher) -> u64 {
+    let p = sample_image()
+    let count = 0u64
+    while b.step() { count += shrunk(p, 0u32, 0u32, p.w, p.h, 256u32, 192u32).pixels[800u64].to_u64() }
+    count
+}
+
+test "SIMD reduction distinguishes straight and alpha-weighted averages" {
+    let p = image.Image { w: 2u32, h: 2u32, pixels: [
+        200u8, 0u8, 0u8, 255u8, 0u8, 100u8, 0u8, 0u8,
+        0u8, 0u8, 100u8, 255u8, 0u8, 0u8, 0u8, 0u8] }
+    assert small_of(p.clone(), 1u32).pixels == [50u8, 25u8, 25u8, 127u8]
+    assert shrunk(p, 0u32, 0u32, 2u32, 2u32, 1u32, 1u32).pixels == [100u8, 0u8, 50u8, 127u8]
+    let white = image.Image { w: 260u32, h: 260u32, pixels: Vec.filled(260u64 * 260u64 * 4u64, 255u8) }
+    assert shrunk(white, 0u32, 0u32, 260u32, 260u32, 1u32, 1u32).pixels == [255u8, 255u8, 255u8, 255u8]
+}

@@ -2,7 +2,21 @@
 namespace app
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys } { start() }
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, std.tasks.PoolTasks } {
+        let jobs = std.sync.Channel.new<Request>(1u64)
+        let replies = std.sync.Channel.new<Reply>(1u64)
+        let code = scope {
+            let worker = fork { render_loop(jobs, replies) }
+            let result = start(jobs, replies)
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(replies)
+            std.tasks.Task.join_ok(move worker)
+            result
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+        code
+    }
 }
 
 priv fn why(e: docx.Error) -> str { match e { .NotADocument { why } => why.clone() } }
@@ -86,7 +100,7 @@ pub fn sealed(d: doc.Document, move plain: Vec<u8>) -> Vec<u8> needs { std.sys.R
     box.lock(plain, d.secret, r)
 }
 
-priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys } {
+priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys } {
     let args = std.os.args()
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
     if args.len() >= 3u64 && args[0u64] == "run" { return run_commands(args) }
@@ -179,6 +193,8 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, K
     let door: Option<std.os.Fd> = .None
     let bell: Option<ui.FdWake> = .None
     let front = false
+    let pending = false
+    let beside_waiting = false
     let seen = s.no
     loop {
         s.settle_row()
@@ -311,13 +327,7 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, K
         s.was_moving = going
         if going { s.stirred = now }
         let here = (s.scroll, s.zoom, s.page_count())
-        let near: (Vec<(u64, paper.Art)>, Vec<u32>) = ([], [])
         let rest = !s.moving() && s.ready != here && !s.mode().seamless()
-        if rest && now - std.num.min(s.stirred, now) > 120000000u64 {
-            s.load_outlines()
-            near = s.ahead()
-            if near.0.is_empty() && near.1.is_empty() { s.ready = here; rest = false }
-        }
         let quill = s.quill_step(now)
         if quill.0 { r.invalidate(ui.app.MAIN) }
         s.glided = now
@@ -337,14 +347,38 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, K
             for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, t) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             if s.e.faces.spare.len() > n { s.e.relayout(); r.invalidate(ui.app.MAIN) }
         }
-        load_looks(mut s, mut r, near)
         if s.arriving() > 0.0 { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
         if s.move_desk(now) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
-        if s.beside_due() {
-            s.as_beside() { mut t => load_looks(mut t, mut r, ([], [])) }
-            s.ink_beside()
-            r.invalidate(ui.app.MAIN)
+        let redraw = s.beside_due()
+        if redraw { beside_waiting = true }
+        if pending && replies.try_recv() is .Ok(reply) {
+            pending = false
+            if reply.target is .Drawing { .. } && s.plates.len() >= PLATE_LIMIT && !s.sizing() { trim_plates(mut s, mut r) }
+            if reply.no == s.no { upload(mut s, mut r, reply) }
+            else if s.beside.on && reply.no == s.beside.no {
+                s.as_beside() { mut t => upload(mut t, mut r, reply) }
+                redraw = true
+            }
         }
+        if !pending {
+            pending = request_visible(mut s, mut r, jobs)
+            if !pending && beside_waiting {
+                beside_waiting = false
+                s.as_beside() { mut t => pending = request_visible(mut t, mut r, jobs) }
+                beside_waiting = pending
+                redraw = true
+            }
+            if !pending && rest && now - std.num.min(s.stirred, now) > 80000000u64 {
+                if move s.ahead() is .Some(job) { pending = jobs.send(move job) is .Ok(()) }
+                else { s.ready = here }
+            }
+        }
+        if !s.reveals.is_empty() {
+            while !s.reveals.is_empty() && now >= s.reveals[0u64].1 + REVEAL_NS { let _ = s.reveals.remove(0u64) catch { _ => break } }
+            r.invalidate(ui.app.MAIN)
+            r.set_idle_wait_ms(1u64)
+        } else if pending && !s.moving() { r.set_idle_wait_ms(6u64) }
+        if redraw { s.ink_beside(); r.invalidate(ui.app.MAIN) }
         // A picture of the screen waits until this window's own dialog is off it.
         let waits = if s.want is .Some(q) { q.0 == "insert.screenshot" && (shoot_at == 0u64 || now < shoot_at) } else { false }
         if waits { if shoot_at == 0u64 { shoot_at = now + 400000000u64 }; r.set_idle_wait_ms(20u64); r.invalidate(ui.app.MAIN) } else { shoot_at = 0u64 }
@@ -497,52 +531,59 @@ priv fn start() -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, K
     }
 }
 
-/// Gets the drawings and pictures of the pages in view ready, and `near` when those are.
-priv fn load_looks(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, near: (Vec<(u64, paper.Art)>, Vec<u32>)) needs { std.sys.Host, ui.WindowHost } {
-    if s.stretches() { let w = view_ink(s).wants; if s.fetch(w) { r.invalidate(ui.app.MAIN) } }
-    if s.e.d.drawings.len() > 1u64 || s.stretches() {
-        s.load_outlines()
-        let fresh = s.missing_plates()
-        // Zooming leaves many sizes behind; drop them all once in a while.
-        if !fresh.is_empty() && s.plates.len() > 300u64 && !s.sizing() {
-            s.lasts = Map.new()
-            let old = std.mem.replace(mut s.plates, Map.new())
-            let _ = r.with_window(ui.app.MAIN) { mut w => for k in old.keys_view() { if old.lookup(k) is .Some(id) { w.release_image(id) } } }
-            fresh = s.missing_plates()
+priv fn request_visible(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, jobs: std.sync.Channel<Request>) -> bool needs { std.sys.Host, ui.WindowHost } {
+    let stretched = s.stretches()
+    if stretched { let w = view_ink(s).wants; if s.fetch(w) { r.invalidate(ui.app.MAIN) } }
+    if s.e.d.drawings.len() > 1u64 || stretched { s.load_outlines() }
+    if move s.next_image(stretched) is .Some(job) { return jobs.send(move job) is .Ok(()) }
+    false
+}
+
+/// The window owns the textures. A reply can only update its originating document.
+priv fn upload(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, reply: Reply) needs { ui.WindowHost } {
+    let id = ui.ImageId.none()
+    if reply.pixels is .Some(p) {
+        let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
+    }
+    match reply.target {
+        .Drawing { key, tag } => {
+            s.plates.insert(key, id)
+            if tag != 0u64 && !id.is_none() { s.lasts.insert(tag, key) }
         }
-        if fresh.is_empty() { fresh = near.0.clone() }
-        for x in fresh {
-            // Very large ones are drawn coarser, as the screen's memory has its limits.
-            let fine = std.num.min(s.fine, 6000.0 / std.num.max(std.num.max(x.1.w, x.1.h), 1.0))
-            let (w, h) = ((x.1.w * fine).to_u64(), (x.1.h * fine).to_u64())
-            let id = ui.ImageId.none()
-            if w > 0u64 && h > 0u64 && w * h < 60000000u64 { let px = paper.raster(x.1, fine, w, h); let _ = r.with_window(ui.app.MAIN) { mut q => id = q.upload_image(px.view_of(), w, h) } }
-            s.plates.insert(x.0, id)
-            if x.1.tag != 0u64 { s.lasts.insert(x.1.tag, id) }
-            r.invalidate(ui.app.MAIN)
+        .Photo { pic } => {
+            if pic.finish == 0u32 && !id.is_none() { s.drawable.push(pic.media) }
+            if !id.is_none() && !s.still && s.prefs.get("motion") != "less" { s.reveals.push((id, s.glided)) }
+            s.pics.insert(pic.key(), id)
+            if pic.finish != 0u32 && !id.is_none() { s.looks.insert(pic.media.to_u64(), id) }
         }
     }
-    let shown = s.missing_pictures()
-    if shown.is_empty() { shown = near.1.clone() }
-    for m in shown {
-        let id = ui.ImageId.none()
-        if picture(s.e.d, m) is .Some(p) {
-            let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
-        }
-        if !id.is_none() { s.drawable.push(m) }
-        s.pics.insert(m.to_u64(), id)
-        s.looks.insert(m.to_u64(), id)
-        r.invalidate(ui.app.MAIN)
+    r.invalidate(ui.app.MAIN)
+}
+
+/// Keep the pages on screen intact when retiring old zoom sizes.
+priv fn trim_plates(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost } {
+    let old = std.mem.replace(mut s.plates, Map.new())
+    let previous = std.mem.replace(mut s.lasts, Map.new())
+    s.keep_layer_plates(old, previous, view_ink(s))
+    if s.beside.on { s.keep_layer_plates(old, previous, s.beside.ink) }
+    let _ = r.with_window(ui.app.MAIN) { mut w => for k in old.keys_view() {
+        if s.plates.lookup(k) is .None && old.lookup(k) is .Some(id) { if !id.is_none() { w.release_image(id) } }
+    } }
+}
+
+priv fn State.keep_layer_plates(mut s: State, old: Map<u64, ui.ImageId>, previous: Map<u64, u64>, ink: paper.Ink) {
+    for n in 0..2u64 + ink.behind.len() + ink.front.len() {
+        for a in ink.layer(n).arts { s.keep_plate(old, previous, a) }
+        for a in ink.layer(n).late { s.keep_plate(old, previous, a) }
     }
-    for p in s.missing_finished() {
-        let id = ui.ImageId.none()
-        if picture(s.e.d, p.media) is .Some(raw) {
-            let q = finished(raw, s.e.d.finishes[p.finish.to_u64()], p.own_w, p.own_h)
-            let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(q.pixels.view_of(), q.w.to_u64(), q.h.to_u64()) }
-        }
-        s.pics.insert(p.key(), id)
-        s.looks.insert(p.media.to_u64(), id)
-        r.invalidate(ui.app.MAIN)
+}
+
+priv fn State.keep_plate(mut s: State, old: Map<u64, ui.ImageId>, previous: Map<u64, u64>, a: paper.Art) {
+    let key = a.key(s.fine)
+    if old.lookup(key) is .None && a.tag != 0u64 { key = previous.lookup(a.tag) ?? return }
+    if old.lookup(key) is .Some(id) {
+        s.plates.insert(key, id)
+        if a.tag != 0u64 && !id.is_none() { s.lasts.insert(a.tag, key) }
     }
 }
 
@@ -822,4 +863,29 @@ priv fn small_picture(path: str) -> Option<image.Image> needs { std.sys.Fs } {
     let b = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
     let p = image.decode(b.view_of(), image.Caps.default()) catch { _ => return .None }
     .Some(small_of(move p, 260u32))
+}
+
+test "zoom keeps a point on the page steady and settles at the requested scale" {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let s = new_state(engine.Editor.new(doc.Document.blank(), move book, layout.Faces.new()))
+    s.e.relayout()
+    s.view_w = 600.0
+    s.view_h = 450.0
+    s.scroll = 80.0
+    s.pan = 40.0
+    s.fine = 2.0
+    let initial = s.sheet(0u64)
+    let (x, y) = ((300.0 - initial.x) / s.k(), (210.0 - initial.y) / s.k())
+    s.zoom_at(1.75, 300.0, 210.0)
+    for _ in 0..60u64 {
+        s.move_on(8.0)
+        let p = s.sheet(0u64)
+        assert std.f32.abs(p.x + x * s.k() - 300.0) < 0.26
+        assert std.f32.abs(p.y + y * s.k() - 210.0) < 0.26
+    }
+    assert s.zoom == 1.75 && !s.moving()
+    s.still = true
+    s.zoom_at(1.0, 300.0, 210.0)
+    assert s.zoom == 1.0 && !s.moving()
 }

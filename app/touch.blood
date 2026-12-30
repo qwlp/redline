@@ -280,7 +280,7 @@ pub fn composing_layer(s: State) -> paper.Ink {
 /// Tells the input method where the caret is, so its list of words opens there.
 pub fn State.tell_place(mut s: State, host: u64) needs { ui.WindowHost } {
     let r = s.caret_rect().1
-    let x = r.x + (if s.panes.nav && !s.panes.focus { NAV } else { 0.0 }) + (if s.shows_beside() && s.beside.left && !s.panes.focus { s.beside.w + SEAM } else { 0.0 })
+    let x = r.x + s.nav_width() + (if s.shows_beside() && s.beside.left && !s.panes.focus { s.beside.w + SEAM } else { 0.0 })
     let y = r.y + s.bar() + (if s.panes.ruler && !s.panes.focus { RULE } else { 0.0 }) + (if s.panes.split && s.panes.low { s.view_h + 6.0 } else { 0.0 })
     if s.touch.told == (x, y, r.h) { return }
     s.touch.told = (x, y, r.h)

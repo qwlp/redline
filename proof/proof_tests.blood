@@ -31,3 +31,15 @@ test "damaged dictionaries are read without trapping" (seed: u64, mut random: st
     let _ = s.right("abd")
     let _ = s.suggest("abd")
 }
+
+test "SIMD word runs keep apostrophes and exclude addresses" {
+    let pad = ""
+    for i in 0..66u64 {
+        let t = "${pad}can't name@host.com 42é"
+        let words = words_in(t)
+        assert words.len() == 2u64
+        assert words[0u64] == (0u64, i + 5u64)
+        assert words[1u64] == (i + 20u64, t.len())
+        pad.push("x")
+    }
+}

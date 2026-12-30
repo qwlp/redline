@@ -205,7 +205,7 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
     title(s, mut v, "What shows")
     card(s, mut v, "ruler", "Ruler", "Above the pages") { mut v => toggle(s, mut v, "Ruler", s.panes.ruler, "ruler", "yes", "") }
     card(s, mut v, "steady", "Typewriter mode", "The line you write on stays in the middle, and the rest is pale") { mut v => toggle(s, mut v, "Typewriter mode", s.panes.steady, "typewriter", "yes", "") }
-    card(s, mut v, "nav", "Headings pane", "The document's headings at the left") { mut v => toggle(s, mut v, "Headings pane", s.panes.nav, "nav", "yes", "") }
+    card(s, mut v, "nav", "Navigation pane", "Browse headings, pages, and search results on the left") { mut v => toggle(s, mut v, "Navigation pane", s.panes.nav, "nav", "yes", "") }
 }
 
 priv fn writing(s: State, mut v: ui.View<Msg>) {

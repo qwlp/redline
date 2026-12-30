@@ -3,17 +3,22 @@
 namespace app
 
 priv const TAB_H: f32 = 31.0
+pub const NAV_X: f32 = 12.0
+pub const NAV_SIZE: f32 = 28.0
+
+pub fn State.nav_hint(s: State) -> str { if s.panes.nav { "Hide navigation pane" } else { "Show navigation pane" } }
 
 priv fn find_room(room: f32) -> f32 { if room > 900.0 { 210.0 } else { 34.0 } }
 
 /// Where the row starts and how wide each tab is.
 pub fn State.tab_room(s: State, room: f32) -> (f32, f32) {
-    let from: f32 = 14.0
+    let from = NAV_X + NAV_SIZE + 6.0
     let n = std.num.max(s.row.order.len().to_f32(), 1.0)
     (from, std.num.clamp((room - from - 34.0 - find_room(room) - 36.0) / n, 24.0, 232.0))
 }
 
 pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
+    s.icon_button(mut v, "navigation", s.icon("view.navigationPane"), NAV_X, 6.0, NAV_SIZE, s.panes.nav, s.nav_hint(), .Do { id: "view.navigationPane" })
     // One mark lies behind the tab in front and glides from tab to tab.
     if s.row.mark.w > 4.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(s.row.mark.x, 5.0, s.row.mark.w - 3.0, TAB_H - 1.0), fill: s.raised(0.13), radius: 9.0 }) }
     if s.shows_beside() { for q in s.row.slips { if q.no == s.beside.no && q.w > 4.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(q.x, 5.0, q.w - 3.0, TAB_H - 1.0), fill: s.raised(0.05), radius: 9.0 }) } } }

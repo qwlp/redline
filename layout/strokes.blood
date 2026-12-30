@@ -10,6 +10,17 @@ pub struct Stroke { pub face: u32, pub glyph: u32, pub at: u32, pub x: f32, pub 
 pub fn joins(t: str) -> bool {
     let b: [u8] = t
     let i: u64 = 0u64
+    // All scripts handled by script_of start with E0 or E1 in UTF-8.
+    while i + 32u64 <= b.len() {
+        let v = std.simd.u8x32.load(b, i)
+        let hits = ((v & std.simd.u8x32.splat(0xfeu8)) == std.simd.u8x32.splat(0xe0u8)).bitmask()
+        while hits != 0u32 {
+            let at = i + hits.to_u64().trailing_zeros()
+            if font.script_of(scalar(std.text.decode_char(t, at))) != 0u32 { return true }
+            hits &= hits - 1u32
+        }
+        i += 32u64
+    }
     while i + 1u64 < b.len() { if b[i] == 0xe1u8 || (b[i] == 0xe0u8 && b[i + 1u64] >= 0xa4u8) { if font.script_of(scalar(std.text.decode_char(t, i))) != 0u32 { return true } }; i += 1u64 }
     false
 }
@@ -62,7 +73,7 @@ pub fn strokes(book: font.Book, faces: Faces, slot: u32, text: str) -> Vec<Strok
 fn Job.spread(j: Job, book: font.Book, faces: Faces, para: doc.Para) -> Vec<f32> {
     let out: Vec<f32> = []
     if !joins(para.text) { return out }
-    for _ in 0..para.text.len() { out.push(-1.0) }
+    out = Vec.filled(para.text.len(), -1.0)
     let from: u64 = 0u64
     for sp in 0..para.spans.len() {
         let end = para.spans[sp].end.to_u64()

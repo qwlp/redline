@@ -78,16 +78,6 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>, mut chosen: Option<paper.Spot>
         s.quill_ink(mut all)
         for q in all { ink.shape(q) }
     }
-    if !s.mode().seamless() {
-        // The pages stand a little off what is behind them.
-        let n = s.page_under(-s.above())
-        while n < s.page_count() {
-            let t = s.sheet(n)
-            if s.past(t) { break }
-            for i in 1..5u32 { let e = i.to_f32() * 3.0; let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(t.x - e, t.y - e + 5.0, t.w + 2.0 * e, t.h + 2.0 * e), fill: ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.09 } else { 0.028 }), radius: e }) }
-            n += 1u64
-        }
-    }
     show_ops(s, mut v, ink, ink.sheet)
     // Pictures are nodes and paint comes before a node's children, so text over a picture needs a
     // node of its own, and so does the text in a box that stands in a line. Most pages have neither,
@@ -186,13 +176,13 @@ priv fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) 
 priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64, second: bool = false) {
     for i in 0..l.arts.len() {
         let a: view paper.Art = l.arts[i]
-        if s.plate_of(a) is .Some(id) { show_image(mut v, n * 10000u64 + i, a.x, a.y, a.w, a.h, id) }
+        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + i, a.x, a.y, a.w, a.h, id) }
     }
     for i in 0..l.pics.len() {
         let p = l.pics[i]
         // One that is being made shows as it was.
         let id = if p.finish == std.u32.MAX { Option.Some(s.retouch.shot) } else { s.image_of(p, second) }
-        if id is .Some(id) { show_image(mut v, n * 10000u64 + 5000u64 + i, p.x, p.y, p.w, p.h, id) }
+        if id is .Some(id) { show_image(s, mut v, n * 10000u64 + 5000u64 + i, p.x, p.y, p.w, p.h, id) }
     }
 }
 
@@ -209,52 +199,31 @@ priv fn State.image_of(s: State, p: paper.Pic, second: bool) -> Option<ui.ImageI
 priv fn show_late(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
     for i in 0..l.late.len() {
         let a: view paper.Art = l.late[i]
-        if s.plate_of(a) is .Some(id) { show_image(mut v, n * 10000u64 + 8000u64 + i, a.x, a.y, a.w, a.h, id) }
+        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + 8000u64 + i, a.x, a.y, a.w, a.h, id) }
     }
 }
 
-priv fn show_image(mut v: ui.View<Msg>, n: u64, x: f32, y: f32, w: f32, h: f32, id: ui.ImageId) {
+priv fn show_image(s: State, mut v: ui.View<Msg>, n: u64, x: f32, y: f32, w: f32, h: f32, id: ui.ImageId) {
     // Held by its lower right corner: a place above the window or left of it can't be padding.
     if x + w <= 0.0 || y + h <= 0.0 { return }
-    let g = v.open_row_at("pic", n, ui.Box { align: .End, justify: .End, ..ui.Box.fixed(x + w, y + h) })
+    let opacity = 1.0f32
+    for start in s.reveals {
+        if start.0 == id {
+            let u = std.num.clamp((s.glided - std.num.min(s.glided, start.1)).to_f32() / REVEAL_NS.to_f32(), 0.0, 1.0)
+            opacity = 1.0 - (1.0 - u) * (1.0 - u)
+        }
+    }
+    let style = v.style(ui.Style { opacity })
+    let g = v.open_row_at("pic", n, ui.Box { style, align: .End, justify: .End, ..ui.Box.fixed(x + w, y + h) })
     v.image("i", ui.Size { w, h }, id)
     v.end(move g)
 }
 
-/// Changed pictures on the pages in view that aren't in the window yet.
-pub fn State.missing_finished(s: State) -> Vec<paper.Pic> {
-    let out: Vec<paper.Pic> = []
-    if s.e.d.finishes.len() < 2u64 { return out }
-    let ink = view_ink(s)
-    let turning = s.sizing()
-    for n in 0..2u64 + ink.behind.len() + ink.front.len() { for p in ink.layer(n).pics { if p.finish != 0u32 && s.pics.lookup(p.key()) is .None { out.push(p) } } }
-    out
-}
-
-/// Drawings on the pages in view whose pixels aren't in the window yet, with their keys.
 /// The picture of a shape; one of another size will do while the size changes.
 priv fn State.plate_of(s: State, a: paper.Art) -> Option<ui.ImageId> {
     if s.plates.lookup(a.key(s.fine)) is .Some(id) { return .Some(id) }
-    if a.tag != 0u64 { if s.lasts.lookup(a.tag) is .Some(id) { return .Some(id) } }
+    if a.tag != 0u64 { if s.lasts.lookup(a.tag) is .Some(key) { return s.plates.lookup(key) } }
     .None
-}
-
-pub fn State.missing_plates(s: State) -> Vec<(u64, paper.Art)> {
-    let out: Vec<(u64, paper.Art)> = []
-    if s.e.d.drawings.len() < 2u64 && !s.stretches() { return out }
-    let ink = view_ink(s)
-    let turning = s.sizing()
-    for n in 0..2u64 + ink.behind.len() + ink.front.len() {
-        for a in ink.layer(n).arts {
-            let k = a.key(s.fine)
-            if s.plates.lookup(k) is .None && !(turning && a.tag != 0u64 && s.lasts.lookup(a.tag) is .Some(_)) { out.push((k, a.clone())) }
-        }
-        for a in ink.layer(n).late {
-            let k = a.key(s.fine)
-            if s.plates.lookup(k) is .None && !(turning && a.tag != 0u64 && s.lasts.lookup(a.tag) is .Some(_)) { out.push((k, a.clone())) }
-        }
-    }
-    out
 }
 
 priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run) {

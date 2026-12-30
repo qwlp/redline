@@ -70,7 +70,7 @@ fn short(id: str, label: str) -> str {
         "review.previousComment" | "review.previousChange" | "hf.previous" | "mailings.previous" => "Previous", "review.nextComment" | "review.nextChange" | "hf.next" | "mailings.next" => "Next"
         "review.deleteComment" => "Delete", "review.commentsPane" => "Show all", "review.newComment" => "New comment", "review.changes" => "List changes", "fields.next" => "Next field"
         "references.updateToc" => "Update", "references.updateIndex" => "Update", "references.addText" => "Add heading", "references.removeToc" => "Remove", "references.nextFootnote" => "Next note"
-        "view.zoom100" => "100%", "view.multiplePages" => "Several pages", "view.darkMode" => "Dark mode", "view.focus" => "Focus", "view.typewriter" => "Typewriter", "view.switchWindows" => "Switch", "table.look" => "Parts"
+        "view.navigationPane" => "Navigation", "view.zoom100" => "100%", "view.multiplePages" => "Several pages", "view.darkMode" => "Dark mode", "view.focus" => "Focus", "view.typewriter" => "Typewriter", "view.switchWindows" => "Switch", "table.look" => "Parts"
         "edit.formatPainter" => "Copy look", "table.insertRowAbove" => "Row above", "table.insertRowBelow" => "Row below", "insert.onlinePicture" => "From the web", "insert.screenshot" => "Screen"
         "insert.icon" => "Icon", "insert.wordArt" => "Lettering", "references.updateFigures" => "Update figures", "references.updateAuthorities" => "Update", "review.trackingOptions" => "Your name"
         "insert.closeHeader" => "Close", "layout.differentFirstPage" => "Other first page", "layout.orientation" => "Orientation", "picture.removeBackground" => "Clear background", "references.toc" => "Contents"
@@ -322,6 +322,7 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
         let from = views_from(room)
         for i in 0..VIEWS.len() { let a = from + i.to_f32() * 28.0; if nx >= a && nx < a + 26.0 { say = VIEWS[i].1.clone(); x = a; y = v.height() - FOOT - 31.0 } }
     } else if ny >= 5.0 && ny < 36.0 {
+        if nx >= NAV_X && nx < NAV_X + NAV_SIZE { say = s.nav_hint(); x = NAV_X; y = TOP }
         let (from, each) = s.tab_room(room)
         for i in 0..s.row.order.len() {
             let a = from + i.to_f32() * each

@@ -22,6 +22,10 @@ pub enum Msg {
     Zoom { to: f32, held: bool }
     /// Puts the caret at a heading.
     Go { para: u64 }
+    NavTab { section: NavSection }
+    NavSearch { edit: ui.FieldChange }
+    NavPage { page: u64 }
+    NavHit { from: doc.Pos, to: doc.Pos }
     /// Runs a command, asking for its settings first if it has any.
     Do { id: str }
     TabTo { no: u32 }
@@ -143,6 +147,7 @@ pub struct State {
     /// When something last moved, and the place, size and page count for which everything near is ready.
     pub stirred: u64 = 0u64
     pub ready: (f32, f32, u64)
+    pub reveals: Vec<(ui.ImageId, u64)> = []
     pub glided: u64 = 0u64
     pub view_h: f32
     pub status: str
@@ -204,7 +209,7 @@ pub struct State {
     /// Drawings turned into pixels and uploaded, by `paper.Art.key`.
     pub plates: Map<u64, ui.ImageId>
     /// The latest picture of each shape at any size, for while the size changes.
-    pub lasts: Map<u64, ui.ImageId>
+    pub lasts: Map<u64, u64>
     /// Font files whose outlines drawings use, by face slot.
     pub files: Map<u32, Vec<u8>>
     /// Device pixels a window point.
@@ -517,7 +522,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         let clear = ui.Insets { left: 0.0, top: tall, right: 0.0, bottom: s.foot() }
         v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if s.panes.nav && !s.panes.focus { nav_pane(s, mut v, clear) }
+            if s.nav_width() > 0.0 { nav_pane(s, mut v, clear) }
             beside_pane(s, mut v, true, clear)
             let whole = v.style(ui.Style { clip_children: true })
             v.col("sheets", ui.Box { w: .Fill, h: .Fill, pad: clear, style: whole }) { mut v =>

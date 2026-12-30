@@ -30,8 +30,7 @@ pub fn engine.Editor.compress(mut e: engine.Editor, a: engine.Args) -> Result<st
         let w = std.num.min(std.num.max((o.w / 72.0 * dpi).to_u32(), 1u32), x1 - x0)
         let h = std.num.min(std.num.max((o.h / 72.0 * dpi).to_u32(), 1u32), y1 - y0)
         let q = shrunk(p, x0, y0, x1, y1, w, h)
-        let clear = false
-        for i in 0..q.pixels.len() / 4u64 { if q.pixels[i * 4u64 + 3u64] != 255u8 { clear = true } }
+        let clear = paper.has_alpha(q.pixels.view_of())
         let bytes = if clear { image.png_encode(q) catch { _ => continue } } else { image.jpeg_encode(q, 85u32) catch { _ => continue } }
         let old = size_of(e.d, o.media)
         if bytes.len() >= old { continue }
@@ -55,16 +54,31 @@ priv fn shrunk(p: image.Image, x0: u32, y0: u32, x1: u32, y1: u32, w: u32, h: u3
         let (ya, yb) = (y0.to_u64() + y * sh / h.to_u64(), y0.to_u64() + (y + 1u64) * sh / h.to_u64())
         for x in 0..w.to_u64() {
             let (xa, xb) = (x0.to_u64() + x * sw / w.to_u64(), x0.to_u64() + (x + 1u64) * sw / w.to_u64())
+            let samples = (std.num.max(yb, ya + 1u64) - ya) * (std.num.max(xb, xa + 1u64) - xa)
+            // Use the alpha as a weight, summing the weights in lane 3.
+            // Fall back to 64-bit sums when one box could overflow a lane.
+            if samples <= 0xffffffffu64 / (255u64 * 255u64) {
+                let sum = std.simd.u32x4.splat(0u32)
+                for j in ya..std.num.max(yb, ya + 1u64) { for i in xa..std.num.max(xb, xa + 1u64) {
+                    let k = (j * p.w.to_u64() + i) * 4u64
+                    let px = p.pixels.view_of()
+                    let rgb = std.simd.u32x4.from_array([px[k].to_u32(), px[k + 1u64].to_u32(), px[k + 2u64].to_u32(), 1u32])
+                    sum = std.simd.u32x4.wrapping_add(sum, rgb * std.simd.u32x4.splat(px[k + 3u64].to_u32()))
+                } }
+                let values = std.simd.u32x4.to_array(sum)
+                let weight = std.num.max(values[3u64], 1u32)
+                for c in 0..3u64 { out.push((values[c] / weight).to_u8()) }
+                out.push((values[3u64] / samples.to_u32()).to_u8())
+                continue
+            }
             let (r, g, b, a): (u64, u64, u64, u64) = (0u64, 0u64, 0u64, 0u64)
             for j in ya..std.num.max(yb, ya + 1u64) { for i in xa..std.num.max(xb, xa + 1u64) {
                 let k = (j * p.w.to_u64() + i) * 4u64
                 let z = p.pixels[k + 3u64].to_u64()
                 r += p.pixels[k].to_u64() * z; g += p.pixels[k + 1u64].to_u64() * z; b += p.pixels[k + 2u64].to_u64() * z; a += z
             } }
-            let n = std.num.max(yb, ya + 1u64) - ya
-            let m = std.num.max(xb, xa + 1u64) - xa
             let d = std.num.max(a, 1u64)
-            out.push((r / d).to_u8()); out.push((g / d).to_u8()); out.push((b / d).to_u8()); out.push((a / (n * m)).to_u8())
+            out.push((r / d).to_u8()); out.push((g / d).to_u8()); out.push((b / d).to_u8()); out.push((a / samples).to_u8())
         }
     }
     image.Image { w, h, pixels: move out }

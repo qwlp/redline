@@ -339,7 +339,7 @@ priv fn part_print(s: State, mut v: ui.View<Msg>) {
             let geo = s.sheet(s.page.sheet).geo
             let tall = std.num.max(high - 170.0, 100.0)
             let k = std.num.min(tall / geo.page_h, std.num.max(v.width() - SIDE - 480.0, 100.0) / geo.page_w)
-            let edge = v.style(ui.Style { bg: .Some(rgb(0xffffffu32)), shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: 0.18 })
+            let edge = v.style(ui.Style { bg: .Some(rgb(0xffffffu32)), border_w: 1.0, border: .Some(s.hair()) })
             v.stack("paper", ui.Box { style: edge, ..ui.Box.fixed(geo.page_w * k, geo.page_h * k) }) { mut v => if !s.page.shot.is_none() { v.image("i", ui.Size { w: geo.page_w * k, h: geo.page_h * k }, s.page.shot) } }
             v.row("turn", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
                 let st = s.press_style(mut v, false, 6.0)

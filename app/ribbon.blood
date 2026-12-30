@@ -100,7 +100,7 @@ view.readLayout|View|Reading|Layout||layout:Layout:c=columns/paper:columns
 view.ruler|View|Show|Ruler||
 view.gridlines|View|Show|Gridlines||
 table.viewGridlines|Table|Look|Show cell edges||
-view.navigationPane|View|Show|Headings pane||
+view.navigationPane|View|Show|Navigation pane||
 view.focus|View|Show|Only the pages||
 view.typewriter|View|Show|Typewriter mode||
 view.vertical|View|Zoom|Pages one above another||
@@ -299,6 +299,19 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             }
         }
         .Text { text } if !s.page.part.is_empty() => { let _ = text }
+        .NavTab { section } => s.panes.section = section
+        .NavSearch { edit } => {
+            let _ = s.panes.search.apply_change(edit)
+            s.panes.section = if s.panes.search.value.trim().is_empty() { .Headings } else { .Results }
+        }
+        .NavPage { page } => { s.visit_page(page); cmds.focus(pages_id()) }
+        .NavHit { from, to } => {
+            s.e.open_story(0u32)
+            s.e.set_caret(from, false)
+            s.e.set_caret(to, true)
+            s.show_line()
+            cmds.focus(pages_id())
+        }
         .Go { para } => { s.e.open_story(0u32); s.e.set_caret(doc.Pos { para, at: 0u64 }, false); let (_, _, y, _) = s.caret_box(); s.roll_to(y - 40.0); if s.panes.sideways { s.reveal() }; cmds.focus(pages_id()) }
         .Text { text } => { s.type_in(text, host, mut cmds); s.reveal() }
         .Key { key, .. } if !s.page.part.is_empty() => if key is .Escape { s.page.part = ""; s.going = false }

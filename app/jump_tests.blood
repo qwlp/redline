@@ -27,3 +27,29 @@ test "a heading is found by its words in any order, and Khmer by its letters" {
     // No more than so many words, besides the heading.
     assert found_in(e, "a", 3u64).len() == 4u64
 }
+
+test "navigation infers nested titles but excludes mixed bold labels and respects an explicit outline" {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let e = engine.Editor.new(doc.Document.blank(), move book, layout.Faces.new())
+    e.insert("Part one\nTrees\nLabel: body text\nOrdinary paragraph")
+    for i in 0..3u64 {
+        e.set_caret(doc.Pos { para: i, at: 0u64 }, false)
+        e.set_caret(doc.Pos { para: i, at: if i == 2u64 { 6u64 } else { e.d.paras[i].text.len() } }, true)
+        e.format(doc.CharProps { bold: .On, size: if i == 0u64 { 30u32 } else { 25u32 } })
+        e.format_paras(doc.ParaProps { keep_next: .On })
+    }
+    let heads = headings_of(e)
+    assert heads.len() == 2u64 && heads[0u64].1 == 1u32 && heads[1u64].1 == 2u32
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    let _ = e.set_style("heading 1")
+    assert headings_of(e).len() == 1u64
+}
+
+test "navigation search returns exact ranges in the current document including headings" {
+    let e = plan_text()
+    let (hits, more) = nav_results(e, "PLAN")
+    assert !more && hits.len() == 4u64 && hits[0u64].from.para == 0u64
+    for h in hits { assert e.d.text_of(h.from, h.to).lower() == "plan" }
+    assert nav_results(e, " ").0.is_empty()
+}

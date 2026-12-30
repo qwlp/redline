@@ -1,0 +1,107 @@
+/// A single outstanding request keeps decoded memory bounded. Pick the next job from
+/// the current viewport after each upload so a fast scroll never builds a backlog.
+namespace app
+
+pub const REVEAL_NS: u64 = 110000000u64
+pub const PLATE_LIMIT: u64 = 300u64
+
+@derive(Copy)
+pub enum Target {
+    Photo { pic: paper.Pic }
+    Drawing { key: u64, tag: u64 }
+}
+
+pub enum Pixels {
+    Decode { bytes: Vec<u8>, finish: doc.Finish }
+    Raster { art: paper.Art, scale: f32 }
+}
+
+pub struct Request { pub no: u32, pub target: Target, pub source: Pixels }
+pub struct Reply { pub no: u32, pub target: Target, pub pixels: Option<image.Image> }
+
+pub fn render_image(job: Request) -> Option<image.Image> {
+    match job.source {
+        .Decode { bytes, finish } => {
+            let p = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => return .None }
+            if job.target is .Photo { pic } {
+                if pic.finish != 0u32 { return .Some(finished(p, finish, pic.own_w, pic.own_h)) }
+            }
+            .Some(move p)
+        }
+        .Raster { art, scale } => {
+            let fine = std.num.min(scale, 6000.0 / std.num.max(std.num.max(art.w, art.h), 1.0))
+            let (w, h) = ((art.w * fine).to_u64(), (art.h * fine).to_u64())
+            if w == 0u64 || h == 0u64 { return .None }
+            .Some(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: paper.raster(art, fine, w, h) })
+        }
+    }
+}
+
+pub fn render_loop(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>) {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        let result = Reply { no: job.no, target: job.target, pixels: render_image(job) }
+        let _ = replies.send(move result)
+    }
+}
+
+priv fn compressed(d: doc.Document, m: u32) -> Vec<u8> {
+    let x: view doc.Media = d.media[m.to_u64()]
+    if !x.bytes.is_empty() { return x.bytes.clone() }
+    let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return [] }
+    z.bytes(x.part, zip.Options.default()) catch { _ => [] }
+}
+
+priv fn State.photo_job(s: State, p: paper.Pic) -> Request {
+    Request { no: s.no, target: .Photo { pic: p }, source: .Decode { bytes: compressed(s.e.d, p.media), finish: if p.finish == 0u32 { doc.Finish {} } else { s.e.d.finishes[p.finish.to_u64()] } } }
+}
+
+/// Only build the page display list once when both edits and drawings need checking.
+pub fn State.next_image(s: State, stretched: bool, preload: bool = false) -> Option<Request> {
+    let drawings = (stretched || s.e.d.drawings.len() > 1u64) && (!preload || s.plates.len() < PLATE_LIMIT)
+    if drawings || s.e.d.finishes.len() > 1u64 {
+        let ink = view_ink(s)
+        for n in 0..2u64 + ink.behind.len() + ink.front.len() {
+            let l: view paper.Layer = ink.layer(n)
+            for p in l.pics {
+                if p.finish != 0u32 && s.pics.lookup(p.key()) is .None { return .Some(s.photo_job(p)) }
+            }
+            if !drawings { continue }
+            for a in l.arts { if move s.drawing_job(a) is .Some(job) { return .Some(move job) } }
+            for a in l.late { if move s.drawing_job(a) is .Some(job) { return .Some(move job) } }
+        }
+    }
+    for m in s.missing_pictures() { return .Some(s.photo_job(paper.Pic { media: m, x: 0.0, y: 0.0, w: 0.0, h: 0.0 })) }
+    .None
+}
+
+priv fn State.drawing_job(s: State, a: paper.Art) -> Option<Request> {
+    if s.sizing() && a.tag != 0u64 && s.lasts.lookup(a.tag) is .Some(_) { return .None }
+    let key = a.key(s.fine)
+    if s.plates.lookup(key) is .Some(_) { return .None }
+    .Some(Request { no: s.no, target: .Drawing { key, tag: a.tag }, source: .Raster { art: a.clone(), scale: s.fine } })
+}
+
+test "the image worker preserves the document and target and survives a bad image" {
+    provide { std.tasks.PoolTasks } {
+        let jobs = std.sync.Channel.new<Request>(1u64)
+        let replies = std.sync.Channel.new<Reply>(1u64)
+        scope {
+            let worker = fork { render_loop(jobs, replies) }
+            let pic = paper.Pic { media: 1u32, x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
+            let _ = jobs.send(Request { no: 7u32, target: .Photo { pic }, source: .Decode { bytes: [], finish: doc.Finish {} } })
+            let bad = (try replies.recv()).ok()
+            assert if bad is .Some(b) { b.no == 7u32 && b.pixels is .None } else { false }
+            let art = paper.Art { x: 0.0, y: 0.0, w: 3.0, h: 5.0, paths: [] }
+            let _ = jobs.send(Request { no: 8u32, target: .Drawing { key: 3u64, tag: 4u64 }, source: .Raster { art: move art, scale: 2.0 } })
+            let good = (try replies.recv()).ok()
+            assert if good is .Some(g) && g.pixels is .Some(p) && g.target is .Drawing { key, tag } {
+                g.no == 8u32 && key == 3u64 && tag == 4u64 && p.w == 6u32 && p.h == 10u32 && p.pixels.len() == 240u64
+            } else { false }
+            std.sync.Channel.close(jobs)
+            std.tasks.Task.join_ok(move worker)
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+    }
+}

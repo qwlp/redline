@@ -19,7 +19,8 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
     let o: view doc.Object = s.e.d.objects[ix.to_u64()]
     let k = b.k
     if s.unseen(ix) { return }
-    v.tag = (ix.to_u64() + 1u64) * 4096u64
+    // The two panes share a drawing cache. Object numbers alone are local to a document.
+    v.tag = (s.no.to_u64() << 44u64) | ((ix.to_u64() + 1u64) * 4096u64)
     if s.window { v.spots.push(paper.Spot { object: ix, x, y, w, h, page: b.page, floats: o.place != 0u32 }) }
     if o.drawing != 0u32 {
         let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
@@ -59,6 +60,8 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
         v.pic(p)
         return
     }
+    // Layout already reserves the picture's bounds. Only label a failed decode.
+    if s.window && o.media != 0u32 && s.pics.lookup(o.media.to_u64()) is .None { return }
     v.shape(paper.Shape { x: x + 1.0, y, w: std.num.max(w - 2.0, 1.0), h, fill: 0xeef1f6u32, radius: 3.0, border_w: 1.0, border: 0xb8bfcau32 })
     v.run(o.label, paper.PLAIN, std.num.min(11.0 * k * 0.75, h), x + 6.0, y + std.num.min(h, 24.0 * k * 0.75) * 0.7, w, 0x4a4d52u32)
 }

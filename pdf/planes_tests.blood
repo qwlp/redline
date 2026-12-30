@@ -1,0 +1,44 @@
+namespace paper
+
+test "SIMD picture planes preserve every channel across vector boundaries" {
+    for n in 0..68u64 {
+        let px: Vec<u8> = []
+        for i in 0..n {
+            px.push(i.to_u8()); px.push((i + 80u64).to_u8()); px.push((i + 160u64).to_u8()); px.push(255u8)
+        }
+        for changed in 0..n + 1u64 {
+            if changed < n { px[changed * 4u64 + 3u64] = changed.to_u8() }
+            let (rgb, alpha) = planes(px.view_of())
+            assert rgb.len() == n * 3u64
+            assert alpha.len() == (if changed < n { n } else { 0u64 })
+            for i in 0..n {
+                for c in 0..3u64 { assert rgb[i * 3u64 + c] == px[i * 4u64 + c] }
+                if changed < n { assert alpha[i] == px[i * 4u64 + 3u64] }
+            }
+            if changed < n { px[changed * 4u64 + 3u64] = 255u8 }
+        }
+    }
+}
+
+pub fn bench_planes(mut b: std.perf.Bencher) -> u64 {
+    let px = Vec.filled(1024u64 * 768u64 * 4u64, 117u8)
+    let count = 0u64
+    while b.step() {
+        let (rgb, alpha) = planes(px.view_of())
+        count += rgb[41u64].to_u64() + alpha[100u64].to_u64()
+    }
+    count
+}
+
+test "SIMD raster blocks preserve empty, opaque and trailing pixels" {
+    let p = Path.new(0x123456u32, NO_INK, 0.0)
+    p.box(9.0, 1.0, 33.0, 2.0)
+    let out = Vec.filled(43u64 * 4u64 * 4u64, 0u8)
+    fill(mut out, 43u64, 4u64, p.pieces, 1.0, p.fill, 1.0)
+    for y in 0..4u64 { for x in 0..43u64 {
+        let at = (y * 43u64 + x) * 4u64
+        if y >= 1u64 && y < 3u64 && x >= 9u64 && x < 42u64 {
+            assert out.slice(at, at + 4u64) == [18u8, 52u8, 86u8, 255u8]
+        } else { assert out[at + 3u64] == 0u8 }
+    } }
+}

@@ -21,17 +21,21 @@ priv const MOST_HITS: u64 = 200u64
 /// Where `want`, in small letters, next is in a text at or after `from`. Capitals of plain letters don't matter.
 priv fn next_in(t: str, want: str, from: u64) -> Option<u64> {
     let n = want.len()
-    let first = want.byte(0u64)
+    if n == 0u64 { return .None }
+    let bytes: [u8] = t
+    let needle: [u8] = want
     let i = from
     while i + n <= t.len() {
-        let k: u64 = 0u64
+        i = engine.candidate(bytes, needle, i, false)
+        if i + n > bytes.len() { break }
+        let k: u64 = 1u64
         while k < n {
-            let b = t.byte(i + k)
+            let b = bytes[i + k]
             if b >= 'A' && b <= 'Z' { b |= 32u8 }
-            if b != (if k == 0u64 { first } else { want.byte(k) }) { break }
+            if b != needle[k] { break }
             k += 1u64
         }
-        if k == n && t.is_char_boundary(i) { return .Some(i) }
+        if k == n { return .Some(i) }
         i += 1u64
     }
     .None
@@ -83,6 +87,17 @@ priv fn look_in(e: engine.Editor, no: u32, want: str, words: Vec<str>, most: u64
         let (text, lit) = line_round(t, hit, hit + long)
         out.push(Found { kind: .Comment, no, from: at, to: at, text, lit })
     }
+    matches_in(e, no, want, done, most, mut out)
+}
+
+pub fn nav_results(e: engine.Editor, query: str) -> (Vec<Found>, bool) {
+    let out: Vec<Found> = []
+    let want = low_of(query.trim())
+    let more = !want.is_empty() && matches_in(e, 0u32, want, [], MOST_HITS, mut out)
+    (move out, more)
+}
+
+priv fn matches_in(e: engine.Editor, no: u32, want: str, done: Vec<u64>, most: u64, mut out: Vec<Found>) -> bool {
     let paras: view Vec<doc.Para> = if e.active == 0u32 { e.d.paras } else { e.aside.paras }
     let n: u64 = 0u64
     let k: u64 = 0u64

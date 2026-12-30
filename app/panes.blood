@@ -17,6 +17,10 @@ pub struct Panes {
     pub ruler: bool
     pub grid: bool
     pub nav: bool
+    pub nav_open: f32 = 0.0
+    pub nav_speed: f32 = 0.0
+    pub section: NavSection = .Headings
+    pub search: ui.TextField = ui.TextField {}
     /// Two panes; `low` tells whether the caret is in the lower one, `other` is the other's scroll.
     pub split: bool
     pub low: bool
@@ -45,7 +49,7 @@ pub fn State.body(s: State) -> view layout.Layout { if s.e.active == 0u32 { s.e.
 
 /// Works out the pages area from the window's size, and lays out again if the mode depends on it.
 pub fn State.measure(mut s: State, w: f32, h: f32) {
-    let room = w - (if s.panes.nav && !s.panes.focus { NAV } else { 0.0 })
+    let room = w - s.nav_width()
     s.view_w = std.num.max(room - s.side_width(room), 1.0)
     let tall = std.num.max(h - s.bar() - s.foot() - (if s.panes.ruler && !s.panes.focus { RULE } else { 0.0 }), 1.0)
     s.view_h = if s.panes.split { std.num.max((tall - 6.0) / 2.0, 1.0) } else { tall }
@@ -161,7 +165,12 @@ pub fn State.headings(s: State) -> Vec<(u64, u32, str)> { headings_of(s.e) }
 pub fn headings_of(e: engine.Editor) -> Vec<(u64, u32, str)> {
     let out: Vec<(u64, u32, str)> = []
     let levels: Vec<u32> = []
-    for i in 0..e.d.styles.len() { levels.push(e.d.resolve_para(doc.ParaProps { style: i.to_u32() }).outline) }
+    let kept: Vec<bool> = []
+    for i in 0..e.d.styles.len() {
+        let style = e.d.resolve_para(doc.ParaProps { style: i.to_u32() })
+        levels.push(style.outline)
+        kept.push(style.keep_next is .On)
+    }
     let paras: view Vec<doc.Para> = if e.active == 0u32 { e.d.paras } else { e.aside.paras }
     for i in 0..paras.len() {
         let p: view doc.Para = paras[i]
@@ -170,31 +179,41 @@ pub fn headings_of(e: engine.Editor) -> Vec<(u64, u32, str)> {
         let t = p.text.replace("\u{fffc}", "").replace("\u{c}", "").replace("\u{e}", "").replace("\u{b}", " ").replace("\t", " ").trim().clone()
         if !t.is_empty() { out.push((i, n, move t)) }
     }
+    if !out.is_empty() { return out }
+    // Some imported documents express the whole hierarchy through typography.
+    // Only infer it when there is no explicit outline. Never change document styles.
+    let sizes: Vec<u32> = []
+    for i in 0..paras.len() {
+        let p: view doc.Para = paras[i]
+        if p.cell != 0u32 || p.text.is_empty() || p.text.len() > 480u64 || p.props.outline != 0u32 { continue }
+        if !(p.props.keep_next is .On) && !(p.props.keep_next is .Inherit && kept[e.d.para_style(p.props).to_u64()]) { continue }
+        let size = title_size(e.d, p) ?? continue
+        let text = p.text.replace("\u{c}", "").replace("\t", " ").trim().clone()
+        if text.is_empty() { continue }
+        if !sizes.contains(size) { sizes.push(size) }
+        out.push((i, size, move text))
+    }
+    for h in mut out {
+        let level = 1u32
+        for size in sizes { if size > h.1 { level += 1u32 } }
+        h.1 = std.num.min(level, 9u32)
+    }
     out
 }
 
-/// The headings beside the pages; choosing one goes there.
-pub fn nav_pane(s: State, mut v: ui.View<Msg>, clear: ui.Insets) {
-    let side = v.style(ui.Style { pad: ui.Insets.all(12.0), ..s.glass(14.0) })
-    v.stack("nav room", ui.Box { w: .Fixed { pt: NAV }, h: .Fill, pad: ui.Insets { left: 8.0, right: 0.0, ..clear } }) { mut v => v.col("nav", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: side }) { mut v =>
-        let all = s.headings()
-        let here: u64 = 0u64
-        for i in 0..all.len() { if s.e.active == 0u32 && all[i].0 <= s.e.caret.para { here = i } }
-        let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
-        v.text("title", if all.is_empty() { "No headings yet" } else { "Headings" }, small)
-        // A long list shows the part around the caret.
-        let from = if all.len() > 120u64 { std.num.min(if here > 60u64 { here - 60u64 } else { 0u64 }, all.len() - 120u64) } else { 0u64 }
-        v.scroll("list", ui.Box { h: .Fill }) { mut v =>
-            for i in from..std.num.min(from + 120u64, all.len()) {
-                let x = all[i].clone()
-                let cut = if x.2.len() > 40u64 { "${x.2[0u64..x.2.floor_char_boundary(38u64)]}…" } else { x.2.clone() }
-                let pad = ""
-                for _ in 1..x.1 { pad.push("   ") }
-                let st = s.tool_style(mut v, i == here)
-                v.button_styled("h${x.0}", "$pad$cut", st, .Go { para: x.0 })
-            }
+priv fn title_size(d: doc.Document, p: doc.Para) -> Option<u32> {
+    let size = 0u32
+    let from = 0u64
+    for span in p.spans {
+        let to = span.end.to_u64()
+        if !p.text[from..to].trim().is_empty() {
+            let c = d.resolve_chars(span.format, p.props)
+            if !(c.bold is .On) || c.hidden is .On || c.object != 0u32 { return .None }
+            size = std.num.max(size, c.size)
         }
-    } }
+        from = to
+    }
+    .Some(size)
 }
 
 /// Inches along the top, white where the text goes.

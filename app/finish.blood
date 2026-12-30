@@ -51,6 +51,7 @@ pub fn finished(p: image.Image, f: doc.Finish, w: f32, h: f32, most: f32 = 3000.
     let solid = (100i32 - f.clear).to_f32() / 100.0
     let (lr, lg, lb) = (((f.line >> 16u32) & 255u32).to_f32(), ((f.line >> 8u32) & 255u32).to_f32(), (f.line & 255u32).to_f32())
     let out: Vec<u8> = Vec.with_capacity(ow.to_u64() * oh.to_u64() * 4u64)
+    let pixels = p.pixels.view_of()
     for y in 0..oh { for x in 0..ow {
         let (px, py) = ((x.to_f32() + 0.5) / fine - to.w / 2.0, (y.to_f32() + 0.5) / fine - to.h / 2.0)
         let (qx, qy) = (px * c - py * s, px * s + py * c)
@@ -67,10 +68,16 @@ pub fn finished(p: image.Image, f: doc.Finish, w: f32, h: f32, most: f32 = 3000.
             let row = p.w.to_u64()
             let at = [(yi * row + xi) * 4u64, (yi * row + xj) * 4u64, (yj * row + xi) * 4u64, (yj * row + xj) * 4u64]
             let share = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy]
+            // Weight RGB by alpha, keeping the sum of weights in lane 3.
+            let sum = std.simd.f32x4.splat(0.0)
             for i in 0..4u64 {
-                let q = p.pixels[at[i] + 3u64].to_f32() * share[i]
-                r += p.pixels[at[i]].to_f32() * q; g += p.pixels[at[i] + 1u64].to_f32() * q; b += p.pixels[at[i] + 2u64].to_f32() * q; al += q
+                let k = at[i]
+                let q = pixels[k + 3u64].to_f32() * share[i]
+                let rgb = std.simd.f32x4.from_array([pixels[k].to_f32(), pixels[k + 1u64].to_f32(), pixels[k + 2u64].to_f32(), 1.0])
+                sum += rgb * std.simd.f32x4.splat(q)
             }
+            let color = std.simd.f32x4.to_array(sum)
+            r = color[0u64]; g = color[1u64]; b = color[2u64]; al = color[3u64]
             if al > 0.0 { let n = toned(f, r / al, g / al, b / al); r = n.0; g = n.1; b = n.2 }
             al = al / 255.0 * inside * solid
         }

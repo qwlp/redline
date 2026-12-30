@@ -10,8 +10,8 @@ pub const LARGEST: f32 = 20.0
 @derive(Copy)
 pub struct Turn { pub to: f32, pub page: u64, pub fx: f32, pub fy: f32, pub off: f32, pub px: f32, pub py: f32 }
 
-/// A whole number of the screen's dots, so that everything on a page moves by the same amount.
-pub fn State.snap(s: State, v: f32) -> f32 { if s.window { std.f32.round(v * s.fine) / s.fine } else { v } }
+/// Keep fractional positions while scaling. Align the settled page to physical pixels.
+pub fn State.snap(s: State, v: f32) -> f32 { if s.window && !s.sizing() { std.f32.round(v * s.fine) / s.fine } else { v } }
 
 /// How far a spring at rest at 0 has come back after `ms`: what is left and its speed.
 pub fn spring(left: f32, speed: f32, pull: f32, ms: f32) -> (f32, f32) {
@@ -40,8 +40,9 @@ pub fn State.move_on(mut s: State, ms: f32) {
     if s.turn is .Some(t) {
         // Sizes change by equal shares, which looks even to the eye.
         let far = std.f32.ln(t.to / s.zoom)
-        let near = std.f32.abs(far) < 0.003
-        s.zoom = if near { t.to } else { s.zoom * std.f32.exp(far * (1.0 - std.f32.exp(0.0 - ms / 48.0))) }
+        // Finish within a fraction of a display pixel, even on large monitors.
+        let near = std.f32.abs(far) * std.num.max(s.view_w, s.view_h) * s.fine < 0.45
+        s.zoom = if near { t.to } else { s.zoom * std.f32.exp(far * (1.0 - std.f32.exp(0.0 - ms / 37.0))) }
         s.pin(t)
         if near { s.turn = .None }
     }
@@ -54,18 +55,16 @@ pub fn State.moving(s: State) -> bool { s.glide != 0.0 || s.pan_left != 0.0 || s
 
 /// One drawing or picture that a scroll up or down would bring into view and that isn't ready,
 /// so that it can be made while nothing moves instead of in the middle of the scroll.
-pub fn State.ahead(mut s: State) -> (Vec<(u64, paper.Art)>, Vec<u32>) {
+pub fn State.ahead(mut s: State) -> Option<Request> {
     let was = s.scroll
-    let arts: Vec<(u64, paper.Art)> = []
-    let pics: Vec<u32> = []
+    let stretched = s.stretches()
     for by in [1.0f32, -1.0, 2.0, 3.0, -2.0] {
         s.scroll = std.num.clamp(was + by * s.view_h, 0.0, s.max_scroll())
-        for m in s.missing_pictures() { pics.push(m); break }
-        if pics.is_empty() { for a in s.missing_plates() { arts.push(a.clone()); break } }
-        if !pics.is_empty() || !arts.is_empty() { break }
+        if s.scroll == was { continue }
+        if move s.next_image(stretched, true) is .Some(job) { s.scroll = was; return .Some(move job) }
     }
     s.scroll = was
-    (arts, pics)
+    .None
 }
 
 /// Lets nothing glide any further.
@@ -103,7 +102,7 @@ priv fn State.zoom_to(mut s: State, z: f32, at: Turn) {
     if s.panes.split { s.panes.other *= to / s.zoom }
     let t = Turn { to, ..at }
     // Text that follows the window's width is laid out anew for each size, so there it jumps.
-    if s.window && !s.mode().seamless() && !(s.mode() is .Read) { s.turn = .Some(t); return }
+    if s.window && !s.still && !s.mode().seamless() && !(s.mode() is .Read) { s.turn = .Some(t); return }
     s.turn = .None
     s.zoom = to
     if s.mode() is .Print { s.pin(t) } else { s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll()) }

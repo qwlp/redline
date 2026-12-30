@@ -3,8 +3,28 @@ namespace formats
 
 fn escaped(t: str) -> str {
     let out = ""
-    for ch in t.chars() {
-        let c: u32 = ch
+    let bytes: [u8] = t
+    let i = 0u64
+    while i < bytes.len() {
+        let start = i
+        while i + 32u64 <= bytes.len() && bytes[i] < 128u8 {
+            let v = std.simd.u8x32.load(bytes, i)
+            let control = (v < std.simd.u8x32.splat(32u8)) | (v >= std.simd.u8x32.splat(128u8))
+            let braces = (v == std.simd.u8x32.splat(123u8)) | (v == std.simd.u8x32.splat(125u8))
+            let special = (control | braces | (v == std.simd.u8x32.splat(92u8))).bitmask()
+            if special != 0u32 { i += special.to_u64().trailing_zeros(); break }
+            i += 32u64
+        }
+        while i < bytes.len() {
+            let b = bytes[i]
+            if b < 32u8 || b >= 128u8 || b == 92u8 || b == 123u8 || b == 125u8 { break }
+            i += 1u64
+        }
+        if i > start { out.push(t[start..i]) }
+        if i == bytes.len() { break }
+        let d = std.text.decode_char(t, i)
+        let c = layout.scalar(d)
+        i += d.len
         if c == 92u32 || c == 123u32 || c == 125u32 { out.push("\\"); out.push(letter(c)) } else if c == 9u32 { out.push("\\tab ") } else if c == 11u32 { out.push("\\line ") } else if c == 12u32 { out.push("\\page ") } else if c == 14u32 { out.push("\\column ") } else if c < 128u32 { out.push(letter(c)) } else if c < 0x10000u32 { out.push("\\u${signed(c)}?") } else { out.push("\\u${signed(0xd800u32 + ((c - 0x10000u32) >> 10u32))}?\\u${signed(0xdc00u32 + ((c - 0x10000u32) & 0x3ffu32))}?") }
     }
     out
@@ -337,3 +357,11 @@ pub fn write_rtf(mut d: doc.Document, labels: Vec<str>) -> str {
 priv fn set0(x: i32) -> i32 { if x == doc.UNSET { 0i32 } else { x } }
 
 priv fn nfc(f: doc.NumFormat) -> u32 { match f { .UpperRoman => 1u32, .LowerRoman => 2u32, .UpperLetter => 3u32, .LowerLetter => 4u32, .Ordinal => 5u32, .Zero => 22u32, .Bullet => 23u32, .None => 255u32, _ => 0u32 } }
+
+test "SIMD RTF escaping preserves plain runs, controls and Unicode" {
+    let pad = ""
+    for _ in 0..66u64 {
+        assert escaped("${pad}{a}\\\tÉ😀${pad}") == "${pad}\\{a\\}\\\\\\tab \\u201?\\u-10179?\\u-8704?${pad}"
+        pad.push("x")
+    }
+}

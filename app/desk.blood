@@ -328,6 +328,7 @@ pub fn State.move_desk(mut s: State, now: u64) -> bool {
     if !s.row.going { ms = std.num.min(ms, 9.0) }
     s.row.ticked = now
     let any = s.move_open(ms)
+    if s.panes.move_nav(ms, if s.window { s.prefs.get("motion") } else { "none" }) { any = true }
     if s.move_beside(ms) { any = true }
     let (from, each) = s.tab_room(s.row.w)
     let at_once = !s.glides() || s.row.slips.is_empty() || s.row.wide != s.row.w

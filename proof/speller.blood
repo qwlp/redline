@@ -282,7 +282,32 @@ pub fn words_in(t: str) -> Vec<(u64, u64)> {
     let end: u64 = 0u64
     let at: u64 = 0u64
     let odd = false
+    let bytes: [u8] = t
+    let base = 0u64
+    let limit = 0u64
+    let stops = 0u64
     while at < t.len() {
+        // Cache one bit per non-alphanumeric byte. Decode punctuation and
+        // Unicode normally, including characters straddling two blocks.
+        if at >= limit && at + 32u64 <= bytes.len() {
+            base = at
+            limit = at + 32u64
+            let v = std.simd.u8x32.load(bytes, at)
+            let lower = v | std.simd.u8x32.splat(32u8)
+            let letters = std.simd.u8x32.in_range(lower, 97u8, 122u8)
+            let digits = std.simd.u8x32.in_range(v, 48u8, 57u8)
+            // Bit 32 stops a run even if the whole block is one word.
+            stops = (letters | digits).bitmask().to_u64() ^ 0x1ffffffffu64
+        }
+        if at < limit {
+            let run = (stops >> (at - base)).trailing_zeros()
+            if run > 0u64 {
+                if start is .None { start = .Some(at) }
+                at += run
+                end = at
+                continue
+            }
+        }
         let dec = std.text.decode_char(t, at)
         let c: u32 = dec.c
         let letter = (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32) || (c >= 0xc0u32 && c < 0x2000u32 && c != 0xd7u32 && c != 0xf7u32) || (c >= 48u32 && c <= 57u32)

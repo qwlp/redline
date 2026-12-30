@@ -270,7 +270,17 @@ pub fn Query.at(q: Query, t: str, at: u64) -> Option<u64> {
 pub fn Query.all(q: Query, t: str) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     let at: u64 = 0u64
+    if q.text.is_empty() { return out }
+    let bytes: [u8] = t
+    let needle: [u8] = q.text
+    // A UTF-8 leading byte always starts a character. Unicode case
+    // pairs can have different leading bytes, so keep decoding those.
+    let scan = q.case || needle[0u64] < 128u8
     while at < t.len() {
+        if scan {
+            at = candidate(bytes, needle, at, q.case)
+            if at == t.len() { break }
+        }
         if q.at(t, at) is .Some(end) { out.push((at, end)); at = end } else { at += std.text.decode_char(t, at).len }
     }
     out

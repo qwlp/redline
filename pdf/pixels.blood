@@ -4,8 +4,7 @@ namespace paper
 /// Draws a page as `w` by `h` opaque pixels. `letters` gives a glyph's outline in points at
 /// size 1, its baseline at 0.
 pub fn Leaf.pixels(l: Leaf, w: u64, h: u64, photos: Map<u64, Photo>, letters: (Run, str) -> Vec<Vec<Pt>>) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(w * h * 4u64)
-    for _ in 0..w * h * 4u64 { out.push(255u8) }
+    let out = Vec.filled(w * h * 4u64, 255u8)
     let k = w.to_f32() / (l.w * SCALE)
     for n in 0..2u64 + l.ink.behind.len() + l.ink.front.len() {
         let layer: view Layer = l.ink.layer(n)
@@ -16,14 +15,19 @@ pub fn Leaf.pixels(l: Leaf, w: u64, h: u64, photos: Map<u64, Photo>, letters: (R
             let (pw, ph) = (p.w * k, p.h * k)
             if pw < 1.0 || ph < 1.0 || f.w == 0u32 || f.h == 0u32 { continue }
             for y in std.num.max(y0, 0.0).to_u64()..std.num.min((std.num.max(y0 + ph, 0.0)).to_u64(), h) {
+                let (ay, by) = share(y.to_f32() - y0, ph, f.h)
                 for x in std.num.max(x0, 0.0).to_u64()..std.num.min((std.num.max(x0 + pw, 0.0)).to_u64(), w) {
                     // The average of the picture's pixels under this one.
                     let (ax, bx) = share(x.to_f32() - x0, pw, f.w)
-                    let (ay, by) = share(y.to_f32() - y0, ph, f.h)
-                    let sum: [u32; 4] = [0u32, 0u32, 0u32, 0u32]
+                    let total = std.simd.u32x4.splat(0u32)
                     let count: u32 = 0u32
-                    for sy in ay..by { for sx in ax..bx { let at = (sy * f.w.to_u64() + sx) * 4u64; for c in 0..4u64 { sum[c] += f.pixels[at + c].to_u32() }; count += 1u32 } }
+                    for sy in ay..by { for sx in ax..bx {
+                        let at = (sy * f.w.to_u64() + sx) * 4u64
+                        total += channels(f.pixels.view_of(), at)
+                        count += 1u32
+                    } }
                     if count == 0u32 { continue }
+                    let sum = std.simd.u32x4.to_array(total)
                     let a = sum[3u64] / count
                     let at = (y * w + x) * 4u64
                     for c in 0..3u64 { out[at + c] = ((sum[c] / count * a + out[at + c].to_u32() * (255u32 - a)) / 255u32).to_u8() }
@@ -71,4 +75,25 @@ priv fn fill_art(mut out: Vec<u8>, w: u64, h: u64, l: Leaf, a: Art, k: f32) {
 priv fn share(at: f32, size: f32, n: u32) -> (u64, u64) {
     let a = std.num.min((std.num.max(at, 0.0) / size * n.to_f32()).to_u64(), n.to_u64() - 1u64)
     (a, std.num.clamp((std.num.max(at + 1.0, 0.0) / size * n.to_f32()).to_u64(), a + 1u64, n.to_u64()))
+}
+
+/// Widen one RGBA pixel for independent channel arithmetic.
+@inline(always)
+pub fn channels(px: [u8], at: u64) -> simd<u32, 4> {
+    std.simd.u32x4.from_array([px[at].to_u32(), px[at + 1u64].to_u32(), px[at + 2u64].to_u32(), px[at + 3u64].to_u32()])
+}
+
+/// Only every fourth byte is alpha. Stop at the first non-opaque block.
+pub fn has_alpha(px: [u8]) -> bool {
+    let i = 0u64
+    while i + 32u64 <= px.len() {
+        let v = std.simd.u8x32.load(px, i)
+        if (v != std.simd.u8x32.splat(255u8)).bitmask() & 0x88888888u32 != 0u32 { return true }
+        i += 32u64
+    }
+    while i + 4u64 <= px.len() {
+        if px[i + 3u64] != 255u8 { return true }
+        i += 4u64
+    }
+    false
 }

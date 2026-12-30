@@ -247,17 +247,27 @@ pub fn small_of(move p: image.Image, most: u32) -> image.Image {
     let out: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4u64)
     let step = big.to_f32() / most.to_f32()
     let n: u64 = std.num.clamp(step.to_u64(), 1u64, 4u64)
-    for y in 0..h { for x in 0..w {
-        // The mean of a few dots, as single ones would shimmer.
-        let sum = [0u32, 0u32, 0u32, 0u32]
-        for j in 0..n { for i in 0..n {
-            let sx = std.num.min(((x.to_f32() + (i.to_f32() + 0.5) / n.to_f32()) * step).to_u64(), p.w.to_u64() - 1u64)
-            let sy = std.num.min(((y.to_f32() + (j.to_f32() + 0.5) / n.to_f32()) * step).to_u64(), p.h.to_u64() - 1u64)
-            let at = (sy * p.w.to_u64() + sx) * 4u64
-            for c in 0..4u64 { sum[c] += p.pixels[at + c].to_u32() }
-        } }
-        for c in 0..4u64 { out.push((sum[c] / (n * n).to_u32()).to_u8()) }
+    // Reuse the horizontal samples on every row. Each lane sums one channel.
+    let columns: Vec<u64> = Vec.with_capacity(w.to_u64() * n)
+    for x in 0..w { for i in 0..n {
+        columns.push(std.num.min(((x.to_f32() + (i.to_f32() + 0.5) / n.to_f32()) * step).to_u64(), p.w.to_u64() - 1u64) * 4u64)
     } }
+    let px = p.pixels.view_of()
+    for y in 0..h {
+        let rows = [0u64, 0u64, 0u64, 0u64]
+        for j in 0..n {
+            let sy = std.num.min(((y.to_f32() + (j.to_f32() + 0.5) / n.to_f32()) * step).to_u64(), p.h.to_u64() - 1u64)
+            rows[j] = sy * p.w.to_u64() * 4u64
+        }
+        for x in 0..w.to_u64() {
+            let sum = std.simd.u32x4.splat(0u32)
+            for j in 0..n { for i in 0..n {
+                sum = std.simd.u32x4.wrapping_add(sum, paper.channels(px, rows[j] + columns[x * n + i]))
+            } }
+            let values = std.simd.u32x4.to_array(sum)
+            for c in 0..4u64 { out.push((values[c] / (n * n).to_u32()).to_u8()) }
+        }
+    }
     image.Image { w, h, pixels: move out }
 }
 

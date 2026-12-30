@@ -1,0 +1,21 @@
+namespace engine
+
+test "SIMD literal candidates agree with character search at all offsets" {
+    let pad = ""
+    for _ in 0..66u64 {
+        let t = "$pad AbABa aB AB aé Éé ភាសាខ្មែរ Σσ Яя Ÿÿ æÆ 123 [x] !"
+        for pattern in ["", "A", "ab", "ABa", "aé", "É", "ភា", "Σ", "я", "æ", "[", "!", "123", "missing"] {
+            for exact in [true, false] { for word in [true, false] {
+                let q = Query { text: pattern.clone(), case: exact, word }
+                let expected: Vec<(u64, u64)> = []
+                let i = 0u64
+                while i < t.len() {
+                    if q.at(t, i) is .Some(end) { expected.push((i, end)); i = end }
+                    else { i += std.text.decode_char(t, i).len }
+                }
+                assert q.all(t) == expected
+            } }
+        }
+        pad.push("a")
+    }
+}

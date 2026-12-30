@@ -107,8 +107,7 @@ pub fn Path.dash(mut p: Path, on: f32, off: f32) {
 
 /// Pixels under a drawing, `w` by `h`, four bytes each, not multiplied by their alpha.
 pub fn raster(a: Art, scale: f32, w: u64, h: u64) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(w * h * 4u64)
-    for _ in 0..w * h * 4u64 { out.push(0u8) }
+    let out = Vec.filled(w * h * 4u64, 0u8)
     for p in a.paths {
         if p.closed && p.fill != NO_INK { fill(mut out, w, h, p.pieces, scale, p.fill, p.alpha) }
         if p.stroke != NO_INK && p.width > 0.0 { let q = outline(p, scale); fill(mut out, w, h, q, 1.0, p.stroke, p.alpha) }
@@ -167,8 +166,7 @@ pub fn fill(mut out: Vec<u8>, w: u64, h: u64, pieces: Vec<Vec<Pt>>, scale: f32, 
     } }
     if edges.is_empty() { return }
     let live: Vec<u32> = []
-    let cover: Vec<f32> = []
-    for _ in 0..w + 1u64 { cover.push(0.0) }
+    let cover = Vec.filled(w + 1u64, 0.0)
     let width = w.to_f32()
     let (cr, cg, cb) = ((color >> 16u32) & 255u32, (color >> 8u32) & 255u32, color & 255u32)
     for y in 0..h {
@@ -198,11 +196,26 @@ pub fn fill(mut out: Vec<u8>, w: u64, h: u64, pieces: Vec<Vec<Pt>>, scale: f32, 
             for e in live { edges[e.to_u64()].0 += edges[e.to_u64()].1 }
         }
         if !any { continue }
-        for x in 0..w {
+        let x = 0u64
+        while x < w {
+            // Skip untouched blocks and paint fully covered pixels in bulk.
+            if x + 8u64 <= w && x % 8u64 == 0u64 {
+                let v = std.simd.f32x8.load_slice(cover.view_of(), x)
+                let zero = std.simd.f32x8.splat(0.0)
+                if (v == zero).all() { x += 8u64; continue }
+                if alpha == 1.0 && (v >= std.simd.f32x8.splat(ROWS.to_f32())).all() {
+                    let rgba = cr | (cg << 8u32) | (cb << 16u32) | 0xff000000u32
+                    std.simd.u32x8.store(std.simd.u32x8.splat(rgba), mut out, (y * w + x) * 4u64)
+                    std.simd.f32x8.store_slice(zero, mut cover, x)
+                    x += 8u64
+                    continue
+                }
+            }
             let c = std.num.min(cover[x] / ROWS.to_f32(), 1.0) * alpha
             cover[x] = 0.0
-            if c <= 0.002 { continue }
             let at = (y * w + x) * 4u64
+            x += 1u64
+            if c <= 0.002 { continue }
             let under = out[at + 3u64].to_f32() / 255.0
             let a = c + under * (1.0 - c)
             out[at] = mix(cr, out[at], c, under, a)
@@ -221,7 +234,13 @@ priv fn span(mut cover: Vec<f32>, a: f32, b: f32) {
     let (i, j) = (a.to_u64(), b.to_u64())
     if i == j { cover[i] += b - a; return }
     cover[i] += (i + 1u64).to_f32() - a
-    for k in i + 1u64..j { cover[k] += 1.0 }
+    let k = i + 1u64
+    while k + 8u64 <= j {
+        let v = std.simd.f32x8.load_slice(cover.view_of(), k)
+        std.simd.f32x8.store_slice(v + std.simd.f32x8.splat(1.0), mut cover, k)
+        k += 8u64
+    }
+    while k < j { cover[k] += 1.0; k += 1u64 }
     cover[j] += b - j.to_f32()
 }
 
