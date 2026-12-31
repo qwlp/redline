@@ -22,9 +22,14 @@ On Arch, from the AUR:
 
     yay -S redline-bin
 
-Or take `redline-0.0.2-alpha-x86_64-linux.tar.gz` from [Releases](https://github.com/qwlp/redline/releases), unpack it and run `bin/redline`.
+Anywhere else, Redline is one file. Take `redline-x86_64-linux` from [Releases](https://github.com/qwlp/redline/releases), then:
 
-It needs Wayland, a Vulkan driver, glibc 2.44 or newer, and a processor with AVX2 (most since 2013).
+    chmod +x redline-x86_64-linux
+    ./redline-x86_64-linux install
+
+That puts it in `~/.local/bin` and in your app launcher, without root. Add `--default` to open Word files with it, and run `redline uninstall` to take it away again. You can also just run the file where it is.
+
+It runs on Ubuntu 22.04, Debian 12, Fedora and anything newer (glibc 2.35), on x86-64 processors from about 2009 on. It needs a Wayland desktop and a Vulkan driver. American English spelling is built in; for other languages, install a Hunspell dictionary.
 
 ## Without a window
 
@@ -36,8 +41,8 @@ You need Blood v0.0.25, clang, and [wgpu-native](https://github.com/gfx-rs/wgpu-
 
     bin/install
 
-It builds Redline and installs it for you only, in `~/.local`. Run `blood test` for the tests.
+It builds Redline and installs it for you only, in `~/.local`. Run `blood test` for the tests, and `bin/release` to build the one file for everyone else.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). `kit/ui` is Blood's window toolkit (MIT), the icons are from [Phosphor](https://phosphoricons.com) (MIT), and the Khmer word list comes from Unicode ([its licence](assets/khmer-words-license.txt)).
+MIT, see [LICENSE](LICENSE). `kit/ui` is Blood's window toolkit (MIT), the icons are from [Phosphor](https://phosphoricons.com) (MIT), and the Khmer word list comes from Unicode ([its licence](assets/khmer-words-license.txt)). The English one is from [SCOWL](https://wordlist.aspell.net) ([its licence](assets/english-words-license.txt)). `redline licenses` prints them all.

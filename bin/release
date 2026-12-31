@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Builds the one file people download: build/redline-x86_64-linux, and its checksum.
+#
+# It is built against the libraries of Ubuntu 22.04, so it runs there and on anything newer.
+# wgpu-native is put inside; what's left to the system is on every Linux desktop. The packages
+# are fetched once, checked, and kept in ~/.cache/redline.
+set -euo pipefail
+
+root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+gpu=$HOME/.local/wgpu-native
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/redline
+out=$root/build/redline-x86_64-linux
+newest=2.35
+export PATH="$HOME/.blood/bin:$PATH"
+
+die() { printf 'release: %s\n' "$*" >&2; exit 1; }
+for tool in blood clang curl python3 bsdtar sha256sum objdump readelf; do command -v $tool >/dev/null || die "$tool isn't installed"; done
+[ -f "$gpu/lib/libwgpu_native.a" ] || die "there is no libwgpu_native.a in $gpu/lib"
+
+[ -f "$gpu/include/third_party/text-input-unstable-v3-client-protocol.h" ] || die "input methods wouldn't work: run bin/install once first"
+
+# The first versions Ubuntu 22.04 came with: they stay where they are, unlike later updates.
+packages="
+ea9a27e0ebdd0cfc9c750d94f8074f3a35d1f97dcc77ae04c370fb498a6b6db2 g/glibc/libc6_2.35-0ubuntu3
+cc37cab5c60bcfe4bbf289a8002f369949a41ed46e8b51a0503a001099370c56 g/glibc/libc6-dev_2.35-0ubuntu3
+1b2a93020593c9e94a25f750ce442da5a6e8ff48a20f52cec92dfc3fa35336d8 l/linux/linux-libc-dev_5.15.0-25.25
+adae5a301c7899c1bce8ae26b5423716a47e516df25c09d6d536607bc34853bc g/gcc-11/libgcc-11-dev_11.2.0-19ubuntu1
+43bd3587601d8ab0cd05325905244d847394246d8446fce6dc15c1b45c3ae3b8 w/wayland/libwayland-dev_1.20.0-1
+6579673d0b32dfe1b8e6bd08418d5db4debd2c2290f5cb1cc52641742955a4e9 w/wayland/libwayland-client0_1.20.0-1
+ca0c2bb04bd1e21a9087f03b28ff9f3aa8f77eb7294dc5be867bc9336c8bc9cc libx/libxcb/libxcb1-dev_1.14-3ubuntu3
+9258f04136434e7a0ccd76041505421934284209693373cfa9c24acb3a641ec5 libx/libxcb/libxcb1_1.14-3ubuntu3
+2f9c4de8ae2c59eb3f543649c2dc836ae8c8480bb3857fe7dc8615ae424e6793 libx/libxcb/libxcb-randr0-dev_1.14-3ubuntu3
+39dc0f73fa3bd43f3f7755cb7d12bfd1cd59dd8966f747d66fba47dfc8652f62 libx/libxcb/libxcb-randr0_1.14-3ubuntu3
+0b74a124e5fa38a5018ba5fe07287c1e8845340a77de85dc150cc682a77be429 libx/libxcb/libxcb-render0-dev_1.14-3ubuntu3
+91e5558fabc92f671146e5022256dd4334e095c910589d579c5cd33fe61a42ac libx/libxkbcommon/libxkbcommon-dev_1.4.0-1
+a0470edb237d52b71ad41f755c043164abed01423585ed5ea19525b3baaf84f7 libx/libxkbcommon/libxkbcommon0_1.4.0-1
+d3110bb44c452ac2520027efa2c64d5a21dc51299052149dbb178f477be74281 h/harfbuzz/libharfbuzz-dev_2.7.4-1ubuntu3
+12330ee0275363f88c8769588b5a760b0d14ea9d3c9b345ee121c0be7c7e7ea4 h/harfbuzz/libharfbuzz0b_2.7.4-1ubuntu3
+2dfd75329c954d7453bf95a6057151aba638159172b7700cfa95b4901d0cbde7 f/fontconfig/libfontconfig-dev_2.13.1-4.2ubuntu5
+6be0c141aed23d9eb801658d248fd667bea2b8a9ccab4db7b596a69ffe3393fd f/fontconfig/libfontconfig1_2.13.1-4.2ubuntu5
+c43edf5c51902fe495a826fb89bd452ef23fe8afe49aec4a3e30ad249da4b8cb f/freetype/libfreetype-dev_2.11.1+dfsg-1build1
+ccc186e123790e4425ba5d65684101153031f8838d6daedb0ed3c0e5e1d528da f/freetype/libfreetype6_2.11.1+dfsg-1build1
+"
+sys=$cache/jammy2-$(printf %s "$packages" | sha256sum | cut -c1-12)
+if [ ! -d "$sys" ]; then
+    echo "Fetching the libraries to build against ..."
+    mkdir -p "$cache"
+    new=$(mktemp -d "$cache/new.XXXXXX")
+    trap 'rm -rf "$new"' EXIT
+    # Older packages keep some libraries in /lib, which is the same folder as /usr/lib.
+    mkdir -p "$new/sys/usr/lib" "$new/sys/usr/lib64" "$new/debs"
+    ln -s usr/lib "$new/sys/lib"
+    ln -s usr/lib64 "$new/sys/lib64"
+    while read -r sum name; do
+        [ -n "$sum" ] || continue
+        deb=$new/debs/$(basename "$name").deb
+        curl -fsSL --retry 3 -o "$deb" "http://archive.ubuntu.com/ubuntu/pool/main/${name}_amd64.deb" || die "$name can't be fetched"
+        echo "$sum  $deb" | sha256sum -c --quiet - || die "$name isn't the file it should be"
+        data=$(bsdtar -tf "$deb" | grep '^data\.tar')
+        bsdtar -xOf "$deb" "$data" | bsdtar -xPf - -C "$new/sys" -s '|^\./lib/|./usr/lib/|' -s '|^\./lib64/|./usr/lib64/|'
+    done <<< "$packages"
+    # Links that name a whole path would lead out to this computer's own files.
+    while read -r link; do
+        to=$(readlink "$link")
+        case "$to" in /*) ln -sfn "$(realpath -ms --relative-to="$(dirname "$link")" "$new/sys$to")" "$link" ;; esac
+    done < <(find "$new/sys" -type l)
+    mv "$new/sys" "$sys"
+fi
+
+# Blood calls this for everything written in C, and to link.
+work=$(mktemp -d)
+trap 'rm -rf "$work" ${new:+"$new"}' EXIT
+mkdir "$work/lib"
+ln -s "$gpu/lib/libwgpu_native.a" "$work/lib/"
+cat > "$work/cc" <<END2
+#!/usr/bin/env bash
+args=()
+for a in "\$@"; do case "\$a" in -I/usr/include/*) a="-I$sys\${a#-I}" ;; esac; args+=("\$a"); done
+link=()
+case " \$* " in *" @"*) link=(-L"$work/lib" -static-libgcc -Wl,--allow-shlib-undefined -Wl,--as-needed -lm) ;; esac
+exec clang --sysroot="$sys" --gcc-install-dir="$sys/usr/lib/gcc/x86_64-linux-gnu/11" -DUI_LINUX_HAS_WGPU=1 -I"$gpu/include" "\${args[@]}" "\${link[@]}"
+END2
+chmod +x "$work/cc"
+
+python3 "$root/tools/bundle.py" --check || die "run python3 tools/bundle.py first"
+
+echo "Building (about a minute) ..."
+mkdir -p "$root/build"
+# Packed relocations are smaller, but glibc 2.35 can't read them.
+(cd "$root" && BLOOD_NO_RELR=1 BLOOD_CC="$work/cc" BLOOD_CPU=-march=x86-64-v2 blood build app.main -o "$out" </dev/null) || die "the build failed"
+
+# What it asks of the system is checked, not hoped for.
+allowed=" libc.so.6 libm.so.6 ld-linux-x86-64.so.2 libwayland-client.so.0 libxkbcommon.so.0 libxcb.so.1 libxcb-randr.so.0 libharfbuzz.so.0 libfontconfig.so.1 libfreetype.so.6 "
+for lib in $(readelf -d "$out" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+    case "$allowed" in *" $lib "*) ;; *) die "it needs $lib, which isn't on every system" ;; esac
+done
+if objdump -p "$out" | grep -q GLIBC_ABI_DT_RELR; then die "it has packed relocations, which need glibc 2.36"; fi
+needs=$(objdump -p "$out" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+[ "$(printf '%s\n' "$needs" "$newest" | sort -V | tail -1)" = "$newest" ] || die "it needs glibc $needs; $newest is the newest allowed"
+(cd "$root/build" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256")
+echo "Ready: build/$(basename "$out"), $(($(stat -c %s "$out") / 1000000)) MB, for glibc $needs and newer"

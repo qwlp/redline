@@ -1,0 +1,14 @@
+namespace app
+
+test "the launcher's entry names the whole path, quoted only if it must be" {
+    let plain = entry_for("/home/a/.local/bin/redline")
+    assert plain.contains("\nExec=/home/a/.local/bin/redline %F\n") && plain.contains("\nTryExec=/home/a/.local/bin/redline\n")
+    assert entry_for("/home/a b/redline").contains("\nExec=\"/home/a b/redline\" %F\n")
+    assert entry_for("/home/100%/redline").contains("\nExec=/home/100%%/redline %F\n")
+}
+
+test "the dictionary inside knows English" {
+    let s = proof.Speller.read(proof.ENGLISH_AFF, proof.ENGLISH_DIC)
+    for w in ["document", "writing", "Paris", "unhappy", "receives"] { assert s.right(w) }
+    for w in ["documnet", "recieve", "teh"] { assert !s.right(w) }
+}

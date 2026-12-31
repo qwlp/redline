@@ -113,8 +113,10 @@ pub fn load_dictionaries(mut e: engine.Editor) needs { std.sys.Fs, std.sys.Env }
             let dic = read_or(std.path.join(dir, "$pick.dic"), "")
             if dic.is_empty() { continue }
             e.spell.books.push((lang, proof.Speller.read(read_or(std.path.join(dir, "$pick.aff"), ""), dic)))
+            have = true
             break
         }
+        if !have && name.starts_with("en") { e.spell.books.push((lang, proof.Speller.read(proof.ENGLISH_AFF, proof.ENGLISH_DIC))) }
     }
     e.spell.tried = true
     e.spell.forget()

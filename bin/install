@@ -13,18 +13,11 @@ root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 bin=$HOME/.local/bin
 icons=$data/icons/hicolor
-entry=$data/applications/$id.desktop
 sizes="16 22 24 32 48 64 128 256 512"
 gpu=$HOME/.local/wgpu-native
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
-
-refresh() {
-    if command -v update-desktop-database >/dev/null; then update-desktop-database -q "$data/applications" || true; fi
-    # Only an existing cache needs renewing; without one the icons are found by themselves.
-    if [ -f "$icons/icon-theme.cache" ] && command -v gtk-update-icon-cache >/dev/null; then gtk-update-icon-cache -qtf "$icons" || true; fi
-}
 
 build=yes
 opens=no
@@ -33,11 +26,8 @@ for option in "$@"; do
         --no-build) build=no ;;
         --default) opens=yes ;;
         --uninstall)
-            rm -f "$bin/$id" "$entry" "$icons/scalable/apps/$id.svg"
-            for n in $sizes; do rm -f "$icons/${n}x$n/apps/$id.png"; done
-            refresh
-            say "Redline is uninstalled. Your settings and documents are still there."
-            exit 0 ;;
+            for program in "$bin/$id" "$root/build/redline"; do [ -x "$program" ] && exec "$program" uninstall; done
+            die "there is no redline to uninstall" ;;
         -h | --help) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
         *) die "unknown option $option (try --help)" ;;
     esac
@@ -63,6 +53,7 @@ if [ $build = yes ]; then
         fi
     fi
 
+    python3 "$root/tools/bundle.py" --check || die "run python3 tools/bundle.py first"
     say "Building (about a minute) ..."
     (cd "$root" && mkdir -p build && blood build app.main -o build/redline </dev/null) || die "the build failed; nothing was installed"
 fi
@@ -72,9 +63,6 @@ program=$root/build/redline
 missing=$(ldd "$program" | awk '/not found/ { print $1 }')
 [ -z "$missing" ] || die "the program needs libraries that aren't here: $missing"
 
-# `install` puts a new file in place of the old one, so a window that is open keeps working.
-install -Dm755 "$program" "$bin/$id"
-install -Dm644 "$root/assets/$id.svg" "$icons/scalable/apps/$id.svg"
 if command -v rsvg-convert >/dev/null; then
     for n in $sizes; do
         mkdir -p "$icons/${n}x$n/apps"
@@ -82,36 +70,6 @@ if command -v rsvg-convert >/dev/null; then
     done
 fi
 
-mkdir -p "$data/applications"
-# The launcher may not have ~/.local/bin on its path, so the entry names the whole path. It is quoted
-# only if it must be: xdg-mime takes the quotes for part of the name and passes the entry over.
-run=$bin/$id
-case "$run" in *[[:space:]]*) run="\"$run\"" ;; esac
-cat > "$entry" <<END
-[Desktop Entry]
-Type=Application
-Name=Redline
-GenericName=Word Processor
-Comment=Write and design documents; open and save Word files
-Exec=$run %F
-TryExec=$bin/$id
-Icon=$id
-Terminal=false
-StartupWMClass=$id
-Categories=Office;WordProcessor;
-Keywords=word;processor;document;docx;writer;text;letter;report;
-END
-refresh
-
-# Only the choice itself is recorded. Naming the types in the entry would take over every one of them.
-word="application/vnd.openxmlformats-officedocument.wordprocessingml.document application/msword"
-if [ $opens = yes ]; then
-    command -v xdg-mime >/dev/null || die "xdg-mime isn't installed, so the program that opens .docx files can't be changed"
-    for t in $word; do xdg-mime default "$id.desktop" "$t"; done
-fi
-
-say "Redline is installed. Find it in the app launcher, or run: $id"
-if command -v xdg-mime >/dev/null && [ "$(xdg-mime query default "${word%% *}")" != "$id.desktop" ]; then
-    say "Word files still open with the same program as before; bin/install --default changes that."
-fi
-case ":$PATH:" in *":$bin:"*) ;; *) say "Note: $bin isn't on your PATH, so the command needs its whole path." ;; esac
+# The program puts itself, its icon and its launcher entry in place, as it does for everyone else.
+if [ $opens = yes ]; then exec "$program" install --default; fi
+exec "$program" install

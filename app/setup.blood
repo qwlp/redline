@@ -1,0 +1,125 @@
+/// The program puts itself in place: `redline install` copies it into the user's own folders, with
+/// its icon and its entry in the app launcher, and `redline uninstall` takes them away again.
+namespace app
+
+priv const SIZES: [str; 9] = ["16", "22", "24", "32", "48", "64", "128", "256", "512"]
+
+priv const HELP: str = "Redline, a word processor
+
+  redline [FILE...]             open a window
+  redline convert IN OUT        turn a document into another kind, such as a PDF
+  redline run IN OUT \"COMMAND\"  change a document without a window
+  redline commands              list the commands for run
+  redline install [--default]   put Redline in ~/.local/bin and the app launcher;
+                                with --default, open Word files with it from now on
+  redline uninstall             take it away again; settings and documents stay
+  redline licenses              the licenses of what's inside
+  redline --version
+"
+
+/// The launcher's entry for the program at `path`. The launcher may not have ~/.local/bin on its
+/// path, so the whole path is given. It is quoted only if it must be: xdg-mime takes the quotes for
+/// part of the name and passes the entry over.
+pub fn entry_for(path: str) -> str {
+    let run = path.clone()
+    for c in [" ", "\t", "\"", "'", "\\", "$$", "`", "(", ")", "&", ";", "<", ">", "|", "*", "?", "#", "~"] { if path.contains(c) { run = "\"${path.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "\\$$").replace("`", "\\`")}\""; break } }
+    // A backslash in a value stands for itself only when doubled, and a percent sign in a command too.
+    run = run.replace("\\", "\\\\").replace("%", "%%")
+    let out = ""
+    for line in ENTRY.trim().split("\n") {
+        out.push(if line.starts_with("Exec=") { "Exec=$run %F" } else if line.starts_with("TryExec=") { "TryExec=${path.replace("\\", "\\\\")}" } else { line })
+        out.push("\n")
+    }
+    out
+}
+
+/// Whether the program ran and was content.
+priv fn does(name: str, move args: Vec<str>) -> bool needs { std.sys.Host } {
+    let cmd = std.sys.command(name)
+    cmd.args = move args
+    let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+    !got.is_empty() && got[0u64].status is .Code { code: 0u8 }
+}
+
+/// `~/.local/bin/redline`, the folder for shared data, and the launcher's entry.
+priv fn places() -> Option<(str, str, str)> needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() { return .None }
+    let data = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if !data.starts_with("/") { data = std.path.join(home, ".local/share") }
+    let entry = std.path.join(data, "applications/redline.desktop")
+    .Some((std.path.join(home, ".local/bin/redline"), move data, move entry))
+}
+
+/// Lets the desktop know. Without these programs it finds out by itself, only later.
+priv fn refresh(data: str) needs { std.sys.Host } {
+    let _ = does("update-desktop-database", ["-q", std.path.join(data, "applications")])
+    let icons = std.path.join(data, "icons/hicolor")
+    // Only an existing cache needs renewing; without one the icons are found by themselves.
+    if there(std.path.join(icons, "icon-theme.cache")) { let _ = does("gtk-update-icon-cache", ["-qtf", icons]) }
+}
+
+/// Opens Word files with Redline from now on. Returns whether they do.
+priv fn take_word_files() -> bool needs { std.sys.Host } {
+    // xdg-mime doesn't make the folder it writes in, nor say that it couldn't write.
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if config.is_empty() { config = std.path.join(std.sys.Env.var("HOME") ?? "", ".config") }
+    std.sys.Fs.make_dir_all(config) catch { std.sys.IoError { .. } => return false }
+    let word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    if !does("xdg-mime", ["default", "redline.desktop", word.clone(), "application/msword"]) { return false }
+    let cmd = std.sys.command("xdg-mime")
+    cmd.args = ["query", "default", word]
+    let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+    !got.is_empty() && got[0u64].stdout.trim() == "redline.desktop"
+}
+
+priv fn put_in_place(always: bool) -> u8 needs { std.sys.Host } {
+    let (bin, data, entry) = places() ?? { std.sys.Stdio.eprintln("There is no home folder to install into"); return 1u8 }
+    let me = std.sys.Fs.read_link("/proc/self/exe") catch { _ => "" }
+    if me.is_empty() || me.ends_with(" (deleted)") { std.sys.Stdio.eprintln("The program's own file can't be found"); return 1u8 }
+    if me.starts_with("/usr/") && !me.starts_with("/usr/local/") { std.sys.Stdio.eprintln("Redline is already installed for everyone, in $me"); return 1u8 }
+    if me != bin {
+        // `install` puts a new file in place of the old one, so a window that is open keeps working.
+        if !does("install", ["-Dm755", "--", me, bin.clone()]) { std.sys.Stdio.eprintln("$bin can't be written"); return 1u8 }
+    }
+    let icon = std.path.join(data, "icons/hicolor/scalable/apps/redline.svg")
+    if !put(icon, std.bytes.of_str(ICON)) { std.sys.Stdio.eprintln("$icon can't be written"); return 1u8 }
+    if !put(entry, std.bytes.of_str(entry_for(bin))) { std.sys.Stdio.eprintln("$entry can't be written"); return 1u8 }
+    refresh(data)
+    if always && !take_word_files() {
+        std.sys.Stdio.eprintln("Redline is installed, but Word files still open with the same program as before: xdg-mime couldn't change it")
+        return 1u8
+    }
+    say("Redline is installed. Find it in the app launcher, or run: redline")
+    if !always { say("To open Word files with it from now on: redline install --default") }
+    if !":${std.sys.Env.var("PATH") ?? ""}:".contains(":${bin[0u64..bin.len() - 8u64]}:") { say("Note: ${bin[0u64..bin.len() - 8u64]} isn't on your PATH, so the command needs its whole path.") }
+    0u8
+}
+
+priv fn take_away() -> u8 needs { std.sys.Host } {
+    let (bin, data, entry) = places() ?? { std.sys.Stdio.eprintln("There is no home folder to look in"); return 1u8 }
+    let gone: Vec<str> = [bin, entry, std.path.join(data, "icons/hicolor/scalable/apps/redline.svg")]
+    for n in SIZES { gone.push(std.path.join(data, "icons/hicolor/${n}x$n/apps/redline.png")) }
+    let left = false
+    for f in gone { if there(f) { std.sys.Fs.remove(f) catch { std.sys.IoError { .. } => { left = true; std.sys.Stdio.eprintln("$f can't be removed") } } } }
+    refresh(data)
+    if left { return 1u8 }
+    say("Redline is uninstalled. Your settings and documents are still there.")
+    0u8
+}
+
+/// What the command line asks for about the program itself, if it does.
+pub fn about_itself(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
+    if args.is_empty() { return .None }
+    let more = args.len() > 1u64
+    match args[0u64].clone() {
+        "install" if !more => .Some(put_in_place(false))
+        "install" if args.len() == 2u64 && args[1u64] == "--default" => .Some(put_in_place(true))
+        "uninstall" if !more => .Some(take_away())
+        "licenses" | "licences" if !more => { say(LICENCES); .Some(0u8) }
+        "--version" if !more => { say("Redline $VERSION"); .Some(0u8) }
+        "--help" | "-h" if !more => { say(HELP); .Some(0u8) }
+        "install" => { std.sys.Stdio.eprintln("Use: redline install, or redline install --default"); .Some(2u8) }
+        _ => .None
+    }
+}
