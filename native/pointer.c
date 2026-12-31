@@ -57,6 +57,22 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *ki
 static void gone(void *d, struct wl_registry *r, uint32_t name) { (void)d; (void)r; (void)name; }
 static const struct wl_registry_listener registry_l = { .global = global, .global_remove = gone };
 
+// The connection goes when its window does, also one that couldn't open: nothing made on it may be used after.
+void wl_display_disconnect(struct wl_display *d) {
+    void (*real)(struct wl_display *) = (void (*)(struct wl_display *)) dlsym(RTLD_NEXT, "wl_display_disconnect");
+    if (d && d == dpy) {
+        if (device) wl_proxy_destroy(device);
+        if (manager) wl_proxy_destroy(manager);
+        if (mouse) wl_pointer_destroy(mouse);
+        if (seat) wl_seat_destroy(seat);
+        if (registry) wl_registry_destroy(registry);
+        if (queue) wl_event_queue_destroy(queue);
+        device = manager = NULL; mouse = NULL; seat = NULL; registry = NULL; queue = NULL; dpy = NULL;
+        serial = inside = 0;
+    }
+    if (real) real(d);
+}
+
 // Takes what the window's loop has read for us; never waits. `shape` 0 only does that, any other
 // is a number of the protocol. Returns 1 if the shape was asked for.
 uint32_t redline_pointer(uint32_t shape) {
