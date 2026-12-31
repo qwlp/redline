@@ -39,7 +39,18 @@ typedef struct {
     uint32_t requested_w, requested_h;
     bool closed;
     char app_id[256]; // from the opening title: later titles do not rename the app
+    struct wl_shm *shm; // only while the window opens, for its backdrop
 } WaylandRegistry;
+
+static uint32_t backdrop_top, backdrop_rest, backdrop_height;
+static bool has_backdrop;
+
+void ui_linux_backdrop(uint32_t top, uint32_t rest, uint32_t height) {
+    backdrop_top = top;
+    backdrop_rest = rest;
+    backdrop_height = height;
+    has_backdrop = true;
+}
 
 static WaylandRegistry *wayland_registry(const LinuxShell *s) {
     return s->wl_reg ? wl_registry_get_user_data(s->wl_reg) : NULL;
@@ -1043,6 +1054,8 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
         s->deco_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0 && !s->cur_mgr) {
         s->cur_mgr = wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1);
+    } else if (has_backdrop && !s->is_panel && !state->shm && strcmp(iface, wl_shm_interface.name) == 0) {
+        state->shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
 #if UI_LINUX_HAS_TEXT_INPUT
     } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0 && !s->ti_mgr) {
         s->ti_mgr = wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
@@ -1167,6 +1180,7 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
         else
             wl_proxy_destroy((struct wl_proxy *)reg->manager);
     }
+    if (reg && reg->shm) { wl_shm_destroy(reg->shm); reg->shm = NULL; }
     destroy_toplevel(s);
     wayland_drop_frame(s);
     if (s->wl_surf) { wl_surface_destroy(s->wl_surf); s->wl_surf = NULL; }
@@ -1198,6 +1212,65 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
     if (s->xkb_map) { xkb_keymap_unref(s->xkb_map); s->xkb_map = NULL; }
     s->configured = false;
     s->rep_active = false;
+}
+
+static void backdrop_released(void *d, struct wl_buffer *b) { (void)d; wl_buffer_destroy(b); }
+static const struct wl_buffer_listener backdrop_l = { .release = backdrop_released };
+
+// Declared only for GNU sources, which this file isn't built as.
+extern int memfd_create(const char *name, unsigned int flags);
+
+// Shows the window at once, in plain colours, from memory the compositor reads itself. It needs no
+// graphics card. Whatever goes wrong, the window only shows later.
+static void show_backdrop(LinuxShell *s, struct wl_shm *shm) {
+    uint32_t bs = s->wl_buffer_scale > 1 ? (uint32_t)s->wl_buffer_scale : 1u;
+    uint32_t w = (s->win_w ? s->win_w : s->w_pt) * bs, h = (s->win_h ? s->win_h : s->h_pt) * bs;
+    if (w == 0u || h == 0u || w > 16384u || h > 16384u) return;
+    size_t size = (size_t)w * h * 4u;
+    if (size > INT32_MAX) return;
+    int fd = memfd_create("backdrop", 1u /* MFD_CLOEXEC */);
+    if (fd < 0) return;
+    uint32_t *px = ftruncate(fd, (off_t)size) == 0 ? mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    if (px == MAP_FAILED) { close(fd); return; }
+    size_t split = (size_t)backdrop_height * bs;
+    if (split > h) split = h;
+    split *= w;
+    uint32_t top = 0xff000000u | backdrop_top, rest = 0xff000000u | backdrop_rest;
+    for (size_t i = 0; i < split; i++) px[i] = top;
+    for (size_t i = split; i < size / 4u; i++) px[i] = rest;
+    munmap(px, size);
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
+    close(fd);
+    if (!pool) return;
+    struct wl_buffer *buf = wl_shm_pool_create_buffer(pool, 0, (int32_t)w, (int32_t)h, (int32_t)(w * 4u), WL_SHM_FORMAT_XRGB8888);
+    wl_shm_pool_destroy(pool);
+    if (!buf) return;
+    wl_buffer_add_listener(buf, &backdrop_l, NULL);
+    wl_surface_attach(s->wl_surf, buf, 0, 0);
+    if (s->wl_comp_ver >= 4u) wl_surface_damage_buffer(s->wl_surf, 0, 0, INT32_MAX, INT32_MAX);
+    else wl_surface_damage(s->wl_surf, 0, 0, INT32_MAX, INT32_MAX);
+    wl_surface_commit(s->wl_surf);
+    (void)wl_display_flush(s->wl_dpy);
+}
+
+// While the graphics card is still being opened: the window is there, takes its size and answers
+// pings. False when the connection is gone.
+static bool wait_behind_backdrop(LinuxShell *s, WaylandRegistry *reg) {
+    if (!reg->shm || !ui_shell_core_is_visible(&s->core) || !ui_gpu_warming()) return true;
+    uint32_t w = 0u, h = 0u;
+    int32_t bs = 0;
+    do {
+        uint32_t nw = s->win_w ? s->win_w : s->w_pt, nh = s->win_h ? s->win_h : s->h_pt;
+        if (nw != w || nh != h || s->wl_buffer_scale != bs) {
+            w = nw;
+            h = nh;
+            bs = s->wl_buffer_scale;
+            show_backdrop(s, reg->shm);
+            ui_gpu_ready_text(effective_scale(s));
+        }
+        if (!wayland_wait(s, 0, 3) || wl_display_dispatch_pending(s->wl_dpy) < 0) return false;
+    } while (ui_gpu_warming());
+    return true;
 }
 
 UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
@@ -1263,6 +1336,8 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
         if (wl_display_roundtrip(s->wl_dpy) < 0 || reg->closed) goto fail;
     }
     if (!s->configured) goto fail;
+    if (!wait_behind_backdrop(s, reg)) goto fail;
+    if (reg->shm) { wl_shm_destroy(reg->shm); reg->shm = NULL; }
     float es = effective_scale(s);
     uint32_t gw = s->w_pt, gh = s->h_pt;
     ui_linux_wayland_gpu_dims(s, es, &gw, &gh, &es);

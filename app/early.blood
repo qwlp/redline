@@ -1,0 +1,12 @@
+/// What makes the window come up fast: the graphics card is opened on a thread of its own while the
+/// document and its fonts are read, and until it is ready the window shows plain colors.
+namespace app
+
+extern service Early {
+    /// Starts opening the graphics card.
+    fn warm() -> u32 = "redline_warm"
+    /// Waits for it and closes it again, if no window came to use it. Leaving meanwhile isn't safe.
+    fn settle() -> u32 = "redline_settle"
+    /// The bars' color, the color under them, and how high the bars are.
+    fn backdrop(top: u32, rest: u32, height: u32) -> u32 = "redline_backdrop"
+}

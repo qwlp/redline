@@ -13,4 +13,7 @@ uint64_t blood_linux_layer_active(uint64_t handle) {
     (void)handle;
     return 0;
 }
+void ui_linux_backdrop(uint32_t top, uint32_t rest, uint32_t height) {
+    (void)top; (void)rest; (void)height;
+}
 #endif

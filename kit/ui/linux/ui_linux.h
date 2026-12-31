@@ -208,6 +208,16 @@ typedef void (*UiLinuxPostPass)(void *ctx, void *device, void *encoder, void *ta
 bool ui_gpu_post_next(UiGpu *g, UiLinuxPostPass fn, void *ctx);
 uint64_t blood_linux_post_next(uint64_t host, UiLinuxPostPass fn, void *ctx);
 
+// Opens the graphics card ahead of the first window, on a thread of its own; ui_gpu_create takes it
+// over. ui_gpu_settle, before the program ends, waits for and closes one that no window took.
+void     ui_gpu_warm(void);
+bool     ui_gpu_warming(void);
+// Sets text up on the calling thread meanwhile, for the window it opens next.
+void     ui_gpu_ready_text(float scale);
+void     ui_gpu_settle(void);
+// The two colours (0xRRGGBB) a window shows until its first frame: 'top' for the first 'height'
+// points, 'rest' below.
+void     ui_linux_backdrop(uint32_t top, uint32_t rest, uint32_t height);
 UiGpu   *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale);
 // The most pixels a side this GPU makes an image or a window; UI_MAX_IMAGE_DIM before there is one.
 uint32_t ui_gpu_max_dim(const UiGpu *g);

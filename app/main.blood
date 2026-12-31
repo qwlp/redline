@@ -2,12 +2,13 @@
 namespace app
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, std.tasks.PoolTasks } {
         let jobs = std.sync.Channel.new<Request>(1u64)
         let replies = std.sync.Channel.new<Reply>(1u64)
         let code = scope {
             let worker = fork { render_loop(jobs, replies) }
             let result = start(jobs, replies)
+            let _ = Early.settle()
             std.sync.Channel.close(jobs)
             std.sync.Channel.close(replies)
             std.tasks.Task.join_ok(move worker)
@@ -100,7 +101,7 @@ pub fn sealed(d: doc.Document, move plain: Vec<u8>) -> Vec<u8> needs { std.sys.R
     box.lock(plain, d.secret, r)
 }
 
-priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys } {
+priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early } {
     let args = std.os.args()
     if about_itself(args) is .Some(code) { return code }
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
@@ -132,6 +133,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
         i += 1u64
     }
     if !alone && orders.is_empty() && !files.is_empty() && hand_over(files) { return 0u8 }
+    let _ = Early.warm()
     let queue: Vec<str> = []
     for i in 0..files.len() { if i == 0u64 { path = files[i].clone() } else { queue.push(files[i].clone()) } }
     let adopted = ""
@@ -171,6 +173,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
     s.take_skin(true)
     s.skin = s.skin_to
     s.skin_u = 1.0
+    let _ = Early.backdrop(s.skin.chrome, s.skin.desk, (s.bar_height() * s.size).to_u32())
     let old = left_behind().len()
     s.tally.left = old
     let fonts = s.e.d.fonts.len()

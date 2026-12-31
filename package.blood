@@ -5,7 +5,7 @@ Package {
     entry: "app.main"
     ffi: Ffi {
         symbols: ["redline_*"]
-        linux: Link { c_sources: ["native/pointer.c"], c_flags: ["-std=c17"], libs: ["wayland-client"] }
+        linux: Link { c_sources: ["native/pointer.c", "native/start.c"], c_flags: ["-std=c17"], libs: ["wayland-client"] }
     }
     deps: [
         Dep { name: "ui", source: .Path { path: "kit/ui" }, allow_ffi: true }
