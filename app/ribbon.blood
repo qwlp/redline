@@ -783,6 +783,7 @@ pub fn State.now(s: State, id: str, x: engine.Field) -> str {
 
 /// Carries out a command of the window or the editor.
 pub fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result<str, str> needs { ui.WindowHost } {
+    if (id == "edit.undo" || id == "edit.redo") && s.unswap(id) { return .Ok(s.status.clone()) }
     if s.cells.on { if s.cells_perform(id, a, host) is .Some(r) { return r } }
     if id == "view.numeral" { s.typed.push("٠١٢٣٤٥٦٧٨٩") }
     if s.mode() is .Read && !only_looks(id) { return .Err("Reading. Esc goes back to editing") }

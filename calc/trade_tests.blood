@@ -104,3 +104,18 @@ test "lines of text go down the rows, and a sign for a formula doesn't make one"
     assert e.ask("edit.paste", []) == ""
     assert e.says("A1") == "one|one" && e.says("B1") == "2|2" && e.says("A2") == "'=1+1|=1+1"
 }
+
+test "an earlier version tells what differs, and single cells come back from it" {
+    let then = sheet_of([("A1", "1"), ("A2", "=A1+1"), ("B1", "x")])
+    let now = sheet_of([("A1", "5"), ("A2", "=A1+1"), ("C1", "new")])
+    now.pick("A2")
+    let _ = now.ask("format.bold", [])
+    let (all, odd) = then.c.b.differs(now.c.b)
+    assert all == [(0u32, 0u32, 0u32), (0u32, 0u32, 1u32), (0u32, 0u32, 2u32), (0u32, 1u32, 0u32)] && odd == 0u64
+    let name = now.sheet().name.clone()
+    assert now.take_then(then.c.b, name, [(0u32, 0u32), (0u32, 2u32)]) is .Ok(_)
+    assert now.says("A1") == "1|1" && now.says("A2") == "=A1+1|2" && now.says("C1") == "|" && now.says("B1") == "|"
+    assert then.c.b.differs(now.c.b).0.len() == 2u64
+    assert now.ask("edit.undo", []) == "" && now.says("A1") == "5|5" && now.says("C1") == "new|new"
+    assert now.take_then(then.c.b, "Nowhere", [(0u32, 0u32)]) is .Err(_)
+}

@@ -517,7 +517,7 @@ priv fn State.run_keys(mut s: State, what: str, arg: Option<i32>, shift: bool, h
             s.e.travel(if what == "caret.docStart" { .DocStart } else { .DocEnd }, shift)
         } else if what == "edit.undo" || what == "edit.redo" {
             s.unmark()
-            for _ in 0i32..std.num.clamp(n, 1i32, 200i32) { if what == "edit.undo" { s.e.undo_once() } else { s.e.redo_once() } }
+            for _ in 0i32..std.num.clamp(n, 1i32, 200i32) { if s.unswap(what) { break }; if what == "edit.undo" { s.e.undo_once() } else { s.e.redo_once() } }
             let c = s.e.caret
             s.e.set_caret(c, false)
         } else { start_command(mut s, what, host, mut cmds) }

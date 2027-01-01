@@ -105,6 +105,7 @@ Layout|Page|8|sheet.orientation! sheet.paper! sheet.margins! sheet.fit|Layout/Pa
 Layout|Sheets|7|sheet.new! sheet.rename sheet.duplicate sheet.delete sheet.moveLeft sheet.moveRight sheet.tabColor|Layout/Sheets
 View|Show|9|sheet.freeze! sheet.freezeRow sheet.freezeColumn sheet.unfreeze sheet.lines|View/Show
 View|Zoom|7|view.zoom100! view.zoomIn view.zoomOut|View/Zoom
+View|Versions|6|file.timeline!|
 View|Window|5|view.darkMode! view.focus view.fullScreenView|View/Window"
 
 /// The same for presentations. What is chosen on a slide has the tabs it has in a document.
@@ -127,7 +128,7 @@ Show|Slides|7|slide.notes! slide.transition! slide.hide|Slides/Show
 Draw|Tools|8|draw.select! draw.pen! draw.pencil! draw.highlighter! draw.eraser! draw.lasso! draw.addPen|Draw/Tools
 Draw|Turn into|5|draw.inkToShape draw.inkToMath|Draw/Turn_into
 Review|Check|6|review.spelling! review.wordCount review.thesaurus review.language|Review/Proofing
-Review|More|4|review.readAloud|Review/Speech
+Review|More|5|file.timeline! review.readAloud|Review/Speech
 View|Show|8|slide.show! view.navigationPane! view.gridlines|
 View|Zoom|7|view.onePage! view.zoom100! view.pageWidth! view.zoomIn view.zoomOut|View/Zoom
 View|Window|5|view.darkMode! view.focus view.fullScreenView|View/Window"

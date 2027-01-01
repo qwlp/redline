@@ -62,3 +62,14 @@ test "damaged presentations are refused, not crashed on" {
     for n in [0u64, 10u64, b.len() / 2u64, b.len() - 30u64] { assert (try read(b[0u64..n].to_vec())) is .Err(_) }
     assert !is_deck(std.bytes.of_str("PK nonsense")) && is_deck(b)
 }
+
+test "slides that weren't touched are told from those that were" {
+    let d = fresh()
+    d.slides[1u64].changed = true
+    let first = write(mut d)?
+    let e = read(first.clone())?
+    assert prints(first) == prints(write(mut e)?) && prints(first).len() == 1u64
+    e.slides[1u64].notes = "Something"
+    e.slides[1u64].changed = true
+    assert prints(first) != prints(write(mut e)?) && prints([1u8, 2u8]).is_empty()
+}

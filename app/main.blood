@@ -345,6 +345,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
         s.glided = now
         let wait = if s.moving() || s.skin_u < 1.0 { 1u64 } else if now < s.prefs.busy + 160000000u64 { 170u64 } else if rest { 30u64 } else if s.prefs.get("theme") == "desktop" { 1600u64 } else if waits_too { 700u64 } else if s.e.changed { 5000u64 } else { 60000u64 }
         r.set_idle_wait_ms(std.num.min(wait, quill.1))
+        if s.refont { s.refont = false; fonts = 1u64; s.typed.push(if s.cells.on { book_text(s.cells.e.c.b) } else { all_text(s.e.d) }); s.settle_cells(); s.e.relayout() }
         if s.e.d.fonts.len() > fonts {
             for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             fonts = s.e.d.fonts.len()

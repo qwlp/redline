@@ -78,6 +78,7 @@ pub fn reel(s: State, mut v: ui.View<Msg>, room: f32, tall: f32) {
         let on = i == here
         let off = s.e.d.slides[s.e.slide_info(i)].hidden
         words(mut v, "${i + 1u64}", 0.0, top, left - 8.0, 20.0, 12.0, if on { s.accent() } else { s.quiet() }, if on { FIRM } else { THIN }, .Right)
+        if s.past.aside.slides.contains(i) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left - 17.0, top + 22.0, 8.0, 8.0), fill: rgb(0xe8590cu32), radius: 4.0 }) }
         if off { words(mut v, "hidden", 0.0, top + 17.0, left - 6.0, 16.0, 9.0, s.quiet(), THIN, .Right) }
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left - 3.0, top - 3.0, w + 6.0, h + 6.0), fill: rgb(0xffffffu32).with_alpha(0.0), radius: 5.0, border_w: if on { 2.5 } else { 1.0 }, border_color: if on { s.accent() } else { s.hair() } })
     }

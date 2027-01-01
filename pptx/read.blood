@@ -598,3 +598,12 @@ fn finish(mut d: doc.Document, move slides: Vec<doc.Slide>, move origins: Vec<do
         d.slides[i + 1u64].mark = d.slide_mark(d.paras[i])
     }
 }
+
+/// Every slide as its file has it, with its notes: two that are alike are the same slide.
+pub fn prints(bytes: Vec<u8>) -> Vec<str> {
+    let d = read(bytes.clone()) catch { _ => return [] }
+    let p = docx.Package { z: zip.Archive.from_bytes(bytes.view_of()) catch { _ => return [] } }
+    let out: Vec<str> = []
+    for i in 0..d.paras.len() { let s: view doc.Slide = d.slides[d.slide_at(i).to_u64()]; out.push("${p.text(s.part)}\n${s.notes}") }
+    out
+}

@@ -975,7 +975,7 @@ pub fn State.cells_first(mut s: State, m: Msg, host: u64, mut cmds: ui.Cmds<Msg>
 fn let_go_text(c: u32) -> bool { c == 67u32 || c == 88u32 }
 
 
-priv const SHARED: str = " edit.formatPainter tools.search tools.customizeKeyboard tools.customizeRibbon file.new file.open file.save file.saveAs file.close file.exportPdf file.print file.info file.options file.recover view.zoomIn view.zoomOut view.zoom100 view.zoom view.darkMode view.darkPage view.sharpText view.focus view.fullScreenView view.newWindow view.nextTab view.previousTab view.moveToWindow view.switchWindows view.toggleRibbon view.dropTab file.newSheet file.newSlides file.share file.exportPng view.sideBySide view.syncScroll "
+priv const SHARED: str = " edit.formatPainter tools.search tools.customizeKeyboard tools.customizeRibbon file.new file.open file.save file.saveAs file.close file.exportPdf file.print file.info file.options file.recover file.timeline file.versions view.zoomIn view.zoomOut view.zoom100 view.zoom view.darkMode view.darkPage view.sharpText view.focus view.fullScreenView view.newWindow view.nextTab view.previousTab view.moveToWindow view.switchWindows view.toggleRibbon view.dropTab file.newSheet file.newSlides file.share file.exportPng view.sideBySide view.syncScroll "
 
 /// The window's commands while a kind of work is in front.
 pub fn commands_for(kind: u32) -> Vec<engine.Command> {

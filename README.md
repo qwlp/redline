@@ -12,7 +12,7 @@ An office suite for Linux on Wayland, written in [Blood](https://github.com/anom
 - Spreadsheets: `.xlsx` and `.csv`, 409 functions, charts, tables, filters, rules and lists
 - Presentations: `.pptx`, layouts, shapes, tables, charts, notes and a full-screen show. What you don't change is saved exactly as it was
 - Opens and saves `.docx`, and opens `.doc`. Also works with OpenDocument, RTF, Markdown, HTML and LaTeX, and exports PDF
-- Keeps earlier versions on a timeline, and takes back one paragraph or all of them
+- Keeps earlier versions of documents, spreadsheets and presentations on a timeline, and takes back one paragraph, some cells or all of it
 - Full Emacs keys with chords, if you want them (Settings > Shortcuts)
 - Several cursors, snippets, folding headings, Markdown as you type, typewriter mode
 - Khmer: splits lines between words, checks spelling and counts words

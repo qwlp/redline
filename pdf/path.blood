@@ -261,7 +261,13 @@ pub fn Art.key(a: Art, scale: f32) -> u64 {
 
 priv fn bits(v: f32) -> u64 { (v * 64.0 + 4000000.0).to_u64() }
 
-priv fn stir(k: u64, v: u64) -> u64 { ((k ^ v) % 0xffffffffffc5u64) * 65537u64 + (k >> 47u64) }
+/// The product may be a little more than fits, and is left to wrap around.
+priv fn stir(k: u64, v: u64) -> u64 { ((k ^ v) % 0xffffffffffc5u64).wrapping_mul(65537u64) ^ (k >> 47u64) }
+
+test "no number is too much for a drawing's key" {
+    assert stir(0xffffffffffc4u64, 0u64) != stir(0xffffffffffc3u64, 0u64)
+    let _ = stir(0xffffffffffffffffu64, 0u64)
+}
 
 /// Left, top, right and bottom of all points.
 pub fn Path.extent(p: Path) -> (f32, f32, f32, f32) {

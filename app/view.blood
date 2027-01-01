@@ -192,6 +192,9 @@ pub struct State {
     pub hunting: bool
     pub jump: Jump
     pub past: Past
+    pub swapped: Option<Swapped> = Option.None
+    /// The fonts of what is in front still have to be found.
+    pub refont: bool = false
     pub snip: Snip = Snip {}
     pub marks: bool
     pub dark: bool

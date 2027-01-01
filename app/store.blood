@@ -146,13 +146,14 @@ pub fn versions_of(path: str) -> str needs { std.sys.Env } { state_dir("versions
 
 /// Keeps the file as it was before it is written over: the last twenty of each, and one a day before.
 pub fn keep_version(path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    if kind_of(path) != "docx" { return }
+    let end = version_end(path)
+    if end.is_empty() { return }
     let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
     if !there { return }
     let old = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return }
     let dir = state_dir("versions/${tag(path)}")
-    if !put(std.path.join(dir, "${stamp()}.docx"), old.view_of()) { return }
-    for n in spare_versions(listed(dir, ".docx")) { std.sys.Fs.remove(std.path.join(dir, "$n.docx")) catch { std.sys.IoError { .. } => {} } }
+    if !put(std.path.join(dir, "${stamp()}$end"), old.view_of()) { return }
+    for n in spare_versions(listed(dir, end)) { std.sys.Fs.remove(std.path.join(dir, "$n$end")) catch { std.sys.IoError { .. } => {} } }
 }
 
 /// Puts unsaved work by, so that a crash or a lost window loses little.
@@ -404,7 +405,8 @@ pub fn store_command(mut p: Prefs, mut e: engine.Editor, id: str, a: engine.Args
         "file.versions" => {
             if e.path.is_empty() { return .Err("Save the document first") }
             let dir = state_dir("versions/${tag(e.path)}")
-            let all = listed(dir, ".docx")
+            let end = version_end(e.path)
+            let all = listed(dir, end)
             let n = a.int("open", 0i32)
             if n <= 0i32 {
                 if all.is_empty() { return said("No earlier versions. One is kept each time the file is saved") }
@@ -413,7 +415,7 @@ pub fn store_command(mut p: Prefs, mut e: engine.Editor, id: str, a: engine.Args
                 return said(t)
             }
             if n.to_i64().to_u64() > all.len() { return .Err("There are only ${all.len()}") }
-            .Ok(Outcome { say: "", open: std.path.join(dir, "${all[all.len() - n.to_i64().to_u64()]}.docx"), copy: true })
+            .Ok(Outcome { say: "", open: std.path.join(dir, "${all[all.len() - n.to_i64().to_u64()]}$end"), copy: true })
         }
         "file.recover" => {
             let all = left_behind()

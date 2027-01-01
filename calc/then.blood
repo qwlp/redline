@@ -1,0 +1,46 @@
+/// What is different between two versions of a workbook.
+namespace calc
+
+/// The cells that are not as they are in `now`, in the order one reads them: sheet, row and column.
+/// The sheets are known by their names. Also how many sheets only one of the two has.
+pub fn Book.differs(b: Book, now: Book) -> (Vec<(u32, u32, u32)>, u64) {
+    let out: Vec<(u32, u32, u32)> = []
+    let odd: u64 = 0u64
+    for n in now.sheets { if b.find_sheet(n.name) is .None { odd += 1u64 } }
+    for i in 0..b.sheets.len() {
+        let n = i.to_u32()
+        let s: view Sheet = b.sheets[i]
+        let Some(m) = now.find_sheet(s.name) else { odd += 1u64; continue }
+        let t: view Sheet = now.sheets[m.to_u64()]
+        let keys: Vec<u64> = []
+        for k in s.cells.keys() { keys.push(k) }
+        for k in t.cells.keys() { if !s.cells.contains(k) { keys.push(k) } }
+        keys.sort()
+        for k in keys {
+            let (r, c) = unkey(k)
+            let (x, y) = (s.cell(r, c), t.cell(r, c))
+            let same = if !x.formula.is_empty() || !y.formula.is_empty() { x.formula == y.formula } else { b.source_of(n, r, c) == now.source_of(m, r, c) }
+            if !same || b.looks[x.look.to_u64()] != now.looks[y.look.to_u64()] { out.push((n, r, c)) }
+        }
+    }
+    (out, odd)
+}
+
+/// Makes some cells of the sheet called `name` as they are in an earlier version. One step to undo.
+pub fn Editor.take_then(mut e: Editor, then: Book, name: str, cells: Vec<(u32, u32)>) -> Result<str, str> {
+    let Some(n) = e.c.b.find_sheet(name) else { return .Err("That sheet is gone now. Restore all brings it back") }
+    let Some(m) = then.find_sheet(name) else { return .Err("That version had no such sheet") }
+    if cells.is_empty() { return .Err("The chosen cells are the same now") }
+    let before = e.place()
+    e.c.plan(n)
+    for p in cells {
+        let x = then.sheets[m.to_u64()].cell(p.0, p.1)
+        // What a formula beside it filled comes back with that formula.
+        if x.spill is .Some(_) { continue }
+        x.look = e.c.b.intern(then.looks[x.look.to_u64()])
+        e.c.set(n, p.0, p.1, move x)
+    }
+    let after = e.place()
+    e.c.finish("Restore cells", before, after)
+    .Ok("")
+}

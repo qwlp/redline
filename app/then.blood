@@ -1,0 +1,197 @@
+/// The line of earlier versions for spreadsheets and presentations. The version itself is shown, with
+/// what is not as it is now marked; the present is put aside meanwhile.
+namespace app
+
+/// The present while an earlier version is in front, and what differs from it.
+pub struct Aside { pub tab: Option<Shelved> = Option.None
+    /// Cells of the version in front that are not as they are now: sheet, row and column.
+    pub cells: Vec<(u32, u32, u32)> = []
+    pub slides: Vec<u64> = []
+    /// The present's slides as a file has them.
+    pub prints: Option<Vec<str>> = Option.None
+    pub hit: u64 = 0u64 }
+
+/// What a version was restored over, for undo; and after undo, the version, for redo.
+pub struct Swapped { pub tab: Shelved, pub ahead: bool }
+
+/// What the kept versions of a file end in, or "" if none are kept.
+pub fn version_end(path: str) -> str {
+    let low = path.lower()
+    for e in [".csv", ".tsv", ".ods"] { if low.ends_with(e) { return e.clone() } }
+    if is_book(path) { return ".xlsx" }
+    match kind_of(path) { "docx" => ".docx", "pptx" => ".pptx", _ => "" }
+}
+
+/// Exchanges what is in front for something else of the same tab; the fonts stay in front.
+priv fn State.change_places(mut s: State, move t: Shelved) -> Shelved {
+    s.e.open_story(0u32)
+    let o = move t
+    let (path, author) = (s.e.path.clone(), s.e.author.clone())
+    std.mem.swap(mut s.e, mut o.e)
+    std.mem.swap(mut s.e.book, mut o.e.book)
+    std.mem.swap(mut s.e.spell, mut o.e.spell)
+    std.mem.swap(mut s.cells, mut o.cells)
+    std.mem.swap(mut s.scroll, mut o.scroll)
+    std.mem.swap(mut s.pics, mut o.pics)
+    std.mem.swap(mut s.looks, mut o.looks)
+    std.mem.swap(mut s.drawable, mut o.drawable)
+    s.e.path = move path
+    s.e.author = move author
+    s.e.spell.forget()
+    s.lasts = Map.new()
+    s.tally.mark = 0u64
+    s.hold()
+    s.refont = true
+    o
+}
+
+/// Reads a version and puts it in front.
+priv fn State.show_then(mut s: State, path: str) -> Result<str, str> needs { std.sys.Host } {
+    let t = Shelved { e: engine.Editor.new(doc.Document.new(), font.Book.new(), layout.Faces.new()), cells: Cells.new(), scroll: s.scroll, zoom: s.zoom, pan: 0.0, pics: Map.new(), looks: Map.new(), drawable: [], no: s.no, mark: 0u64 }
+    if s.cells.on {
+        let c = match open_sheet(path) { .Ok(c) => move c, .Err(m) => return .Err(m) }
+        let d = carrier(c.b)
+        let front = s.cells.e.front()
+        let (row, col, x, y) = (s.cells.e.row, s.cells.e.col, s.cells.x, s.cells.y)
+        if c.b.find_sheet(s.cells.e.sheet().name) is .Some(n) { front = n } else { front = c.b.front }
+        c.b.front = front
+        t.cells = Cells.of(move c, true)
+        t.cells.e.choose(calc.Area.one(front, row, col))
+        t.cells.x = x
+        t.cells.y = y
+        t.e = engine.Editor.new(move d, std.mem.replace(mut s.e.book, font.Book.new()), layout.Faces.new())
+    } else {
+        let d = match open_with(path, "") { .Ok(d) => move d, .Err(m) => return .Err(m) }
+        t.e = engine.Editor.new(move d, std.mem.replace(mut s.e.book, font.Book.new()), layout.Faces.new())
+    }
+    // The fonts went along to lay it out, so they are in front again after the exchange.
+    std.mem.swap(mut s.e.book, mut t.e.book)
+    let old = s.change_places(move t)
+    if s.past.aside.tab is .None { s.past.aside.tab = .Some(move old) }
+    s.e.changed = false
+    .Ok("")
+}
+
+/// Puts the present back in front.
+pub fn State.present_again(mut s: State) {
+    s.past.aside.cells = []
+    s.past.aside.slides = []
+    s.past.aside.hit = 0u64
+    let Some(t) = std.mem.replace(mut s.past.aside.tab, Option<Shelved>.None) else { return }
+    let _ = s.change_places(move t)
+}
+
+/// Goes to a place on the line: a version, or now.
+pub fn State.visit_then(mut s: State, at: u64) -> Result<str, str> needs { std.sys.Host } {
+    let slide = if s.cells.on { 0u64 } else { s.e.slide_here() }
+    s.past.count = 0u64
+    if at >= s.past.all.len() { s.present_again(); if !s.cells.on { s.to_page(std.num.min(slide, s.page_count() - 1u64)) }; return .Ok("") }
+    let path = s.past.all[at].path.clone()
+    if !s.cells.on && s.past.aside.prints is .None {
+        s.present_again()
+        s.e.open_story(0u32)
+        let now = pptx.write(mut s.e.d) catch { _ => [] }
+        s.past.aside.prints = .Some(pptx.prints(now))
+    }
+    if s.show_then(path) is .Err(m) { s.present_again(); return .Err(m) }
+    s.past.aside.hit = 0u64
+    if s.cells.on {
+        if s.past.aside.tab is .Some(t) { let (all, odd) = s.cells.e.c.b.differs(t.cells.e.c.b); s.past.count = all.len() + odd; s.past.aside.cells = move all }
+        s.settle_cells()
+    } else {
+        let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => [] }
+        let was = pptx.prints(bytes)
+        let now: Vec<str> = if s.past.aside.prints is .Some(p) { p.clone() } else { [] }
+        let (gone, made): (Vec<u64>, u64) = ([], 0u64)
+        for i in 0..was.len() { if !now.contains(was[i]) { gone.push(i) } }
+        for p in now { if !was.contains(p) { made += 1u64 } }
+        s.past.count = std.num.max(gone.len(), made)
+        // The same slides in another order are a change too.
+        if s.past.count == 0u64 && was != now { s.past.count = 1u64 }
+        s.past.aside.slides = move gone
+        s.to_page(std.num.min(slide, s.page_count() - 1u64))
+    }
+    .Ok("")
+}
+
+/// Makes everything as it was then. What there was waits behind undo.
+pub fn State.restore_then(mut s: State) {
+    let Some(t) = std.mem.replace(mut s.past.aside.tab, Option<Shelved>.None) else { return }
+    s.past = Past.new()
+    s.swapped = .Some(Swapped { tab: move t, ahead: false })
+    s.e.changed = true
+    s.status = "All of it is as it was then. Undo brings back what you had"
+}
+
+/// Undo and redo over a restored version, once there is nothing nearer to take back.
+pub fn State.unswap(mut s: State, id: str) -> bool {
+    let Some(w) = s.swapped else { return false }
+    let (no, ahead) = (w.tab.no, w.ahead)
+    if no != s.no || s.past.on || ahead != (id == "edit.redo") { return false }
+    let near = if s.cells.on { if ahead { s.cells.e.c.can_redo() is .Some(_) } else { s.cells.e.c.can_undo() is .Some(_) } } else if ahead { !s.e.redo.is_empty() } else { !s.e.undo.is_empty() }
+    if near { return false }
+    let Some(q) = std.mem.replace(mut s.swapped, Option<Swapped>.None) else { return false }
+    let old = s.change_places(q.tab)
+    s.swapped = .Some(Swapped { tab: move old, ahead: !ahead })
+    s.e.changed = true
+    if s.cells.on { s.settle_cells() } else { s.show_slide() }
+    s.status = if ahead { "As it was then again" } else { "Back to what you had" }
+    true
+}
+
+/// The chosen cells as they were then, put into the present.
+pub fn State.restore_cells(mut s: State) {
+    let front = s.cells.e.front()
+    let all: Vec<(u32, u32)> = []
+    for d in s.past.aside.cells { if d.0 != front { continue }; for a in s.cells.e.areas { if a.has(d.1, d.2) { all.push((d.1, d.2)); break } } }
+    if all.is_empty() { s.status = "The chosen cells are the same now. Choose some that are marked"; return }
+    let name = s.cells.e.sheet().name.clone()
+    let Some(t) = std.mem.replace(mut s.past.aside.tab, Option<Shelved>.None) else { return }
+    let u = move t
+    let r = u.cells.e.take_then(s.cells.e.c.b, name, all)
+    if r is .Ok(_) { u.e.changed = true; u.cells.known = 0u64; u.cells.made = (1000000u32, 0u64) }
+    let (left, odd) = s.cells.e.c.b.differs(u.cells.e.c.b)
+    s.past.count = left.len() + odd
+    s.past.aside.cells = move left
+    s.past.aside.tab = .Some(move u)
+    s.status = match r { .Err(m) => m, .Ok(_) => if all.len() == 1u64 { "That cell is as it was then. Undo works once you are done here" } else { "Those ${all.len()} cells are as they were then. Undo works once you are done here" } }
+}
+
+/// Goes to the next thing that differs.
+pub fn State.next_then(mut s: State) {
+    let k = s.past.aside.hit
+    if s.cells.on {
+        let n = s.past.aside.cells.len()
+        if n == 0u64 { s.status = "What differs is a sheet that was added or taken away"; return }
+        let (sheet, r, c) = s.past.aside.cells[k % n]
+        if sheet != s.cells.e.front() { s.to_sheet(sheet) }
+        s.cells.e.choose(calc.Area.one(sheet, r, c))
+        s.show_cell(r, c)
+    } else {
+        let n = s.past.aside.slides.len()
+        if n == 0u64 { s.status = "What differs is slides that were added since, or their order"; return }
+        let i = s.past.aside.slides[k % n]
+        s.to_page(i)
+    }
+    s.past.aside.hit = k + 1u64
+}
+
+/// The mouse while an old workbook is in front: cells can be chosen, and nothing else done to them.
+pub fn State.then_first(mut s: State, m: Msg) -> bool {
+    if !s.cells.on { return match m { .Reel { what, y } => { if what == 0u32 || what == 3u32 { s.work_reel(what, y); s.reel.held = .None }; true }, _ => false } }
+    match m {
+        .Down { x, y, shift, follow, .. } => {
+            s.pressed = true
+            let _ = s.cells_down(x, y, 1u32, shift, follow)
+            if !(s.cells.tow is .Choose | .Rows(_) | .Cols(_)) { s.cells.tow = .None }
+            s.cells.menu = .None
+            s.cells.typing = .None
+            true
+        }
+        .Drag { x, y, .. } => { s.cells_drag(x, y); true }
+        .Up { .. } => { s.pressed = false; if s.cells.tow is .Choose | .Rows(_) | .Cols(_) { s.cells_up(false) } else { s.cells.tow = .None }; true }
+        .Book { what, n } => { if what == "sheet" || what == "earlier" || what == "later" { let _ = s.book_press(what, n) }; true }
+        .Write { .. } => true
+        _ => false
+    }
+}

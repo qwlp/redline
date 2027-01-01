@@ -10,7 +10,7 @@ pub struct Past { pub on: bool, pub all: Vec<Then>, pub at: u64
     pub read: Map<u64, Vec<doc.Para>>
     pub rows: Vec<engine.Row>, pub count: u64
     /// Which change was gone to last, and where the pages were before.
-    pub hit: u64, pub scroll: f32, pub held: bool, pub media: u64, pub quiet: bool }
+    pub hit: u64, pub scroll: f32, pub held: bool, pub media: u64, pub quiet: bool, pub aside: Aside = Aside {} }
 
 pub fn Past.new() -> Past { Past { on: false, all: [], at: 0u64, read: Map.new(), rows: [], count: 0u64, hit: 0u64, scroll: 0.0, held: false, media: 0u64, quiet: false } }
 
@@ -54,15 +54,19 @@ pub fn spare_versions(names: Vec<str>) -> Vec<str> {
 pub fn State.time_travel(mut s: State, a: engine.Args) -> Result<str, str> needs { std.sys.Host } {
     if s.past.on && !a.has("at") { s.leave_past(); return .Ok("") }
     if !s.past.on {
-        if s.e.path.is_empty() { return .Err("Save the document first. Every save keeps the version before it") }
+        if s.e.path.is_empty() { return .Err("Save it first. Every save keeps the version before it") }
         let all: Vec<Then> = []
         let now = today()
         let dir = versions_of(s.e.path)
-        for n in listed(dir, ".docx") { all.push(Then { when: when_of(n, now), path: std.path.join(dir, "$n.docx") }) }
+        let end = version_end(s.e.path)
+        if end.is_empty() { return .Err("Versions are kept of Word, Excel, PowerPoint and CSV files. Save as makes it one") }
+        for n in listed(dir, end) { all.push(Then { when: when_of(n, now), path: std.path.join(dir, "$n$end") }) }
         let there = std.sys.Fs.exists(s.e.path) catch { std.sys.IoError { .. } => false }
         if s.e.changed && there { all.push(Then { when: "Last saved", path: s.e.path.clone() }) }
         if all.is_empty() { return .Err("There are no earlier versions yet. Every save keeps the one before it") }
         s.close_beside()
+        if s.cells.on && !s.end_typing(false) { return .Err(s.status.clone()) }
+        s.show = .None
         s.e.open_story(0u32)
         let at = all.len() - 1u64
         s.past = Past { on: true, at, all: move all, scroll: s.scroll, media: s.e.d.media.len(), quiet: s.quiet_notes, ..Past.new() }
@@ -71,6 +75,7 @@ pub fn State.time_travel(mut s: State, a: engine.Args) -> Result<str, str> needs
     }
     let at = std.num.min(a.int("at", s.past.at.to_i32()).to_i64().to_u64(), s.past.all.len())
     s.past.at = at
+    if s.kind() != 0u32 { return s.visit_then(at) }
     if at < s.past.all.len() && s.past.read.lookup(at) is .None {
         let path = s.past.all[at].path.clone()
         let d = match open_with(path, s.e.d.secret) { .Ok(d) => move d, .Err(m) => { s.show_past(); return .Err(m) } }
@@ -95,6 +100,7 @@ priv fn State.show_past(mut s: State) {
 /// Shows the text as it is again, and lets it be edited.
 pub fn State.leave_past(mut s: State) {
     if !s.past.on { return }
+    if s.kind() != 0u32 { s.present_again(); s.past = Past.new(); if s.cells.on { s.settle_cells() } else { s.show_slide() }; return }
     s.e.come_back()
     s.e.drop_old(s.past.media)
     s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
@@ -134,8 +140,9 @@ pub fn State.past_done(mut s: State, what: str, at: u64) {
         "to" => { s.past.held = true; if at != s.past.at { s.seek_past(at) } }
         "let go" => s.past.held = false
         "row" => s.take_past(.Some(at))
-        "all" => s.take_past(.None)
-        "next" => s.next_past()
+        "all" => if s.kind() != 0u32 { s.restore_then() } else { s.take_past(.None) }
+        "cells" => s.restore_cells()
+        "next" => if s.kind() != 0u32 { s.next_then() } else { s.next_past() }
         "copy" => if s.past.at < s.past.all.len() { let p = s.past.all[s.past.at].path.clone(); s.leave_past(); s.want = .Some(("file.copy", p)) }
         _ => s.leave_past()
     }
@@ -146,6 +153,7 @@ priv fn State.seek_past(mut s: State, at: u64) { s.past.at = at; s.given = engin
 /// While the line is open nothing is typed or changed. Returns whether the message ends here;
 /// commands put the text back first.
 pub fn State.past_first(mut s: State, m: Msg) -> bool {
+    if s.kind() != 0u32 && s.then_first(m) { return true }
     match m {
         .Key { key, mods } => {
             let held = mods.ctrl || mods.cmd
@@ -209,7 +217,7 @@ pub fn past_bar(s: State, mut v: ui.View<Msg>) {
     let here = if s.past.at < n { s.past.all[s.past.at].when.clone() } else { "Now" }
     words(mut v, here, 20.0, 8.0, 190.0, 30.0, 14.5, s.ink(), FIRM, .Left)
     let from = 20.0 + wide(mut v, here, 14.5) + 16.0
-    let t = if s.past.at >= n { "The text as it is" } else if s.past.count == 0u64 { "The same words as now" } else { "${s.past.count} ${if s.past.count == 1u64 { "change" } else { "changes" }} since" }
+    let t = if s.past.at >= n { if s.kind() == 0u32 { "The text as it is" } else { "As it is" } } else if s.kind() == 1u32 { if s.past.count == 0u64 { "The same cells as now" } else { "${thousands(s.past.count)} ${if s.past.count == 1u64 { "cell differs" } else { "cells differ" }} from now" } } else if s.kind() == 2u32 { if s.past.count == 0u64 { "The same slides as now" } else { "${s.past.count} ${if s.past.count == 1u64 { "slide differs" } else { "slides differ" }} from now" } } else if s.past.count == 0u64 { "The same words as now" } else { "${s.past.count} ${if s.past.count == 1u64 { "change" } else { "changes" }} since" }
     if s.past.count > 0u64 {
         let st = s.press_style(mut v, false, 7.0)
         let w = wide(mut v, t, 13.0) + 34.0
@@ -224,12 +232,13 @@ pub fn past_bar(s: State, mut v: ui.View<Msg>) {
     } else { words(mut v, t, from + 8.0, 8.0, 220.0, 30.0, 13.0, s.quiet(), THIN, .Left) }
     // From the right: close, and what to do with all of it.
     let x = wid - 12.0
-    for i in 0..3u64 {
-        let (what, say, name) = if i == 0u64 { ("shut", "Close", "Done") } else if i == 1u64 { ("copy", "Open this version as a copy", "Open a copy") } else { ("all", "Make all of the text as it was then", "Restore all") }
-        if i > 0u64 && (s.past.at >= n || (i == 2u64 && s.past.count == 0u64)) { continue }
+    for i in 0..4u64 {
+        if i == 3u64 && s.kind() != 1u32 { continue }
+        let (what, say, name) = if i == 3u64 { ("cells", "Make the chosen cells as they were then", "Restore cells") } else if i == 0u64 { ("shut", "Close", "Done") } else if i == 1u64 { ("copy", "Open this version as a copy", "Open a copy") } else { ("all", if s.kind() == 0u32 { "Make all of the text as it was then" } else { "Make all of it as it was then" }, "Restore all") }
+        if i > 0u64 && (s.past.at >= n || (i >= 2u64 && s.past.count == 0u64)) { continue }
         let w = wide(mut v, name, 12.5) + 22.0
         x -= w
-        if x < from + 150.0 && i > 0u64 { break }
+        if x < from + (if s.kind() == 1u32 { 130.0 } else { 150.0 }) && i > 0u64 { break }
         let main = i == 2u64
         let st = if main { v.style(ui.Style { radius: 8.0, bg: .Some(s.tint()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) }) } else { s.press_style(mut v, false, 8.0) }
         let q = at(mut v, what, x, 10.0)
