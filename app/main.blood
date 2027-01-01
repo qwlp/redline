@@ -5,17 +5,25 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, std.tasks.PoolTasks } {
         let jobs = std.sync.Channel.new<Request>(1u64)
         let replies = std.sync.Channel.new<Reply>(1u64)
+        let errands = std.sync.Channel.new<Errand>(1u64)
+        let fetched = std.sync.Channel.new<Fetched>(1u64)
         let code = scope {
             let worker = fork { render_loop(jobs, replies) }
-            let result = start(jobs, replies)
+            let porter = fork { fetch_loop(errands, fetched) }
+            let result = start(jobs, replies, errands, fetched)
             let _ = Early.settle()
             std.sync.Channel.close(jobs)
             std.sync.Channel.close(replies)
+            std.sync.Channel.close(errands)
+            std.sync.Channel.close(fetched)
             std.tasks.Task.join_ok(move worker)
+            std.tasks.Task.join_ok(move porter)
             result
         }
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move replies)
+        std.sync.Channel.release(move errands)
+        std.sync.Channel.release(move fetched)
         code
     }
 }
@@ -105,7 +113,7 @@ pub fn sealed(d: doc.Document, move plain: Vec<u8>) -> Vec<u8> needs { std.sys.R
     box.lock(plain, d.secret, r)
 }
 
-priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, std.tasks.Tasks } {
+priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>, errands: std.sync.Channel<Errand>, fetched: std.sync.Channel<Fetched>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, std.tasks.Tasks } {
     let args = std.os.args()
     if about_itself(args) is .Some(code) { return code }
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
@@ -206,6 +214,8 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
     let pending = false
     let beside_waiting = false
     let seen = s.no
+    // A file opened on another core, until it is shown.
+    let ready: Option<Fetched> = .None
     loop {
         s.settle_row()
         s.settle_kind()
@@ -253,7 +263,9 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
         let (dropped, other) = take_drops()
         for f in dropped { s.row.queue.push(f.clone()) }
         if other && dropped.is_empty() { s.status = "Only files on this computer can be dropped here"; r.invalidate(ui.app.MAIN) }
-        if !s.row.queue.is_empty() && s.want is .None && !s.leaving && !s.asking {
+        if !s.opening.is_empty() && ready is .None { if fetched.try_recv() is .Ok(x) { ready = .Some(move x) } }
+        if ready is .Some(x) { if s.want is .None && !s.leaving && !s.asking { s.page.part = ""; s.given = engine.Args.none(); s.want = .Some(("file.open", x.path.clone())) } }
+        if !s.row.queue.is_empty() && s.opening.is_empty() && s.want is .None && !s.leaving && !s.asking {
             let f = s.row.queue.remove(0u64) catch { _ => "" }
             if !f.is_empty() { s.page.part = ""; s.given = engine.Args.none(); s.want = .Some(("file.open", move f)) }
         }
@@ -348,7 +360,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
         if quill.0 { r.invalidate(ui.app.MAIN) }
         s.glided = now
         let wait = if s.moving() || s.skin_u < 1.0 { 1u64 } else if now < s.prefs.busy + 160000000u64 { 170u64 } else if rest { 30u64 } else if s.prefs.get("theme") == "desktop" { 1600u64 } else if waits_too { 700u64 } else if s.e.changed { 5000u64 } else { 60000u64 }
-        r.set_idle_wait_ms(std.num.min(wait, quill.1))
+        r.set_idle_wait_ms(std.num.min(if s.opening.is_empty() { wait } else { std.num.min(wait, 15u64) }, quill.1))
         if s.refont { s.refont = false; fonts = 1u64; s.typed.push(if s.cells.on { book_text(s.cells.e.c.b) } else { all_text(s.e.d) }); s.settle_cells(); s.e.relayout() }
         if s.e.d.fonts.len() > fonts {
             for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
@@ -448,11 +460,28 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
                 // A file is open only once.
                 let there = false
                 if w.0 == "file.open" { for n in s.row.order.clone() { if s.editor_of(n).path == w.1 { s.pick_tab(n); there = true; break } } }
-                if there { r.invalidate(ui.app.MAIN); continue }
-                let sheet: Option<calc.Calc> = .None
-                let book = w.0 == "file.newSheet" || (w.0 != "file.new" && is_book(w.1))
-                if book { match open_sheet(if w.0 == "file.newSheet" { "" } else { w.1.clone() }) { .Ok(c) => sheet = .Some(move c), .Err(m) => { s.status = m; r.invalidate(ui.app.MAIN); continue } } }
-                let got: Result<doc.Document, str> = if sheet is .Some(c) { .Ok(carrier(c.b)) } else if w.0 == "file.newSlides" { blank_deck() } else { open_with(plain, given.text("password")) }
+                if there {
+                    if ready is .Some(x) { if x.path == w.1 { ready = .None; s.opening = "" } }
+                    r.invalidate(ui.app.MAIN)
+                    continue
+                }
+                let back = if ready is .Some(x) { w.0 == "file.open" && x.path == w.1 } else { false }
+                if w.0 == "file.open" && !back {
+                    // One at a time, and the window goes on meanwhile.
+                    if !s.opening.is_empty() { if s.opening != w.1 { s.row.queue.push(w.1.clone()) }; continue }
+                    if is_big(w.1) {
+                        s.opening = w.1.clone()
+                        s.status = "Opening ${docx.leaf(w.1)}…"
+                        let _ = errands.send(Errand { path: w.1.clone(), password: given.text("password") })
+                        r.set_idle_wait_ms(15u64)
+                        r.invalidate(ui.app.MAIN)
+                        continue
+                    }
+                }
+                let x = if back { s.opening = ""; std.mem.replace(mut ready, .None) ?? continue } else if w.0 == "file.newSlides" { Fetched { path: "", sheet: .None, got: blank_deck() } } else if w.0 == "file.newSheet" {
+                    match open_sheet("") { .Ok(c) => { let d = carrier(c.b); Fetched { path: "", sheet: .Some(move c), got: .Ok(move d) } }, .Err(m) => Fetched { path: "", sheet: .None, got: .Err(m) } }
+                } else if w.0 == "file.new" { Fetched { path: "", sheet: .None, got: open_with(plain, "") } } else { fetch(plain, given.text("password")) }
+                let Fetched { sheet, got, .. } = move x
                 match move got {
                     .Err(m) => {
                         if m == NEEDS_WORD || m == box.WRONG { s.asks = plain.clone(); s.orders.push("open command=file.open") }
@@ -529,7 +558,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
                 if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
                 if s.going { s.going = false; if !s.e.changed { let _ = r.send(mut s, ui.app.MAIN, .Leave, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) } }
             }
-            if !s.orders.is_empty() { let _ = r.send(mut s, ui.app.MAIN, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
+            if !s.orders.is_empty() && s.opening.is_empty() { let _ = r.send(mut s, ui.app.MAIN, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
             // What was said just now goes away by itself too.
             if s.status != s.tally.said { let _ = r.send(mut s, ui.app.MAIN, .Hush { turn: 0u64 }, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
             r.invalidate(ui.app.MAIN)

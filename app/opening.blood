@@ -1,0 +1,53 @@
+/// Opening big files on another core, so that the window keeps answering. Small ones open at once: handing
+/// them over would only make them blink.
+namespace app
+
+/// Files of this many bytes and more are opened beside the window.
+priv const BIG: u64 = 1000000u64
+
+/// A file to open, and the word it is locked with.
+pub struct Errand { pub path: str, pub password: str }
+
+/// An opened file: a document, or a spreadsheet and the empty document it goes with.
+pub struct Fetched { pub path: str, pub sheet: Option<calc.Calc>, pub got: Result<doc.Document, str> }
+
+/// Opens a file of any kind.
+pub fn fetch(path: str, password: str) -> Fetched needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    if is_book(path) {
+        return match open_sheet(path) {
+            .Ok(c) => { let d = carrier(c.b); Fetched { path: path.clone(), sheet: .Some(move c), got: .Ok(move d) } }
+            .Err(m) => Fetched { path: path.clone(), sheet: .None, got: .Err(m) }
+        }
+    }
+    Fetched { path: path.clone(), sheet: .None, got: open_with(path, password) }
+}
+
+/// Opens files one after another until there are no more to come.
+pub fn fetch_loop(errands: std.sync.Channel<Errand>, fetched: std.sync.Channel<Fetched>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        let q = errands.recv() catch { _ => return }
+        let _ = fetched.send(fetch(q.path, q.password))
+    }
+}
+
+pub fn is_big(path: str) -> bool needs { std.sys.Fs } { let f = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }; f.len >= BIG }
+
+test "files are opened on another core, one after another" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let errands = std.sync.Channel.new<Errand>(1u64)
+        let fetched = std.sync.Channel.new<Fetched>(1u64)
+        scope {
+            let worker = fork { fetch_loop(errands, fetched) }
+            let _ = errands.send(Errand { path: "/nowhere/at-all.xlsx", password: "" })
+            let a = (try fetched.recv()).ok()
+            assert if a is .Some(x) { x.path == "/nowhere/at-all.xlsx" && x.sheet is .Some(_) && x.got is .Ok(_) } else { false }
+            let _ = errands.send(Errand { path: "/nowhere/at-all.docx", password: "" })
+            let b = (try fetched.recv()).ok()
+            assert if b is .Some(x) { x.path == "/nowhere/at-all.docx" && x.sheet is .None && x.got is .Ok(_) } else { false }
+            std.sync.Channel.close(errands)
+            std.tasks.Task.join_ok(move worker)
+        }
+        std.sync.Channel.release(move errands)
+        std.sync.Channel.release(move fetched)
+    }
+}

@@ -263,6 +263,8 @@ pub struct State {
     pub report: str
     /// Commands given when starting.
     pub orders: Vec<str>
+    /// The file being opened on another core, if any.
+    pub opening: str = ""
     /// Text put in since the fonts were last checked.
     pub typed: str
     pub touch: Touch
