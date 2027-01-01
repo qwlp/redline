@@ -384,3 +384,16 @@ pub fn Calc.type_in(mut c: Calc, sheet: u32, r: u32, q: u32, t: str) -> Result<s
     c.finish("Typing", here, here)
     .Ok("")
 }
+
+/// Gives a cell another look. What it holds stays, so nothing has to be worked out again.
+pub fn Calc.relook(mut c: Calc, sheet: u32, r: u32, q: u32, look: u32) {
+    let i = sheet.to_u64()
+    let x = c.b.sheets[i].cell(r, q)
+    let had = c.b.sheets[i].cells.contains(key(r, q))
+    c.step.cells.push((sheet, key(r, q), if had { .Some(x.clone()) } else { .None }))
+    x.look = look
+    c.b.sheets[i].put(r, q, move x)
+}
+
+/// How many changes can be undone.
+pub fn Calc.depth(c: Calc) -> u64 { c.done.len() }

@@ -1,0 +1,149 @@
+namespace calc
+
+fn sheet_of(cells: Vec<(str, str)>) -> Editor { let e = Editor.new(Calc.new(Book.new(), [], 46053.0)); for x in cells { e.put_in(x.0, x.1) }; e }
+
+fn Editor.put_in(mut e: Editor, at: str, t: str) { let _ = e.go_to(at); let _ = e.type_in(t, false) }
+
+fn Editor.says(e: Editor, at: str) -> str { let a = read_area(at, 0u32) ?? Area.one(0u32, 0u32, 0u32); "${e.c.b.source_of(e.front(), a.r0, a.c0)}|${e.c.b.shown(e.front(), a.r0, a.c0).text}" }
+
+fn Editor.pick(mut e: Editor, at: str) { let _ = e.go_to(at) }
+
+fn Editor.ask(mut e: Editor, id: str, given: Vec<(str, str)>) -> str { let a = engine.Args.none(); for g in given { a = (move a).with(g.0, g.1) }; match e.perform(id, a) { .Ok(m) => m, .Err(m) => "!$m" } }
+
+test "rows and columns come and go, and formulas follow" {
+    let e = sheet_of([("A1", "1"), ("A2", "2"), ("A3", "3"), ("B3", "=SUM(A1:A3)"), ("C1", "=B3*2")])
+    e.pick("A2")
+    assert e.ask("sheet.insertRows", []) == ""
+    assert e.says("B4") == "=SUM(A1:A4)|6" && e.says("C1") == "=B4*2|12"
+    assert e.ask("sheet.deleteRows", []) == ""
+    assert e.says("B3") == "=SUM(A1:A3)|6"
+    e.pick("A1")
+    assert e.ask("sheet.insertColumns", []) == ""
+    assert e.says("C3") == "=SUM(B1:B3)|6"
+    for _ in 0..3u64 { assert e.ask("edit.undo", []) == "" }
+    assert e.says("B3") == "=SUM(A1:A3)|6" && e.says("A2") == "2|2"
+    e.pick("A1:A3")
+    assert e.ask("sheet.deleteRows", []) == ""
+    assert e.says("A1") == "|"
+    assert e.ask("edit.undo", []) == "" && e.says("C1") == "=B3*2|12"
+}
+
+test "copied formulas follow and moved cells take their readers along" {
+    let e = sheet_of([("A1", "1"), ("A2", "2"), ("B1", "=A1*10"), ("D1", "=B1+A1")])
+    e.pick("B1")
+    let _ = e.ask("edit.copy", [])
+    e.pick("B2")
+    let _ = e.ask("edit.paste", [])
+    assert e.says("B2") == "=A2*10|20"
+    e.pick("B3:B4")
+    let _ = e.ask("sheet.pasteSpecial", [("what", "values")])
+    assert e.says("B4") == "10|10"
+    e.pick("A1")
+    let _ = e.ask("edit.cut", [])
+    e.pick("F9")
+    let _ = e.ask("edit.paste", [])
+    assert e.says("F9") == "1|1" && e.says("B1") == "=F9*10|10" && e.says("D1") == "=B1+F9|11" && e.says("A1") == "|"
+    let _ = e.ask("edit.undo", [])
+    assert e.says("B1") == "=A1*10|10" && e.says("A1") == "1|1"
+    e.pick("H1")
+    let _ = e.paste_text("a\t2\n\"x\ny\"\t=1+1\n")
+    assert e.says("I1") == "2|2" && e.says("I2") == "=1+1|2"
+}
+
+test "filling goes on counting" {
+    let e = sheet_of([("A1", "1"), ("A2", "3"), ("B1", "Mon"), ("C1", "Item 9"), ("D1", "2026-01-31"), ("E1", "=A1*2")])
+    let to: fn(str) -> Area = { t => read_area(t, 0u32) ?? Area.one(0u32, 0u32, 0u32) }
+    let _ = e.fill(to("A1:A2"), to("A1:A5"), false)
+    let _ = e.fill(to("B1:E1"), to("B1:E3"), false)
+    assert e.says("A5") == "9|9" && e.says("B3") == "Wed|Wed" && e.says("C3") == "Item 11|Item 11" && e.says("D2").ends_with("2026-02-01") && e.says("E3") == "=A3*2|10"
+}
+
+test "lists sort, filter and lose their doubles" {
+    let e = sheet_of([("A1", "Name"), ("B1", "N"), ("A2", "b"), ("B2", "2"), ("A3", "a"), ("B3", "1"), ("A4", "b"), ("B4", "2"), ("A5", "c"), ("B5", "=B4+1")])
+    e.pick("A2")
+    assert e.ask("sheet.sortDown", []) == ""
+    assert e.says("A2") == "c|c" && e.says("A5") == "a|a" && e.says("A1") == "Name|Name"
+    let _ = e.ask("edit.undo", [])
+    assert e.ask("sheet.filter", []) == ""
+    assert e.found_in(0u32).len() == 3u64
+    e.sieve(0u32, .Some(["a"]))
+    assert e.sheet().is_hidden(1u32) && !e.sheet().is_hidden(2u32)
+    let _ = e.ask("sheet.clearFilter", [])
+    assert !e.sheet().is_hidden(1u32)
+    assert e.ask("sheet.removeDuplicates", []) == "1 row was taken out"
+    assert e.says("A4") == "c|c" && e.says("A5") == "|"
+}
+
+test "looks, merging, tables and charts are one step each" {
+    let e = sheet_of([("A1", "Name"), ("B1", "Sold"), ("A2", "x"), ("B2", "4"), ("A3", "y"), ("B3", "6")])
+    e.pick("A1:B1")
+    let _ = e.ask("format.bold", [])
+    assert e.look().bold
+    let _ = e.ask("format.bold", [])
+    assert !e.look().bold
+    e.pick("B2:B3")
+    let _ = e.ask("sheet.currency", [])
+    assert e.says("B2") == "4|$$4.00"
+    let _ = e.ask("sheet.fewerDecimals", [])
+    assert e.says("B2") == "4|$$4.0"
+    assert e.ask("sheet.chart", [("kind", "pie")]) == ""
+    let f = e.sheet().figures[0u64].clone()
+    let c = e.c.b.chart_now(f, 0u32) ?? doc.Chart { kind: .Line, stacked: false, title: "", legend: 0u32, labels: false, names: [], series: [], fresh: false }
+    assert c.kind is .Pie && c.series[0u64].values.len() == 2u64
+    e.pick("A2")
+    assert e.ask("sheet.table", []) == "" && e.c.b.tables.len() == 1u64
+    e.pick("D1")
+    let _ = e.type_in("=SUM(Table1[Sold])", false)
+    assert e.says("D1") == "=SUM(Table1[Sold])|10"
+    e.pick("A2")
+    assert e.ask("sheet.tableTotals", []) == "" && e.says("B4") == "=SUBTOTAL(109,Table1[Sold])|$$10.0"
+    e.pick("F1:G2")
+    assert e.ask("sheet.merge", []) == "" && e.sheet().merges.len() == 1u64
+    while e.c.can_undo() is .Some(_) { let _ = e.ask("edit.undo", []) }
+    assert e.c.b.tables.is_empty() && e.sheet().merges.is_empty() && e.says("B2") == "|"
+}
+
+test "sheets come, go and change names under formulas" {
+    let e = sheet_of([("A1", "5")])
+    assert e.ask("sheet.new", []) == "" && e.front() == 1u32
+    let _ = e.type_in("=Sheet1!A1*2", false)
+    assert e.says("A1") == "=Sheet1!A1*2|10"
+    e.turn_to(0u32)
+    assert e.ask("sheet.rename", [("name", "My data")]) == ""
+    e.turn_to(1u32)
+    assert e.says("A1") == "='My data'!A1*2|10"
+    let _ = e.ask("sheet.duplicate", [])
+    assert e.c.b.sheets.len() == 3u64 && e.says("A1") == "='My data'!A1*2|10"
+    e.turn_to(0u32)
+    let _ = e.ask("sheet.delete", [])
+    assert e.says("A1").ends_with("#REF!")
+    let _ = e.ask("edit.undo", [])
+    assert e.c.b.sheets.len() == 3u64
+}
+
+test "finding, replacing and limits" {
+    let e = sheet_of([("A1", "Red fox"), ("B5", "red hen"), ("C2", "=\"red\"&1")])
+    assert e.find_all(Hunt { what: "red" }).len() == 3u64
+    e.pick("A1")
+    assert e.find(Hunt { what: "red" }, false) && e.row == 1u32
+    assert e.replace(Hunt { what: "red" }, "blue", true) == 3u64
+    assert e.says("B5") == "blue hen|blue hen" && e.says("C2") == "=\"blue\"&1|blue1"
+    e.pick("E1")
+    let _ = e.ask("sheet.limit", [("kind", "list"), ("a", "Yes,No")])
+    assert e.type_in("maybe", false) is .Err(_) && e.type_in("yes", false) is .Ok(_)
+}
+
+test "any commands in any order undo back to the start" (seed: u64) {
+    let e = sheet_of([("A1", "1"), ("A2", "x"), ("B1", "=A1+1"), ("B2", "=SUM(A1:B1)"), ("C3", "=SEQUENCE(2,2)")])
+    let start = e.c.depth()
+    let was = e.text_of(Area { sheet: 0u32, r0: 0u32, c0: 0u32, r1: 30u32, c1: 30u32 })
+    let x = Work.new(1.0, seed + 11u64)
+    let all = commands()
+    let spots = ["A1", "B2", "A1:C3", "C3", "B:B", "2:3", "D4", "A2:B2"]
+    for _ in 0..25u64 { e.pick(spots[(x.random() * 8.0).to_u64() % 8u64]); let c: view engine.Command = all[(x.random() * all.len().to_f64()).to_u64() % all.len()]; if c.id == "edit.undo" || c.id == "edit.redo" { continue }; let a = engine.Args.none(); for f in c.fields { a = (move a).with(f.name, f.value) }; let _ = e.perform(c.id, a) }
+    while e.c.depth() > start { let _ = e.c.undo() }
+    e.c.b.front = 0u32
+    assert e.c.b.sheets.len() == 1u64
+    std.r#test.assert_eq("back to the start", e.text_of(Area { sheet: 0u32, r0: 0u32, c0: 0u32, r1: 30u32, c1: 30u32 }), was)
+    while e.c.redo() is .Some(_) {}
+}

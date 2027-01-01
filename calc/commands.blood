@@ -1,0 +1,738 @@
+/// The commands of a spreadsheet, in the same form as those of a document. Commands that mean the same
+/// in both have the same name.
+namespace calc
+
+priv const TABLE: str = "
+edit.undo|=Home|Clipboard|Undo|Ctrl+Z|
+edit.redo|=Home|Clipboard|Redo|Ctrl+Y|
+edit.paste|=Home|Clipboard|Paste|Ctrl+V|
+edit.cut|=Home|Clipboard|Cut|Ctrl+X|
+edit.copy|=Home|Clipboard|Copy|Ctrl+C|
+sheet.pasteSpecial|=Home|Clipboard|Paste special|Ctrl+Alt+V|what:Paste:c=values/formulas/looks/turned/widths:values
+format.font|=Home|Font|Font||name:Font:t:
+format.size|=Home|Font|Size||size:Size in points:n:11
+format.growFont|=Home|Font|Grow|Ctrl+Shift+>|
+format.shrinkFont|=Home|Font|Shrink|Ctrl+Shift+<|
+format.bold|=Home|Font|Bold|Ctrl+B|
+format.italic|=Home|Font|Italic|Ctrl+I|
+format.underline|=Home|Font|Underline|Ctrl+U|
+format.strikethrough|=Home|Font|Strikethrough|Ctrl+5|
+format.color|=Home|Font|Font color||color:Color:k:C00000
+sheet.fill|=Home|Font|Fill color||color:Color:k:FFFF00
+sheet.borders|=Home|Font|Borders||where:Borders:c=all/outside/bottom/top/left/right/thickOutside/topAndDoubleBottom/none:all;color:Color:k:000000
+format.clear|=Home|Font|Clear formatting||
+para.alignLeft|=Home|Alignment|Align left|Ctrl+L|
+para.alignCenter|=Home|Alignment|Center|Ctrl+E|
+para.alignRight|=Home|Alignment|Align right|Ctrl+R|
+sheet.alignTop|=Home|Alignment|Align top||
+sheet.alignMiddle|=Home|Alignment|Align middle||
+sheet.alignBottom|=Home|Alignment|Align bottom||
+para.outdent|=Home|Alignment|Less indent||
+para.indent|=Home|Alignment|More indent||
+sheet.wrap|=Home|Alignment|Wrap text||
+sheet.merge|=Home|Alignment|Merge cells||how:Merge:c=center/across/merge/unmerge:center
+sheet.turn|=Home|Alignment|Turn text||degrees:Degrees, from -90 to 90:n:45
+sheet.format|=Home|Number|Number format||name:Format:c=General/Number/Currency/Accounting/Short date/Long date/Time/Percent/Fraction/Scientific/Text:Number
+sheet.customFormat|=Home|Number|Custom format|Ctrl+1|code:Format code:t:#,##0.00
+sheet.currency|=Home|Number|Currency|Ctrl+Shift+$$|
+sheet.percent|=Home|Number|Percent|Ctrl+Shift+%|
+sheet.comma|=Home|Number|Thousands|Ctrl+Shift+!|
+sheet.moreDecimals|=Home|Number|More decimals||
+sheet.fewerDecimals|=Home|Number|Fewer decimals||
+sheet.highlight|=Home|Styles|Highlight cells||kind:Cells that are:c=greater/less/between/equal/not equal/text/begins/ends/duplicate/unique/top/bottom/above average/below average/blank/not blank/error/formula:greater;a:Value or formula:t:0;b:And (for between):t:;color:Fill:k:FFC7CE;text:Letters:k:9C0006
+sheet.scale|=Home|Styles|Color scale||low:Lowest:k:F8696B;mid:Middle:k:FFEB84;high:Highest:k:63BE7B
+sheet.bars|=Home|Styles|Data bars||color:Color:k:638EC6
+sheet.clearRules|=Home|Styles|Clear rules||
+sheet.table|=Home|Styles|Format as table|Ctrl+T|
+sheet.insertRows|=Home|Cells|Insert rows|Ctrl+Shift+=|
+sheet.insertColumns|=Home|Cells|Insert columns||
+sheet.deleteRows|=Home|Cells|Delete rows|Ctrl+-|
+sheet.deleteColumns|=Home|Cells|Delete columns||
+sheet.rowHeight|=Home|Cells|Row height||points:Height in points:n:15
+sheet.columnWidth|=Home|Cells|Column width||letters:Width in letters:n:8.43
+sheet.autofit|=Home|Cells|Fit columns to text||
+sheet.hideRows|=Home|Cells|Hide rows|Ctrl+9|
+sheet.showRows|=Home|Cells|Show hidden rows|Ctrl+Shift+(|
+sheet.hideColumns|=Home|Cells|Hide columns|Ctrl+0|
+sheet.showColumns|=Home|Cells|Show hidden columns||
+sheet.sum|=Home|Editing|Sum|Alt+=|name:Work out:c=SUM/AVERAGE/COUNT/MAX/MIN:SUM
+sheet.fillDown|=Home|Editing|Fill down|Ctrl+D|
+sheet.fillRight|=Home|Editing|Fill right||
+sheet.clear|=Home|Editing|Clear||what:Clear:c=values/looks/notes/everything:values
+edit.find|=Home|Editing|Find|Ctrl+F|
+edit.replace|=Home|Editing|Replace|Ctrl+H|
+edit.goto|=Home|Editing|Go to|Ctrl+G|cell:Cell, area or name:t:A1
+select.all|=Home|Editing|Select all|Ctrl+A|
+sheet.insertTable|=Insert|Table|Table||
+sheet.chart|=Insert|Charts|Chart|Alt+F1|kind:Kind:c=column/bar/line/area/pie/ring/scatter:column;title:Title:t:
+sheet.chartKind|=Insert|Charts|Change kind||kind:Kind:c=column/bar/line/area/pie/ring/scatter:line
+sheet.chartTitle|=Insert|Charts|Chart title||title:Title:t:
+sheet.picture|=Insert|Pictures|Picture||
+sheet.deleteFigure|=Insert|Pictures|Delete chart or picture||
+insert.link|=Insert|Links|Link|Ctrl+K|to:Address, or #Sheet1!A1:t:https://
+sheet.unlink|=Insert|Links|Remove link||
+sheet.note|=Insert|Notes|Note|Shift+F2|text:Note:t:
+sheet.deleteNote|=Insert|Notes|Delete note||
+sheet.function|=Formulas|Functions|Insert function|Shift+F3|name:Function:t:SUM
+sheet.totals|=Formulas|Functions|Sum below or beside||name:Work out:c=SUM/AVERAGE/COUNT/MAX/MIN:SUM
+sheet.name|=Formulas|Names|Name these cells||name:Name:t:
+sheet.deleteName|=Formulas|Names|Delete name||name:Name:t:
+sheet.showFormulas|=Formulas|Check|Show formulas|Ctrl+`|
+sheet.recalculate|=Formulas|Check|Work out again|F9|
+sheet.reads|=Formulas|Check|Go to what it reads|Ctrl+[|
+sheet.sortUp|=Data|Sort|Sort A to Z||
+sheet.sortDown|=Data|Sort|Sort Z to A||
+sheet.sort|=Data|Sort|Sort||column:Column:t:A;down:Largest first:b:;then:Then by column:t:;thenDown:Largest first:b:;heads:The first row has names:b:yes
+sheet.filter|=Data|Filter|Filter|Ctrl+Shift+L|
+sheet.clearFilter|=Data|Filter|Show all rows||
+sheet.limit|=Data|Tools|Data validation||kind:Allow:c=list/whole/decimal/date/length/custom/any:list;op:Is:c=between/notBetween/equal/notEqual/greaterThan/lessThan/greaterThanOrEqual/lessThanOrEqual:between;a:Values or lowest:t:Yes,No;b:Highest:t:;message:What to say when it isn't:t:
+sheet.removeDuplicates|=Data|Tools|Remove duplicates||
+sheet.split|=Data|Tools|Split text into columns||mark:Split at:t:,
+sheet.tableTotals|=Data|Table|Total row||
+sheet.tableStyle|=Data|Table|Table style||style:Style:t:TableStyleMedium2
+sheet.tableToCells|=Data|Table|Turn table into cells||
+sheet.orientation|=Layout|Page|Orientation||way:Orientation:c=portrait/landscape:landscape
+sheet.paper|=Layout|Page|Paper size||name:Paper:c=Letter/A4/A3/A5/Legal/Tabloid:A4
+sheet.margins|=Layout|Page|Margins||name:Margins:c=normal/narrow/wide:normal
+sheet.fit|=Layout|Page|Fit to width||pages:Pages across, 0 for actual size:n:1
+sheet.new|=Layout|Sheets|New sheet|Shift+F11|
+sheet.rename|=Layout|Sheets|Rename sheet||name:Name:t:
+sheet.duplicate|=Layout|Sheets|Duplicate sheet||
+sheet.delete|=Layout|Sheets|Delete sheet||
+sheet.moveLeft|=Layout|Sheets|Move sheet left||
+sheet.moveRight|=Layout|Sheets|Move sheet right||
+sheet.tabColor|=Layout|Sheets|Tab color||color:Color:k:C00000
+sheet.hide|=Layout|Sheets|Hide sheet||
+sheet.unhide|=Layout|Sheets|Show hidden sheets||
+sheet.freeze|=View|Show|Freeze here||
+sheet.freezeRow|=View|Show|Freeze top row||
+sheet.freezeColumn|=View|Show|Freeze first column||
+sheet.unfreeze|=View|Show|Unfreeze||
+sheet.lines|=View|Show|Gridlines||
+"
+
+pub fn commands() -> Vec<engine.Command> { engine.read_commands(TABLE) }
+
+/// Changes that only touch how cells look.
+fn dressed(mut l: Look, id: str, a: engine.Args, on: bool, usual: u32) -> bool {
+    match id {
+        "format.bold" => l.bold = on
+        "format.italic" => l.italic = on
+        "format.underline" => l.underline = if on { 1u32 } else { 0u32 }
+        "format.strikethrough" => l.strike = on
+        "format.font" => l.font = a.text("name")
+        "format.size" => l.size = (std.num.clamp(a.num("size", 11.0), 1.0, 409.0) * 2.0).to_u32()
+        "format.growFont" | "format.shrinkFont" => {
+            let sizes: [u32; 20] = [16u32, 18u32, 20u32, 22u32, 24u32, 28u32, 32u32, 36u32, 40u32, 44u32, 48u32, 52u32, 56u32, 72u32, 96u32, 120u32, 144u32, 200u32, 300u32, 400u32]
+            let now = if l.size == 0u32 { usual } else { l.size }
+            let next = now
+            if id == "format.growFont" { for s in sizes { if s > now { next = s; break } } } else { for s in sizes { if s < now { next = s } } }
+            l.size = next
+        }
+        "format.color" => l.color = plain_color(a.color("color"))
+        "sheet.fill" => l.fill = plain_color(a.color("color"))
+        "format.clear" => l = Look {}
+        "para.alignLeft" => l.across = if on { .Left } else { .Auto }
+        "para.alignCenter" => l.across = if on { .Center } else { .Auto }
+        "para.alignRight" => l.across = if on { .Right } else { .Auto }
+        "sheet.alignTop" => l.down = .Top
+        "sheet.alignMiddle" => l.down = .Middle
+        "sheet.alignBottom" => l.down = .Bottom
+        "para.indent" => { l.indent = std.num.min(l.indent + 1u32, 15u32); if l.across is .Auto | .Center { l.across = .Left } }
+        "para.outdent" => l.indent = if l.indent > 0u32 { l.indent - 1u32 } else { 0u32 }
+        "sheet.wrap" => l.wrap = on
+        "sheet.turn" => l.turn = std.num.clamp(a.int("degrees", 45i32), -90i32, 90i32)
+        "sheet.customFormat" => l.format = a.text("code")
+        "sheet.format" => l.format = named_format(a.text("name"))
+        "sheet.currency" => l.format = named_format("Currency")
+        "sheet.percent" => l.format = "0%"
+        "sheet.comma" => l.format = "#,##0.00"
+        "sheet.moreDecimals" => l.format = with_places(if l.format.is_empty() { "0" } else { l.format.clone() }, true)
+        "sheet.fewerDecimals" => l.format = with_places(if l.format.is_empty() { "0" } else { l.format.clone() }, false)
+        _ => return false
+    }
+    true
+}
+
+fn plain_color(c: u32) -> u32 { if c == doc.COLOR_AUTO { 0u32 } else { c } }
+
+pub fn named_format(t: str) -> str {
+    match t { "Number" => "0.00", "Currency" => "$$#,##0.00", "Accounting" => "_($$* #,##0.00_);_($$* (#,##0.00);_($$* \"-\"??_);_(@_)", "Short date" => "m/d/yyyy", "Long date" => "dddd, mmmm d, yyyy", "Time" => "h:mm:ss AM/PM", "Percent" => "0.00%", "Fraction" => "# ?/?", "Scientific" => "0.00E+00", "Text" => "@", _ => "" }
+}
+
+/// What a format is called, for the field that shows it.
+pub fn format_name(code: str) -> str {
+    if code.is_empty() { return "General" }
+    for n in ["Number", "Currency", "Accounting", "Short date", "Long date", "Time", "Percent", "Fraction", "Scientific", "Text"] { if named_format(n) == code { return n.clone() } }
+    if is_date(code) { "Date" } else if code.contains("%") { "Percent" } else if code.contains("$$") { "Currency" } else if code == "#,##0.00" || code == "#,##0" || code == "0" { "Number" } else { "Custom" }
+}
+
+/// The look of the cell typing goes to.
+pub fn Editor.look(e: Editor) -> Look { e.c.b.looks[e.sheet().look_at(e.row, e.col).to_u64()].clone() }
+
+/// Whether the cell already has what a button would give it.
+pub fn Editor.is_on(e: Editor, id: str) -> bool {
+    let l = e.look()
+    match id {
+        "format.bold" => l.bold, "format.italic" => l.italic, "format.underline" => l.underline > 0u32, "format.strikethrough" => l.strike
+        "para.alignLeft" => l.across is .Left, "para.alignCenter" => l.across is .Center, "para.alignRight" => l.across is .Right
+        "sheet.alignTop" => l.down is .Top, "sheet.alignMiddle" => l.down is .Middle, "sheet.alignBottom" => l.down is .Bottom
+        "sheet.wrap" => l.wrap, "sheet.merge" => e.sheet().merge_at(e.row, e.col) is .Some(_), "sheet.showFormulas" => e.formulas, "sheet.lines" => !e.sheet().no_lines, "sheet.filter" => e.sheet().filter is .Some(_)
+        "sheet.freeze" => e.sheet().frozen != (0u32, 0u32), _ => false
+    }
+}
+
+/// Gives every chosen cell a look made from its own.
+fn Editor.dress(mut e: Editor, id: str, a: engine.Args) -> bool {
+    let on = !e.is_on(id)
+    let n = e.front()
+    let i = n.to_u64()
+    let usual = e.c.b.size
+    if !dressed(mut Look {}, id, a, on, usual) { return false }
+    let here = e.place()
+    let made: Map<u32, u32> = Map.new()
+    e.c.plan(n)
+    for x in e.areas.clone() {
+        let (rows, cols) = (x.r0 == 0u32 && x.r1 == ROWS - 1u32, x.c0 == 0u32 && x.c1 == COLS - 1u32)
+        if cols && !rows { for r in x.r0..x.r1 + 1u32 { let q = e.made_from(e.sheet().row_looks.lookup(r) ?? 0u32, id, a, on, mut made); e.c.b.sheets[i].row_looks.insert(r, q) } }
+        if rows { for c in x.c0..x.c1 + 1u32 { let q = e.made_from(e.sheet().col_looks.lookup(c) ?? 0u32, id, a, on, mut made); e.c.b.sheets[i].col_looks.insert(c, q) } }
+        let y = if rows || cols { e.used(x) } else { Option.Some(x) }
+        let Some(y) = y else { continue }
+        for r in y.r0..y.r1 + 1u32 { for c in y.c0..y.c1 + 1u32 {
+            if (rows || cols) && !e.sheet().cells.contains(key(r, c)) { continue }
+            let was = e.sheet().look_at(r, c)
+            let q = e.made_from(was, id, a, on, mut made)
+            if q != was { e.relook(n, r, c, q) }
+        } }
+    }
+    e.c.finish("Formatting", here, here)
+    true
+}
+
+fn Editor.made_from(mut e: Editor, was: u32, id: str, a: engine.Args, on: bool, mut made: Map<u32, u32>) -> u32 {
+    if made.lookup(was) is .Some(q) { return q }
+    let l = e.c.b.looks[was.to_u64()].clone()
+    let _ = dressed(mut l, id, a, on, e.c.b.size)
+    let q = e.c.b.intern(l)
+    made.insert(was, q)
+    q
+}
+
+/// A cell's look alone; nothing has to be worked out again.
+fn Editor.relook(mut e: Editor, n: u32, r: u32, c: u32, look: u32) { e.c.relook(n, r, c, look) }
+
+fn Editor.border(mut e: Editor, place: str, color: u32) {
+    let (n, here) = (e.front(), e.place())
+    e.c.plan(n)
+    let style: u32 = if place == "thickOutside" { 3u32 } else { 1u32 }
+    for a in e.areas.clone() {
+        let a = if a.rows() * a.cols() > 300000u64 { e.used(a) ?? continue } else { a }
+        for r in a.r0..a.r1 + 1u32 { for c in a.c0..a.c1 + 1u32 {
+            let was = e.sheet().look_at(r, c)
+            let l = e.c.b.looks[was.to_u64()].clone()
+            let edge = Edge { style, color }
+            let (t, b, f, g) = (r == a.r0, r == a.r1, c == a.c0, c == a.c1)
+            match place {
+                "all" => { l.top = edge; l.bottom = edge; l.left = edge; l.right = edge }
+                "outside" | "thickOutside" => { if t { l.top = edge }; if b { l.bottom = edge }; if f { l.left = edge }; if g { l.right = edge } }
+                "top" => if t { l.top = edge }, "bottom" => if b { l.bottom = edge }, "left" => if f { l.left = edge }, "right" => if g { l.right = edge }
+                "topAndDoubleBottom" => { if t { l.top = edge }; if b { l.bottom = Edge { style: 6u32, color } } }
+                _ => { l.top = Edge {}; l.bottom = Edge {}; l.left = Edge {}; l.right = Edge {} }
+            }
+            let q = e.c.b.intern(l)
+            if q != was { e.relook(n, r, c, q) }
+        } }
+    }
+    e.c.finish("Borders", here, here)
+}
+
+fn chart_kind(t: str) -> doc.ChartKind { match t { "bar" => .Bar, "line" => .Line, "area" => .Area, "pie" => .Pie, "ring" => .Ring, "scatter" => .Scatter, _ => .Column } }
+
+/// An area as a formula writes it, fixed, with its sheet.
+pub fn Book.fixed(b: Book, a: Area) -> str {
+    let one = "$$${letters(a.c0)}$$${a.r0 + 1u32}"
+    "${sheet_mark(b.sheets[a.sheet.to_u64()].name)}${if a.single() { one } else { "$one:$$${letters(a.c1)}$$${a.r1 + 1u32}" }}"
+}
+
+/// A chart of some cells: names in the first column and row if they hold words.
+fn Editor.chart_of(e: Editor, a: Area, kind: doc.ChartKind) -> Figure {
+    let s = e.sheet()
+    let wordy: fn(Value) -> bool = { v => v is .Text(_) | .Empty }
+    let (top, side) = (true, true)
+    let any = false
+    for c in a.c0 + 1u32..a.c1 + 1u32 { let v = s.value(a.r0, c); if !(v is .Empty) { any = true }; if !wordy(v) { top = false } }
+    if a.c0 == a.c1 { any = true; top = s.value(a.r0, a.c0) is .Text(_) }
+    if !any { top = false }
+    for r in (if top { a.r0 + 1u32 } else { a.r0 })..a.r1 + 1u32 { let dates = is_date(e.c.b.looks[s.look_at(r, a.c0).to_u64()].format); if !wordy(s.value(r, a.c0)) && !dates { side = false } }
+    if kind is .Scatter { side = a.c1 > a.c0 }
+    if a.c0 == a.c1 { side = false }
+    let (r0, c0) = (if top { a.r0 + 1u32 } else { a.r0 }, if side { a.c0 + 1u32 } else { a.c0 })
+    let n = a.sheet
+    let f = Figure { x: 0.0, y: 0.0, w: 360.0, h: 216.0, values: [], photo: [], chart: .Some(doc.Chart { kind, stacked: false, title: "", legend: 1u32, labels: false, names: [], series: [], fresh: true }) }
+    // More columns than rows: each row is a line of the chart.
+    if (a.c1 - c0) > (a.r1 - r0) && a.r1 > r0 || a.r0 == a.r1 {
+        if top { f.names = e.c.b.fixed(Area { sheet: n, r0: a.r0, c0, r1: a.r0, c1: a.c1 }) }
+        for r in r0..a.r1 + 1u32 { f.values.push((if side { e.c.b.fixed(Area.one(n, r, a.c0)) } else { "" }, e.c.b.fixed(Area { sheet: n, r0: r, c0, r1: r, c1: a.c1 }))) }
+    } else {
+        if side { f.names = e.c.b.fixed(Area { sheet: n, r0, c0: a.c0, r1: a.r1, c1: a.c0 }) }
+        for c in c0..a.c1 + 1u32 { f.values.push((if top { e.c.b.fixed(Area.one(n, a.r0, c)) } else { "" }, e.c.b.fixed(Area { sheet: n, r0, c0: c, r1: a.r1, c1: c }))) }
+    }
+    f
+}
+
+/// A chart with what its cells hold now.
+pub fn Book.chart_now(b: Book, f: Figure, sheet: u32) -> Option<doc.Chart> {
+    let Some(was) = f.chart else { return .None }
+    let c = was.clone()
+    c.title = f.title.clone()
+    let names = b.sheet_names()
+    let texts: Vec<str> = []
+    if !f.names.is_empty() { if read_formula(f.names, names, sheet) is .Ok(.Ref(a)) { for p in b.spots(a) { texts.push(b.shown(a.sheet, p.0, p.1).text.clone()) } } }
+    let series: Vec<doc.Series> = []
+    let most: u64 = 0u64
+    for i in 0..f.values.len() {
+        let t = ""
+        if read_formula(f.values[i].0, names, sheet) is .Ok(.Ref(a)) { t = b.shown(a.sheet, a.r0, a.c0).text } else if i < c.series.len() { t = c.series[i].name.clone() }
+        let ns: Vec<Option<f64>> = []
+        if read_formula(f.values[i].1, names, sheet) is .Ok(.Ref(a)) { for p in b.spots(a) { ns.push(if b.sheets[a.sheet.to_u64()].value(p.0, p.1) is .Num(n) { .Some(n) } else { .None }) } } else if i < c.series.len() { ns = c.series[i].values.clone() }
+        most = std.num.max(most, ns.len())
+        series.push(doc.Series { name: if t.is_empty() { "Series ${i + 1u64}" } else { move t }, color: if i < c.series.len() { c.series[i].color } else { 0u32 }, values: move ns })
+    }
+    if texts.is_empty() && f.names.is_empty() && c.names.len() >= most && !c.names.is_empty() { texts = c.names.clone() }
+    for i in texts.len()..most { texts.push("${i + 1u64}") }
+    c.names = move texts
+    c.series = move series
+    .Some(c)
+}
+
+/// The cells of an area that are in sight, no more than a chart can show.
+fn Book.spots(b: Book, a: Area) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    if a.sheet.to_u64() >= b.sheets.len() { return out }
+    let s: view Sheet = b.sheets[a.sheet.to_u64()]
+    for r in a.r0..std.num.min(a.r1 + 1u32, std.num.max(s.rows, a.r0 + 1u32)) { if s.is_hidden(r) { continue }; for c in a.c0..std.num.min(a.c1 + 1u32, std.num.max(s.cols, a.c0 + 1u32)) { out.push((r, c)); if out.len() >= 4000u64 { return out } } }
+    out
+}
+
+/// A name for a new sheet or table that isn't taken.
+fn free_name(taken: Vec<str>, base: str, from: u64) -> str {
+    let low: Vec<str> = []
+    for t in taken { low.push(t.lower()) }
+    let n = from
+    loop { let t = "$base$n"; if !low.contains(t.lower()) { return t }; n += 1u64 }
+}
+
+fn col_named(t: str, a: Area) -> Option<u32> { let k = read_corner(t.trim())?; let c = k.c?; if c >= a.c0 && c <= a.c1 { .Some(c) } else { .None } }
+
+/// Carries out a command. What comes back is something to tell the person, or why it didn't work.
+/// Commands that need the window aren't known here and give `?`.
+pub fn Editor.perform(mut e: Editor, id: str, a: engine.Args) -> Result<str, str> {
+    if e.dress(id, a) { return .Ok("") }
+    let n = e.front()
+    let i = n.to_u64()
+    let here = e.place()
+    let area = e.area()
+    let color = plain_color(a.color("color"))
+    match id {
+        "edit.undo" => { let Some(u) = e.c.undo() else { return .Ok("There is nothing to undo") }; e.back_at(u.1); return .Ok("") }
+        "edit.redo" => { let Some(u) = e.c.redo() else { return .Ok("There is nothing to redo") }; e.back_at(u.1); return .Ok("") }
+        "edit.copy" => return e.pick_up(false)
+        "edit.cut" => return e.pick_up(true)
+        "edit.paste" => return e.paste("all")
+        "sheet.pasteSpecial" => return e.paste(a.text("what"))
+        "sheet.borders" => { e.border(if a.has("where") { a.text("where") } else { "all" }, if a.color("color") == doc.COLOR_SET { 0u32 } else { color }); return .Ok("") }
+        "sheet.merge" => return e.merge(if a.has("how") { a.text("how") } else { "center" })
+        "sheet.insertRows" => { let _ = e.c.lines(n, true, area.r0, area.rows().to_u32(), true)?; e.c.finish("Insert rows", here, here) }
+        "sheet.insertColumns" => { let _ = e.c.lines(n, false, area.c0, area.cols().to_u32(), true)?; e.c.finish("Insert columns", here, here) }
+        "sheet.deleteRows" => { if area.r0 == 0u32 && area.r1 == ROWS - 1u32 { return .Err("All the rows can't go: clear the cells instead") }; let _ = e.c.lines(n, true, area.r0, area.rows().to_u32(), false)?; e.go(area.r0, e.col); e.c.finish("Delete rows", here, here) }
+        "sheet.deleteColumns" => { if area.c0 == 0u32 && area.c1 == COLS - 1u32 { return .Err("All the columns can't go: clear the cells instead") }; let _ = e.c.lines(n, false, area.c0, area.cols().to_u32(), false)?; e.go(e.row, area.c0); e.c.finish("Delete columns", here, here) }
+        "sheet.rowHeight" => { e.c.plan(n); for x in e.areas.clone() { for r in x.r0..std.num.min(x.r1, x.r0 + 100000u32) + 1u32 { e.c.b.sheets[i].heights.insert(r, std.num.clamp(a.num("points", 15.0), 1.0, 409.0).to_f32()) } }; e.c.finish("Row height", here, here) }
+        "sheet.columnWidth" => { e.c.plan(n); for x in e.areas.clone() { for c in x.c0..x.c1 + 1u32 { e.c.b.sheets[i].widths.insert(c, (std.num.clamp(a.num("letters", 8.43), 0.5, 255.0) * 5.25 + 3.75).to_f32()) } }; e.c.finish("Column width", here, here) }
+        "sheet.hideRows" | "sheet.showRows" | "sheet.hideColumns" | "sheet.showColumns" => {
+            e.c.plan(n)
+            let (rows, hide) = (id.ends_with("Rows"), id.contains(".hide"))
+            for x in e.areas.clone() { for k in (if rows { x.r0 } else { x.c0 })..std.num.min(if rows { x.r1 } else { x.c1 }, if rows { 200000u32 } else { COLS - 1u32 }) + 1u32 {
+                let _ = if rows { if hide { e.c.b.sheets[i].hidden_rows.insert(k) } else { e.c.b.sheets[i].hidden_rows.remove(k) } } else if hide { e.c.b.sheets[i].hidden_cols.insert(k) } else { e.c.b.sheets[i].hidden_cols.remove(k) }
+            } }
+            e.c.finish(if hide { "Hide" } else { "Show" }, here, here)
+        }
+        "sheet.sum" | "sheet.totals" => return e.sum_up(if a.has("name") { a.text("name") } else { "SUM" })
+        "sheet.fillDown" => { let from = if area.r0 == area.r1 { if area.r0 == 0u32 { return .Ok("") }; Area { r0: area.r0 - 1u32, r1: area.r0 - 1u32, ..area } } else { Area { r1: area.r0, ..area } }; return e.fill(from, Area { r0: from.r0, ..area }, true) }
+        "sheet.fillRight" => { let from = if area.c0 == area.c1 { if area.c0 == 0u32 { return .Ok("") }; Area { c0: area.c0 - 1u32, c1: area.c0 - 1u32, ..area } } else { Area { c1: area.c0, ..area } }; return e.fill(from, Area { c0: from.c0, ..area }, true) }
+        "sheet.clear" => { e.wipe(if a.has("what") { a.text("what") } else { "values" }); return .Ok("") }
+        "select.all" => {
+            let b = Area { sheet: n, ..e.sheet().block(e.row, e.col) }
+            let (r, c) = (e.row, e.col)
+            e.choose(if b.single() || b == area { Area { sheet: n, r0: 0u32, c0: 0u32, r1: ROWS - 1u32, c1: COLS - 1u32 } } else { b })
+            if b != area { e.row = r; e.col = c }
+        }
+        "edit.goto" => return e.go_to(a.text("cell"))
+        "sheet.highlight" | "sheet.scale" | "sheet.bars" => {
+            let kind = match id { "sheet.scale" => "scale", "sheet.bars" => "bar", _ => a.text("kind") }
+            e.c.plan(n)
+            let r = Rule { areas: e.areas.clone(), kind: kind.clone(), a: bare_formula(a.text("a")), b: bare_formula(a.text("b")), n: std.num.clamp(a.num("a", 10.0), 1.0, 1000.0).to_u32(), fill: color, color: plain_color(a.color("text")), low: plain_color(a.color("low")), mid: plain_color(a.color("mid")), high: if kind == "bar" { color } else { plain_color(a.color("high")) } }
+            match kind { "greater" | "less" | "between" | "equal" | "not equal" | "at least" | "at most" => { r.a = operand(r.a); r.b = operand(r.b) }, _ => {} }
+            if kind == "formula" && read_formula(r.a, e.c.b.sheet_names(), n) is .Err(m) { e.c.cancel(); return .Err(m) }
+            e.c.b.sheets[i].rules.insert(0u64, move r) catch { _ => {} }
+            e.c.finish("Conditional formatting", here, here)
+        }
+        "sheet.clearRules" => {
+            e.c.plan(n)
+            let left: Vec<Rule> = []
+            for r in e.sheet().rules { let meets = false; for x in r.areas { for y in e.areas { if x.meets(Area { sheet: x.sheet, ..y }) is .Some(_) { meets = true } } }; if !meets { left.push(r.clone()) } }
+            e.c.b.sheets[i].rules = move left
+            e.c.finish("Clear rules", here, here)
+        }
+        "sheet.table" | "sheet.insertTable" => return e.make_table()
+        "sheet.tableTotals" => return e.table_totals()
+        "sheet.tableStyle" => { for t in 0..e.c.b.tables.len() { if e.c.b.tables[t].area.sheet == n && e.c.b.tables[t].area.has(e.row, e.col) { e.c.whole(); e.c.b.tables[t].style = a.text("style"); e.c.finish("Table style", here, here); return .Ok("") } }; return .Err("The chosen cell isn't in a table") }
+        "sheet.tableToCells" => {
+            for t in 0..e.c.b.tables.len() { if e.c.b.tables[t].area.sheet == n && e.c.b.tables[t].area.has(e.row, e.col) { e.c.whole(); let _ = e.c.b.tables.remove(t) catch { _ => return .Ok("") }; e.c.finish("Table to cells", here, here); return .Ok("") } }
+            return .Err("The chosen cell isn't in a table")
+        }
+        "sheet.chart" => {
+            let from = e.list_here()
+            if !e.sheet().any(from.r0, from.c0, from.r1, from.c1) { return .Err("Choose the cells to show in the chart first") }
+            let f = e.chart_of(from, chart_kind(a.text("kind")))
+            f.title = a.text("title")
+            let (x, y): (f32, f32) = (0.0, 0.0)
+            for c in 0..std.num.min(from.c1 + 2u32, COLS) { x += e.sheet().width(c) }
+            for r in 0..from.r0 { y += e.sheet().height(r) }
+            f.x = x
+            f.y = y
+            e.c.plan(n)
+            e.c.b.sheets[i].figures.push(move f)
+            e.c.b.sheets[i].redrawn = true
+            e.c.finish("Chart", here, here)
+        }
+        "insert.link" => { if !a.has("to") { return .Err("An address is needed") }; e.c.plan(n); e.c.b.sheets[i].links.insert(key(e.row, e.col), a.text("to").trim().clone()); if e.sheet().value(e.row, e.col) is .Empty { let _ = e.type_in(a.text("to"), false); }; e.c.finish("Link", here, here) }
+        "sheet.unlink" => { e.c.plan(n); let _ = e.c.b.sheets[i].links.remove(key(e.row, e.col)); e.c.finish("Remove link", here, here) }
+        "sheet.note" => { e.c.plan(n); let k = key(e.row, e.col); e.c.b.sheets[i].renoted = true; if a.has("text") { e.c.b.sheets[i].notes.insert(k, (a.text("author"), a.text("text"))) } else { let _ = e.c.b.sheets[i].notes.remove(k) }; e.c.finish("Note", here, here) }
+        "sheet.deleteNote" => { e.c.plan(n); e.c.b.sheets[i].renoted = true; let _ = e.c.b.sheets[i].notes.remove(key(e.row, e.col)); e.c.finish("Delete note", here, here) }
+        "sheet.name" => {
+            let t = a.text("name").trim().clone()
+            if t.is_empty() || !(is_letter(t.byte(0u64)) || t.byte(0u64) == 95u8 || t.byte(0u64) >= 128u8) || t.contains(" ") || read_corner(t) is .Some(_) { return .Err("A name starts with a letter, has no spaces and doesn't look like a cell") }
+            e.c.whole()
+            let left: Vec<Name> = []
+            for m in e.c.b.names { if m.name.lower() != t.lower() { left.push(m.clone()) } }
+            left.push(Name { name: t, text: e.c.b.fixed(e.used(area) ?? area), home: .None, expr: .Missing })
+            e.c.b.names = move left
+            e.c.finish("Name cells", here, here)
+        }
+        "sheet.deleteName" => { e.c.whole(); let left: Vec<Name> = []; for m in e.c.b.names { if m.name.lower() != a.text("name").trim().lower() { left.push(m.clone()) } }; if left.len() == e.c.b.names.len() { e.c.cancel(); return .Err("There is no name like that") }; e.c.b.names = move left; e.c.finish("Delete name", here, here) }
+        "sheet.showFormulas" => e.formulas = !e.formulas
+        "sheet.recalculate" => e.c.renew()
+        "sheet.reads" => { let t = e.c.b.source_of(n, e.row, e.col); if t.starts_with("=") { for s in refs_in(t) { let w = t[s.from..s.to].clone(); return e.go_to(w) } }; return .Ok("This cell reads no others") }
+        "sheet.sortUp" | "sheet.sortDown" => { let l = e.list_here(); let heads = e.has_heads(l); let c = e.col; return e.sort(l, heads, [(c, id == "sheet.sortDown")]) }
+        "sheet.sort" => {
+            let l = e.list_here()
+            let by: Vec<(u32, bool)> = []
+            for p in [("column", "down"), ("then", "thenDown")] { if a.has(p.0) { let Some(c) = col_named(a.text(p.0), l) else { return .Err("Column ${a.text(p.0)} isn't among the chosen cells") }; by.push((c, a.yes(p.1))) } }
+            return e.sort(l, a.yes("heads"), by)
+        }
+        "sheet.filter" => {
+            e.c.plan(n)
+            if e.sheet().filter is .Some(_) { e.c.b.sheets[i].filter = .None; e.c.b.sheets[i].sieves.clear() } else {
+                let l = e.list_here()
+                if l.r0 == l.r1 { e.c.cancel(); return .Err("Choose a list with a row of names above it") }
+                e.c.b.sheets[i].filter = .Some(l)
+            }
+            e.c.sift(n)
+            e.c.finish("Filter", here, here)
+        }
+        "sheet.clearFilter" => { e.c.plan(n); e.c.b.sheets[i].sieves.clear(); e.c.sift(n); e.c.finish("Show all rows", here, here) }
+        "sheet.limit" => {
+            e.c.plan(n)
+            let left: Vec<Limit> = []
+            for l in e.sheet().limits { let hit = false; for x in l.areas { for y in e.areas { if x.meets(Area { sheet: x.sheet, ..y }) is .Some(_) { hit = true } } }; if !hit { left.push(l.clone()) } }
+            let kind = a.text("kind")
+            if kind != "any" {
+                let t = a.text("a").trim().clone()
+                let given = if t.starts_with("=") { t[1u64..t.len()].clone() } else if kind == "list" { "\"$t\"" } else { operand(t) }
+                left.push(Limit { areas: e.areas.clone(), kind, op: if a.has("op") { a.text("op") } else { "between" }, a: given, b: operand(a.text("b").trim()), message: a.text("message") })
+            }
+            e.c.b.sheets[i].limits = move left
+            e.c.finish("Data validation", here, here)
+        }
+        "sheet.removeDuplicates" => return e.once_each()
+        "sheet.split" => return e.split_up(if a.text("mark").is_empty() { " " } else if a.text("mark") == "tab" { "\t" } else { a.text("mark") })
+        "sheet.orientation" => { e.c.plan(n); e.c.b.sheets[i].wide = if a.has("way") { a.text("way") == "landscape" } else { !e.sheet().wide }; e.c.finish("Orientation", here, here) }
+        "sheet.paper" => { e.c.plan(n); e.c.b.sheets[i].paper = match a.text("name") { "A4" => (11906i32, 16838i32), "A3" => (16838i32, 23811i32), "A5" => (8391i32, 11906i32), "Legal" => (12240i32, 20160i32), "Tabloid" => (15840i32, 24480i32), _ => (12240i32, 15840i32) }; e.c.finish("Paper size", here, here) }
+        "sheet.margins" => { e.c.plan(n); e.c.b.sheets[i].margins = match a.text("name") { "narrow" => [360i32, 360i32, 1080i32, 1080i32], "wide" => [1440i32, 1440i32, 1440i32, 1440i32], _ => [1008i32, 1008i32, 1080i32, 1080i32] }; e.c.finish("Margins", here, here) }
+        "sheet.fit" => { e.c.plan(n); e.c.b.sheets[i].fit = std.num.clamp(a.int("pages", 1i32), 0i32, 100i32).to_u32(); e.c.finish("Fit to width", here, here) }
+        "sheet.new" => { e.c.whole(); let t = free_name(e.c.b.sheet_names(), "Sheet", e.c.b.sheets.len() + 1u64); e.put_sheet(i + 1u64, Sheet.new(t)); e.turn_to(n + 1u32); e.go(0u32, 0u32); let after = e.place(); e.c.finish("New sheet", here, after) }
+        "sheet.rename" => {
+            let t = a.text("name").trim().clone()
+            if t.is_empty() || sheet_name(t) != t { return .Err("A sheet's name has 1 to 31 letters, without : \\ / ? * [ ]") }
+            if e.c.b.find_sheet(t) is .Some(k) { if k != n { return .Err("There is already a sheet called $t") } }
+            let was = e.sheet().name.clone()
+            if was == t { return .Ok("") }
+            e.c.whole()
+            e.c.follow(.Renamed { from: was, to: t.clone() })
+            e.c.b.sheets[i].name = move t
+            e.c.finish("Rename sheet", here, here)
+        }
+        "sheet.duplicate" => {
+            e.c.whole()
+            let s = e.c.b.sheets[i].clone()
+            let was = s.name.clone()
+            s.name = free_name(e.c.b.sheet_names(), "${letters_of(was, 0u64, 24u64)} ", 2u64)
+            s.part = ""
+            // What its file part refers to belongs to the first one.
+            let kept: Vec<(str, str)> = []
+            for k in s.kept { if !k.1.contains("r:id=") { kept.push(k.clone()) } }
+            s.kept = move kept
+            s.redrawn = true
+            s.renoted = true
+            e.put_sheet(i + 1u64, move s)
+            e.turn_to(n + 1u32)
+            let after = e.place()
+            e.c.finish("Duplicate sheet", here, after)
+        }
+        "sheet.delete" => {
+            let seen: u64 = 0u64
+            for s in e.c.b.sheets { if !s.hidden { seen += 1u64 } }
+            if seen < 2u64 { return .Err("A workbook needs at least one sheet") }
+            e.c.whole()
+            let t = e.sheet().name.clone()
+            e.c.follow(.Dropped { sheet: t })
+            let _ = e.c.b.sheets.remove(i) catch { _ => return .Ok("") }
+            e.renumber(i, false)
+            let to = i
+            if to >= e.c.b.sheets.len() { to = e.c.b.sheets.len() - 1u64 }
+            while e.c.b.sheets[to].hidden && to > 0u64 { to -= 1u64 }
+            while e.c.b.sheets[to].hidden { to += 1u64 }
+            e.c.b.front = to.to_u32()
+            e.go(0u32, 0u32)
+            let after = e.place()
+            e.c.finish("Delete sheet", here, after)
+        }
+        "sheet.moveLeft" | "sheet.moveRight" => {
+            let to = if id == "sheet.moveLeft" { if i == 0u64 { return .Ok("") }; i - 1u64 } else { if i + 1u64 >= e.c.b.sheets.len() { return .Ok("") }; i + 1u64 }
+            e.move_sheet(i, to)
+        }
+        "sheet.tabColor" => { e.c.plan(n); e.c.b.sheets[i].tab = color; e.c.finish("Tab color", here, here) }
+        "sheet.hide" => { let to: Option<u64> = .None; for k in 0..e.c.b.sheets.len() { if k != i && !e.c.b.sheets[k].hidden { to = .Some(k); if k > i { break } } }; let Some(k) = to else { return .Err("A workbook needs at least one sheet in sight") }; e.c.plan(n); e.c.b.sheets[i].hidden = true; e.turn_to(k.to_u32()); let after = e.place(); e.c.finish("Hide sheet", here, after) }
+        "sheet.unhide" => { e.c.whole(); for s in mut e.c.b.sheets { s.hidden = false }; e.c.finish("Show sheets", here, here) }
+        "sheet.freeze" | "sheet.freezeRow" | "sheet.freezeColumn" | "sheet.unfreeze" => { e.c.plan(n); e.c.b.sheets[i].frozen = match id { "sheet.freeze" => if e.sheet().frozen == (0u32, 0u32) { (std.num.min(e.row, 200u32), std.num.min(e.col, 60u32)) } else { (0u32, 0u32) }, "sheet.freezeRow" => (1u32, 0u32), "sheet.freezeColumn" => (0u32, 1u32), _ => (0u32, 0u32) }; e.c.finish("Freeze", here, here) }
+        "sheet.lines" => { e.c.plan(n); e.c.b.sheets[i].no_lines = !e.sheet().no_lines; e.c.finish("Gridlines", here, here) }
+        _ => return .Err("?")
+    }
+    .Ok("")
+}
+
+/// A formula without the sign it starts with.
+fn bare_formula(t: str) -> str { let t = t.trim().clone(); if t.starts_with("=") { t[1u64..t.len()].clone() } else { t } }
+
+/// A value typed for a rule, as a formula has it: words in quotes.
+fn operand(t: str) -> str { if t.is_empty() || (try std.num.parse_f64(t)).ok() is .Some(_) || t.starts_with("\"") { return t.clone() }; if t.starts_with("=") { return t[1u64..t.len()].clone() }; if typed(t, 2026i64).0 is .Num(n) { return number_text(n) }; if t.contains("(") || read_area(t, 0u32) is .Some(_) { t.clone() } else { "\"${t.replace("\"", "\"\"")}\"" } }
+
+/// After undoing, what was changed is in sight and chosen.
+fn Editor.back_at(mut e: Editor, p: (u32, Area)) { if p.0.to_u64() < e.c.b.sheets.len() { e.c.b.front = p.0 }; if e.c.b.front.to_u64() >= e.c.b.sheets.len() { e.c.b.front = 0u32 }; e.choose(p.1); e.clip = .None }
+
+fn Editor.put_sheet(mut e: Editor, at: u64, move s: Sheet) { e.c.b.sheets.insert(at, move s) catch { _ => return }; e.renumber(at, true) }
+
+/// Areas that hold a sheet's number follow when one comes or goes before it.
+fn Editor.renumber(mut e: Editor, at: u64, came: bool) {
+    let tables: Vec<Table> = []
+    for t in e.c.b.tables { if came || t.area.sheet.to_u64() != at { tables.push(Table { area: Area { sheet: after(t.area.sheet, at, came), ..t.area }, ..t.clone() }) } }
+    e.c.b.tables = move tables
+    for m in mut e.c.b.names { if m.home is .Some(h) { m.home = .Some(after(h, at, came)) } }
+    e.clip = .None
+}
+
+/// A sheet's number once another has come or gone.
+fn after(s: u32, at: u64, came: bool) -> u32 { if came { if s.to_u64() >= at { s + 1u32 } else { s } } else if s.to_u64() > at { s - 1u32 } else { s } }
+
+fn carried(k: u32, from: u64, to: u64) -> u32 { let k = k.to_u64(); (if k == from { to } else if from < to && k > from && k <= to { k - 1u64 } else if from > to && k >= to && k < from { k + 1u64 } else { k }).to_u32() }
+
+pub fn Editor.move_sheet(mut e: Editor, from: u64, to: u64) {
+    if from == to || from >= e.c.b.sheets.len() || to >= e.c.b.sheets.len() { return }
+    let here = e.place()
+    e.c.whole()
+    let s = e.c.b.sheets.remove(from) catch { _ => return }
+    e.c.b.sheets.insert(to, move s) catch { _ => return }
+    for t in mut e.c.b.tables { t.area.sheet = carried(t.area.sheet, from, to) }
+    for m in mut e.c.b.names { if m.home is .Some(h) { m.home = .Some(carried(h, from, to)) } }
+    e.c.b.front = to.to_u32()
+    e.go(e.row, e.col)
+    e.clip = .None
+    let after = e.place()
+    e.c.finish("Move sheet", here, after)
+}
+
+fn Editor.merge(mut e: Editor, how: str) -> Result<str, str> {
+    let (n, here) = (e.front(), e.place())
+    let i = n.to_u64()
+    let a = e.area()
+    if a.rows() * a.cols() > 100000u64 { return .Err("That is too much to merge") }
+    e.c.plan(n)
+    let left: Vec<Area> = []
+    let had = false
+    for m in e.sheet().merges { if a.meets(Area { sheet: n, ..m }) is .Some(_) { had = true } else { left.push(m) } }
+    e.c.b.sheets[i].merges = move left
+    if how == "unmerge" || (had && how == "center" && e.sheet().merges.len() > 0u64 && a.rows() * a.cols() == 1u64) || (had && how == "center") { e.c.finish("Unmerge", here, here); return .Ok("") }
+    if a.single() { e.c.cancel(); return .Err("Choose more than one cell to merge") }
+    let parts: Vec<Area> = []
+    if how == "across" { for r in a.r0..a.r1 + 1u32 { parts.push(Area { r0: r, r1: r, ..a }) } } else { parts.push(a) }
+    let lost = false
+    for p in parts {
+        // The first value in them stays.
+        let first: Option<(u32, u32)> = .None
+        for r in p.r0..p.r1 + 1u32 { for c in p.c0..p.c1 + 1u32 { if e.sheet().any(r, c, r, c) { if first is .None { first = .Some((r, c)) } else { lost = true } } } }
+        let look = e.sheet().look_at(p.r0, p.c0)
+        let keep = Cell { look }
+        if first is .Some(f) { keep = e.sheet().cell(f.0, f.1) }
+        keep.look = look
+        if how == "center" { keep.look = e.c.b.intern(Look { across: .Center, ..e.c.b.looks[look.to_u64()].clone() }) }
+        for r in p.r0..p.r1 + 1u32 { for c in p.c0..p.c1 + 1u32 { let q = e.sheet().look_at(r, c); if r == p.r0 && c == p.c0 { e.c.set(n, r, c, keep.clone()) } else if e.sheet().cells.contains(key(r, c)) { e.c.set(n, r, c, Cell { look: q }) } } }
+        e.c.b.sheets[i].merges.push(p)
+    }
+    e.choose(a)
+    e.c.finish("Merge cells", here, here)
+    .Ok(if lost { "Only the first value was kept" } else { "" })
+}
+
+/// Empties what is chosen.
+pub fn Editor.wipe(mut e: Editor, what: str) {
+    let (n, here) = (e.front(), e.place())
+    let i = n.to_u64()
+    e.c.plan(n)
+    for a in e.areas.clone() {
+        if what == "notes" || what == "everything" { for k in e.sheet().notes.keys() { let (r, c) = unkey(k); if a.has(r, c) { let _ = e.c.b.sheets[i].notes.remove(k); e.c.b.sheets[i].renoted = true } } }
+        if what == "notes" { continue }
+        if what != "values" { let left: Vec<Area> = []; for m in e.sheet().merges { if !(a.has(m.r0, m.c0) && a.has(m.r1, m.c1)) { left.push(m) } }; e.c.b.sheets[i].merges = move left; for k in e.sheet().links.keys() { let (r, c) = unkey(k); if a.has(r, c) { let _ = e.c.b.sheets[i].links.remove(k) } } }
+        let Some(u) = e.used(a) else { continue }
+        for r in u.r0..u.r1 + 1u32 { for c in u.c0..u.c1 + 1u32 {
+            if !e.sheet().cells.contains(key(r, c)) { continue }
+            let x = e.sheet().cell(r, c)
+            if x.spill is .Some(_) && what != "looks" { continue }
+            match what { "looks" => if x.look != 0u32 { e.relook(n, r, c, 0u32) }, "everything" => e.c.set(n, r, c, Cell {}), _ => if !(x.value is .Empty) || !x.formula.is_empty() { e.c.set(n, r, c, Cell { look: x.look }) } }
+        } }
+    }
+    e.c.finish("Clear", here, here)
+}
+
+/// Goes to a cell, an area or a name, on any sheet.
+pub fn Editor.go_to(mut e: Editor, t: str) -> Result<str, str> {
+    let w = t.trim().clone()
+    if w.starts_with("#") { w = w[1u64..w.len()].clone() }
+    for m in e.c.b.names { if m.name.lower() == w.lower() { w = m.text.clone(); break } }
+    for m in e.c.b.tables { if m.name.lower() == w.lower() { let a = body_of(m); e.c.b.front = a.sheet; e.choose(a); return .Ok("") } }
+    match read_formula(w, e.c.b.sheet_names(), e.front()) { .Ok(.Ref(a)) => { e.c.b.front = a.sheet; e.choose(a); .Ok("") }, _ => .Err("There is no cell or name called ${t.trim()}") }
+}
+
+/// Puts a sum under or beside what is chosen, or of the numbers above the cell.
+fn Editor.sum_up(mut e: Editor, name: str) -> Result<str, str> {
+    let (n, here) = (e.front(), e.place())
+    let a = e.area()
+    let s = e.sheet()
+    if a.single() {
+        let (r, c) = (e.row, e.col)
+        let top = r
+        while top > 0u32 && s.value(top - 1u32, c) is .Num(_) { top -= 1u32 }
+        let side = c
+        while side > 0u32 && s.value(r, side - 1u32) is .Num(_) { side -= 1u32 }
+        let from = if top < r { Area { sheet: n, r0: top, c0: c, r1: r - 1u32, c1: c } } else if side < c { Area { sheet: n, r0: r, c0: side, r1: r, c1: c - 1u32 } } else { return .Err("There are no numbers above or beside this cell") }
+        let look = s.look_at(from.r0, from.c0)
+        e.c.set(n, r, c, Cell { formula: "$name(${from.text()})", look })
+        e.c.finish("Sum", here, here)
+        return .Ok("")
+    }
+    let u = e.used(a) ?? return .Err("There are no numbers among these cells")
+    if a.r0 == a.r1 {
+        let c = if s.any(u.r0, a.c1, u.r0, a.c1) { a.c1 + 1u32 } else { a.c1 }
+        let from = Area { c1: c - 1u32, ..a }
+        e.c.set(n, a.r0, c, Cell { formula: "$name(${from.text()})", look: s.look_at(a.r0, a.c0) })
+    } else {
+        let r = if s.any(a.r1, a.c0, a.r1, a.c1) { a.r1 + 1u32 } else { a.r1 }
+        for c in a.c0..std.num.min(a.c1, a.c0 + 1000u32) + 1u32 { let has = false; for k in u.r0..u.r1 + 1u32 { if e.sheet().value(k, c) is .Num(_) { has = true; break } }; if has { let from = Area { sheet: n, r0: a.r0, c0: c, r1: r - 1u32, c1: c }; let look = e.sheet().look_at(r - 1u32, c); e.c.set(n, r, c, Cell { formula: "$name(${from.text()})", look }) } }
+    }
+    e.c.finish("Sum", here, here)
+    .Ok("")
+}
+
+fn Editor.make_table(mut e: Editor) -> Result<str, str> {
+    let (n, here) = (e.front(), e.place())
+    let a = Area { sheet: n, ..e.list_here() }
+    for t in e.c.b.tables { if t.area.meets(a) is .Some(_) { return .Err("There is already a table here") } }
+    for m in e.sheet().merges { if a.meets(Area { sheet: n, ..m }) is .Some(_) { return .Err("A table can't have merged cells") } }
+    let heads = e.has_heads(a)
+    e.c.whole()
+    // Without names of its own it gets a row of them.
+    if !heads && e.sheet().any(a.r0, a.c0, a.r1, a.c1) { let _ = e.c.lines(n, true, a.r0, 1u32, true)?; a.r1 += 1u32; for c in a.c0..a.c1 + 1u32 { e.c.b.sheets[n.to_u64()].put(a.r0, c, Cell {}) } }
+    if a.r0 == a.r1 { a.r1 += 1u32 }
+    let used: Vec<str> = []
+    for c in a.c0..a.c1 + 1u32 {
+        let t = e.sheet().value(a.r0, c).words().ok() ?? ""
+        if t.is_empty() { t = "Column${c - a.c0 + 1u32}" }
+        let w = t.clone()
+        let k: u64 = 2u64
+        while used.contains(w.lower()) { w = "$t$k"; k += 1u64 }
+        used.push(w.lower())
+        let look = e.sheet().look_at(a.r0, c)
+        e.c.b.sheets[n.to_u64()].put(a.r0, c, Cell { value: .Text(move w), look })
+    }
+    let names: Vec<str> = []
+    for t in e.c.b.tables { names.push(t.name.clone()) }
+    for m in e.c.b.names { names.push(m.name.clone()) }
+    e.c.b.tables.push(Table { name: free_name(names, "Table", 1u64), area: a })
+    e.choose(a)
+    let after = e.place()
+    e.c.finish("Table", here, after)
+    .Ok("")
+}
+
+/// Gives the table round the cell a row of totals, or takes it away.
+fn Editor.table_totals(mut e: Editor) -> Result<str, str> {
+    let (n, here) = (e.front(), e.place())
+    for t in 0..e.c.b.tables.len() {
+        let a = e.c.b.tables[t].area
+        if a.sheet != n || !a.has(e.row, e.col) { continue }
+        if e.c.b.tables[t].totals {
+            let _ = e.c.lines(n, true, a.r1, 1u32, false)?
+            e.c.b.tables[t].totals = false
+        } else {
+            e.c.whole()
+            if e.sheet().any(a.r1 + 1u32, a.c0, a.r1 + 1u32, a.c1) { let _ = e.c.lines(n, true, a.r1 + 1u32, 1u32, true)? }
+            let i = n.to_u64()
+            e.c.b.tables[t].area.r1 = a.r1 + 1u32
+            e.c.b.tables[t].totals = true
+            let name = e.c.b.tables[t].name.clone()
+            e.c.b.sheets[i].put(a.r1 + 1u32, a.c0, Cell { value: .Text("Total") })
+            if a.c1 > a.c0 && e.sheet().value(a.r1, a.c1) is .Num(_) { let head = e.sheet().value(a.r0, a.c1).words().ok() ?? ""; let look = e.sheet().look_at(a.r1, a.c1); e.c.b.sheets[i].put(a.r1 + 1u32, a.c1, Cell { formula: "SUBTOTAL(109,$name[$head])", look }) }
+        }
+        e.c.finish("Total row", here, here)
+        return .Ok("")
+    }
+    .Err("The chosen cell isn't in a table")
+}
+
+/// Takes out rows that are the same as one above.
+fn Editor.once_each(mut e: Editor) -> Result<str, str> {
+    let (n, here) = (e.front(), e.place())
+    let a = e.list_here()
+    let first = if e.has_heads(a) { a.r0 + 1u32 } else { a.r0 }
+    let seen: Set<str> = Set.new()
+    let keep: Vec<Vec<Cell>> = []
+    for r in first..a.r1 + 1u32 { let t = ""; let row: Vec<Cell> = []; for c in a.c0..a.c1 + 1u32 { t.push(mark_of(e.sheet().value(r, c))); t.push("\u{1}"); row.push(e.sheet().cell(r, c)) }; if seen.insert(t) { keep.push(move row) } }
+    let gone = (a.r1 + 1u32 - first).to_u64() - keep.len()
+    if gone == 0u64 { return .Ok("No row is there twice") }
+    for i in 0..(a.r1 + 1u32 - first).to_u64() { for c in a.c0..a.c1 + 1u32 { let r = first + i.to_u32(); let j = (c - a.c0).to_u64(); e.c.set(n, r, c, if i < keep.len() { keep[i][j].clone() } else { Cell {} }) } }
+    e.c.finish("Remove duplicates", here, here)
+    .Ok("$gone ${if gone == 1u64 { "row was" } else { "rows were" }} taken out")
+}
+
+fn Editor.split_up(mut e: Editor, mark: str) -> Result<str, str> {
+    let (n, here) = (e.front(), e.place())
+    let a = e.used(e.area()) ?? return .Ok("")
+    if a.c0 != a.c1 { return .Err("Choose cells of one column to split") }
+    let rows: Vec<(u32, Vec<str>)> = []
+    let most: u64 = 1u64
+    for r in a.r0..a.r1 + 1u32 { let t = e.c.b.source_of(n, r, a.c0); if t.contains(mark) { let parts = t.split(mark); most = std.num.max(most, parts.len()); rows.push((r, parts.clone())) } }
+    if rows.is_empty() { return .Err("None of these cells has that mark in it") }
+    if most > 1u64 && e.sheet().any(a.r0, a.c0 + 1u32, a.r1, a.c0 + most.to_u32() - 1u32) { return .Err("The cells to the right aren't empty") }
+    for x in rows { for j in 0..x.1.len() { if e.c.typed_cell(n, x.0, a.c0 + j.to_u32(), x.1[j].trim()) is .Ok(y) { e.c.set(n, x.0, a.c0 + j.to_u32(), move y) } } }
+    e.c.finish("Split text", here, here)
+    .Ok("")
+}
