@@ -17,7 +17,8 @@ pub struct Reel { pub on: bool = false, pub scroll: f32 = 0.0, pub glide: f32 = 
 priv const SMALL: f32 = 184.0
 priv const BETWEEN: f32 = 16.0
 
-fn State.small_size(s: State) -> (f32, f32) { let t = s.sheet(0u64); (SMALL, std.f32.round(SMALL * t.h / std.num.max(t.w, 1.0))) }
+/// By the page's own measures: those on the screen are rounded, by more or less as the size changes, and the strip would shake.
+fn State.small_size(s: State) -> (f32, f32) { let g = s.sheet(0u64).geo; (SMALL, std.f32.round(SMALL * g.page_h / std.num.max(g.page_w, 1.0))) }
 
 /// One page drawn by itself with its corner at 0, in a box so many points wide.
 priv fn State.page_ink(s: State, n: u64, wide: f32, x: f32) -> paper.Ink {
