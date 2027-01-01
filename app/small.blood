@@ -1,0 +1,193 @@
+/// The small slides of the strip. Each is drawn once, on another core, and kept as one picture, so that
+/// rolling the strip or the slides never draws their letters and shapes again.
+namespace app
+
+/// Kept pictures of slides; the longest unseen go first.
+priv const SHOTS: u64 = 96u64
+/// Photos the other core keeps small copies of before it starts over.
+priv const PHOTOS: u64 = 200u64
+/// Typing rests this long before a slide's picture is made again.
+priv const RESTS: u64 = 150000000u64
+
+/// What a small slide was made from, told by its sum.
+pub struct Shot { pub sum: u64, pub id: ui.ImageId, pub seen: u64 }
+
+pub struct Small {
+    pub shots: Vec<Shot> = []
+    /// The sum of each page looked at since anything was done.
+    pub sums: Map<u64, u64>
+    /// The latest picture each page of each document had, shown until its next one is made.
+    pub lasts: Map<u64, u64>
+    /// Outlines of letters at size 1, by face and glyph.
+    pub letters: Map<u64, Vec<Vec<paper.Pt>>>
+    /// Photos the other core has.
+    pub sent: Vec<str> = []
+    pub turn: u64 = 0u64
+    /// Every photo's number, for drawing pages with all of them.
+    pub all: Vec<u32> = []
+    /// The document last looked through for letters that need outlines, until anything is done, and whether it has any.
+    pub through: Option<u32> = Option.None, pub stretched: bool = false
+    /// What the sums were for, besides the document itself.
+    pub of: str = ""
+}
+
+pub fn Small.new() -> Small { Small { sums: Map.new(), lasts: Map.new(), letters: Map.new() } }
+
+/// A photo as it is in the file.
+pub struct Raw { pub name: str, pub key: u64, pub bytes: Vec<u8>, pub finish: doc.Finish, pub changed: bool, pub own_w: f32, pub own_h: f32 }
+
+pub struct SmallJob { pub no: u32, pub page: u64, pub sum: u64, pub leaf: paper.Leaf, pub w: u64, pub h: u64
+    /// The outlines of each run, by where its text starts.
+    pub words: Map<u64, Vec<Vec<paper.Pt>>>
+    /// Photos not sent before, and the names and keys of all the slide has.
+    pub raws: Vec<Raw>, pub has: Vec<(str, u64)>
+    /// Photos sent earlier are not needed any more.
+    pub anew: bool }
+
+pub struct SmallReply { pub no: u32, pub page: u64, pub sum: u64, pub pixels: image.Image }
+
+priv fn less_of(r: Raw) -> Option<paper.Photo> {
+    let p = image.decode(r.bytes.view_of(), image.Caps.default()) catch { _ => return .None }
+    let q = if r.changed { finished(p, r.finish, r.own_w, r.own_h) } else { move p }
+    let z = small_of(move q, 480u32)
+    .Some(paper.Photo { w: z.w, h: z.h, pixels: move z.pixels })
+}
+
+pub fn small_loop(jobs: std.sync.Channel<SmallJob>, replies: std.sync.Channel<SmallReply>) {
+    let kept: Map<str, paper.Photo> = Map.new()
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        if job.anew { kept = Map.new() }
+        for r in job.raws { if less_of(r) is .Some(p) { kept.insert(r.name.clone(), move p) } }
+        let photos: Map<u64, paper.Photo> = Map.new()
+        for h in job.has { if kept.lookup(h.0) is .Some(p) { photos.insert(h.1, paper.Photo { w: p.w, h: p.h, pixels: p.pixels.clone() }) } }
+        let px = job.leaf.pixels(job.w, job.h, photos, { r, _ => if job.words.lookup(r.from) is .Some(q) { q.clone() } else { [] } })
+        let _ = replies.send(SmallReply { no: job.no, page: job.page, sum: job.sum, pixels: image.Image { w: job.w.to_u32(), h: job.h.to_u32(), pixels: move px } })
+    }
+}
+
+priv fn State.small_name(s: State, page: u64) -> u64 { s.no.to_u64() * 1000000u64 + page }
+
+/// The small picture of a page: as it is, or as it was while a newer one is being made.
+pub fn State.small_shot(s: State, page: u64) -> Option<ui.ImageId> {
+    if s.small.sums.lookup(page) is .Some(sum) { for x in s.small.shots { if x.sum == sum { return .Some(x.id) } } }
+    let old = s.small.lasts.lookup(s.small_name(page)) ?? return .None
+    for x in s.small.shots { if x.sum == old { return .Some(x.id) } }
+    .None
+}
+
+/// A page by itself at one size, wherever the window is and however large its pages are.
+priv fn State.page_alone(mut s: State, n: u64) -> paper.Leaf {
+    let was = (s.zoom, s.scroll, s.view_w, s.view_h, s.size, s.pan)
+    // Photos are there at once: the other core reads them by itself.
+    while s.small.all.len() < s.e.d.media.len() { s.small.all.push(s.small.all.len().to_u32()) }
+    std.mem.swap(mut s.drawable, mut s.small.all)
+    s.size = 1.0
+    s.zoom = 1.0
+    s.view_w = 0.0
+    s.pan = 0.0
+    s.scroll = 0.0
+    s.scroll = s.sheet(n).y
+    let t = s.sheet(n)
+    s.view_h = t.h
+    let ink = paper.Ink.new()
+    ink.plain = true
+    ink.at = .Sheet
+    ink.shape(paper.Shape { x: t.x, y: t.y, w: t.w, h: t.h, fill: 0xffffffu32 })
+    paint_sheet(s, mut ink, n)
+    ink.recolor({ c => s.toned(c) })
+    std.mem.swap(mut s.drawable, mut s.small.all)
+    s.zoom = was.0; s.scroll = was.1; s.view_w = was.2; s.view_h = was.3; s.size = was.4; s.pan = was.5
+    paper.Leaf { ink: move ink, w: t.w / paper.SCALE, h: t.h / paper.SCALE, left: t.x, top: t.y, page: n, links: [] }
+}
+
+/// The next small slide to draw: those in view first, then those a turn of the wheel away.
+pub fn State.next_small(mut s: State, now: u64) -> Option<SmallJob> needs { std.sys.Fs } {
+    if s.kind() != 2u32 || s.show is .Some(_) || s.nav_width() == 0.0 || s.panes.section is .Results { return .None }
+    let of = "${s.no} ${s.fine} ${s.night} ${s.panes.tone} ${s.page_count()} ${s.e.edits()}"
+    if s.small.of != of { s.small.of = move of; s.small.sums = Map.new() }
+    let (a, b) = s.reel_range()
+    let pages: Vec<u64> = []
+    for i in a..b { pages.push(i) }
+    s.small.turn += 1u64
+    for x in mut s.small.shots { for i in a..b { if s.small.sums.lookup(i) == .Some(x.sum) || s.small.lasts.lookup(s.no.to_u64() * 1000000u64 + i) == .Some(x.sum) { x.seen = s.small.turn } } }
+    if !s.moving() { for k in 0..(b - a) * 3u64 { if b + k < s.page_count() { pages.push(b + k) }; if a >= k + 1u64 { pages.push(a - k - 1u64) } } }
+    let calm = !s.pressed && now > s.prefs.busy + RESTS
+    for n in pages {
+        if s.small.sums.lookup(n) is .Some(sum) { if s.has_shot(sum) { continue } }
+        // One seen before waits until nothing is being done to it.
+        if !calm && s.small_shot(n) is .Some(_) { continue }
+        let leaf = s.page_alone(n)
+        let t = s.small_size()
+        // Where pixels are large, twice as many keep it sharp at whatever part of one the strip stands.
+        let fine = if s.fine < 1.6 { s.fine * 2.0 } else { s.fine }
+        let (w, h) = ((t.0 * fine).round().to_u64(), (t.1 * fine).round().to_u64())
+        let sum = leaf.ink.sum(w * 10000u64 + s.no.to_u64())
+        s.small.sums.insert(n, sum)
+        if s.has_shot(sum) { s.small.lasts.insert(s.small_name(n), sum); continue }
+        return .Some(s.small_job(n, sum, move leaf, w, h))
+    }
+    .None
+}
+
+priv fn State.has_shot(s: State, sum: u64) -> bool { for x in s.small.shots { if x.sum == sum { return true } }; false }
+
+priv fn State.small_job(mut s: State, page: u64, sum: u64, move leaf: paper.Leaf, w: u64, h: u64) -> SmallJob needs { std.sys.Fs } {
+    let words: Map<u64, Vec<Vec<paper.Pt>>> = Map.new()
+    let raws: Vec<Raw> = []
+    let has: Vec<(str, u64)> = []
+    let anew = s.small.sent.len() > PHOTOS
+    if anew { s.small.sent.clear() }
+    for n in 0..2u64 + leaf.ink.behind.len() + leaf.ink.front.len() {
+        let l: view paper.Layer = leaf.ink.layer(n)
+        for op in l.ops { if op is .Run(r) { words.insert(r.from, s.outlines(r, leaf.ink.text[r.from..r.to])) } }
+        for p in l.pics {
+            let name = "${s.no} ${p.key()}"
+            has.push((name.clone(), p.key()))
+            if s.small.sent.contains(name) { continue }
+            s.small.sent.push(name.clone())
+            raws.push(Raw { name: move name, key: p.key(), bytes: compressed(s.e.d, p.media), finish: if p.finish == 0u32 { doc.Finish {} } else { s.e.d.finishes[p.finish.to_u64()] }, changed: p.finish != 0u32, own_w: p.own_w, own_h: p.own_h })
+        }
+    }
+    SmallJob { no: s.no, page, sum, leaf: move leaf, w, h, words: move words, raws: move raws, has: move has, anew }
+}
+
+/// A run's letters from its start on the base line. Each letter's outline is read only once.
+priv fn State.outlines(mut s: State, r: paper.Run, text: str) -> Vec<Vec<paper.Pt>> needs { std.sys.Fs } {
+    let out: Vec<Vec<paper.Pt>> = []
+    for g in layout.strokes(s.e.book, s.e.faces, if r.face == paper.PLAIN { 0u32 } else { r.face }, text) {
+        let key = g.face.to_u64() * 0x200000u64 + g.glyph.to_u64()
+        if s.small.letters.lookup(key) is .None { let _ = s.fetch([g.face]); s.small.letters.insert(key, s.letter(g.face, g.glyph)) }
+        if s.small.letters.lookup(key) is .Some(loops) { for l in loops {
+            let q: Vec<paper.Pt> = Vec.with_capacity(l.len())
+            for p in l { q.push(paper.Pt { x: (g.x + p.x) * r.size, y: (p.y - g.y) * r.size }) }
+            out.push(move q)
+        } }
+    }
+    out
+}
+
+/// Keeps a finished small slide. Returns the picture to let go of for it, if there are too many.
+pub fn State.keep_shot(mut s: State, no: u32, page: u64, sum: u64, id: ui.ImageId) -> Option<ui.ImageId> {
+    s.small.shots.push(Shot { sum, id, seen: s.small.turn })
+    s.small.lasts.insert(no.to_u64() * 1000000u64 + page, sum)
+    if s.small.shots.len() <= SHOTS { return .None }
+    let k: u64 = 0u64
+    for i in 0..s.small.shots.len() { if s.small.shots[i].seen < s.small.shots[k].seen { k = i } }
+    let gone = s.small.shots.remove(k) catch { _ => return .None }
+    .Some(gone.id)
+}
+
+test "a page's sum tells what is on it, not where its letters were kept" {
+    let a = paper.Ink.new()
+    a.run("one", 0u32, 10.0, 1.0, 2.0, 30.0, 0u32)
+    let b = paper.Ink.new()
+    b.run("one", 0u32, 10.0, 1.0, 2.0, 30.0, 0u32)
+    assert a.sum(1u64) == b.sum(1u64)
+    assert a.sum(1u64) != a.sum(2u64)
+    b.recolor({ _ => 0xffu32 })
+    assert a.sum(1u64) != b.sum(1u64)
+    let c = paper.Ink.new()
+    c.run("two", 0u32, 10.0, 1.0, 2.0, 30.0, 0u32)
+    assert a.sum(1u64) != c.sum(1u64)
+}

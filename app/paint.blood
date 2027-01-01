@@ -249,7 +249,7 @@ priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run) {
 }
 
 /// The color of the page itself.
-priv fn State.paper_color(s: State) -> u32 { s.toned(if s.e.d.page_color & doc.COLOR_SET != 0u32 { s.e.d.page_color & 0xffffffu32 } else { 0xffffffu32 }) }
+fn State.paper_color(s: State) -> u32 { s.toned(if s.e.d.page_color & doc.COLOR_SET != 0u32 { s.e.d.page_color & 0xffffffu32 } else { 0xffffffu32 }) }
 
 /// The next of the sizes letters are kept in, each a quarter larger than the one before.
 priv fn rung(size: f32) -> f32 { std.f32.exp(std.f32.ceil(std.f32.ln(std.num.max(size, 1.0)) / 0.2231435 - 0.001) * 0.2231435) }

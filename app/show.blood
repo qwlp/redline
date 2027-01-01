@@ -10,14 +10,14 @@ pub struct Showing { pub at: u64, pub was: Option<u64> = Option.None, pub since:
     pub filled: bool = false, pub zoom: f32 = 1.0, pub scroll: f32 = 0.0 }
 
 /// A slide being dragged along the strip, and whether the strip is what keys go to.
-pub struct Reel { pub on: bool = false, pub scroll: f32 = 0.0, pub held: Option<u64> = Option.None, pub over: u64 = 0u64, pub seen: u64 = 0u64
+pub struct Reel { pub on: bool = false, pub scroll: f32 = 0.0, pub glide: f32 = 0.0, pub speed: f32 = 0.0, pub pull: f32 = 0.021, pub held: Option<u64> = Option.None, pub over: u64 = 0u64, pub seen: u64 = 0u64
     /// The size at which slides were last made to fit, which goes on until another is chosen; 0 wants it.
     pub fits: f32 = 0.0 }
 
 priv const SMALL: f32 = 176.0
 priv const BETWEEN: f32 = 14.0
 
-priv fn State.small_size(s: State) -> (f32, f32) { let t = s.sheet(0u64); (SMALL, std.f32.round(SMALL * t.h / std.num.max(t.w, 1.0))) }
+fn State.small_size(s: State) -> (f32, f32) { let t = s.sheet(0u64); (SMALL, std.f32.round(SMALL * t.h / std.num.max(t.w, 1.0))) }
 
 /// One page drawn by itself with its corner at 0, in a box so many points wide.
 priv fn State.page_ink(s: State, n: u64, wide: f32, x: f32) -> paper.Ink {
@@ -43,7 +43,7 @@ fn show_all(s: State, mut v: ui.View<Msg>, ink: paper.Ink) {
 pub fn State.reel_tall(s: State) -> f32 { std.num.max(s.view_h - 134.0, 60.0) }
 
 /// The slides whose small pictures are in view.
-priv fn State.reel_range(s: State) -> (u64, u64) {
+fn State.reel_range(s: State) -> (u64, u64) {
     let step = s.small_size().1 + BETWEEN
     let first = std.num.max(s.reel.scroll / step, 0.0).to_u64()
     (first, std.num.min(first + (s.reel_tall() / step).to_u64() + 2u64, s.page_count()))
@@ -54,9 +54,6 @@ pub fn State.small_pages(s: State) -> Vec<paper.Ink> {
     let out: Vec<paper.Ink> = []
     if s.kind() != 2u32 { return out }
     if s.show is .Some(w) { if w.at < s.page_count() { out.push(s.page_ink(w.at, s.view_w, 0.0)) }; if w.at + 1u64 < s.page_count() { out.push(s.page_ink(w.at + 1u64, s.view_w, 0.0)) }; return out }
-    if s.nav_width() == 0.0 || s.panes.section is .Results { return out }
-    let (a, b) = s.reel_range()
-    for i in a..b { out.push(s.page_ink(i, SMALL, 0.0)) }
     out
 }
 
@@ -87,7 +84,8 @@ pub fn reel(s: State, mut v: ui.View<Msg>, room: f32, tall: f32) {
         let hold = v.open_row_at("slot", i, ui.Box { align: .End, justify: .End, ..ui.Box.fixed(left + w, top + h) })
         let page = v.style(ui.Style { clip_children: true, opacity: if s.e.d.slides[s.e.slide_info(i)].hidden { 0.45 } else { 1.0 } })
         let p = v.open_stack("page", ui.Box { style: page, ..ui.Box.fixed(w, h) })
-        show_all(s, mut v, s.page_ink(i, w, 0.0))
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, h), fill: rgb(s.paper_color()), radius: 0.0, border_w: 0.0, border_color: rgb(0u32) })
+        if s.small_shot(i) is .Some(id) { v.image("i", ui.Size { w, h }, id) }
         v.end(move p)
         v.end(move hold)
     }
@@ -118,7 +116,12 @@ pub fn State.work_reel(mut s: State, what: u32, y: f32) {
         0u32 | 4u32 => { s.reel.on = true; s.to_page(n); if what == 0u32 { s.reel.held = .Some(n); s.reel.over = n } }
         1u32 => s.reel.over = n
         2u32 => if s.reel.held is .Some(from) { s.reel.held = .None; if n != from { let r = s.e.run("slide.move", engine.Args.none().with("to", "${n + 1u64}")); s.status = match r { .Ok(m) => m, .Err(m) => m }; s.to_page(n) } }
-        _ => s.reel.scroll = std.num.clamp(s.reel.scroll - y, 0.0, s.reel_most())
+        _ => {
+            let notch = (y / 36.0).round() == y / 36.0
+            s.reel.pull = if notch { 0.021 } else { 0.06 }
+            s.reel.glide += if notch { y * 2.6 } else { y }
+            s.move_reel(4.0)
+        }
     }
 }
 
@@ -131,8 +134,20 @@ pub fn State.follow_reel(mut s: State) {
     s.reel.seen = here
     let step = s.small_size().1 + BETWEEN
     let top = here.to_f64().to_f32() * step
-    if top < s.reel.scroll { s.reel.scroll = top } else if top + step > s.reel.scroll + s.reel_tall() { s.reel.scroll = top + step - s.reel_tall() }
-    s.reel.scroll = std.num.clamp(s.reel.scroll, 0.0, s.reel_most())
+    let end = s.reel.scroll + s.reel.glide
+    let to = std.num.clamp(if top < end { top } else if top + step > end + s.reel_tall() { top + step - s.reel_tall() } else { end }, 0.0, s.reel_most())
+    if s.glides() && !s.still { s.reel.pull = 0.021; s.reel.glide = to - s.reel.scroll } else { s.reel.scroll = to; s.reel.glide = 0.0; s.reel.speed = 0.0 }
+}
+
+/// Lets the strip glide on, as the pages do.
+pub fn State.move_reel(mut s: State, ms: f32) {
+    if s.reel.glide == 0.0 { return }
+    let (left, speed) = spring(s.reel.glide, s.reel.speed, s.reel.pull, ms)
+    if std.f32.abs(left) < 0.4 && std.f32.abs(speed) < 0.03 { left = 0.0; speed = 0.0 }
+    let to = s.reel.scroll + s.reel.glide - left
+    s.reel.scroll = std.num.clamp(to, 0.0, s.reel_most())
+    s.reel.glide = if s.reel.scroll == to { left } else { 0.0 }
+    s.reel.speed = if s.reel.scroll == to { speed } else { 0.0 }
 }
 
 /// Brings a slide before the eyes with nothing on it chosen.

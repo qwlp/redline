@@ -328,7 +328,7 @@ pub fn pictures_of(mut s: State, dpi: f32, only: Option<u64>) -> Result<Vec<imag
 }
 
 /// A letter's outline at size 1.
-priv fn State.letter(s: State, slot: u32, glyph: u32) -> Vec<Vec<paper.Pt>> {
+fn State.letter(s: State, slot: u32, glyph: u32) -> Vec<Vec<paper.Pt>> {
     let face: view font.Face = s.e.book.faces[slot.to_u64()]
     let .Some(data) = s.files.lookup(slot) else { return [] }
     let loops = font.outline(data.view_of(), face.index, glyph) catch { _ => [] }

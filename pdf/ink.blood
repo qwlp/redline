@@ -151,6 +151,39 @@ priv fn rise_layer(mut l: Layer, by: f32) {
     l.ops = move ops
 }
 
+/// Gives every shape and letter the color `f` makes of its own.
+pub fn Ink.recolor(mut i: Ink, f: (u32) -> u32) {
+    recolor_layer(mut i.sheet, f)
+    recolor_layer(mut i.body, f)
+    for l in mut i.behind { recolor_layer(mut l, f) }
+    for l in mut i.front { recolor_layer(mut l, f) }
+}
+
+priv fn recolor_layer(mut l: Layer, f: (u32) -> u32) {
+    for i in 0..l.ops.len() {
+        let op = l.ops[i]
+        l.ops[i] = match op { .Shape(s) => .Shape(Shape { fill: if s.alpha < 1.0 { s.fill } else { f(s.fill) }, border: f(s.border), ..s }), .Run(r) => .Run(Run { color: f(r.color), ..r }) }
+    }
+}
+
+/// Tells pages that look different apart.
+pub fn Ink.sum(i: Ink, seed: u64) -> u64 {
+    let k = stir(1469598103934665603u64, seed)
+    for at in 0..i.text.len() { k = stir(k, i.text.byte(at).to_u64()) }
+    for n in 0..2u64 + i.behind.len() + i.front.len() {
+        let l: view Layer = i.layer(n)
+        k = stir(k, 7u64)
+        for a in l.arts { k = stir(stir(stir(k, a.key(a.shown)), bits(a.x)), bits(a.y)) }
+        for a in l.late { k = stir(stir(stir(k, a.key(a.shown)), bits(a.x)), bits(a.y)) }
+        for p in l.pics { k = stir(k, p.key()); for v in [p.x, p.y, p.w, p.h] { k = stir(k, bits(v)) } }
+        for op in l.ops { match op {
+            .Shape(s) => { k = stir(stir(k, s.fill.to_u64()), s.border.to_u64()); for v in [s.x, s.y, s.w, s.h, s.radius, s.border_w, s.alpha] { k = stir(k, bits(v)) } }
+            .Run(r) => { k = stir(stir(stir(k, r.from), r.face.to_u64() * 4u64 + r.turn.to_u64()), r.color.to_u64()); for v in [r.size, r.x, r.base] { k = stir(k, bits(v)) } }
+        } }
+    }
+    k
+}
+
 /// How much a layer held at some moment, so that what came after can be changed.
 @derive(Copy)
 pub struct Mark { layer: u64, arts: u64, pics: u64, ops: u64, late: u64, spots: u64 }

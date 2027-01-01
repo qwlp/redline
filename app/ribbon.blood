@@ -227,6 +227,8 @@ pub fn State.use_pane(mut s: State, low: bool) {
 
 pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost, std.sys.Clock } {
     s.prefs.busy = std.sys.Clock.now()
+    // Whatever else is done may change what the slides look like.
+    if !(m is .Wheel { .. } | .Reel { what: 1u32, .. } | .Reel { what: 3u32, .. } | .Over { .. } | .Near { .. } | .Hush { .. }) { s.small.sums = Map.new(); s.small.through = .None }
     let quiet = m_quiet(s)
     // Anything done elsewhere closes the menu.
     if m is .Do { .. } | .Tab { .. } | .Drop { .. } | .Wheel { .. } | .Text { .. } { s.touch.menu = [] }

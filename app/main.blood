@@ -6,23 +6,31 @@ pub fn main() -> u8 {
         let jobs = std.sync.Channel.new<Request>(1u64)
         let replies = std.sync.Channel.new<Reply>(1u64)
         let errands = std.sync.Channel.new<Errand>(1u64)
+        let slides = std.sync.Channel.new<SmallJob>(1u64)
+        let shots = std.sync.Channel.new<SmallReply>(1u64)
         let fetched = std.sync.Channel.new<Fetched>(1u64)
         let code = scope {
             let worker = fork { render_loop(jobs, replies) }
+            let painter = fork { small_loop(slides, shots) }
             let porter = fork { fetch_loop(errands, fetched) }
-            let result = start(jobs, replies, errands, fetched)
+            let result = start(jobs, replies, errands, fetched, slides, shots)
             let _ = Early.settle()
             std.sync.Channel.close(jobs)
             std.sync.Channel.close(replies)
             std.sync.Channel.close(errands)
+            std.sync.Channel.close(slides)
+            std.sync.Channel.close(shots)
             std.sync.Channel.close(fetched)
             std.tasks.Task.join_ok(move worker)
             std.tasks.Task.join_ok(move porter)
+            std.tasks.Task.join_ok(move painter)
             result
         }
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move replies)
         std.sync.Channel.release(move errands)
+        std.sync.Channel.release(move slides)
+        std.sync.Channel.release(move shots)
         std.sync.Channel.release(move fetched)
         code
     }
@@ -113,7 +121,7 @@ pub fn sealed(d: doc.Document, move plain: Vec<u8>) -> Vec<u8> needs { std.sys.R
     box.lock(plain, d.secret, r)
 }
 
-priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>, errands: std.sync.Channel<Errand>, fetched: std.sync.Channel<Fetched>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, std.tasks.Tasks } {
+priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>, errands: std.sync.Channel<Errand>, fetched: std.sync.Channel<Fetched>, slides: std.sync.Channel<SmallJob>, shots: std.sync.Channel<SmallReply>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, std.tasks.Tasks } {
     let args = std.os.args()
     if about_itself(args) is .Some(code) { return code }
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
@@ -212,6 +220,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
     let bell: Option<ui.FdWake> = .None
     let front = false
     let pending = false
+    let painting = false
     let beside_waiting = false
     let seen = s.no
     // A file opened on another core, until it is shown.
@@ -228,7 +237,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             s.row.h = info.h
             let was = (s.view_w, s.view_h, s.fine)
             s.measure(info.w, info.h)
-            s.fine = std.num.clamp(info.scale, 1.0, 4.0)
+            s.fine = std.num.clamp(info.scale * s.size, 1.0, 6.0)
             s.settle_cells()
             if s.settle_hits() { r.invalidate(ui.app.MAIN) }
             // What was drawn for the window's old size is wrong now.
@@ -359,9 +368,10 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
         let quill = s.quill_step(now)
         if quill.0 { r.invalidate(ui.app.MAIN) }
         s.glided = now
-        let wait = if s.moving() || s.skin_u < 1.0 { 1u64 } else if now < s.prefs.busy + 160000000u64 { 170u64 } else if rest { 30u64 } else if s.prefs.get("theme") == "desktop" { 1600u64 } else if waits_too { 700u64 } else if s.e.changed { 5000u64 } else { 60000u64 }
+        // The screen itself holds each frame back until its turn.
+        let wait = if s.moving() { 0u64 } else if s.skin_u < 1.0 { 1u64 } else if now < s.prefs.busy + 160000000u64 { 170u64 } else if rest { 30u64 } else if s.prefs.get("theme") == "desktop" { 1600u64 } else if waits_too { 700u64 } else if s.e.changed { 5000u64 } else { 60000u64 }
         r.set_idle_wait_ms(std.num.min(if s.opening.is_empty() { wait } else { std.num.min(wait, 15u64) }, quill.1))
-        if s.refont { s.refont = false; fonts = 1u64; s.typed.push(if s.cells.on { book_text(s.cells.e.c.b) } else { all_text(s.e.d) }); s.settle_cells(); s.e.relayout() }
+        if s.refont { s.refont = false; s.small.through = .None; s.small.sums = Map.new(); s.small.letters = Map.new(); fonts = 1u64; s.typed.push(if s.cells.on { book_text(s.cells.e.c.b) } else { all_text(s.e.d) }); s.settle_cells(); s.e.relayout() }
         if s.e.d.fonts.len() > fonts {
             for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             fonts = s.e.d.fonts.len()
@@ -402,11 +412,18 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
                 else { s.ready = here }
             }
         }
+        if painting && shots.try_recv() is .Ok(x) {
+            painting = false
+            let id = ui.ImageId.none()
+            let _ = r.with_window(ui.app.MAIN) { mut w => { id = w.upload_image(x.pixels.pixels.view_of(), x.pixels.w.to_u64(), x.pixels.h.to_u64()); if s.keep_shot(x.no, x.page, x.sum, id) is .Some(old) { if !old.is_none() { w.release_image(old) } } } }
+            r.invalidate(ui.app.MAIN)
+        }
+        if !painting { if move s.next_small(now) is .Some(job) { painting = slides.send(move job) is .Ok(()) } }
         if !s.reveals.is_empty() {
             while !s.reveals.is_empty() && now >= s.reveals[0u64].1 + REVEAL_NS { let _ = s.reveals.remove(0u64) catch { _ => break } }
             r.invalidate(ui.app.MAIN)
             r.set_idle_wait_ms(1u64)
-        } else if pending && !s.moving() { r.set_idle_wait_ms(6u64) }
+        } else if (pending || painting) && !s.moving() { r.set_idle_wait_ms(6u64) }
         if redraw { s.ink_beside(); r.invalidate(ui.app.MAIN) }
         // A picture of the screen waits until this window's own dialog is off it.
         let waits = if s.want is .Some(q) { q.0 == "insert.screenshot" && (shoot_at == 0u64 || now < shoot_at) } else { false }
@@ -590,9 +607,12 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
 }
 
 priv fn request_visible(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, jobs: std.sync.Channel<Request>) -> bool needs { std.sys.Host, ui.WindowHost } {
-    let stretched = s.stretches()
+    // Going through a large file for every frame would slow down rolling it.
+    let anew = s.small.through != .Some(s.no)
+    if anew { s.small.through = .Some(s.no); s.small.stretched = s.stretches() }
+    let stretched = s.small.stretched
     if stretched { let w = view_ink(s).wants; if s.fetch(w) { r.invalidate(ui.app.MAIN) } }
-    if s.e.d.drawings.len() > 1u64 || stretched { s.load_outlines() }
+    if anew && (s.e.d.drawings.len() > 1u64 || stretched) { s.load_outlines() }
     if move s.next_image(stretched) is .Some(job) { return jobs.send(move job) is .Ok(()) }
     false
 }
@@ -863,7 +883,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        emacs: Emacs.new(), story_page: 0u64, pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), row: Strip.new(), no: 0u32, count: 0u32, cells: Cells.new(), asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, pieces: [], put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
+        emacs: Emacs.new(), story_page: 0u64, small: Small.new(), pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), row: Strip.new(), no: 0u32, count: 0u32, cells: Cells.new(), asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, pieces: [], put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
         ready: (0.0, 0.0, 0u64), scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), plan: plan_of(all_commands()) }, page: Page.new(), quill: Quill.new(), finder: Finder.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, jump: Jump.new(), past: Past.new(), marks: false, dark: false
         skin: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), skin_from: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), skin_to: skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), wishes: [], setup: Setup.new(), tally: Tally.new()
@@ -952,4 +972,20 @@ test "zoom keeps a point on the page steady and settles at the requested scale" 
     s.still = true
     s.zoom_at(1.0, 300.0, 210.0)
     assert s.zoom == 1.0 && !s.moving()
+}
+
+test "the strip of slides rolls the way the wheel turns, glides to its end and stays within it" {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let s = new_state(engine.Editor.new(doc.Document.blank(), move book, layout.Faces.new()))
+    s.e.relayout()
+    s.view_h = 200.0
+    assert s.reel_most() > 100.0
+    s.work_reel(3u32, 36.0)
+    assert s.moving() && s.reel.scroll > 0.0 && s.reel.scroll < 93.0
+    for _ in 0..200u64 { s.move_on(8.0) }
+    assert !s.moving() && std.f32.abs(s.reel.scroll - 93.6) < 0.5
+    s.work_reel(3u32, -3600.0)
+    for _ in 0..200u64 { s.move_on(8.0) }
+    assert !s.moving() && s.reel.scroll == 0.0
 }

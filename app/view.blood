@@ -135,6 +135,7 @@ pub struct State {
     /// A presentation being shown, and its strip of slides.
     pub show: Option<Showing> = Option.None
     pub reel: Reel = Reel {}
+    pub small: Small
     pub scroll: f32
     pub zoom: f32
     /// Pages area in window points, as last drawn.
