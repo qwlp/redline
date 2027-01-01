@@ -1,16 +1,16 @@
 /// A command's settings, each with the control that suits it.
 namespace app
 
-priv const ROOM: f32 = 400.0
+priv const ROOM: f32 = SAYS
 
 pub fn ask_form(s: State, mut v: ui.View<Msg>) {
     let f: view Form = s.form
     let id: view str = f.command.id
-    s.dialog(mut v, "form", f.command.label, .Close) { mut v =>
+    s.dialog(mut v, "form", f.command.label, .Close, { mut v =>
         v.key(.Enter, ui.Mods {}, .Submit)
         let name = v.style(ui.Style { color: .Some(s.ink()), font: ui.Font.sized(13.0, THIN) })
         let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(12.0, THIN) })
-        let own = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 7.0, bg: .Some(s.well()), color: .Some(s.ink()), border_w: 1.0, border: .Some(s.hair()), font: ui.Font.sized(13.0, THIN) })
+        let own = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 5.0, bg: .Some(s.well()), color: .Some(s.ink()), border_w: 1.0, border: .Some(s.hair()), font: ui.Font.sized(13.0, THIN) })
         // Long ones scroll rather than leave the window.
         for i in 0..f.command.fields.len() {
             let x: view engine.Field = f.command.fields[i]
@@ -26,8 +26,8 @@ pub fn ask_form(s: State, mut v: ui.View<Msg>) {
             }
             if x.kind == "n" {
                 v.row(key, ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, gap: 4.0 }) { mut v =>
-                    let g = v.open_stack("label", ui.Box.fixed(238.0, 30.0))
-                    words(mut v, x.label, 0.0, 0.0, 238.0, 30.0, 13.0, s.ink(), THIN, .Left)
+                    let g = v.open_stack("label", ui.Box.fixed(250.0, 30.0))
+                    words(mut v, x.label, 0.0, 0.0, 250.0, 30.0, 13.0, s.ink(), THIN, .Left)
                     v.end(move g)
                     stepper(s, mut v, "less", "−", .Pick { ix: i, value: stepped(now.clone(), -1.0) })
                     v.text_field("value", "", f.values[i], .{ style: own }, { move e => .Change { ix: i, edit: move e } })
@@ -53,12 +53,11 @@ pub fn ask_form(s: State, mut v: ui.View<Msg>) {
             }
         }
         if !f.error.is_empty() { let bad = v.style(ui.Style { color: .Some(rgb(if s.dark { 0xff9a8au32 } else { 0xb3261eu32 })), font: ui.Font.sized(13.0, THIN) }); v.text("error", f.error, bad) }
-        v.row("buttons", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
-            v.spacer("gap", .Fill, .Fixed { pt: 0.0 })
-            s.answer(mut v, "cancel", "Cancel", false, .Close)
-            s.answer(mut v, "ok", if id.starts_with("insert.") { "Insert" } else if id.starts_with("edit.find") || id == "edit.advancedFind" { "Find" } else if id == "edit.goto" { "Go" } else if id.starts_with("edit.replace") { "Replace" } else { "Apply" }, true, .Submit)
-        }
-    }
+    }, { mut v =>
+        v.spacer("gap", .Fill, .Fixed { pt: 0.0 })
+        s.answer(mut v, "cancel", "Cancel", false, .Close)
+        s.answer(mut v, "ok", if id.starts_with("insert.") { "Insert" } else if id.starts_with("edit.find") || id == "edit.advancedFind" { "Find" } else if id == "edit.goto" { "Go" } else if id.starts_with("edit.replace") { "Replace" } else { "Apply" }, true, .Submit)
+    })
 }
 
 /// A number one step up or down; an empty one starts from nothing.
@@ -71,7 +70,7 @@ priv fn stepped(t: str, by: f64) -> str {
 }
 
 priv fn stepper(s: State, mut v: ui.View<Msg>, key: str, sign: str, move msg: Msg) {
-    let st = v.style(ui.Style { radius: 7.0, bg: .Some(s.card()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()), animate: true })
+    let st = v.style(ui.Style { radius: 5.0, bg: .Some(s.card()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()), animate: true })
     let g = v.open_stack(key, ui.Box { style: st, ..ui.Box.fixed(30.0, 30.0) })
     words(mut v, sign, 0.0, 0.0, 30.0, 29.0, 16.0, s.ink(), THIN, .Center)
     v.end(move g)

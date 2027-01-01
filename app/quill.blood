@@ -180,27 +180,24 @@ pub fn State.roll_to(mut s: State, by: f32) {
 pub fn leave_box(s: State, mut v: ui.View<Msg>) {
     let own = !s.e.path.is_empty()
     let name = s.title_at(s.no).replace(" *", "")
-    s.dialog(mut v, "leave", "", .Part { how: "stay" }) { mut v =>
-        let g = v.open_stack("what", ui.Box.fixed(400.0, 56.0))
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 2.0, 50.0, 50.0), fill: s.tint(), radius: 12.0 })
-        s.glyph(mut v, s.icon("=document"), 12.0, 14.0, 26.0, s.accent())
-        words(mut v, "Save your changes?", 66.0, 2.0, 334.0, 26.0, 17.0, s.ink(), STRONG, .Left)
-        let t = squeezed(mut v, name, 13.0, 330.0)
-        words(mut v, t, 66.0, 29.0, 334.0, 20.0, 13.0, s.quiet(), THIN, .Left)
+    let kind = s.kind()
+    s.dialog(mut v, "leave", "", .Part { how: "stay" }, { mut v =>
+        let g = v.open_stack("what", ui.Box.fixed(SAYS, 48.0))
+        words(mut v, "Save your changes?", 62.0, 0.0, SAYS - 62.0, 27.0, 18.0, s.ink(), STRONG, .Left)
+        let t = squeezed(mut v, name, 13.0, SAYS - 66.0)
+        words(mut v, t, 62.0, 27.0, SAYS - 62.0, 20.0, 13.0, s.quiet(), THIN, .Left)
+        s.kind_mark(mut v, kind.to_u64(), 2u64, 0.0, 1.0)
         v.end(move g)
-        let q = v.open_stack("why", ui.Box.fixed(400.0, 20.0))
-        words(mut v, if own { "Without saving, everything since the last save is lost." } else { "This document has never been saved. Without saving, it is lost." }, 0.0, 0.0, 400.0, 20.0, 13.0, s.ink(), THIN, .Left)
+        let q = v.open_stack("why", ui.Box.fixed(SAYS, 20.0))
+        words(mut v, if own { "Without saving, everything since the last save is lost." } else { "This has never been saved. Without saving, it is lost." }, 0.0, 0.0, SAYS, 20.0, 13.5, s.ink(), THIN, .Left)
         v.end(move q)
-        v.row("answers", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            let red = rgb(readable(0xd93025u32, s.skin.surface, 4.5))
-            let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0), radius: 7.0, font: ui.Font.sized(13.0, FIRM), color: .Some(red), bg: .Some(s.card()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()), animate: true })
-            v.button_styled("drop", "Don't save", st, .Part { how: "drop" })
-            v.spacer("gap", .Fill, .Fixed { pt: 0.0 })
-            s.answer(mut v, "stay", "Cancel", false, .Part { how: "stay" })
-            s.answer(mut v, "save", if own { "Save" } else { "Save as..." }, true, .Part { how: "save" })
-        }
         v.key(.Enter, ui.Mods {}, .Part { how: "save" })
-    }
+    }, { mut v =>
+        s.risky(mut v, "drop", "Don't save", .Part { how: "drop" })
+        v.spacer("gap", .Fill, .Fixed { pt: 0.0 })
+        s.answer(mut v, "stay", "Cancel", false, .Part { how: "stay" })
+        s.answer(mut v, "save", if own { "Save" } else { "Save as..." }, true, .Part { how: "save" })
+    })
 }
 
 /// A file's name in the room there is, with its middle left out where it must be.

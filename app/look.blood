@@ -155,9 +155,12 @@ pub fn first_large(t: str) -> str {
     "${t[0u64..n].upper()}${t[n..t.len()]}"
 }
 
-/// Something asked over the pages; clicking beside it or Escape sends `out`.
-pub fn State.dialog(s: State, mut v: ui.View<Msg>, key: str, title: str, move out: Msg, body: |mut ui.View<Msg>| -> ()) {
-    let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.42 } else { 0.2 })), fade_enter: true, fade_exit: true })
+/// The room in a dialog between its sides.
+pub const SAYS: f32 = 412.0
+
+/// Something asked over the pages, with its answers in a band along the bottom; clicking beside it or Escape sends `out`.
+pub fn State.dialog(s: State, mut v: ui.View<Msg>, key: str, title: str, move out: Msg, body: |mut ui.View<Msg>| -> (), foot: |mut ui.View<Msg>| -> ()) {
+    let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if s.dark { 0.5 } else { 0.26 })), fade_enter: true, fade_exit: true })
     v.stack(key, ui.Box { style: veil, w: .Fill, h: .Fill }) { mut v =>
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
         v.rect("backdrop", ui.Box { style: clear, w: .Fill, h: .Fill })
@@ -167,13 +170,22 @@ pub fn State.dialog(s: State, mut v: ui.View<Msg>, key: str, title: str, move ou
             v.spacer("top", .Fixed { pt: 0.0 }, .Fill)
             v.row("middle", ui.Box { h: .Hug }) { mut v =>
                 v.spacer("left", .Fill, .Fixed { pt: 0.0 })
-                let st = v.style(ui.Style { blocks_input: true, pad: ui.Insets.all(22.0), fade_enter: true, enter_dy: 14.0, ..s.glass(20.0) })
-                v.col("panel", ui.Box { style: st, w: .Fixed { pt: 440.0 }, h: .Hug, gap: 14.0 }) { mut v =>
+                let st = v.style(ui.Style {
+                    overlay: true, blocks_input: true, clip_children: true, radius: 10.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.hair())
+                    shadow_blur: 36.0, shadow_dy: 14.0, shadow_alpha: if s.dark { 0.5 } else { 0.24 }, fade_enter: true, enter_dy: 10.0
+                })
+                v.col("panel", ui.Box { style: st, w: .Fixed { pt: SAYS + 48.0 }, h: .Hug }) { mut v =>
                     v.describe_dialog()
                     v.key(.Escape, ui.Mods {}, out.clone())
-                    let big = v.style(ui.Style { font: ui.Font.sized(16.0, STRONG), color: .Some(s.ink()) })
-                    if !title.is_empty() { v.text("title", title, big) }
-                    body(mut v)
+                    v.col("says", ui.Box { h: .Hug, gap: 14.0, pad: ui.Insets { left: 24.0, top: 22.0, right: 24.0, bottom: 24.0 } }) { mut v =>
+                        let big = v.style(ui.Style { font: ui.Font.sized(18.0, STRONG), color: .Some(s.ink()) })
+                        if !title.is_empty() { v.text("title", title, big) }
+                        body(mut v)
+                    }
+                    let line = v.style(ui.Style { bg: .Some(s.hair()) })
+                    v.rect("line", ui.Box { style: line, w: .Fill, h: .Fixed { pt: 1.0 } })
+                    let band = v.style(ui.Style { bg: .Some(s.chrome()) })
+                    v.row("foot", ui.Box { style: band, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(24.0, 16.0) }) { mut v => foot(mut v) }
                 }
                 v.spacer("right", .Fill, .Fixed { pt: 0.0 })
             }
@@ -182,13 +194,20 @@ pub fn State.dialog(s: State, mut v: ui.View<Msg>, key: str, title: str, move ou
     }
 }
 
-/// A button of a dialog; the first one is filled.
-pub fn State.answer(s: State, mut v: ui.View<Msg>, key: str, label: str, first: bool, move msg: Msg) {
+/// A button of a dialog, never narrower than the others; the first one is filled.
+pub fn State.answer(s: State, mut v: ui.View<Msg>, key: str, label: str, first: bool, move msg: Msg) { s.reply(mut v, key, label, if first { rgb(s.skin.on_fill) } else { s.ink() }, first, move msg) }
+
+/// The same for one that loses something.
+pub fn State.risky(s: State, mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) { s.reply(mut v, key, label, rgb(readable(0xd13438u32, s.skin.surface, 4.5)), false, move msg) }
+
+priv fn State.reply(s: State, mut v: ui.View<Msg>, key: str, label: str, color: ui.Color, first: bool, move msg: Msg) {
+    let side = std.num.max((92.0 - v.measure_text(label, ui.Font.sized(13.0, FIRM))) / 2.0, 16.0)
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(18.0, 8.0), radius: 10.0, font: ui.Font.sized(13.0, FIRM), border_w: 1.0
-        border: .Some(if first { rgb(s.skin.fill) } else { s.hair() })
-        color: .Some(if first { rgb(s.skin.on_fill) } else { s.ink() }), bg: .Some(if first { rgb(s.skin.fill) } else { s.card() })
-        hover_bg: .Some(if first { rgb(blend(s.skin.fill, 0x000000u32, 0.14)) } else { s.over() }), pressed_bg: .Some(if first { rgb(blend(s.skin.fill, 0x000000u32, 0.28)) } else { s.press() })
+        pad: ui.Insets.xy(side, 7.0), radius: 5.0, font: ui.Font.sized(13.0, FIRM), border_w: 1.0
+        border: .Some(if first { rgb(s.skin.fill) } else { rgb(blend(s.skin.surface, s.skin.ink, 0.2)) })
+        color: .Some(color), bg: .Some(if first { rgb(s.skin.fill) } else { s.surface() })
+        hover_bg: .Some(if first { rgb(blend(s.skin.fill, 0x000000u32, 0.14)) } else { rgb(blend(s.skin.surface, s.skin.ink, 0.07)) })
+        pressed_bg: .Some(if first { rgb(blend(s.skin.fill, 0x000000u32, 0.28)) } else { rgb(blend(s.skin.surface, s.skin.ink, 0.13)) }), animate: true
     })
     v.button_styled(key, label, st, move msg)
 }

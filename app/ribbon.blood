@@ -157,13 +157,16 @@ pub fn forms(s: State, mut v: ui.View<Msg>) {
     }
     if !s.report.is_empty() {
         let lines = s.report.split("\n")
-        s.dialog(mut v, "report", lines[0u64], .CloseReport) { mut v =>
+        s.dialog(mut v, "report", lines[0u64], .CloseReport, { mut v =>
             v.scroll("list", ui.Box { h: .Fixed { pt: std.num.clamp(lines.len().to_f32() * 22.0, 60.0, 380.0) } }) { mut v =>
                 let st = v.style(ui.Style { color: .Some(s.ink()), font: ui.Font.sized(13.0, THIN) })
                 for i in 1..std.num.min(lines.len(), 201u64) { v.text("l$i", if lines[i].is_empty() { " " } else { lines[i].clone() }, st) }
             }
-            s.answer(mut v, "close", "Close", false, .CloseReport)
-        }
+            v.key(.Enter, ui.Mods {}, .CloseReport)
+        }, { mut v =>
+            v.spacer("gap", .Fill, .Fixed { pt: 0.0 })
+            s.answer(mut v, "close", "Close", true, .CloseReport)
+        })
         return
     }
     if s.hunting { if s.jump.on { jump_box(s, mut v) } else { palette(s, mut v) }; return }
