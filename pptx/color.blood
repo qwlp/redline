@@ -169,7 +169,7 @@ fn Palette.middle(p: Palette, raw: str) -> Option<(u32, f64)> {
 fn kids(raw: str) -> Vec<(str, str)> { if raw.is_empty() { [] } else { (try docx.children(raw)).ok() ?? [] } }
 
 /// The first child with a name, by its plain name.
-fn kid(raw: str, name: str) -> str { for k in kids(raw) { if k.0 == name { return k.1.clone() } }; "" }
+fn kid(raw: str, name: str) -> str { (try docx.child(raw, name)).ok() ?? "" }
 
 /// One of the theme's colors by the name slides use, as letters.
 fn Palette.named(p: Palette, name: str, usual: u32) -> str { let c = p.slots.lookup(p.names.lookup(name) ?? name.clone()) ?? usual; hex6(c) }

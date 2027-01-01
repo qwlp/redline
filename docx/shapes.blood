@@ -10,7 +10,11 @@ priv const MC: str = "http://schemas.openxmlformats.org/markup-compatibility/200
 /// The first child of an element with a name, or nothing.
 pub fn child(raw: str, name: str) -> str fails { Error } {
     if raw.is_empty() { return "" }
-    for e in children(raw)? { if e.0 == name { return e.1.clone() } }
+    let whole: [u8] = raw
+    let w = Walk.over(whole)
+    while w.next(whole) is .Some(s) { if w.is_named(whole, s, name) { return raw[s.from..s.to].clone() } }
+    if !w.lost { return "" }
+    for e in children_strictly(raw)? { if e.0 == name { return e.1.clone() } }
     ""
 }
 
@@ -51,7 +55,9 @@ pub fn part_of(raw: str, tag: str) -> str {
         if next >= raw.len() { return "" }
         let b = raw.byte(next)
         if b == 32u8 || b == 62u8 || b == 47u8 {
-            let c = Cursor.open(std.bytes.of_str(raw[at..raw.len()].clone()))
+            let whole: [u8] = raw
+            let end = end_at(whole, at) ?? raw.len()
+            let c = Cursor.open(whole[at..end].to_vec())
             if (try c.next()).ok() ?? false { return (try c.element()).ok() ?? "" }
             return ""
         }

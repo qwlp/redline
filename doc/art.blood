@@ -126,7 +126,7 @@ pub fn Drawing.new(kind: DrawKind, preset: str) -> Drawing {
 }
 
 pub fn Document.add_place(mut d: Document, p: Place) -> u32 {
-    for i in 1..d.places.len() { if d.places[i] == p { return i.to_u32() } }
+    for i in 1..d.places.len() { if d.places[i].z == p.z && d.places[i] == p { return i.to_u32() } }
     d.places.push(p)
     (d.places.len() - 1u64).to_u32()
 }

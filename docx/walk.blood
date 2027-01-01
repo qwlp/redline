@@ -1,0 +1,95 @@
+/// Cutting markup into its elements by the tags alone, 32 bytes at a time. This is for markup that has been
+/// read once already, which happens at every depth, and so is far quicker than reading it again.
+/// What holds more than tags and words is left to the full reader.
+namespace docx
+
+/// Where an element is, and the name on its tag without what stands before the colon.
+@derive(Copy)
+struct Piece { from: u64, to: u64, name: u64, end: u64 }
+
+struct Walk { at: u64
+    /// It met something it doesn't know.
+    lost: bool }
+
+/// Where the tag that `from` is inside of ends, at its `>`, or the length when it doesn't.
+fn tag_end(b: [u8], from: u64) -> u64 {
+    let (close, double, single) = (std.simd.u8x32.splat(62u8), std.simd.u8x32.splat(34u8), std.simd.u8x32.splat(39u8))
+    let n = b.len()
+    let i = from
+    // The quote that is open, as `>` may stand between quotes.
+    let open: u8 = 0u8
+    while i + 32u64 <= n {
+        let v = std.simd.u8x32.load(b, i)
+        let mask = ((v == close) | (v == double) | (v == single)).bitmask()
+        while mask != 0u32 {
+            let at = i + mask.to_u64().trailing_zeros()
+            let c = b[at]
+            if open == 0u8 { if c == 62u8 { return at }; open = c } else if c == open { open = 0u8 }
+            mask &= mask - 1u32
+        }
+        i += 32u64
+    }
+    while i < n {
+        let c = b[i]
+        if open == 0u8 { if c == 62u8 { return i }; if c == 34u8 || c == 39u8 { open = c } } else if c == open { open = 0u8 }
+        i += 1u64
+    }
+    n
+}
+
+/// Where the element whose tag starts at a place ends.
+fn end_at(b: [u8], from: u64) -> Option<u64> {
+    let n = b.len()
+    let (i, deep) = (from, 0u64)
+    while i + 1u64 < n {
+        let first = b[i + 1u64]
+        if first == 33u8 || first == 63u8 { return .None }
+        let to = tag_end(b, i + 1u64)
+        if to >= n { return .None }
+        if first == 47u8 { if deep == 0u64 { return .None }; deep -= 1u64 } else if b[to - 1u64] != 47u8 { deep += 1u64 }
+        i = to + 1u64
+        if deep == 0u64 { return .Some(i) }
+        if i < n && b[i] != 60u8 { i = std.bytes.find_byte(b, i, n, 60u8) }
+    }
+    .None
+}
+
+/// Ready for the children of the element that some markup is.
+fn Walk.over(b: [u8]) -> Walk {
+    if b.is_empty() { return Walk { at: 0u64, lost: false } }
+    if b.len() < 3u64 || b[0u64] != 60u8 || b[1u64] == 33u8 || b[1u64] == 63u8 || b[1u64] == 47u8 { return Walk { at: b.len(), lost: true } }
+    let to = tag_end(b, 1u64)
+    if to >= b.len() { return Walk { at: b.len(), lost: true } }
+    Walk { at: if b[to - 1u64] == 47u8 { b.len() } else { to + 1u64 }, lost: false }
+}
+
+/// The next child.
+fn Walk.next(mut w: Walk, b: [u8]) -> Option<Piece> {
+    let n = b.len()
+    while w.at < n {
+        let from = std.bytes.find_byte(b, w.at, n, 60u8)
+        if from >= n { break }
+        if from + 1u64 < n && b[from + 1u64] == 47u8 { w.at = std.num.min(tag_end(b, from) + 1u64, n); continue }
+        let Some(to) = end_at(b, from) else { w.lost = true; break }
+        w.at = to
+        let (name, end) = (from + 1u64, from + 1u64)
+        while b[end] != 62u8 && b[end] != 47u8 && b[end] > 32u8 { if b[end] == 58u8 { name = end + 1u64 }; end += 1u64 }
+        return .Some(Piece { from, to, name, end })
+    }
+    w.at = n
+    .None
+}
+
+fn Walk.is_named(w: Walk, b: [u8], s: Piece, name: str) -> bool { let _ = w.at; std.bytes.eq(b[s.name..s.end], std.bytes.of_str(name)) }
+
+test "markup is cut the same way as the full reader does it" {
+    let long = "a word that goes on for more than thirty-two bytes"
+    for t in ["", "<a/>", "<a></a>", "<w:p><w:r>x</w:r>y<w:s/></w:p>", "<a b=\"1>2\" c='\"'><d e='>'/><f>></f></a>", "<a><b><b></b></b><b/></a>", "<a><!-- <b> --><c/></a>", "<?x y?><a><b/></a>", "<a><![CDATA[<b>]]><c/></a>", "<a><b></a>", "<a><b", " <a><b/></a>", "<a><b/></a><c/>", "<a>\n<b\n c=\"d\"\n/>\n</a>", "<a>$long<b c=\"$long>\">$long<d/>$long</b>$long</a>", "<a><é:ü ö=\"ä\">ß</é:ü></a>", "<", "<a", "words"] {
+        let all = (try children(t)).ok()
+        let want = (try children_strictly(t)).ok()
+        assert (all is .None) == (want is .None)
+        let (p, q): (Vec<(str, str)>, Vec<(str, str)>) = (all ?? [], want ?? [])
+        assert p.len() == q.len()
+        for i in 0..p.len() { assert p[i].0 == q[i].0 && p[i].1 == q[i].1; if i == 0u64 { assert ((try child(t, p[i].0)).ok() ?? "") == q[i].1 } }
+    }
+}

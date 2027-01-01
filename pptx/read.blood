@@ -45,6 +45,8 @@ pub struct Deck {
     pub size: (i64, i64)
     /// The master and colors in use.
     pub now: str
+    /// What text looks like in shapes met so far under these.
+    pub seen: Map<str, Vec<Look>>
 }
 
 fn attr(raw: str, name: str) -> str { docx.head_attr(raw, name) }
@@ -204,19 +206,25 @@ fn Deck.shape(mut d: Deck, flat: str) -> Option<(str, Spot)> {
 }
 
 /// What text looks like at each depth of a shape before its paragraphs say anything.
-pub fn Deck.looks(d: Deck, flat: str, hold: Option<(str, str)>) -> Vec<Look> {
+pub fn Deck.looks(mut d: Deck, flat: str, hold: Option<(str, str)>) -> Vec<Look> {
+    let ink = first_color(kid(kid(flat, "style"), "fontRef"))
+    let own = kid(kid(flat, "txBody"), "lstStyle")
+    // Most shapes say nothing of their own, so few differ.
+    let key = "${d.layout}|${if hold is .Some(h) { "${h.0}|${h.1}" } else { "-" }}|$ink|$own"
+    if d.seen.lookup(key) is .Some(all) { return all }
     let lists: Vec<str> = [d.styles[3u64].clone()]
     let base = Look.new()
     if hold is .Some(h) {
         lists.push(d.styles[if same_kind(h.0, "title") { 0u64 } else if same_kind(h.0, "body") { 1u64 } else { 2u64 }].clone())
     } else { lists.push(d.styles[2u64].clone()) }
-    let ink = first_color(kid(kid(flat, "style"), "fontRef"))
     if !ink.is_empty() { lists.push("<a:lstStyle>${level_color(ink)}</a:lstStyle>") }
     if hold is .Some(h) { for m in d.models(h.0, h.1) { lists.push(d.palette.flat(kid(kid(m, "txBody"), "lstStyle"))) } }
-    lists.push(kid(kid(flat, "txBody"), "lstStyle"))
+    lists.push(move own)
     base.color = d.palette.named("tx1", 0u32)
     base.font = d.palette.minor.clone()
-    levels(lists, base, d.palette)
+    let all = levels(lists, base, d.palette)
+    d.seen.insert(key, all.clone())
+    all
 }
 
 /// What a shape's text was shrunk by to fit: the letters, and the lines besides.
@@ -435,7 +443,7 @@ fn entrance(raw: str) -> (str, f32, f32) {
 }
 
 pub fn Deck.over(move p: docx.Package, size: (i64, i64)) -> Deck {
-    Deck { p: move p, palette: read_palette("", ""), lists: Lists { known: Map.new() }, rels: Map.new(), links: "", given: Map.new(), count: 0u64, shapes: 0u64, z: 0u64, origins: [], styles: ["", "", "", ""], layout: 0u64, master: 0u64, sheets: [], part: "", behind: false, size, now: "" }
+    Deck { p: move p, palette: read_palette("", ""), lists: Lists { known: Map.new() }, rels: Map.new(), links: "", given: Map.new(), count: 0u64, shapes: 0u64, z: 0u64, origins: [], styles: ["", "", "", ""], layout: 0u64, master: 0u64, sheets: [], part: "", behind: false, size, now: "", seen: Map.new() }
 }
 
 /// Turns to the layout a slide follows: its master, colors and styles of text.
@@ -447,6 +455,7 @@ pub fn Deck.enter(mut d: Deck, raw: str, layout: str) -> str {
     let key = "$master|$over"
     if d.now == key { return master }
     d.now = move key
+    d.seen = Map.new()
     let m = d.sheets[d.master].raw.clone()
     d.palette = read_palette(d.p.text(related(d.p, master, "theme")), if over.is_empty() { docx.part_of(m, "p:clrMap") } else { over })
     let pal = d.palette.flat(docx.part_of(m, "p:txStyles"))

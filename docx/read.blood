@@ -4,14 +4,14 @@ namespace docx
 pub enum Error { NotADocument { why: str } }
 
 /// Walks a part, remembering where each token's markup lies so any element can be kept verbatim.
-pub struct Cursor { s: xml.Scanner, data: Vec<u8>, from: u64, to: u64, token: Option<xml.Token> }
+pub struct Cursor { s: xml.Scanner, from: u64, to: u64, token: Option<xml.Token> }
 
 pub fn Cursor.open(move data: Vec<u8>) -> Cursor {
     let opts = xml.Options { max_token_bytes: 268435456u64, ..xml.Options.standard() }
     let s = xml.Scanner.with_options(opts)
     s.push(data.view_of())
     s.finish()
-    Cursor { s: move s, data: move data, from: 0u64, to: 0u64, token: .None }
+    Cursor { s: move s, from: 0u64, to: 0u64, token: .None }
 }
 
 priv fn broken(e: xml.Error) -> str { let _ = e; "the document's XML is damaged" }
@@ -39,19 +39,24 @@ pub fn Cursor.attr(c: Cursor, name: str) -> Option<str> {
 }
 
 pub fn Cursor.raw(c: Cursor, from: u64) -> str {
-    c.data.view_of()[from..c.to].to_vec().to_str() catch { std.Malformed { .. } => "" }
+    c.s.buffer()[from..c.to].to_vec().to_str() catch { std.Malformed { .. } => "" }
 }
 
 /// Moves past the current element and returns all its markup.
 pub fn Cursor.element(mut c: Cursor) -> str fails { Error } {
     let from = c.from
-    if c.kind() is .EmptyTag { return c.raw(from) }
+    c.pass()?
+    c.raw(from)
+}
+
+/// Moves past the current element.
+pub fn Cursor.pass(mut c: Cursor) fails { Error } {
+    if c.kind() is .EmptyTag { return }
     let depth: u64 = 1u64
     while depth > 0u64 {
         if !c.next()? { fail .NotADocument { why: "the document ends in the middle of an element" } }
         match c.kind() { .StartTag => depth += 1u64, .EndTag => depth -= 1u64, _ => {} }
     }
-    c.raw(from)
 }
 
 priv fn tri(c: Cursor) -> doc.Tri {
@@ -232,6 +237,14 @@ pub fn parse_para(raw: str, mut d: doc.Document) -> doc.ParaProps fails { Error 
 
 /// The children of a kept element, as (local name, markup).
 pub fn children(raw: str) -> Vec<(str, str)> fails { Error } {
+    let out: Vec<(str, str)> = []
+    let whole: [u8] = raw
+    let w = Walk.over(whole)
+    while w.next(whole) is .Some(s) { out.push((raw[s.name..s.end].clone(), raw[s.from..s.to].clone())) }
+    if w.lost { children_strictly(raw)? } else { out }
+}
+
+fn children_strictly(raw: str) -> Vec<(str, str)> fails { Error } {
     let out: Vec<(str, str)> = []
     let c = Cursor.open(std.bytes.of_str(raw))
     if !c.next()? || c.kind() is .EmptyTag { return out }

@@ -45,3 +45,8 @@ test "references follow copied, added, removed and moved cells" {
     std.r#test.assert_eq("renamed", go("Two!A1+'Two'!B2:C3+A1", .Renamed { from: "two", to: "My data" }), "'My data'!A1+'My data'!B2:C3+A1")
     std.r#test.assert_eq("dropped", go("Two!A1+A1", .Dropped { sheet: "Two" }), "#REF!+A1")
 }
+
+test "every function is found by its name" {
+    for i in 0..FUNCTIONS.len { let f: view (str, u8, u64, u64, str, str, str) = FUNCTIONS[i]; assert find_function(f.0) == .Some((f.1, f.2, f.3)) }
+    for t in ["", "sum", "SUMM", "NOSUCH"] { assert find_function(t) is .None }
+}

@@ -417,8 +417,30 @@ pub const FUNCTIONS: [(str, u8, u64, u64, str, str, str); 409] = [
 
 /// How a function's arguments are worked out, and how many it takes.
 pub fn find_function(name: str) -> Option<(u8, u64, u64)> {
-    // The list is in order of name.
-    let (lo, hi) = (0u64, FUNCTIONS.len)
-    while lo < hi { let m = (lo + hi) / 2u64; if FUNCTIONS[m].0 == name { return .Some((FUNCTIONS[m].1, FUNCTIONS[m].2, FUNCTIONS[m].3)) }; if FUNCTIONS[m].0 < name { lo = m + 1u64 } else { hi = m } }
+    // Every formula in a workbook comes through here, and looking in `FUNCTIONS` itself copies it.
+    let h = name_hash(name)
+    let (lo, hi) = (0u64, FACTS.len)
+    while lo < hi {
+        let m = (lo + hi) / 2u64
+        let f = FACTS[m]
+        if f.0 == h { return .Some((f.1, f.2, f.3)) }
+        if f.0 < h { lo = m + 1u64 } else { hi = m }
+    }
     .None
+}
+
+/// What `find_function` tells, in order of the names' hashes, no two of which are the same.
+priv const FACTS: [(u64, u8, u64, u64); 409] = facts()
+
+priv fn name_hash(t: str) -> u64 { let h = 1469598103934665603u64; for i in 0..t.len() { h = (h ^ t.byte(i).to_u64()).wrapping_mul(1099511628211u64) }; h }
+
+priv fn facts() -> [(u64, u8, u64, u64); 409] {
+    let out = [(0u64, 0u8, 0u64, 0u64); 409]
+    for i in 0..409u64 {
+        let x = (name_hash(FUNCTIONS[i].0), FUNCTIONS[i].1, FUNCTIONS[i].2, FUNCTIONS[i].3)
+        let j = i
+        while j > 0u64 && out[j - 1u64].0 > x.0 { out[j] = out[j - 1u64]; j -= 1u64 }
+        out[j] = x
+    }
+    out
 }

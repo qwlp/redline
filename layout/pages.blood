@@ -212,9 +212,10 @@ priv fn Layout.lay_ends(mut l: Layout, d: doc.Document) {
     let n = l.pages.len()
     if n == 0u64 { return }
     l.pages[n - 1u64].ends.clear()
+    if !(l.mode is .Print) || l.strip > 0.0 { return }
     let any = false
     for s in d.stories { if s.kind is .Endnote && !s.paras.is_empty() { any = true; break } }
-    if !any || !(l.mode is .Print) || l.strip > 0.0 { return }
+    if !any { return }
     let ids: Vec<u32> = []
     for i in 0..l.lines.len() {
         let q: view Lines = l.lines[i]
