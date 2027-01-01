@@ -56,10 +56,15 @@ priv fn Editor.toggle_list(mut e: Editor, format: doc.NumFormat, text: str, forc
 priv fn Editor.shift_level(mut e: Editor, by: i32) {
     let (a, b) = e.range()
     let made: Vec<doc.Para> = []
+    // On a slide each level has letters of its own size.
+    let sizes: Vec<u32> = []
+    if e.active != 0u32 && e.d.is_deck() { for o in e.d.objects { if o.drawing != 0u32 && o.origin != 0u32 && e.d.drawings[o.drawing.to_u64()].story == e.active { sizes = e.d.origins[o.origin.to_u64()].sizes.clone() } } }
     for i in a.para..b.para + 1u64 {
         let p = e.d.paras[i].clone()
         let r = e.d.resolve_at(i)
         if e.d.level_of(r) is .Some(at) {
+            let (was, now) = (at.1, std.num.clamp(at.1.to_i32() + by, 0i32, 8i32).to_i64().to_u64())
+            if was < sizes.len() && now < sizes.len() { for s in mut p.spans { let c = e.d.formats[s.format.to_u64()]; if c.size == sizes[was] { s.format = e.d.intern(doc.CharProps { size: sizes[now], ..c }) } } }
             p.props = doc.ParaProps { num: r.num, level: std.num.clamp(at.1.to_i32() + by, 0i32, 8i32).to_u32(), left: doc.UNSET, first: doc.UNSET, ..p.props }
         } else {
             let left = if r.left == doc.UNSET { 0i32 } else { r.left }

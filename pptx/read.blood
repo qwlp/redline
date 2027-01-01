@@ -371,7 +371,11 @@ fn Deck.tree(mut d: Deck, raw: str) -> str {
         let about = docx.part_of(whole_of, "p:cNvPr")
         if yes(attr(about, "hidden")) { continue }
         let o = doc.Origin.new(d.part, whole_of)
-        if hold is .Some(h) { o.holder = h.0.clone(); o.slot = h.1.clone() }
+        if hold is .Some(h) {
+            o.holder = h.0.clone()
+            o.slot = h.1.clone()
+            if name == "sp" { let k = shrunk(kid(flat, "txBody")).0; for l in d.looks(flat, hold) { o.sizes.push(std.num.max((l.size * k * 2.0 + 0.5).to_i64(), 2i64).to_u32()) } }
+        }
         o.whole = move full
         d.origins.push(move o)
         out.push(d.anchored("wc-origin-${d.origins.len()}|${attr(about, "name")}", f.2, f.0, f.1, attr(about, "descr")))
@@ -576,7 +580,7 @@ fn Deck.sheet(mut d: Deck, part: str) -> u64 {
 fn finish(mut d: doc.Document, move slides: Vec<doc.Slide>, move origins: Vec<doc.Origin>, made: Vec<(str, (str, str), str)>) {
     let n = slides.len() - 1u64
     d.slides = move slides
-    for o in origins { let x = doc.Origin.new(o.part, o.raw); x.holder = o.holder.clone(); x.slot = o.slot.clone(); x.whole = o.whole.clone(); d.origins.push(move x) }
+    for o in origins { let x = doc.Origin.new(o.part, o.raw); x.holder = o.holder.clone(); x.slot = o.slot.clone(); x.whole = o.whole.clone(); x.sizes = o.sizes.clone(); d.origins.push(move x) }
     for i in 1..d.objects.len() {
         let name = d.objects[i].name.clone()
         if !name.starts_with("wc-origin-") { continue }

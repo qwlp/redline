@@ -41,6 +41,8 @@ pub struct Origin {
     pub group: u32 = 0u32
     pub chart: u32 = 0u32
     pub mark: u64 = 0u64
+    /// How large its letters are at each level of a list, in half points.
+    pub sizes: Vec<u32> = []
     /// The paragraphs its texts had, in order, and a table's cells.
     pub revs: Vec<u64>
     pub cells: Vec<u32>

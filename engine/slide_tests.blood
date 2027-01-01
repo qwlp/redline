@@ -168,3 +168,23 @@ test "everything on a slide can be copied into a document, groups too" {
     for p in d.paras { for s in p.spans { let o = d.formats[s.format.to_u64()].object; if o != 0u32 { for k in d.boxes_in(o) { for q in d.stories[k.to_u64()].paras { found.push("${q.text}|") } } } } }
     assert found == "rect|ellipse|"
 }
+
+test "a deeper point on a slide has smaller letters, unless they were given a size" {
+    let e = deck()
+    assert does(mut e, "slide.new")
+    e.insert("Title")
+    e.leave_box()
+    let n = e.caret.para
+    e.set_caret(doc.Pos { para: n, at: 0u64 }, false)
+    e.insert("Point")
+    let size: fn(Editor) -> u32 = { e => e.d.resolve_text(e.d.paras[0u64].format_at(0u64), e.d.paras[0u64]).size }
+    let was = size(e)
+    assert does(mut e, "para.indent")
+    let less = size(e)
+    assert less < was && less > 0u32
+    e = back(mut e)
+    e.open_story(e.d.stories.len().to_u32() - 1u32)
+    for k in 1..e.d.stories.len() { if e.d.stories[k].paras.len() > 0u64 && e.d.stories[k].paras[0u64].text == "Point" { e.open_story(k.to_u32()) } }
+    assert e.d.paras[0u64].text == "Point" && size(e) == less
+    assert does(mut e, "para.outdent") && size(e) == was
+}
