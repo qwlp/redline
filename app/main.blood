@@ -213,8 +213,9 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
     let looked: u64 = 0u64
     let known = move found
     let everything = if s.cells.on { book_text(s.cells.e.c.b) } else { all_text(s.e.d) }
-    for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, everything) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
-    s.e.relayout()
+    let added = cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, everything)
+    for x in added { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
+    if !added.is_empty() { s.e.relayout() }
     let sums = s.e.d.sums.len()
     let door: Option<std.os.Fd> = .None
     let bell: Option<ui.FdWake> = .None

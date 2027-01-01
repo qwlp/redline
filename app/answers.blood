@@ -1,0 +1,82 @@
+/// What fontconfig answered before. Asking it takes longer than reading most files, and it says the
+/// same until fonts are put in or taken out.
+namespace app
+
+/// More answers than this and it starts over.
+priv const ANSWERS: u64 = 4000u64
+
+/// The fonts that fit the patterns best, each as its number in the file, `|` and the file.
+pub fn best_fonts(wants: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let dir = font_cache() ?? ""
+    let file = std.path.join(dir, "answers")
+    let stamp = if dir.is_empty() { "" } else { fonts_stamp() }
+    let known: Map<str, str> = Map.new()
+    let kept = if dir.is_empty() { "" } else { read_or(file, "") }
+    let lines = kept.split("\n")
+    let good = !lines.is_empty() && lines[0u64] == stamp && lines.len() < ANSWERS
+    if good { for l in lines { if (try l.find("\t")).ok() is .Some(at) { known.insert(l[0u64..at].clone(), l[at + 1u64..l.len()].clone()) } } }
+    let cmds: Vec<std.sys.Command> = []
+    for w in wants {
+        if known.lookup(w) is .Some(a) { if still_there(a) { continue } }
+        let cmd = std.sys.command("fc-match")
+        cmd.args = ["-f", "%{index}|%{file}", w.clone()]
+        cmds.push(move cmd)
+    }
+    let asked = cmds.len()
+    let found = if asked == 0u64 { [] } else { std.sys.run_batch(cmds, 8u64) catch { std.sys.IoError { .. } => [] } }
+    let text = if good { kept } else { stamp }
+    let out: Vec<str> = []
+    let k: u64 = 0u64
+    for w in wants {
+        if known.lookup(w) is .Some(a) { if still_there(a) { out.push(a.clone()); continue } }
+        let a = if k < found.len() { found[k].stdout.trim().clone() } else { "" }
+        k += 1u64
+        // Names come from files, so one that would break the list apart isn't kept.
+        if !a.is_empty() && !w.contains("\t") && !w.contains("\n") && !a.contains("\n") { text.push("\n$w\t$a") }
+        out.push(move a)
+    }
+    if asked > 0u64 && !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return out }
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(text).view_of()) catch { std.sys.IoError { .. } => return out }
+    }
+    out
+}
+
+priv fn still_there(a: str) -> bool needs { std.sys.Fs } {
+    let parts = a.split("|")
+    if parts.len() != 2u64 { return false }
+    std.sys.Fs.exists(parts[1u64]) catch { std.sys.IoError { .. } => false }
+}
+
+/// Changes whenever fonts, or how they are chosen, do: when each folder of them last changed.
+priv fn fonts_stamp() -> str needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let sum: u64 = 14695981039346656037u64
+    let left: Vec<(str, u32)> = []
+    for d in ["/usr/share/fonts", "/usr/local/share/fonts", "/etc/fonts"] { left.push((d.clone(), 0u32)) }
+    for d in [".fonts", ".local/share/fonts", ".config/fontconfig"] { left.push((std.path.join(home, d), 0u32)) }
+    // Fontconfig writes here when it finds new fonts anywhere else.
+    for d in [std.path.join(home, ".cache/fontconfig"), "/var/cache/fontconfig"] { left.push((d.clone(), 9u32)) }
+    let seen: u64 = 0u64
+    while left.try_pop() is .Some(x) {
+        let st = std.sys.Fs.stat(x.0) catch { std.sys.IoError { .. } => continue }
+        seen += 1u64
+        for c in std.bytes.of_str(x.0) { sum = (sum ^ c.to_u64()).wrapping_mul(1099511628211u64) }
+        sum = (sum ^ (st.modified.ns % 0x7fffffffffffffffi64).to_u64()).wrapping_mul(1099511628211u64)
+        if x.1 >= 6u32 || seen > 3000u64 { continue }
+        let inside = std.sys.Fs.list(x.0) catch { std.sys.IoError { .. } => continue }
+        for e in inside { if e.kind is .Dir { left.push((std.path.join(x.0, e.name), x.1 + 1u32)) } }
+    }
+    "fonts $sum ${std.sys.Env.var("LANG") ?? ""}"
+}
+
+test "fontconfig is asked once, and its answers stay the same" {
+    provide { std.sys.Host } {
+        let a = best_fonts(["serif:regular:roman", "sans:bold"])
+        assert a == best_fonts(["serif:regular:roman", "sans:bold"])
+        assert a.len() == 2u64
+        // Kept answers and new ones find their places.
+        let b = best_fonts(["mono", "serif:regular:roman"])
+        assert b[1u64] == a[0u64]
+    }
+}

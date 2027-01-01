@@ -643,10 +643,9 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
     d
 }
 
-/// Reads a document from its parts.
-pub fn read_parts(move zipped: zip.Archive) -> doc.Document fails { Error } {
+/// Reads what the text needs: the theme, lists, styles and settings.
+fn Reader.start(move zipped: zip.Archive) -> Reader fails { Error } {
     let opts = zip.Options.default()
-    let main = zipped.bytes(MAIN, opts) catch { _ => fail .NotADocument { why: "it has no readable main document part" } }
     let theme = doc.Theme.none()
     if zipped.find("word/theme/theme1.xml") is .Some(i) {
         let data = zipped.bytes_at(i, opts) catch { _ => [] }
@@ -679,6 +678,14 @@ pub fn read_parts(move zipped: zip.Archive) -> doc.Document fails { Error } {
         if n == 0u32 || n == doc.NOT_LISTED { continue }
         for k in 0..r.d.lists[n.to_u64()].levels.len() { if r.d.lists[n.to_u64()].levels[k].style == r.d.styles[i].id { r.d.styles[i].paras.level = k.to_u32() } }
     }
+    r
+}
+
+/// Reads a document from its parts.
+pub fn read_parts(move zipped: zip.Archive) -> doc.Document fails { Error } {
+    let opts = zip.Options.default()
+    let main = zipped.bytes(MAIN, opts) catch { _ => fail .NotADocument { why: "it has no readable main document part" } }
+    let r = Reader.start(move zipped)?
     r.notes("word/footnotes.xml", .Footnote)?
     r.notes("word/endnotes.xml", .Endnote)?
     r.notes("word/comments.xml", .Comment)?

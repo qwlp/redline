@@ -1,0 +1,53 @@
+/// Reading a made-up document whose body comes in pieces that know nothing of one another, such as slides:
+/// they can be read at the same time, and are then joined.
+namespace docx
+
+pub struct Pieces { r: Reader
+    /// Each paragraph as markup, and the section it ends, in the parts they are handed out in.
+    parts: Vec<Vec<(str, str)>> }
+
+pub fn Pieces.open(move z: zip.Archive, move parts: Vec<Vec<(str, str)>>) -> Pieces fails { Error } { let r = Reader.start(move z)?; Pieces { r: move r, parts: move parts } }
+
+pub fn Pieces.count(p: Pieces) -> u64 { p.parts.len() }
+
+/// Reads one part by itself.
+pub fn Pieces.read(p: Pieces, i: u64) -> Result<doc.Document, Error> {
+    let q = Reader { d: p.r.d.twin(), cell: 0u32, z: zip.Archive.new(), rels: p.r.rels.clone(), theme: p.r.theme.clone(), chars: Map.new(), paras: Map.new(), ins: 0u32, del: 0u32, inside: 0u32, deep: 0u32 }
+    for x in p.parts[i] {
+        if x.0.contains("<c:chart ") || x.0.contains("<dgm:relIds ") { lend(p.r, mut q, x.0) }
+        let _ = q.block("p", x.0.clone()) catch { e => return .Err(e) }
+    }
+    let Reader { d, .. } = move q
+    .Ok(move d)
+}
+
+/// Gives a part the files of charts and diagrams that its markup names.
+priv fn lend(r: Reader, mut q: Reader, raw: str) {
+    for id in r.rels.keys_view() {
+        let to = r.rels.lookup(id) ?? continue
+        if !(to.contains("/charts/") || to.contains("/diagrams/")) || !raw.contains("\"$id\"") { continue }
+        let data = r.z.bytes(to, zip.Options.default()) catch { _ => continue }
+        let _ = q.z.put(to, data, .Stored) catch { _ => continue }
+    }
+}
+
+/// Joins the parts, in order.
+pub fn Pieces.close(move p: Pieces, move read: Vec<Result<doc.Document, Error>>) -> doc.Document fails { Error } {
+    let Pieces { r, parts } = move p
+    let j = doc.Joiner.new(r.d)
+    let i: u64 = 0u64
+    for one in move read {
+        let d = match move one { .Ok(d) => d, .Err(e) => fail e }
+        let paras = r.d.join(mut j, move d)
+        let k: u64 = 0u64
+        for x in move paras {
+            x.props.section = r.section(parts[i][k].1)?
+            r.d.paras.push(move x)
+            k += 1u64
+        }
+        i += 1u64
+    }
+    if r.d.paras.is_empty() { r.d.push_para("", doc.ParaProps {}, 0u32) }
+    let Reader { d, .. } = move r
+    d
+}

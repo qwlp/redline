@@ -28,6 +28,8 @@ pub struct Deck {
     /// The relations of the part being read, and the drawings of its diagrams.
     pub rels: Map<str, str>
     pub extra: Map<str, str>
+    /// The master of each layout looked up so far.
+    masters: Map<str, str>
     /// What the shapes read so far relate to, and the lists their paragraphs are in: see `Drawn`.
     pub links: Vec<str>
     pub lists: Vec<(u64, str)>
@@ -438,15 +440,17 @@ fn entrance(raw: str) -> (str, f32, f32) {
 }
 
 pub fn Deck.over(move p: docx.Package, size: (i64, i64)) -> Deck {
-    Deck { p: move p, palette: read_palette("", ""), rels: Map.new(), extra: Map.new(), links: [], lists: [], shapes: 0u64, z: 0u64, origins: [], styles: ["", "", "", ""], layout: 0u64, master: 0u64, sheets: [], part: "", behind: false, size, now: "", seen: Map.new() }
+    Deck { p: move p, palette: read_palette("", ""), rels: Map.new(), extra: Map.new(), masters: Map.new(), links: [], lists: [], shapes: 0u64, z: 0u64, origins: [], styles: ["", "", "", ""], layout: 0u64, master: 0u64, sheets: [], part: "", behind: false, size, now: "", seen: Map.new() }
 }
 
 /// Turns to the layout a slide follows: its master, colors and styles of text.
-pub fn Deck.enter(mut d: Deck, raw: str, layout: str) -> str {
-    let master = related(d.p, layout, "slideMaster")
+pub fn Deck.enter(mut d: Deck, raw: str, layout: str) -> str { d.enter_by(docx.part_of(raw, "a:overrideClrMapping"), layout) }
+
+/// The same once the slide's own choice of colors is known.
+fn Deck.enter_by(mut d: Deck, over: str, layout: str) -> str {
+    let master = match d.masters.lookup(layout) { .Some(m) => m.clone(), .None => { let m = related(d.p, layout, "slideMaster"); d.masters.insert(layout.clone(), m.clone()); m } }
     d.layout = d.sheet(layout)
     d.master = d.sheet(master)
-    let over = docx.part_of(raw, "a:overrideClrMapping")
     let key = "$master|$over"
     if d.now == key { return master }
     d.now = move key
@@ -499,7 +503,10 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { docx.Error } {
     let jobs = w.plan(slips)
     let drawn: Vec<Vec<Drawn>> = []
     for j in jobs { drawn.push(w.draw(slips, j)) }
-    w.close(move slips, jobs, move drawn)?
+    let all = w.close(move slips, jobs, move drawn)?
+    let read: Vec<Result<doc.Document, docx.Error>> = []
+    for i in 0..all.pieces.count() { read.push(all.pieces.read(i)) }
+    all.close(move read)?
 }
 
 pub fn read_wide(move bytes: Vec<u8>) -> doc.Document needs { std.tasks.Tasks } fails { docx.Error } {
@@ -509,7 +516,11 @@ pub fn read_wide(move bytes: Vec<u8>) -> doc.Document needs { std.tasks.Tasks } 
     let slips = std.tasks.par_map_dynamic(order.view_of(), 8u64) { i => w.slip(i) }
     let jobs = w.plan(slips)
     let drawn = std.tasks.par_map_dynamic(jobs.view_of(), 1u64) { j => w.draw(slips, j) }
-    w.close(move slips, jobs, move drawn)?
+    let all = w.close(move slips, jobs, move drawn)?
+    let parts: Vec<u64> = []
+    for i in 0..all.pieces.count() { parts.push(i) }
+    let read = std.tasks.par_map_dynamic(parts.view_of(), 1u64) { i => all.pieces.read(i) }
+    all.close(move read)?
 }
 /// The number of a layout or master, read once.
 fn Deck.sheet(mut d: Deck, part: str) -> u64 {

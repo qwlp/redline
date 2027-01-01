@@ -41,7 +41,7 @@ pub fn add_fonts(mut book: font.Book, mut faces: layout.Faces, mut found: Vec<st
 }
 
 priv fn Loaded.load(mut out: Loaded, d: doc.Document, from: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    let cmds: Vec<std.sys.Command> = []
+    let wants: Vec<str> = []
     let keys: Vec<u32> = []
     for i in from..d.fonts.len() {
         for style in 0..4u64 {
@@ -52,15 +52,13 @@ priv fn Loaded.load(mut out: Loaded, d: doc.Document, from: u64) needs { std.sys
             let face = match style { 0u64 => "Regular", 1u64 => "Italic", 2u64 => "Bold", _ => "Bold Italic" }
             // Commas, colons and dashes are fontconfig syntax, so a name cannot smuggle options in.
             let name = d.fonts[i].replace("\\", "").replace(":", "\\:").replace("-", "\\-").replace(",", "\\,")
-            let cmd = std.sys.command("fc-match")
-            cmd.args = ["-f", "%{index}|%{file}", "${name}:${bold}:${slant}:style=$face"]
-            cmds.push(move cmd)
+            wants.push("${name}:${bold}:${slant}:style=$face")
             keys.push((i * 4u64 + style).to_u32())
         }
     }
-    let found = std.sys.run_batch(cmds, 8u64) catch { std.sys.IoError { .. } => [] }
+    let found = best_fonts(wants)
     for i in 0..found.len() {
-        let parts = found[i].stdout.split("|")
+        let parts = found[i].split("|")
         if parts.len() != 2u64 { continue }
         let index = std.num.parse_u64(parts[0u64]) ?? 0u64
         let slot = out.slot_for(parts[1u64], index & 0xffffu64)
@@ -84,9 +82,12 @@ pub fn Loaded.slot_for(mut out: Loaded, file: str, index: u64) -> Option<u32> ne
 /// collects characters no installed font has, so they are looked for only once.
 pub fn cover(mut book: font.Book, mut faces: layout.Faces, mut found: Vec<str>, mut hopeless: Vec<u32>, text: str) -> Vec<(u32, str)> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let out: Vec<(u32, str)> = []
+    // Each is looked at once, however often it comes.
+    let met: Map<u32, bool> = Map.new()
     for ch in text.chars() {
         let c: u32 = ch
-        if c < layout.COMMON || c == 0xfffcu32 || c == 0x200bu32 || c == 0x200du32 || (c >= 0xfe00u32 && c < 0xfe10u32) { continue }
+        if c < layout.COMMON || c == 0xfffcu32 || c == 0x200bu32 || c == 0x200du32 || (c >= 0xfe00u32 && c < 0xfe10u32) || met.lookup(c) is .Some(_) { continue }
+        met.insert(c, true)
         let have = false
         for f in faces.spare { if book.faces[f.to_u64()].glyph(c) != 0u32 { have = true } }
         if have || book.faces.len() >= MAX_FACES - 1u64 { continue }
@@ -94,12 +95,10 @@ pub fn cover(mut book: font.Book, mut faces: layout.Faces, mut found: Vec<str>, 
         for s in faces.slots.values_view() { if book.faces[s.to_u64()].glyph(c) == 0u32 { all = false } }
         for h in hopeless { if h == c { all = true } }
         if all { continue }
-        let cmd = std.sys.command("fc-match")
-        cmd.args = ["-f", "%{index}|%{file}", ":charset=${hex(c)}"]
-        let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+        let got = best_fonts([":charset=${hex(c)}"])
         let ok = false
         if got.len() == 1u64 {
-            let parts = got[0u64].stdout.split("|")
+            let parts = got[0u64].split("|")
             if parts.len() == 2u64 {
                 let l = Loaded { book: std.mem.replace(mut book, font.Book.new()), faces: layout.Faces.new(), found: std.mem.take(mut found), files: [] }
                 for _ in 0..l.found.len() { l.files.push("") }
@@ -126,13 +125,18 @@ priv fn hex(c: u32) -> str {
     out
 }
 
-/// Stores an adjusted font in the user's cache, once per font file and size.
-pub fn cached(file: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+/// The folder for what is worth keeping about fonts.
+pub fn font_cache() -> Option<str> needs { std.sys.Env } {
     let root = match std.sys.Env.var("XDG_CACHE_HOME") {
         .Some(d) if !d.is_empty() => d.clone()
         _ => { let home = std.sys.Env.var("HOME")?; std.path.join(home, ".cache") }
     }
-    let dir = std.path.join(root, "redline/fonts")
+    .Some(std.path.join(root, "redline/fonts"))
+}
+
+/// Stores an adjusted font in the user's cache, once per font file and size.
+pub fn cached(file: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let dir = font_cache()?
     let to = std.path.join(dir, "${bytes.len()}-${file.replace("/", "_")}")
     let there = std.sys.Fs.exists(to) catch { std.sys.IoError { .. } => false }
     if there { return .Some(move to) }

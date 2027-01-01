@@ -1,0 +1,115 @@
+/// Joins documents that were read at the same time, each a part of one file, as if one reader had read them all.
+namespace doc
+
+/// How much of each list all the parts started with, which means the same in every one of them.
+pub struct Joiner { fonts: u64, formats: u64, kept: u64, tabs: u64, borders: u64
+    /// Markup kept so far, by what it says.
+    known: Map<str, u32>, top: i32 }
+
+pub fn Joiner.new(d: Document) -> Joiner { Joiner { fonts: d.fonts.len(), formats: d.formats.len(), kept: d.kept.len(), tabs: d.tabs.len(), borders: d.borders.len(), known: Map.new(), top: 0i32 } }
+
+/// An empty document that starts with the same styles, lists and looks as this one.
+pub fn Document.twin(d: Document) -> Document {
+    let q = Document.new()
+    for f in d.formats { let _ = q.intern(f) }
+    q.fonts = d.fonts.clone()
+    q.kept = d.kept.clone()
+    q.tabs = d.tabs.clone()
+    q.borders = d.borders.clone()
+    q.styles = d.styles.clone()
+    q.lists = d.lists.clone()
+    q.default_chars = d.default_chars
+    q.default_paras = d.default_paras
+    q.theme = d.theme.clone()
+    q.theme_now = d.theme_now.clone()
+    q.modern = d.modern
+    q.tab_width = d.tab_width
+    q
+}
+
+/// Where the numbers of one part went.
+priv struct Shift { fonts: Vec<u32>, formats: Vec<u32>, kept: Vec<u32>, tabs: Vec<u32>, borders: Vec<u32>, revs: Vec<u32>, media: Vec<u32>, places: Vec<u32>, finishes: Vec<u32>
+    stories: u32, cells: u32, tables: u32, objects: u32, drawings: u32, sums: u32, charts: u32, diagrams: u32, groups: u32, blocks: u32 }
+
+priv fn on(n: u32, by: u32) -> u32 { if n == 0u32 { 0u32 } else { n + by } }
+
+priv fn steps(n: u64) -> Vec<u32> { let out: Vec<u32> = Vec.with_capacity(n); for i in 0..n { out.push(i.to_u32()) }; out }
+
+/// Puts a part that began as this document's `twin` after what is here. Returns its paragraphs.
+pub fn Document.join(mut d: Document, mut j: Joiner, move q: Document) -> Vec<Para> {
+    let m = Shift { fonts: steps(j.fonts), formats: steps(j.formats), kept: steps(j.kept), tabs: steps(j.tabs), borders: steps(j.borders), revs: [0u32], media: [0u32], places: [0u32], finishes: []
+        stories: (d.stories.len() - 1u64).to_u32(), cells: (d.cells.len() - 1u64).to_u32(), tables: (d.tables.len() - 1u64).to_u32(), objects: (d.objects.len() - 1u64).to_u32(), drawings: (d.drawings.len() - 1u64).to_u32()
+        sums: (d.sums.len() - 1u64).to_u32(), charts: (d.charts.len() - 1u64).to_u32(), diagrams: (d.diagrams.len() - 1u64).to_u32(), groups: (d.groups.len() - 1u64).to_u32(), blocks: (d.blocks.len() - 1u64).to_u32() }
+    for i in j.fonts..q.fonts.len() { m.fonts.push(d.font_index(q.fonts[i])) }
+    for i in j.kept..q.kept.len() {
+        let at = match j.known.lookup(q.kept[i]) { .Some(k) => k, .None => { d.kept.push(q.kept[i].clone()); let k = (d.kept.len() - 1u64).to_u32(); j.known.insert(q.kept[i].clone(), k); k } }
+        m.kept.push(at)
+    }
+    for i in j.tabs..q.tabs.len() { m.tabs.push(d.intern_tabs(q.tabs[i].clone())) }
+    for i in j.borders..q.borders.len() { m.borders.push(d.intern_borders(q.borders[i])) }
+    for i in 1..q.revs.len() { m.revs.push(d.rev(q.revs[i].author, q.revs[i].date)) }
+    for i in 1..q.media.len() {
+        let at: u64 = 0u64
+        for k in 1..d.media.len() { if d.media[k].part == q.media[i].part { at = k } }
+        if at == 0u64 { d.media.push(Media { part: q.media[i].part.clone(), bytes: q.media[i].bytes.clone() }); at = d.media.len() - 1u64 }
+        m.media.push(at.to_u32())
+    }
+    // One higher than all before it can't be among them, which spares looking.
+    for i in 1..q.places.len() {
+        let p = q.places[i]
+        if p.z > j.top { j.top = p.z; d.places.push(p); m.places.push((d.places.len() - 1u64).to_u32()) } else { m.places.push(d.add_place(p)) }
+    }
+    for f in q.finishes { m.finishes.push(d.add_finish(f)) }
+    for i in j.formats..q.formats.len() {
+        let c = q.formats[i]
+        m.formats.push(d.intern(CharProps { font: m.fonts[c.font.to_u64()], kept: m.kept[c.kept.to_u64()], ins: m.revs[c.ins.to_u64()], del: m.revs[c.del.to_u64()], object: on(c.object, m.objects), ..c }))
+    }
+    let Document { paras, stories, cells, tables, objects, drawings, sums, charts, diagrams, groups, blocks, .. } = move q
+    let n: u64 = 0u64
+    for x in move stories { n += 1u64; if n > 1u64 { let moved = d.moved(m, move x.paras); x.paras = move moved; x.parent = on(x.parent, m.stories); d.stories.push(move x) } }
+    n = 0u64
+    for x in move cells { n += 1u64; if n > 1u64 { x.table = on(x.table, m.tables); d.cells.push(move x) } }
+    n = 0u64
+    for x in move tables { n += 1u64; if n > 1u64 { for r in mut x.rows { for c in mut r.cells { c = on(c, m.cells) } }; d.tables.push(move x) } }
+    n = 0u64
+    for x in move drawings { n += 1u64; if n > 1u64 { x.story = on(x.story, m.stories); d.drawings.push(move x) } }
+    n = 0u64
+    for x in move sums { n += 1u64; if n > 1u64 { d.sums.push(move x) } }
+    n = 0u64
+    for x in move charts { n += 1u64; if n > 1u64 { d.charts.push(move x) } }
+    n = 0u64
+    for x in move diagrams { n += 1u64; if n > 1u64 { d.diagrams.push(move x) } }
+    n = 0u64
+    for x in move groups { n += 1u64; if n > 1u64 { for g in mut x { g.object = on(g.object, m.objects) }; d.groups.push(move x) } }
+    n = 0u64
+    for x in move blocks { n += 1u64; if n > 1u64 { x.up = on(x.up, m.blocks); x.cell = on(x.cell, m.cells); d.blocks.push(move x) } }
+    n = 0u64
+    for x in move objects {
+        n += 1u64
+        if n == 1u64 { continue }
+        let media = m.media[x.media.to_u64()]
+        if media != x.media { x.raw = x.raw.replace("\"wc-media-${x.media}\"", "\"wc-media-$media\"").clone(); x.media = media }
+        x.story = on(x.story, m.stories)
+        x.place = m.places[x.place.to_u64()]
+        x.drawing = on(x.drawing, m.drawings)
+        x.finish = m.finishes[x.finish.to_u64()]
+        x.sum = on(x.sum, m.sums)
+        x.chart = on(x.chart, m.charts)
+        x.diagram = on(x.diagram, m.diagrams)
+        x.group = on(x.group, m.groups)
+        d.objects.push(move x)
+    }
+    d.moved(m, move paras)
+}
+
+/// Paragraphs of a part with the numbers they have now.
+priv fn Document.moved(mut d: Document, m: Shift, move paras: Vec<Para>) -> Vec<Para> {
+    for p in mut paras {
+        let o = p.props
+        p.props = ParaProps { kept: m.kept[o.kept.to_u64()], ins: m.revs[o.ins.to_u64()], del: m.revs[o.del.to_u64()], borders: m.borders[o.borders.to_u64()], tabs: m.tabs[o.tabs.to_u64()], block: on(o.block, m.blocks), ..o }
+        for s in mut p.spans { s.format = m.formats[s.format.to_u64()] }
+        p.cell = on(p.cell, m.cells)
+        p.rev = d.stamp()
+    }
+    paras
+}

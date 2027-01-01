@@ -14,7 +14,9 @@ fn later(kind: str, n: u64) -> str { "$OPEN$kind$n$SHUT" }
 struct Want { part: str, layout: str, raw: str }
 
 /// What can be told from a slide's parts alone.
-struct Slip { part: str, raw: str, layout: str, rels: Map<str, str>, extra: Map<str, str>, slide: doc.Slide }
+struct Slip { part: str, raw: str, layout: str, rels: Map<str, str>, extra: Map<str, str>, slide: doc.Slide
+    /// Its own choice of colors, its background, and whether it goes without what its master shows.
+    over: str = "", ground: str = "", bare: bool = false }
 
 /// Colors and styles of text in use under a master.
 struct Stance { key: str, palette: Palette, styles: [str; 4] }
@@ -59,15 +61,16 @@ fn drawings_of(p: docx.Package, rels: Map<str, str>) -> Map<str, str> {
 fn Whole.slip(w: Whole, i: u64) -> Slip {
     let q: view Want = w.wants[i]
     let p: view docx.Package = w.d.p
-    if q.part.is_empty() { return Slip { part: "", raw: q.raw.clone(), layout: q.layout.clone(), rels: Map.new(), extra: Map.new(), slide: doc.Slide {} } }
+    if q.part.is_empty() { return Slip { part: "", raw: q.raw.clone(), layout: q.layout.clone(), rels: Map.new(), extra: Map.new(), slide: doc.Slide {}, over: docx.part_of(q.raw, "a:overrideClrMapping"), ground: docx.part_of(q.raw, "p:bg"), bare: attr(docx.part_of(q.raw, "p:sld"), "showMasterSp") == "0" } }
     let raw = p.text(q.part)
     if raw.is_empty() { return Slip { part: q.part.clone(), raw, layout: "", rels: Map.new(), extra: Map.new(), slide: doc.Slide {} } }
     let layout = related(p, q.part, "slideLayout")
     let rels = rels_of(p, q.part)
     let extra = drawings_of(p, rels)
     let (enters, takes, stays) = entrance(raw)
+    let (over, ground, bare) = (docx.part_of(raw, "a:overrideClrMapping"), docx.part_of(raw, "p:bg"), attr(docx.part_of(raw, "p:sld"), "showMasterSp") == "0")
     let slide = doc.Slide { part: q.part.clone(), layout: layout.clone(), hidden: attr(docx.part_of(raw, "p:sld"), "show") == "0", notes: notes_of(p, q.part), enters, takes, stays }
-    Slip { part: q.part.clone(), raw: move raw, layout: move layout, rels: move rels, extra: move extra, slide: move slide }
+    Slip { part: q.part.clone(), raw: move raw, layout: move layout, rels: move rels, extra: move extra, slide: move slide, over: move over, ground: move ground, bare }
 }
 
 /// Everything there is to draw, in order, cut into parts to hand out.
@@ -77,25 +80,22 @@ fn Whole.plan(mut w: Whole, slips: Vec<Slip>) -> Vec<Vec<Job>> {
     for i in 0..slips.len() {
         let s: view Slip = slips[i]
         if s.raw.is_empty() { continue }
-        let master = w.d.enter(s.raw, s.layout)
+        let master = w.d.enter_by(s.over, s.layout)
         if w.theme.is_empty() { w.theme = related(w.d.p, master, "theme") }
         let stance = w.stances.len()
         for k in 0..w.stances.len() { if w.stances[k].key == w.d.now { stance = k } }
         if stance == w.stances.len() { w.stances.push(Stance { key: w.d.now.clone(), palette: w.d.palette.clone(), styles: w.d.styles.clone() }) }
         let (layout, master) = (w.d.layout, w.d.master)
-        let over = docx.part_of(s.raw, "a:overrideClrMapping")
         // What the layout shows, once for all the slides that show the same.
-        let ground = docx.part_of(s.raw, "p:bg")
-        let bare = attr(docx.part_of(s.raw, "p:sld"), "showMasterSp") == "0"
-        let id = "${s.layout}|$bare|$over|${if ground.contains("r:embed") { s.part.clone() } else { "" }}|$ground"
+        let id = "${s.layout}|${s.bare}|${s.over}|${if s.ground.contains("r:embed") { s.part.clone() } else { "" }}|${s.ground}"
         if heads.lookup(id) is .None {
             heads.insert(id.clone(), "rH${heads.len() + 1u64}")
-            all.push(Job { slip: i, stance, layout, master, behind: true, bare, head: heads.lookup(id) ?? "" })
+            all.push(Job { slip: i, stance, layout, master, behind: true, bare: s.bare, head: heads.lookup(id) ?? "" })
         }
-        all.push(Job { slip: i, stance, layout, master, behind: false, bare, head: heads.lookup(id) ?? "" })
+        all.push(Job { slip: i, stance, layout, master, behind: false, bare: s.bare, head: heads.lookup(id) ?? "" })
     }
     let out: Vec<Vec<Job>> = []
-    for j in all { let n = out.len(); if n > 0u64 && out[n - 1u64].len() < 12u64 { out[n - 1u64].push(j.clone()) } else { out.push([j.clone()]) } }
+    for j in all { let n = out.len(); if n > 0u64 && out[n - 1u64].len() < 5u64 { out[n - 1u64].push(j.clone()) } else { out.push([j.clone()]) } }
     out
 }
 
@@ -186,13 +186,27 @@ fn Whole.link(mut w: Whole, to: str) -> str {
 /// A part of the document made up in memory, which is read again at once and so isn't packed.
 fn Whole.put(mut w: Whole, part: str, t: str) fails { docx.Error } { w.d.p.z.put(part, std.bytes.of_str(t), .Stored) catch { _ => fail .NotADocument { why: "it is too large to open" } } }
 
+/// A presentation as a document that only has to be read, and what it came from.
+struct Ready { pieces: docx.Pieces, slides: Vec<doc.Slide>, origins: Vec<doc.Origin>, made: Vec<(str, (str, str), str)>, bytes: Vec<u8> }
+
+fn Ready.close(move w: Ready, move read: Vec<Result<doc.Document, docx.Error>>) -> doc.Document fails { docx.Error } {
+    let Ready { pieces, slides, origins, made, bytes } = move w
+    let out = pieces.close(move read)?
+    finish(mut out, move slides, move origins, made)
+    out.source = move bytes
+    out.root = ""
+    out
+}
+
+/// How many slides are read together.
+const TOGETHER: u64 = 4u64
+
 /// Puts the slides together into the document, which is then read.
-fn Whole.close(move w: Whole, move slips: Vec<Slip>, jobs: Vec<Vec<Job>>, move drawn: Vec<Vec<Drawn>>) -> doc.Document fails { docx.Error } {
+fn Whole.close(move w: Whole, move slips: Vec<Slip>, jobs: Vec<Vec<Job>>, move drawn: Vec<Vec<Drawn>>) -> Ready fails { docx.Error } {
     let size = w.d.size
     let setup = "<w:pgSz w:w=\"${size.0 / 635i64}\" w:h=\"${size.1 / 635i64}\"/><w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/>"
-    let (head_refs, body, heads) = ("", "", 0u64)
-    // The last slide's section is the document's own, so each is written once the next is known.
-    let last = ("", "")
+    let (head_refs, heads) = ("", 0u64)
+    let parts: Vec<Vec<(str, str)>> = []
     let slides: Vec<doc.Slide> = [doc.Slide {}]
     let at: u64 = 0u64
     for some in move drawn {
@@ -213,16 +227,15 @@ fn Whole.close(move w: Whole, move slips: Vec<Slip>, jobs: Vec<Vec<Job>>, move d
                 continue
             }
             let inside = w.settle(move x)
-            let section = "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"${j.head}\"/>${if !last.1.is_empty() { "<w:type w:val=\"nextPage\"/>" } else { "" }}$setup</w:sectPr>"
-            if !last.0.is_empty() { body.push("<w:p><w:pPr>$THIN${last.1}</w:pPr>${last.0}</w:p>") }
-            last = (if inside.is_empty() { " " } else { inside }, section)
+            let section = "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"${j.head}\"/>${if !parts.is_empty() { "<w:type w:val=\"nextPage\"/>" } else { "" }}$setup</w:sectPr>"
+            let n = parts.len()
+            let one = ("<w:p><w:pPr>$THIN</w:pPr>$inside</w:p>", move section)
+            if n > 0u64 && parts[n - 1u64].len() < TOGETHER { parts[n - 1u64].push(move one) } else { parts.push([move one]) }
             if j.slip < w.count { slides.push(slips[j.slip].slide.clone()) }
         }
         at += 1u64
     }
-    if last.1.is_empty() { fail .NotADocument { why: "it has no slides and no layouts" } }
-    body.push("<w:p><w:pPr>$THIN</w:pPr>${last.0}</w:p>${last.1}")
-    w.put("word/document.xml", root("document", "<w:body>$body</w:body>"))?
+    if parts.is_empty() { fail .NotADocument { why: "it has no slides and no layouts" } }
     w.put("word/_rels/document.xml.rels", rels_xml("$head_refs${w.links}"))?
     w.put("word/numbering.xml", root("numbering", "${w.lists.bases}${w.lists.nums}"))?
     w.put("word/styles.xml", root("styles", "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"${docx.esc(w.d.palette.minor)}\" w:hAnsi=\"${docx.esc(w.d.palette.minor)}\"/><w:sz w:val=\"36\"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>"))?
@@ -230,9 +243,6 @@ fn Whole.close(move w: Whole, move slips: Vec<Slip>, jobs: Vec<Vec<Job>>, move d
     let Whole { bytes, d, made, origins, .. } = move w
     let Deck { p, .. } = move d
     let docx.Package { z } = move p
-    let out = docx.read_parts(move z)?
-    finish(mut out, move slides, move origins, made)
-    out.source = move bytes
-    out.root = ""
-    out
+    let pieces = docx.Pieces.open(move z, move parts)?
+    Ready { pieces: move pieces, slides: move slides, origins: move origins, made: move made, bytes: move bytes }
 }
