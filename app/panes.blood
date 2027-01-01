@@ -36,7 +36,7 @@ pub fn Panes.new() -> Panes { Panes { across: 1u64, sideways: false, focus: fals
 pub fn State.bar(s: State) -> f32 { if s.panes.focus { 0.0 } else { s.bar_height() } }
 
 /// Whether the pages go on under the bars. A line or a ruler at their edge cuts them off there.
-pub fn State.runs_under(s: State) -> bool { s.window && !s.panes.split && !s.panes.ruler && !s.panes.focus }
+pub fn State.runs_under(s: State) -> bool { s.window && !s.cells.on && !s.panes.split && !s.panes.ruler && !s.panes.focus }
 
 /// How far above and below the pages area something still shows.
 pub fn State.above(s: State) -> f32 { if s.runs_under() { std.num.max(s.bar(), BAR) } else { 0.0 } }
@@ -52,8 +52,11 @@ pub fn State.measure(mut s: State, w: f32, h: f32) {
     let room = w - s.nav_width()
     s.view_w = std.num.max(room - s.side_width(room), 1.0)
     let tall = std.num.max(h - s.bar() - s.foot() - (if s.panes.ruler && !s.panes.focus { RULE } else { 0.0 }), 1.0)
+    if s.cells.on { s.panes.split = false; s.panes.ruler = false; tall = std.num.max(tall - TYPE_BAR - SHEET_BAR, 1.0) }
     s.view_h = if s.panes.split { std.num.max((tall - 6.0) / 2.0, 1.0) } else { tall }
-    s.measure_beside(room, tall)
+    s.measure_beside(room, if s.cells.on { tall + TYPE_BAR + SHEET_BAR } else { tall })
+    s.cells.w = s.view_w
+    s.cells.h = s.view_h
     let mode = s.mode()
     if !(mode is .Print) { let (a, b) = s.room_for(mode); s.e.set_mode(mode, a, b) }
 }

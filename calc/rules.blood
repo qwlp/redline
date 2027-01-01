@@ -1,0 +1,166 @@
+/// How rules make cells look, and where rows and columns lie.
+namespace calc
+
+/// What rules add to a cell's look. `bar` is how far a bar fills it, and its color.
+pub struct Dress { pub color: u32 = 0u32, pub fill: u32 = 0u32, pub bold: bool = false, pub bar: Option<(f64, u32)> = .None }
+
+/// What a rule has to know of all its cells before it can judge one.
+pub struct Stat { lo: f64 = 0.0, hi: f64 = 0.0, mid: f64 = 0.0, edge: f64 = 0.0, a: Value = .Empty, b: Value = .Empty, fixed: bool = false, many: Map<str, u64> }
+
+/// Whether a rule's words mean the same in every cell.
+fn same_everywhere(t: str) -> bool { if t.contains("(") { return false }; for s in refs_in(t) { if !s.a.fix_r || !s.a.fix_c { return false } }; true }
+
+/// Gets a sheet's rules ready.
+pub fn Book.stats(b: Book, sheet: u32, now: f64) -> Vec<Stat> {
+    let out: Vec<Stat> = []
+    let s: view Sheet = b.sheets[sheet.to_u64()]
+    for r in s.rules {
+        let t = Stat { many: Map.new() }
+        let first = if r.areas.is_empty() { (0u32, 0u32) } else { (r.areas[0u64].r0, r.areas[0u64].c0) }
+        if !r.a.is_empty() && !r.kind.contains("text") && r.kind != "begins" && r.kind != "ends" && r.kind != "formula" && same_everywhere(r.a) && same_everywhere(r.b) {
+            t.fixed = true
+            t.a = b.value_of(r.a, sheet, first, first.0, first.1, now)
+            if !r.b.is_empty() { t.b = b.value_of(r.b, sheet, first, first.0, first.1, now) }
+        }
+        match r.kind {
+            "scale" | "bar" | "top" | "bottom" | "above average" | "below average" | "duplicate" | "unique" => {
+                let ns: Vec<f64> = []
+                let same = r.kind == "duplicate" || r.kind == "unique"
+                for a in r.areas { for i in a.r0..std.num.min(a.r1 + 1u32, s.rows) { for j in a.c0..std.num.min(a.c1 + 1u32, s.cols) { if s.cells.get_view(key(i, j)) is .Some(x) { if same { if !(x.value is .Empty) { let m = mark_of(x.value); let n = t.many.lookup(m) ?? 0u64; t.many.insert(m, n + 1u64) } } else if x.value is .Num(n) { ns.push(n) } } } } }
+                if !ns.is_empty() {
+                    ns.sort()
+                    let n = ns.len()
+                    t.lo = ns[0u64]
+                    t.hi = ns[n - 1u64]
+                    t.mid = ns[n / 2u64]
+                    let k = std.num.clamp(if r.percent { n * r.n.to_u64() / 100u64 } else { r.n.to_u64() }, 1u64, n)
+                    t.edge = match r.kind { "top" => ns[n - k], "bottom" => ns[k - 1u64], _ => total(ns) / n.to_f64() }
+                }
+            }
+            _ => {}
+        }
+        out.push(move t)
+    }
+    out
+}
+
+fn mixed(a: u32, b: u32, part: f64) -> u32 {
+    let out: u32 = 0u32
+    for k in [16u32, 8u32, 0u32] { let (p, q) = ((a >> k & 255u32).to_f64(), (b >> k & 255u32).to_f64()); out |= std.f64.clamp(p + (q - p) * part + 0.5, 0.0, 255.0).to_u32() << k }
+    doc.COLOR_SET | out
+}
+
+/// What the rules make of one cell.
+pub fn Book.dress(b: Book, stats: Vec<Stat>, sheet: u32, r: u32, c: u32, now: f64) -> Dress {
+    let out = Dress {}
+    let s: view Sheet = b.sheets[sheet.to_u64()]
+    let v = s.value(r, c)
+    for i in 0..std.num.min(s.rules.len(), stats.len()) {
+        let q: view Rule = s.rules[i]
+        let inside = false
+        for a in q.areas { if a.has(r, c) { inside = true; break } }
+        if !inside { continue }
+        let t: view Stat = stats[i]
+        if q.kind == "scale" || q.kind == "bar" {
+            let .Num(n) = v else { continue }
+            let part = if t.hi > t.lo { (n - t.lo) / (t.hi - t.lo) } else { 1.0 }
+            if q.kind == "bar" { if out.bar is .None { let low = std.num.min(t.lo, 0.0); let p = if t.hi > low { (n - low) / (t.hi - low) } else { 1.0 }; out.bar = .Some((std.f64.clamp(p, 0.0, 1.0), if q.high == 0u32 { doc.COLOR_SET | 0x638ec6u32 } else { q.high })) }; continue }
+            if out.fill == 0u32 { out.fill = if q.mid == 0u32 { mixed(q.low, q.high, part) } else if n <= t.mid { mixed(q.low, q.mid, if t.mid > t.lo { (n - t.lo) / (t.mid - t.lo) } else { 1.0 }) } else { mixed(q.mid, q.high, if t.hi > t.mid { (n - t.mid) / (t.hi - t.mid) } else { 1.0 }) } }
+            continue
+        }
+        if !b.holds(q, t, v, sheet, r, c, now) { continue }
+        if out.color == 0u32 { out.color = q.color }
+        if out.fill == 0u32 { out.fill = q.fill }
+        out.bold = out.bold || q.bold
+        if q.stop { break }
+    }
+    out
+}
+
+fn Book.holds(b: Book, q: Rule, t: Stat, v: Value, sheet: u32, r: u32, c: u32, now: f64) -> bool {
+    let first = (q.areas[0u64].r0, q.areas[0u64].c0)
+    let words = if v is .Empty | .Bad(_) { "" } else { b.shown(sheet, r, c).text.lower() }
+    match q.kind {
+        "text" => return !q.a.is_empty() && words.contains(q.a.lower())
+        "not text" => return !words.contains(q.a.lower())
+        "begins" => return words.starts_with(q.a.lower())
+        "ends" => return words.ends_with(q.a.lower())
+        "blank" => return v is .Empty || (v is .Text(w) && w.trim().is_empty())
+        "not blank" => return !(v is .Empty) && !(v is .Text(w) && w.trim().is_empty())
+        "error" => return v is .Bad(_)
+        "duplicate" => return !(v is .Empty) && (t.many.lookup(mark_of(v)) ?? 0u64) > 1u64
+        "unique" => return !(v is .Empty) && (t.many.lookup(mark_of(v)) ?? 0u64) == 1u64
+        "top" | "above average" => { let .Num(n) = v else { return false }; return if q.kind == "top" { n >= t.edge } else { n > t.edge } }
+        "bottom" | "below average" => { let .Num(n) = v else { return false }; return if q.kind == "bottom" { n <= t.edge } else { n < t.edge } }
+        "formula" => return b.value_of(q.a, sheet, first, r, c, now).truth().ok() ?? false
+        "" => return false
+        _ => {}
+    }
+    if v is .Empty | .Bad(_) { return false }
+    let x = if t.fixed { t.a.clone() } else { b.value_of(q.a, sheet, first, r, c, now) }
+    let o = compare(v, x)
+    match q.kind {
+        "greater" => o is .Greater && (v is .Text(_)) == (x is .Text(_)), "less" => o is .Less, "equal" => o is .Equal, "not equal" => !(o is .Equal), "at least" => !(o is .Less), "at most" => !(o is .Greater)
+        "between" | "not between" => { let y = if t.fixed { t.b.clone() } else { b.value_of(q.b, sheet, first, r, c, now) }; let inside = !(o is .Less) && !(compare(v, y) is .Greater); inside == (q.kind == "between") }
+        _ => false
+    }
+}
+
+/// Where the rows or the columns of a sheet lie, in points. Only those of an unusual size are kept,
+/// with how much more or less room there is up to and with them.
+pub struct Ruler { usual: f32, at: Vec<u32>, more: Vec<f32>, most: u32 }
+
+pub fn Ruler.none() -> Ruler { Ruler { usual: 15.0, at: [], more: [], most: 1u32 } }
+
+pub fn Sheet.ruler(s: Sheet, rows: bool) -> Ruler {
+    let odd: Set<u32> = Set.new()
+    if rows { for k in s.heights.keys_view() { let _ = odd.insert(k) }; for k in s.tall.keys_view() { let _ = odd.insert(k) }; for k in s.hidden_rows.items_view() { let _ = odd.insert(k) }; for k in s.sifted.items_view() { let _ = odd.insert(k) } } else { for k in s.widths.keys_view() { let _ = odd.insert(k) }; for k in s.hidden_cols.items_view() { let _ = odd.insert(k) } }
+    let at = odd.items()
+    at.sort()
+    let out = Ruler { usual: if rows { s.usual_h } else { s.usual_w }, at: [], more: [], most: if rows { ROWS } else { COLS } }
+    let sum: f32 = 0.0
+    for k in at { sum += (if rows { s.height(k) } else { s.width(k) }) - out.usual; out.more.push(sum) }
+    out.at = move at
+    out
+}
+
+/// Where a row or column starts.
+pub fn Ruler.pos(l: Ruler, k: u32) -> f32 {
+    let (lo, hi) = (0u64, l.at.len())
+    while lo < hi { let m = (lo + hi) / 2u64; if l.at[m] < k { lo = m + 1u64 } else { hi = m } }
+    (k.to_f64() * l.usual.to_f64()).to_f32() + (if lo == 0u64 { 0.0 } else { l.more[lo - 1u64] })
+}
+
+/// The row or column at a place.
+pub fn Ruler.find(l: Ruler, p: f32) -> u32 {
+    let (lo, hi) = (0u32, l.most)
+    while lo + 1u32 < hi { let m = (lo + hi) / 2u32; if l.pos(m) <= p { lo = m } else { hi = m } }
+    lo
+}
+
+/// The colors of a table style: its heads' fill and letters, and every other row's fill.
+pub fn table_look(style: str, theme: doc.Theme) -> (u32, u32, u32) {
+    let n = (try std.num.parse_u64(style.replace("TableStyleLight", "").replace("TableStyleMedium", "").replace("TableStyleDark", ""))).ok() ?? 2u64
+    let i = (n + 6u64) % 7u64
+    let c = if i == 0u64 { 0x404040u32 } else { doc.accent(theme, i - 1u64) & 0xffffffu32 }
+    let soft = mixed(c, 0xffffffu32, 0.82)
+    if style.contains("Light") { (0u32, doc.COLOR_SET | c, soft) } else { (doc.COLOR_SET | c, doc.COLOR_SET | 0xffffffu32, soft) }
+}
+
+/// Whether a cell shows nothing, so that words beside it may go over it.
+pub fn Sheet.value_empty(s: Sheet, r: u32, c: u32) -> bool { if s.cells.get_view(key(r, c)) is .Some(x) { x.value is .Empty } else { true } }
+
+/// One past the last row and column that hold something or look like something.
+pub fn Sheet.used(s: Sheet) -> (u32, u32) {
+    let (r, c) = (0u32, 0u32)
+    for k in s.cells.keys_view() { let Some(x) = s.cells.get_view(k) else { continue }; if x.value is .Empty && x.look == 0u32 { continue }; let (a, b) = unkey(k); r = std.num.max(r, a + 1u32); c = std.num.max(c, b + 1u32) }
+    (r, c)
+}
+
+/// The cells a reference in a formula is to; `home` is the sheet the formula is on.
+pub fn Spot.area(s: Spot, names: Vec<str>, home: u32) -> Option<Area> {
+    let n = home
+    if !s.sheet.is_empty() { let got: Option<u32> = .None; for i in 0..names.len() { if names[i].lower() == s.sheet.lower() { got = .Some(i.to_u32()) } }; n = got ?? return .None }
+    let b = s.b ?? s.a
+    .Some(Area.of(n, (s.a.r ?? 0u32, s.a.c ?? 0u32), (b.r ?? (ROWS - 1u32), b.c ?? (COLS - 1u32))))
+}

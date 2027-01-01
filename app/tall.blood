@@ -7,8 +7,10 @@ priv const THIRD: f32 = 23.0
 pub const TALL_TILE: f32 = 92.0
 
 /// Home's groups as two rows of icons; `|` leaves a small gap.
-priv const TALL_ROWS: [(str, str, str); 2] = [
-    ("Font", "format.font format.size format.growFont format.shrinkFont | format.changeCase format.clear", "format.bold format.italic format.underline format.strikethrough format.subscript format.superscript | format.textEffects format.highlight format.color")
+priv const TALL_ROWS: [(str, str, str); 4] = [
+    ("Alignment", "sheet.alignTop sheet.alignMiddle sheet.alignBottom | para.outdent para.indent | sheet.wrap", "para.alignLeft para.alignCenter para.alignRight | sheet.merge sheet.turn")
+    ("Number", "sheet.format | sheet.customFormat", "sheet.currency sheet.percent sheet.comma | sheet.fewerDecimals sheet.moreDecimals")
+    ("Font", "format.font format.size format.growFont format.shrinkFont | format.changeCase format.clear", "format.bold format.italic format.underline format.strikethrough format.subscript format.superscript | format.textEffects format.highlight sheet.fill format.color sheet.borders")
     ("Paragraph", "para.bullets para.numbering para.multilevel | para.outdent para.indent | para.sort view.marks", "para.alignLeft para.alignCenter para.alignRight para.justify | para.lineSpacing para.shading para.borders")
 ]
 
@@ -38,7 +40,7 @@ fn State.fit_tall(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
     let title = wide(mut v, name, 11.0) + 30.0
     if level >= 3u32 {
         let shown = s.shown_in(g)
-        let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" => "para.alignLeft", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64].0 })
+        let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" | "Alignment" => "para.alignLeft", "Number" => "sheet.format", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64].0 })
         p.w = std.num.max(title, 56.0)
         p.tools.push(Knob { ix: face, look: .Whole, x: 0.0, w: p.w, h: DEEP })
         return p

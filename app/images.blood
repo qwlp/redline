@@ -58,7 +58,7 @@ priv fn State.photo_job(s: State, p: paper.Pic) -> Request {
 
 /// Only build the page display list once when both edits and drawings need checking.
 pub fn State.next_image(s: State, stretched: bool, preload: bool = false) -> Option<Request> {
-    let drawings = (stretched || s.e.d.drawings.len() > 1u64) && (!preload || s.plates.len() < PLATE_LIMIT)
+    let drawings = (stretched || (s.cells.on && !s.cells.e.sheet().figures.is_empty()) || s.e.d.drawings.len() > 1u64) && (!preload || s.plates.len() < PLATE_LIMIT)
     if drawings || s.e.d.finishes.len() > 1u64 {
         let ink = view_ink(s)
         for n in 0..2u64 + ink.behind.len() + ink.front.len() {
@@ -71,6 +71,7 @@ pub fn State.next_image(s: State, stretched: bool, preload: bool = false) -> Opt
             for a in l.late { if move s.drawing_job(a) is .Some(job) { return .Some(move job) } }
         }
     }
+    if s.cells.on { for m in 1..s.e.d.media.len() { if s.pics.lookup(m) is .None { return .Some(s.photo_job(paper.Pic { media: m.to_u32(), x: 0.0, y: 0.0, w: 0.0, h: 0.0 })) } }; return .None }
     for m in s.missing_pictures() { return .Some(s.photo_job(paper.Pic { media: m, x: 0.0, y: 0.0, w: 0.0, h: 0.0 })) }
     .None
 }

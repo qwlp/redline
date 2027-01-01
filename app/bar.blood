@@ -46,8 +46,10 @@ pub struct Bar {
 
 /// Home's groups by how much room there is: all of it, what is used often, and what can't be missed.
 /// `|` leaves a small gap.
-priv const ROWS: [(str, [str; 3]); 2] = [
-    ("Font", ["format.font format.size format.growFont format.shrinkFont | format.bold format.italic format.underline format.strikethrough format.subscript format.superscript | format.textEffects format.highlight format.color | format.changeCase format.clear", "format.font format.size format.growFont format.shrinkFont | format.bold format.italic format.underline format.strikethrough | format.highlight format.color format.clear", "format.font format.size | format.bold format.italic format.underline | format.highlight format.color"])
+priv const ROWS: [(str, [str; 3]); 4] = [
+    ("Alignment", ["sheet.alignTop sheet.alignMiddle sheet.alignBottom | para.alignLeft para.alignCenter para.alignRight | para.outdent para.indent | sheet.wrap sheet.merge sheet.turn", "para.alignLeft para.alignCenter para.alignRight | sheet.wrap sheet.merge", "para.alignLeft para.alignCenter para.alignRight"])
+    ("Number", ["sheet.format | sheet.currency sheet.percent sheet.comma | sheet.fewerDecimals sheet.moreDecimals", "sheet.format | sheet.percent sheet.fewerDecimals sheet.moreDecimals", "sheet.format"])
+    ("Font", ["format.font format.size format.growFont format.shrinkFont | format.bold format.italic format.underline format.strikethrough format.subscript format.superscript | format.textEffects format.highlight sheet.fill format.color sheet.borders | format.changeCase format.clear", "format.font format.size format.growFont format.shrinkFont | format.bold format.italic format.underline format.strikethrough | format.highlight format.color format.clear", "format.font format.size | format.bold format.italic format.underline | format.highlight format.color"])
     ("Paragraph", ["para.bullets para.numbering para.multilevel | para.outdent para.indent | para.alignLeft para.alignCenter para.alignRight para.justify | para.lineSpacing para.shading para.borders | para.sort view.marks", "para.bullets para.numbering | para.outdent para.indent | para.alignLeft para.alignCenter para.alignRight para.justify | para.lineSpacing", "para.bullets para.numbering | para.alignLeft para.alignCenter para.alignRight para.justify | para.lineSpacing"])
 ]
 
@@ -73,6 +75,7 @@ fn short(id: str, label: str) -> str {
         "view.navigationPane" => "Navigation", "view.zoom100" => "100%", "view.multiplePages" => "Several pages", "view.darkMode" => "Dark mode", "view.focus" => "Focus", "view.typewriter" => "Typewriter", "view.switchWindows" => "Switch", "table.look" => "Parts"
         "edit.formatPainter" => "Copy look", "table.insertRowAbove" => "Row above", "table.insertRowBelow" => "Row below", "insert.onlinePicture" => "From the web", "insert.screenshot" => "Screen"
         "insert.icon" => "Icon", "insert.wordArt" => "Lettering", "references.updateFigures" => "Update figures", "references.updateAuthorities" => "Update", "review.trackingOptions" => "Your name"
+        "sheet.recalculate" => "Update", "sheet.deleteNote" => "Delete note", "sheet.totals" => "Sum", "sheet.function" => "Function", "sheet.highlight" => "Highlight", "sheet.table" => "Table", "sheet.name" => "Name cells", "sheet.sortUp" => "A to Z", "sheet.sortDown" => "Z to A", "sheet.freeze" => "Freeze", "sheet.limit" => "Validation", "sheet.split" => "Split text", "sheet.clearFilter" => "Show all", "sheet.new" => "New", "sheet.rename" => "Rename", "sheet.duplicate" => "Copy", "sheet.delete" => "Delete", "sheet.moveLeft" => "Left", "sheet.moveRight" => "Right", "sheet.deleteFigure" => "Delete"
         "insert.closeHeader" => "Close", "layout.differentFirstPage" => "Other first page", "layout.orientation" => "Orientation", "picture.removeBackground" => "Clear background", "references.toc" => "Contents"
         _ => label.clone()
     }
@@ -134,7 +137,7 @@ priv fn State.fit_part(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> P
     let p = Part { name: name.clone(), x: 0.0, w: 0.0, tools: [], more: false, level }
     if level >= 3u32 {
         let shown = s.shown_in(g)
-        let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" => "para.alignLeft", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64].0 })
+        let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" | "Alignment" => "para.alignLeft", "Number" => "sheet.format", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64].0 })
         p.w = wide(mut v, name, 12.0) + 49.0
         p.tools.push(Knob { ix: face, look: .Whole, x: 0.0, w: p.w })
         return p
@@ -236,6 +239,7 @@ priv fn State.ready_styles(s: State) -> Vec<u64> {
 
 /// Whether the text at the caret already has what a command would give it.
 priv fn is_on(id: str, c: doc.CharProps, p: doc.ParaProps, s: State) -> bool {
+    if s.cells.on && !id.starts_with("view.") { return if id == "edit.formatPainter" { s.painter != 0u32 } else { s.cells.e.is_on(id) } }
     match id {
         "format.bold" => c.bold is .On, "format.italic" => c.italic is .On, "format.underline" => !(c.underline is .Inherit | .None)
         "format.strikethrough" => c.strike is .On, "format.subscript" => c.vert is .Sub, "format.superscript" => c.vert is .Super
@@ -246,7 +250,7 @@ priv fn is_on(id: str, c: doc.CharProps, p: doc.ParaProps, s: State) -> bool {
     }
 }
 
-priv const USUAL: str = " Home Insert Layout Design References Review View Draw Mailings "
+priv const USUAL: str = " Formulas Data Home Insert Layout Design References Review View Draw Mailings "
 
 /// Leaves a tab that has gone, and goes to the header's own when one is opened.
 pub fn State.keep_tab(mut s: State) -> bool {
@@ -260,6 +264,7 @@ pub fn State.keep_tab(mut s: State) -> bool {
 }
 
 pub fn State.tabs(s: State) -> Vec<str> {
+    if s.cells.on { return ["Home", "Insert", "Layout", "Formulas", "Data", "View"] }
     let tabs: Vec<str> = ["Home", "Insert", "Layout", "Design", "References", "Review", "View", "Draw", "Mailings"]
     let kind = s.e.d.stories[s.e.active.to_u64()].kind
     if s.e.active != 0u32 && kind is .Box { tabs.push("Shape") }
@@ -333,7 +338,7 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
             y = TOP
         }
         let a = from + s.row.order.len().to_f32() * each + 2.0
-        if nx >= a && nx < a + 28.0 { say = "New document"; x = a; y = TOP }
+        if nx >= a && nx < a + 28.0 { say = "New"; x = a; y = TOP }
     } else if ny >= TOP && ny < TOP + TABS {
         let used = s.row_end(mut v)
         for c in s.corners(room, used) { if nx >= c.x && nx < c.x + 26.0 { say = c.say.clone(); key = c.key.clone(); x = c.x; y = TOP + TABS + 2.0 } }
@@ -444,16 +449,16 @@ fn one_tool(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, c: doc.CharProps, q
             if drops { s.glyph(mut v, s.icon("=down"), t.w - 17.0, (t.h - 12.0) / 2.0, 12.0, s.quiet()) }
         }
         .Box => {
-            let label = if x.id == "format.font" { if c.font == 0u32 { "Font" } else { s.e.d.fonts[c.font.to_u64()].clone() } } else if c.size % 2u32 == 0u32 { "${c.size / 2u32}" } else { "${c.size / 2u32}.5" }
+            let label = if s.cells.on { s.cells_now(x.id, x.fields[0u64]) ?? "" } else if x.id == "format.font" { if c.font == 0u32 { "Font" } else { s.e.d.fonts[c.font.to_u64()].clone() } } else if c.size % 2u32 == 0u32 { "${c.size / 2u32}" } else { "${c.size / 2u32}.5" }
             words(mut v, label, 8.0, 0.0, t.w - 28.0, t.h, 12.5, s.ink(), THIN, .Left)
             s.glyph(mut v, s.icon("=down"), t.w - 17.0, 8.0, 12.0, s.quiet())
         }
         _ => {
             let side = std.num.min(t.h - 2.0, 20.0)
             let left = if drops { 5.0 } else { (t.w - side) / 2.0 }
-            if x.id == "format.color" || x.id == "format.highlight" || x.id == "para.shading" {
+            if x.id == "format.color" || x.id == "format.highlight" || x.id == "para.shading" || x.id == "sheet.fill" {
                 // The strip under the icon is the color it gave last.
-                let color = s.bar.colors.lookup(x.id) ?? (if x.id == "format.highlight" { 0xffe600u32 } else if x.id == "format.color" { 0xd0021bu32 } else { 0xb9c4d0u32 })
+                let color = s.bar.colors.lookup(x.id) ?? (if x.id == "format.highlight" || x.id == "sheet.fill" { 0xffe600u32 } else if x.id == "format.color" { 0xd0021bu32 } else { 0xb9c4d0u32 })
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left + 1.5, t.h - 6.5, side - 3.0, 3.5), fill: rgb(color), radius: 1.0 })
                 s.glyph(mut v, s.icon(if x.id == "format.color" { "para.normal" } else { x.id }), left + 1.5, 2.0, side - 3.0, ink)
             } else { s.glyph(mut v, s.icon(x.id), left, (t.h - side) / 2.0, side, ink) }

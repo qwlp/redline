@@ -264,7 +264,7 @@ pub fn emacs_way(k: str) -> bool { k.starts_with("C-") || k.starts_with("M-") ||
 /// Takes up the keys, or puts them away. Commands show the ones they have.
 pub fn State.adopt_keys(mut s: State) {
     s.emacs.on = s.prefs.get("keys") == "emacs"
-    let usual = all_commands()
+    let usual = commands_for(s.cells.on)
     for i in 0..std.num.min(usual.len(), s.commands.len()) { s.commands[i].key = usual[i].key.clone() }
     s.emacs.map = Map.new()
     s.emacs.names = Map.new()
@@ -408,6 +408,7 @@ pub fn State.emacs_text(mut s: State, text: str, host: u64, mut cmds: ui.Cmds<Ms
         let b = text.byte(0u64)
         if text.len() == 1u64 && ((b >= '0' && b <= '9') || (b == '-' && !s.emacs.digits && n >= 0i32)) { s.count_on(b); return true }
         s.drop_chord()
+        if s.cells.on { return false }
         s.unmark()
         // The last one is typed as usual.
         for _ in 1i32..std.num.min(n, 2000i32) { s.e.type_text(text) }
@@ -502,6 +503,7 @@ priv fn State.feed_key(mut s: State, name: str, key: ui.KeyIn, mods: ui.Mods, ho
 /// Does what keys stand for, and sees to what goes with every command.
 priv fn State.run_keys(mut s: State, what: str, arg: Option<i32>, shift: bool, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
     if s.mode() is .Read && !what.contains(".") && !HARMLESS.contains(" $what ") && !((what.ends_with("+") || what.ends_with("-") || what.starts_with("line ") || what.starts_with("mark") || what.starts_with("only") || what == "swap mark" || what == "window line") && !what.starts_with("kill") && !what.starts_with("erase")) { s.status = "Reading. Esc goes back to editing"; return }
+    if s.cells.on { s.cell_keys(what, arg, shift, host, mut cmds); s.emacs.last = ""; return }
     s.emacs.now = ""
     if s.status != "" && s.tally.said == s.status { s.status = "" }
     let (mark, was, paras) = (s.changes(), s.e.range().0, s.e.d.paras.len())
@@ -524,6 +526,62 @@ priv fn State.run_keys(mut s: State, what: str, arg: Option<i32>, shift: bool, h
     if s.no == no && s.changes() != mark {
         if s.e.extending { s.unmark() }
         s.shift_marks(was, paras, len)
+    }
+}
+
+/// Whether a key over the cells is one of Emacs's, rather than what it always is there.
+pub fn State.emacs_wants(s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if !s.emacs.on { return false }
+    if s.chording() { return true }
+    let k = key_name(key, mods)
+    k.starts_with("C-") || k.starts_with("M-") || k == "<f3>" || k == "<f4>"
+}
+
+/// What Emacs's keys do over the cells: moving, marking, cutting and the window's commands. What only text has does nothing.
+priv fn State.cell_keys(mut s: State, what: str, arg: Option<i32>, shift: bool, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    let n = arg ?? 1i32
+    let times = std.num.clamp(if n < 0i32 { 0i32 - n } else { n }, 0i32, 500i32)
+    let back = what.ends_with("-") != (n < 0i32)
+    let bare = if what.ends_with("+") || what.ends_with("-") { what[0u64..what.len() - 1u64].clone() } else { what.clone() }
+    let typing = s.cells.typing is .Some(_)
+    let more = shift || s.cells.mark
+    let move_by: Option<(ui.KeyIn, bool)> = match bare {
+        "char" => .Some((if back { ui.KeyIn.Left } else { .Right }, false))
+        "line" => .Some((if back { ui.KeyIn.Up } else { .Down }, false))
+        "word" | "sentence" => .Some((if back { ui.KeyIn.Left } else { .Right }, true))
+        "para" => .Some((if back { ui.KeyIn.Up } else { .Down }, !typing))
+        "line start" | "first" => .Some((ui.KeyIn.Home, false))
+        "line end" => .Some(if typing { (ui.KeyIn.End, false) } else { (ui.KeyIn.Right, true) })
+        "screen" => .Some((if back { ui.KeyIn.PageUp } else { .PageDown }, false))
+        "page" => .Some((if back { ui.KeyIn.PageUp } else { .PageDown }, true))
+        "caret.docStart" => .Some((ui.KeyIn.Home, true))
+        "caret.docEnd" => .Some((ui.KeyIn.End, true))
+        _ => .None
+    }
+    if move_by is .Some(m) { for _ in 0i32..times { let _ = s.cells_press(m.0, ui.Mods { shift: more, ctrl: m.1 }) }; return }
+    match bare {
+        "mark" => { if typing { s.cells.mark = true } else { let (r, c) = (s.cells.e.row, s.cells.e.col); let was = s.cells.mark; s.cells.e.go(r, c); s.cells.mark = !was } }
+        "swap mark" if !typing => { let (f, r, c) = (s.cells.e.far, s.cells.e.row, s.cells.e.col); s.cells.e.go(f.0, f.1); s.cells.e.reach(r, c); s.show_cell(r, c) }
+        "enter" => { let _ = s.cells_press(.Enter, ui.Mods {}) }
+        "tab" => { let _ = s.cells_press(.Tab, ui.Mods {}) }
+        "erase" => for _ in 0i32..times { let _ = s.cells_press(if back && typing { .Backspace } else { .Delete }, ui.Mods {}) }
+        "kill line" | "kill word" | "kill sentence" | "kill para" if typing => {
+            let _ = s.cells_press(if bare == "kill word" { if back { ui.KeyIn.Left } else { .Right } } else { .End }, ui.Mods { shift: true, ctrl: bare == "kill word" })
+            s.cut_typing(true, host)
+            s.cells.mark = false
+        }
+        "kill line" | "kill word" | "kill sentence" | "kill para" => { let _ = s.cells_press(.Delete, ui.Mods {}) }
+        "kill region" | "copy" => { s.cells.mark = false; if typing { s.cut_typing(bare != "copy", host) } else { start_command(mut s, if bare == "copy" { "edit.copy" } else { "edit.cut" }, host, mut cmds) } }
+        "yank" => { s.cells.mark = false; if typing { s.cells_text(clip_text(host)) } else { start_command(mut s, "edit.paste", host, mut cmds) } }
+        "yank pop" => start_command(mut s, "sheet.pasteSpecial", host, mut cmds)
+        "search" => start_command(mut s, if back && !s.cells.hunt.what.is_empty() { "edit.findPrevious" } else { "edit.find" }, host, mut cmds)
+        "edit.undo" | "edit.redo" => { s.cells.mark = false; for _ in 0i32..std.num.max(times, 1i32) { start_command(mut s, bare, host, mut cmds) } }
+        "leave" | "other" | "only other" | "only this" | "beside" | "tape" | "tape end" | "play" | "tape or play" | "ask describe" => s.act(what, arg, shift, host, mut cmds)
+        _ => {
+            let id = match bare { "edit.queryReplace" => "edit.replace", "edit.advancedFind" => "edit.find", "edit.jump" => "edit.goto", "insert.table" => "sheet.insertTable", "insert.picture" => "sheet.picture", "review.newComment" => "sheet.note", q => q.clone() }
+            for c in s.commands { if c.id == id { start_command(mut s, id, host, mut cmds); return } }
+            s.status = "That isn't for spreadsheets"
+        }
     }
 }
 

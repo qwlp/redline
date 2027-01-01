@@ -46,7 +46,7 @@ pub fn Touch.new() -> Touch { Touch { menu: [], at: (0.0, 0.0), on: .None, word:
 
 priv const ROW: f32 = 30.0
 priv const LINE: f32 = 11.0
-priv const WIDE: f32 = 272.0
+const WIDE: f32 = 272.0
 priv const BIG_KEY: f32 = 52.0
 priv const SMALL_KEY: f32 = 36.0
 priv const MENU_RIM: f32 = 6.0
@@ -115,11 +115,11 @@ pub fn State.put_down(mut s: State, g: Lift, copy: bool) {
 
 pub fn State.key_of(s: State, id: str) -> str { for c in s.commands { if c.id == id { return c.key.clone() } }; "" }
 
-priv fn State.offer(mut s: State, label: str, id: str) { let key = s.key_of(id); s.touch.menu.push(Choice { label: label.clone(), key: move key, id: id.clone(), args: engine.Args.none() }) }
+fn State.offer(mut s: State, label: str, id: str) { let key = s.key_of(id); s.touch.menu.push(Choice { label: label.clone(), key: move key, id: id.clone(), args: engine.Args.none() }) }
 
-priv fn State.offer_as(mut s: State, kind: u32, label: str, id: str) { s.touch.menu.push(Choice { label: label.clone(), key: "", id: id.clone(), args: engine.Args.none(), kind }) }
+fn State.offer_as(mut s: State, kind: u32, label: str, id: str) { s.touch.menu.push(Choice { label: label.clone(), key: "", id: id.clone(), args: engine.Args.none(), kind }) }
 
-priv fn State.part(mut s: State) { let n = s.touch.menu.len(); if n > 0u64 { if !s.touch.menu[n - 1u64].id.is_empty() { s.touch.menu.push(Choice { label: "", key: "", id: "", args: engine.Args.none() }) } } }
+fn State.part(mut s: State) { let n = s.touch.menu.len(); if n > 0u64 { if !s.touch.menu[n - 1u64].id.is_empty() { s.touch.menu.push(Choice { label: "", key: "", id: "", args: engine.Args.none() }) } } }
 
 /// Opens the menu for whatever is at the caret or selected.
 pub fn State.open_menu(mut s: State, x: f32, y: f32) {
@@ -198,7 +198,7 @@ pub fn State.menu_step(mut s: State, down: bool) {
 }
 
 /// Where each line and button of the menu is, and how tall it all is.
-priv fn menu_places(all: Vec<Choice>) -> (Vec<ui.Rect>, f32) {
+fn menu_places(all: Vec<Choice>) -> (Vec<ui.Rect>, f32) {
     let out: Vec<ui.Rect> = []
     let y = MENU_RIM
     let i = 0u64

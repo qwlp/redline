@@ -3,7 +3,8 @@ namespace app
 
 /// Commands the window itself carries out.
 priv const OWN: str = "
-file.new|File|File|New||
+file.new|File|File|New document||
+file.newSheet|File|File|New spreadsheet||
 file.open|File|File|Open|Ctrl+O|path:File:t:;password:Password, if it has one:t:
 file.save|File|File|Save|Ctrl+S|
 file.saveAs|File|File|Save as|F12|path:File:t:
@@ -235,13 +236,14 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
     }
     if m is .Do { .. } | .Tab { .. } | .Wheel { .. } | .Text { .. } | .Down { .. } | .Menu { .. } | .Run { .. } { s.bar.drop = ""; s.bar.tip = false }
     handle(mut s, move m, mut cmds, host)
+    s.settle_cells()
     s.check_lift()
     if !m_quiet(s) {
         // A form's own field had the input method; it is given back once the form is gone.
         if quiet { cmds.after(std.time.millis(80i64), .Settle) }
         s.tell_place(host)
     }
-    if !(m_quiet(s)) { s.check_words() }
+    if !(m_quiet(s)) && !s.cells.on { s.check_words() }
     s.settle_status()
     if s.status != s.tally.said {
         s.tally.said = s.status.clone()
@@ -285,7 +287,9 @@ pub fn m_quiet(s: State) -> bool { s.leaving || s.asking || s.hunting || !s.find
 
 priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost } {
     if s.past.on && s.past_first(m) { return }
+    if s.cells.on && s.cells_first(m, host, mut cmds) { return }
     match move m {
+        .Book { .. } | .Write { .. } => {}
         .Ready => {
             cmds.focus(pages_id())
             // The File page goes on listing them.
@@ -730,6 +734,7 @@ priv fn pts(t: i32) -> str { if t % 20i32 == 0i32 { "${t / 20i32}" } else { "${t
 
 /// What a dialog's field starts with: the present value where there is one.
 pub fn State.now(s: State, id: str, x: engine.Field) -> str {
+    if s.cells.on { if s.cells_now(id, x) is .Some(t) { return t } }
     let c = s.e.chars_here()
     let g = s.e.d.section_at(if s.e.active == 0u32 { s.e.caret.para } else { 0u64 })
     match (id.clone(), x.name.clone()) {
@@ -764,6 +769,7 @@ pub fn State.now(s: State, id: str, x: engine.Field) -> str {
 
 /// Carries out a command of the window or the editor.
 pub fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result<str, str> needs { ui.WindowHost } {
+    if s.cells.on { if s.cells_perform(id, a, host) is .Some(r) { return r } }
     if id == "view.numeral" { s.typed.push("٠١٢٣٤٥٦٧٨٩") }
     if s.mode() is .Read && !only_looks(id) { return .Err("Reading. Esc goes back to editing") }
     // Headers and footers are only on pages.
@@ -798,6 +804,7 @@ pub fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result
             s.given = engine.Args.none()
             s.want = .Some(("file.new", ""))
         }
+        "file.newSheet" => { s.given = engine.Args.none(); s.want = .Some(("file.newSheet", "")) }
         "edit.copy" | "edit.cut" => {
             if !s.e.has_selection() { return .Err("Select something first") }
             let t = s.e.selected_text()
@@ -876,6 +883,7 @@ priv fn choose(mut s: State, ix: u64, host: u64, mut cmds: ui.Cmds<Msg>) needs {
 /// Puts typed text in, unless it is for a chord.
 pub fn State.type_in(mut s: State, text: str, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
     if s.emacs_text(text, host, mut cmds) { s.after_answer(host); return }
+    if s.cells.on { s.touch.composing = ""; s.cells_text(text); return }
     if s.mode() is .Read { s.status = "Reading. Esc goes back to editing"; return }
     s.touch.composing = ""
     if s.e.locked("text.insert") is .Some(why) { s.status = move why; return }
@@ -931,7 +939,7 @@ pub fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: u
     if key is .Escape && s.retouch.panel != 0u32 && s.e.chosen_object() is .Some(_) { s.retouch.panel = 0u32; return true }
     if key is .Escape && s.touch.lift is .Some(g) { s.touch.lift = .None; s.pressed = false; s.e.set_caret(g.anchor, false); s.e.set_caret(g.caret, true); s.status = ""; return true }
     if s.mode() is .Read && key is .Backspace | .Delete | .Enter | .Tab | .Space { return true }
-    if !mods.opt {
+    if s.cells.on { if (s.emacs.on || key is .Escape) && s.cells_press(key, mods) { return true } } else if !mods.opt {
         let done = true
         match key {
             .Left => s.e.travel(if word { .WordLeft } else { .Left }, shift)

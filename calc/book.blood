@@ -73,6 +73,8 @@ pub struct Sheet {
     /// Widths and heights in points where they differ from the usual.
     pub widths: Map<u32, f32>
     pub heights: Map<u32, f32>
+    /// Heights rows take from what is in them, where nobody set one.
+    pub tall: Map<u32, f32>
     /// Columns and rows that look a way from end to end.
     pub col_looks: Map<u32, u32>
     pub row_looks: Map<u32, u32>
@@ -141,7 +143,7 @@ pub fn key(r: u32, c: u32) -> u64 { r.to_u64() << 14u64 | c.to_u64() }
 pub fn unkey(k: u64) -> (u32, u32) { ((k >> 14u64 & 0xfffffu64).to_u32(), (k & 0x3fffu64).to_u32()) }
 
 pub fn Sheet.new(name: str) -> Sheet {
-    Sheet { name: name.clone(), cells: Map.new(), widths: Map.new(), heights: Map.new(), col_looks: Map.new(), row_looks: Map.new(), hidden_cols: Set.new(), hidden_rows: Set.new(), sifted: Set.new(), merges: [], rules: [], limits: [], figures: [], notes: Map.new(), links: Map.new(), sieves: [], kept: [], frozen: (0u32, 0u32), paper: (12240i32, 15840i32) }
+    Sheet { name: name.clone(), cells: Map.new(), widths: Map.new(), heights: Map.new(), tall: Map.new(), col_looks: Map.new(), row_looks: Map.new(), hidden_cols: Set.new(), hidden_rows: Set.new(), sifted: Set.new(), merges: [], rules: [], limits: [], figures: [], notes: Map.new(), links: Map.new(), sieves: [], kept: [], frozen: (0u32, 0u32), paper: (12240i32, 15840i32) }
 }
 
 pub fn Book.new() -> Book { Book { sheets: [Sheet.new("Sheet1")], looks: [Look {}], names: [], tables: [], source: [], rich: Map.new(), others: [], kept_names: [] } }
@@ -167,7 +169,7 @@ pub fn Sheet.value(s: Sheet, r: u32, c: u32) -> Value { if s.cells.get_view(key(
 
 pub fn Sheet.width(s: Sheet, c: u32) -> f32 { if s.hidden_cols.contains(c) { 0.0 } else { s.widths.lookup(c) ?? s.usual_w } }
 
-pub fn Sheet.height(s: Sheet, r: u32) -> f32 { if s.hidden_rows.contains(r) || s.sifted.contains(r) { 0.0 } else { s.heights.lookup(r) ?? s.usual_h } }
+pub fn Sheet.height(s: Sheet, r: u32) -> f32 { if s.hidden_rows.contains(r) || s.sifted.contains(r) { 0.0 } else { s.heights.lookup(r) ?? (s.tall.lookup(r) ?? s.usual_h) } }
 
 pub fn Sheet.is_hidden(s: Sheet, r: u32) -> bool { s.hidden_rows.contains(r) || s.sifted.contains(r) }
 

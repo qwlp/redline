@@ -14,6 +14,33 @@ pub fn child(raw: str, name: str) -> str fails { Error } {
     ""
 }
 
+/// XML whose plain names stand for `mark:name`, as some programs write charts and drawings, with the marks put in.
+pub fn marked(raw: str, mark: str) -> str {
+    let out = ""
+    let (from, at): (u64, u64) = (0u64, 0u64)
+    while at < raw.len() {
+        if raw.byte(at) != 60u8 { at += 1u64; continue }
+        let name = if at + 1u64 < raw.len() && raw.byte(at + 1u64) == 47u8 { at + 2u64 } else { at + 1u64 }
+        let end = name
+        let plain = true
+        while end < raw.len() {
+            let b = raw.byte(end)
+            if b == 58u8 { plain = false; break }
+            if b == 32u8 || b == 62u8 || b == 47u8 || b == 9u8 || b == 10u8 || b == 13u8 { break }
+            end += 1u64
+        }
+        if plain && name < raw.len() && raw.byte(name) != 63u8 && raw.byte(name) != 33u8 {
+            out.push(raw[from..name])
+            out.push(mark)
+            out.push(":")
+            from = name
+        }
+        at = end
+    }
+    out.push(raw[from..raw.len()])
+    out
+}
+
 /// The first element anywhere inside with this full name, such as `a:blip`.
 pub fn part_of(raw: str, tag: str) -> str {
     let key = "<$tag"

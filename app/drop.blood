@@ -58,6 +58,7 @@ priv fn State.group_open(s: State) -> Option<(u32, str)> {
 
 pub fn State.lines(s: State) -> Vec<Line> {
     let out: Vec<Line> = []
+    if s.bar.drop == "new" { for x in [("file.new", "Document", "=document"), ("file.newSheet", "Spreadsheet", "file.newSheet")] { out.push(Line { label: x.1.clone(), id: x.0.clone(), icon: s.icon(x.2) }) }; return out }
     if s.group_open() is .Some(g) {
         for i in s.hidden_in(g.1, g.0) { let c: view engine.Command = s.commands[i]; { out.push(Line { label: c.label.clone(), key: c.key.clone(), icon: s.icon(c.id), id: c.id.clone() }) } }
         return out
@@ -104,6 +105,7 @@ pub fn State.lines(s: State) -> Vec<Line> {
 
 /// Where the open list's button is, from the left edge of the window.
 priv fn State.drop_from(s: State, mut v: ui.View<Msg>, room: f32) -> (f32, f32) {
+    if s.bar.drop == "new" { return (s.row.end.x + 3.0, TOP - 3.0) }
     if s.bar.thin { return (16.0, TOP + TABS) }
     for p in s.parts(mut v, room - INSET * 2.0) {
         if s.bar.drop == p.key() && s.tall() { return (p.x + INSET + 1.0, TOP + TABS + INTO + DEEP + 17.0) }
@@ -137,7 +139,7 @@ pub fn drop_box(s: State, mut v: ui.View<Msg>) {
     let shut = v.style(ui.Style { overlay: true, blocks_input: false })
     let g = v.open_stack("drop", ui.Box.fill())
     // Below the bar only: its buttons do what they always do while a list is open.
-    let below = at(mut v, "below", 0.0, s.bar_height())
+    let below = at(mut v, "below", 0.0, if s.bar.drop == "new" { TOP } else { s.bar_height() })
     v.rect("away", ui.Box { style: shut, ..ui.Box.fill() })
     v.on_click(.Drop { what: "" })
     v.decorative()

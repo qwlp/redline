@@ -13,6 +13,8 @@ pub struct Editor {
     pub clip: Option<Clip> = .None
     /// Shown instead of their values.
     pub formulas: bool = false
+    /// Where the last Tab led, and the column its run began in.
+    pub tabbed: Option<((u32, u32), u32)> = .None
 }
 
 /// Cells copied or cut, with where they came from.
@@ -112,8 +114,13 @@ pub fn Editor.next(mut e: Editor, down: i64, across: i64) {
     if a.single() || e.sheet().merge_at(a.r0, a.c0) == .Some(a) {
         // Past a merged cell, not into it.
         let (r, c) = (if down > 0i64 { a.r1 } else { a.r0 }, if across > 0i64 { a.c1 } else { a.c0 })
+        // After a run of Tabs, Enter goes back under the cell the run began in.
+        let began = if e.tabbed is .Some(t) { if t.0 == (e.row, e.col) { Option<u32>.Some(t.1) } else { Option<u32>.None } } else { Option<u32>.None }
+        let start = e.col
         let (r, c) = e.sheet().step(r, c, down, across, false)
+        let c = if down > 0i64 { began ?? c } else { c }
         e.go(r, c)
+        e.tabbed = if across > 0i64 { .Some(((e.row, e.col), began ?? start)) } else { .None }
         return
     }
     let (r, c) = (e.row.to_i64() + down, e.col.to_i64() + across)

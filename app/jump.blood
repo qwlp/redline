@@ -127,7 +127,7 @@ pub fn State.seek_places(mut s: State) {
     let zero = doc.Pos { para: 0u64, at: 0u64 }
     for no in s.row.order {
         if no == s.no { continue }
-        let name = title_of(s.editor_of(no)).replace(" *", "")
+        let name = s.title_at(no).replace(" *", "")
         if holds_all(name, words) { out.push(Found { kind: .Document, no, from: zero, to: zero, text: move name, lit: (0u64, 0u64) }) }
     }
     let first = out.len()
@@ -223,7 +223,7 @@ pub fn jump_box(s: State, mut v: ui.View<Msg>) {
         let e: view engine.Editor = s.editor_of(f.no)
         let l: view layout.Layout = if e.active == 0u32 { e.l } else { e.aside.l }
         let page = if f.kind is .Document || l.mode.seamless() || l.pages.is_empty() { "" } else { let d: view doc.Document = e.d; if e.active == 0u32 { "Page ${l.page_of(d, f.from.para.to_u32(), 0u32) + 1u64}" } else { "" } }
-        let name = if f.no != s.no && !(f.kind is .Document) { shortened(mut v, title_of(e).replace(" *", ""), 11.5, 150.0) } else { "" }
+        let name = if f.no != s.no && !(f.kind is .Document) { shortened(mut v, s.title_at(f.no).replace(" *", ""), 11.5, 150.0) } else { "" }
         let note = if f.kind is .Document { "Open document" } else if name.is_empty() { page } else if page.is_empty() { name } else { "$name, ${page.replace("Page", "page")}" }
         let right = wide(mut v, note, 11.5)
         let x = 42.0 + (if f.level > 1u32 { std.num.min(f.level - 1u32, 6u32).to_f32() * 14.0 } else { 0.0 })

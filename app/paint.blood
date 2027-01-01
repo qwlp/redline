@@ -40,7 +40,7 @@ priv fn has_change(d: doc.Document, p: doc.Para) -> bool {
 }
 
 /// Everything to draw for the pages in view.
-pub fn view_ink(s: State) -> paper.Ink { s.ink_from(s.page_under(-s.above()), 0.0) }
+pub fn view_ink(s: State) -> paper.Ink { if s.cells.on { return s.cells_ink() }; s.ink_from(s.page_under(-s.above()), 0.0) }
 
 /// The same from page `n`, with the window's top `shift` lower.
 priv fn State.ink_from(s: State, from: u64, shift: f32) -> paper.Ink {
@@ -155,7 +155,7 @@ pub fn handle_at(p: paper.Spot, i: u32) -> (f32, f32) {
     (p.x + p.w * u, p.y + p.h * t)
 }
 
-priv fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer, n: u64, second: bool = false) {
+fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer, n: u64, second: bool = false) {
     show_images(s, mut v, l, n, second)
     if l.ops.is_empty() { show_late(s, mut v, l, n); return }
     let g = v.open_stack_at("over", n, ui.Box { w: .Fill, h: .Fill })
@@ -164,7 +164,7 @@ priv fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer
     show_late(s, mut v, l, n)
 }
 
-priv fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) {
+fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) {
     for op in l.ops {
         match op {
             .Shape(r) => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x, r.y, r.w, r.h), fill: rgb(if r.alpha < 1.0 { r.fill } else { s.toned(r.fill) }).with_alpha(r.alpha), radius: r.radius, border_w: r.border_w, border_color: rgb(s.toned(r.border)) }) }

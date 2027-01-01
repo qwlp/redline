@@ -85,10 +85,11 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
     let low = v.open_stack("low", ui.Box { w: .Fill, h: .Fill, style: above })
     let on = v.open_stack("on it", ui.Box.fill())
     let end = views_from(room) - 12.0
-    if views_from(room) > 200.0 {
+    if views_from(room) > 200.0 && !s.cells.on {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(room - ZOOM_W - 11.0, 9.0, 1.0, 12.0), fill: s.hair() })
     }
     let all: Vec<Item> = []
+    if s.cells.on { cells_foot(s, mut v, room - ZOOM_W - 24.0) } else {
     all.push(Item { id: "edit.goto", icon: "", text: match s.mode() { .Web => "Web page", .Draft => "Draft", .Outline => "Outline", _ => "Page ${std.num.min(s.page_under(s.view_h / 2.0) + 1u64, s.page_count())} of ${s.page_count()}" }, say: "Go to a page", on: false })
     if s.tally.words > 0u64 { all.push(Item { id: "review.wordCount", icon: "", text: if s.e.scattered() { "${s.e.many.all.len() + 1u64} cursors" } else if s.tally.part > 0u64 { "${thousands(s.tally.part)} of ${thousands(s.tally.words)} words" } else { "${thousands(s.tally.words)} ${if s.tally.words == 1u64 { "word" } else { "words" }}" }, say: "Count words, characters and lines", on: s.tally.part > 0u64 }) }
     if s.e.d.track { all.push(Item { id: "review.trackChanges", icon: "review.trackChanges", text: "Tracking changes", say: "Stop tracking changes", on: true }) }
@@ -99,6 +100,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
     let c = s.e.chars_here()
     let code = doc.lang_name(if c.lang == 0u32 { s.e.tongue() } else { c.lang })
     if !code.is_empty() { all.push(Item { id: "review.language", icon: "", text: tongue_name(code), say: "The text's language", on: false }) }
+    }
     let x: f32 = 8.0
     for t in all {
         let w = wide(mut v, t.text, 12.0) + (if t.icon.is_empty() { 16.0 } else { 36.0 })
@@ -116,7 +118,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
         x += w + 2.0
     }
     let vx = views_from(room)
-    if vx > 200.0 {
+    if vx > 200.0 && !s.cells.on {
         for i in 0..VIEWS.len() {
             let id = VIEWS[i].0
             let on = match id { "view.printLayout" => s.mode() is .Print, "view.webLayout" => s.mode() is .Web, "view.readMode" => s.mode() is .Read, _ => s.panes.focus }
@@ -137,6 +139,18 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
     v.end(move low)
     v.end(move g)
     v.on_input() { move e => match e.kind { .Move => .Send(.Near { x: e.x, y: BELOW + e.y }), .Leave => .Send(.Near { x: -1.0, y: -1.0 }), _ => .Pass } }
+}
+
+/// What the chosen cells come to, at the right, and where more can be seen.
+fn cells_foot(s: State, mut v: ui.View<Msg>, end: f32) {
+    let t = s.cells_said()
+    let w = wide(mut v, t, 12.0)
+    words(mut v, t, std.num.max(end - w, 12.0), 0.0, w + 8.0, FOOT, 12.0, s.ink(), THIN, .Left)
+    let b: view calc.Book = s.cells.e.c.b
+    let n: u64 = 0u64
+    for x in b.sheets { if !x.hidden { n += 1u64 } }
+    let say = if s.cells.e.sheet().filter is .Some(a) && !s.cells.e.sheet().sieves.is_empty() { let k: u32 = 0u32; for r in a.r0 + 1u32..a.r1 + 1u32 { if !s.cells.e.sheet().sifted.contains(r) { k += 1u32 } }; "$k of ${a.r1 - a.r0} rows shown" } else if n == 1u64 { "1 sheet" } else { "$n sheets" }
+    if end - w > wide(mut v, say, 12.0) + 40.0 { words(mut v, say, 16.0, 0.0, 260.0, FOOT, 12.0, s.quiet(), THIN, .Left) }
 }
 
 /// What was just said, over the pages for a moment. Clicking puts it away. Without anything said it

@@ -5,7 +5,7 @@ namespace app
 /// also takes in. A button with ! is large; the others stand in columns of three, so what belongs
 /// together shares a column. In a window that is too narrow, groups of low rank fold into one
 /// button first; rank 0 is always folded.
-priv const PLAN: str = "Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.formatPainter|Home/Clipboard Home/Undo
+pub const PLAN: str = "Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.formatPainter|Home/Clipboard Home/Undo
 Home|Font|8||Home/Font
 Home|Paragraph|7||Home/Paragraph
 Home|Styles|9||Home/Styles
@@ -81,17 +81,43 @@ Header & footer|Pages|7|layout.differentFirstPage layout.differentOddEven layout
 Header & footer|Insert|6|insert.pageNumber! insert.picture! insert.dateTime insert.docProperty layout.pageNumberFormat|
 Header & footer|Place|5|hf.position insert.removeHeader insert.removeFooter|"
 
+/// The same for spreadsheets.
+pub const SHEET_PLAN: str = "Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.formatPainter|Home/Clipboard
+Home|Font|9||Home/Font
+Home|Alignment|8||Home/Alignment
+Home|Number|8||Home/Number
+Home|Rules|4|sheet.highlight! sheet.scale sheet.bars sheet.table!|Home/Styles
+Home|Cells|5|sheet.insertRows sheet.insertColumns sheet.deleteRows sheet.deleteColumns|Home/Cells
+Home|Editing|7|sheet.sum! edit.find|Home/Editing
+Insert|Table|9|sheet.insertTable!|Insert/Table
+Insert|Charts|8|sheet.chart! sheet.chartKind sheet.chartTitle|Insert/Charts
+Insert|Pictures|7|sheet.picture! sheet.deleteFigure|Insert/Pictures
+Insert|Links|5|insert.link! sheet.unlink|Insert/Links
+Insert|Notes|6|sheet.note! sheet.deleteNote|Insert/Notes
+Formulas|Functions|9|sheet.function! sheet.totals!|Formulas/Functions
+Formulas|Names|6|sheet.name! sheet.deleteName|Formulas/Names
+Formulas|Check|7|sheet.recalculate! sheet.showFormulas sheet.reads|Formulas/Check
+Data|Sort|9|sheet.sortUp! sheet.sortDown! sheet.sort!|Data/Sort
+Data|Filter|8|sheet.filter! sheet.clearFilter|Data/Filter
+Data|Tools|7|sheet.limit! sheet.removeDuplicates sheet.split|Data/Tools
+Data|Table|5|sheet.tableTotals sheet.tableStyle sheet.tableToCells|Data/Table
+Layout|Page|8|sheet.orientation! sheet.paper! sheet.margins! sheet.fit|Layout/Page
+Layout|Sheets|7|sheet.new! sheet.rename sheet.duplicate sheet.delete sheet.moveLeft sheet.moveRight sheet.tabColor|Layout/Sheets
+View|Show|9|sheet.freeze! sheet.freezeRow sheet.freezeColumn sheet.unfreeze sheet.lines|View/Show
+View|Zoom|7|view.zoom100! view.zoomIn view.zoomOut|View/Zoom
+View|Window|5|view.darkMode! view.focus view.fullScreenView|View/Window"
+
 pub struct Group { pub tab: str, pub name: str, pub rank: u32
     /// Commands shown, and whether each is large.
     pub tools: Vec<(u64, bool)>
     /// Everything its full list has.
     pub all: Vec<u64> }
 
-pub fn plan_of(commands: Vec<engine.Command>) -> Vec<Group> {
+pub fn plan_of(commands: Vec<engine.Command>, plan: str = PLAN) -> Vec<Group> {
     let at: Map<str, u64> = Map.new()
     for i in 0..commands.len() { at.insert(commands[i].id.clone(), i) }
     let out: Vec<Group> = []
-    for l in PLAN.split("\n") {
+    for l in plan.split("\n") {
         let f = l.split("|")
         if f.len() < 5u64 { continue }
         let g = Group { tab: f[0u64].clone(), name: f[1u64].clone(), rank: ((try std.num.parse_u64(f[2u64])).ok() ?? 5u64).to_u32(), tools: [], all: [] }

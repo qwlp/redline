@@ -18,7 +18,7 @@ pub fn State.tab_room(s: State, room: f32) -> (f32, f32) {
 }
 
 pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
-    s.icon_button(mut v, "navigation", s.icon("view.navigationPane"), NAV_X, 6.0, NAV_SIZE, s.panes.nav, s.nav_hint(), .Do { id: "view.navigationPane" })
+    if !s.cells.on { s.icon_button(mut v, "navigation", s.icon("view.navigationPane"), NAV_X, 6.0, NAV_SIZE, s.panes.nav, s.nav_hint(), .Do { id: "view.navigationPane" }) }
     // One mark lies behind the tab in front and glides from tab to tab.
     if s.row.mark.w > 4.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(s.row.mark.x, 5.0, s.row.mark.w - 3.0, TAB_H - 1.0), fill: s.raised(0.13), radius: 9.0 }) }
     if s.shows_beside() { for q in s.row.slips { if q.no == s.beside.no && q.w > 4.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(q.x, 5.0, q.w - 3.0, TAB_H - 1.0), fill: s.raised(0.05), radius: 9.0 }) } } }
@@ -44,8 +44,8 @@ pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0, 13.25, 12.0, 1.5), fill: s.ink(), radius: 0.7 })
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(13.25, 8.0, 1.5, 12.0), fill: s.ink(), radius: 0.7 })
     v.end(move b)
-    v.on_click(.Do { id: "file.new" })
-    v.describe(0u8, "New document")
+    v.on_click(.Drop { what: "new" })
+    v.describe(0u8, "New document, spreadsheet or slides")
     v.end(move g)
     let pill = find_room(room)
     let look = v.style(ui.Style { radius: 14.0, bg: .Some(s.well()), border_w: 1.0, border: .Some(s.hair()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()), animate: true })
@@ -61,6 +61,9 @@ pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
     v.describe(0u8, "Search commands (${s.key_of("tools.search")})")
     v.end(move g)
 }
+
+/// The icon of what a tab holds.
+fn State.sort_icon(s: State, no: u32) -> str { if s.is_sheet(no) { "file.newSheet" } else { "=document" } }
 
 /// The row's own color, lifted a little toward the text's.
 priv fn State.raised(s: State, part: f32) -> ui.Color { s.film(s.skin.ink, part) }
@@ -82,7 +85,7 @@ priv fn one_tab(s: State, mut v: ui.View<Msg>, q: Slip, each: f32) {
     let st = v.style(ui.Style { radius: 9.0, clip_children: true, bg: if lifted { .Some(s.raised(0.13)) } else { .None }, hover_bg: if on || q.gone { .None } else { .Some(s.raised(0.07)) } })
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, TAB_H - 1.0) })
     let small = full < 70.0
-    s.glyph(mut v, s.icon("=document"), if small { (full - 18.0) / 2.0 } else { 9.0 }, 6.0, 18.0, if on && !away { s.accent() } else { s.quiet() })
+    s.glyph(mut v, s.icon(s.sort_icon(no)), if small { (full - 18.0) / 2.0 } else { 9.0 }, 6.0, 18.0, if on && !away { s.accent() } else { s.quiet() })
     let near = !q.gone && s.bar.near_x >= q.x && s.bar.near_x < q.x + w && s.bar.near_y >= 4.0 && s.bar.near_y < 36.0
     if !small {
         let t = shortened(mut v, q.name, 12.5, full - 33.0 - 30.0)
@@ -141,6 +144,7 @@ pub fn State.corners(s: State, room: f32, used: f32) -> Vec<Corner> {
     for i in 0..all.len() {
         if x < used + 12.0 { break }
         let c = all[i].clone()
+        if s.cells.on && c.0 == "review.commentsPane" { continue }
         out.push(Corner { on: match c.0 { "review.commentsPane" => s.side == "review.commentsPane", "view.sideBySide" => s.shows_beside(), "view.darkPage" => s.night, _ => false }, id: c.0, say: c.1, key: c.2, x })
         x -= if i == 0u64 || i == 3u64 { 36.0 } else { 29.0 }
     }
@@ -177,7 +181,7 @@ pub fn haul_box(s: State, mut v: ui.View<Msg>) {
     let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(std.num.max(zw, 1.0), std.num.max(zh, 1.0)) })
     v.end(move b)
     v.end(move g)
-    let name = title_of(s.editor_of(h.no)).replace(" *", "")
+    let name = s.title_at(h.no).replace(" *", "")
     let (cx, cy) = (std.num.clamp(h.x - 40.0, 4.0, std.num.max(w - 244.0, 4.0)), std.num.clamp(h.y + 10.0, 4.0, std.num.max(s.row.h - 62.0, 4.0)))
     let g = at(mut v, "card", cx, cy)
     let card = v.style(ui.Style { fade_enter: true, ..s.glass(14.0) })

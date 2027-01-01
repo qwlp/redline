@@ -115,6 +115,8 @@ pub fn read_styles(t: str, move theme: Vec<u32>) -> Styles {
         if f < fonts.len() { read_font(fonts[f].1, out.theme, mut l) }
         if l.font == out.font { l.font = "" }
         if l.size == out.size { l.size = 0u32 }
+        // The usual color isn't chosen for the cell, so a table may have its own.
+        if l.color == usual.color && l.color == doc.COLOR_SET { l.color = 0u32 }
         if p < fills.len() { l.fill = read_fill(fills[p].1, out.theme, false) }
         if b < borders.len() { read_borders(borders[b].1, out.theme, mut l) }
         l.format = codes.lookup(whole(docx.head_attr(k.1, "numFmtId"))) ?? ""

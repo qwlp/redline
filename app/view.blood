@@ -2,6 +2,9 @@
 namespace app
 
 pub enum Msg {
+    /// Something round a spreadsheet's cells was pressed, and a press in the line above them.
+    Book { what: str, n: u64 }
+    Write { x: f32, drag: bool }
     Ready
     Key { key: ui.KeyIn, mods: ui.Mods }
     Text { text: str }
@@ -122,6 +125,10 @@ pub struct Grab { pub handle: u32, pub x: f32, pub y: f32, pub from: paper.Spot,
 
 pub struct State {
     pub e: engine.Editor
+    /// The spreadsheet, if this tab has one; then `e` is empty and only lends its fonts and its file's name.
+    pub cells: Cells
+    /// The commands are those for spreadsheets.
+    pub kind_set: bool = false
     pub scroll: f32
     pub zoom: f32
     /// Pages area in window points, as last drawn.
@@ -529,12 +536,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             if s.panes.ruler && !s.panes.focus { let r = v.open_stack("ruler", ui.Box { h: .Fixed { pt: RULE } }); paint_ruler(s, mut v); v.end(move r) }
             let area = v.style(ui.Style { clip_children: !s.runs_under() })
             if s.panes.split && s.panes.low { other_pane(s, mut v, area) }
+            if s.cells.on { type_bar(s, mut v) }
             let g = v.open_stack("pages", ui.Box { h: .Fill, style: area })
+            let zones: Vec<Zone> = []
             let chosen: Option<paper.Spot> = .None
             let spots: Vec<paper.Spot> = []
+            let tables: Vec<Piece> = []
+            if s.cells.on { cells_view(s, mut v); rail_box(s, mut v, 1u32, mut zones); rail_box(s, mut v, 2u32, mut zones); menu_box(s, mut v) } else {
             paint_pages(s, mut v, mut chosen, mut spots)
-            let tables = s.pieces()
-            let zones: Vec<Zone> = []
+            tables = s.pieces()
             grips(s, mut v, tables, mut zones)
             retouch_bar(s, mut v, chosen, mut zones)
             grid_bar(s, mut v, tables, mut zones)
@@ -544,8 +554,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             menu_box(s, mut v)
             snip_box(s, mut v)
             past_marks(s, mut v)
+            }
             v.end(move g)
-            v.on_input() { move e => { if (e.kind is .Move || (e.kind is .Leave && s.bar.drop.is_empty() && zone_at(zones, e.x, e.y) is .Some(_))) && !s.pressed { if !s.touch.menu.is_empty() { return if s.touch.shape != ARROW { .Send(.Over { shape: ARROW }) } else { .Take } }; if zone_at(zones, e.x, e.y) is .Some(q) { return if q.0 != s.touch.shape || q.1 != s.grid.hot { .Send(.Lit { shape: q.0, name: q.1.clone() }) } else { .Take } } }; let want = if e.kind is .Move { s.shape_at(chosen, spots, e.x, e.y, tables) } else { 0u32 }; if e.kind is .Move && !s.pressed { let near = table_near(tables, e.x, e.y); if near != s.grid.near || s.grid.quiet || !s.grid.hot.is_empty() { return .Send(.Beside { shape: want, table: near }) } }; route(e, s.pressed, s.panes.low, s.touch.shape, want) } }
+            v.on_input() { move e => { if s.cells.on { let want = if e.kind is .Move && !s.pressed { if zone_at(zones, e.x, e.y) is .Some(z) { z.0 } else if !s.touch.menu.is_empty() || s.cells.menu is .Some(_) { ARROW } else { s.cell_shape(e.x, e.y) } } else { s.touch.shape }; return route(e, s.pressed, false, s.touch.shape, want) }; if (e.kind is .Move || (e.kind is .Leave && s.bar.drop.is_empty() && zone_at(zones, e.x, e.y) is .Some(_))) && !s.pressed { if !s.touch.menu.is_empty() { return if s.touch.shape != ARROW { .Send(.Over { shape: ARROW }) } else { .Take } }; if zone_at(zones, e.x, e.y) is .Some(q) { return if q.0 != s.touch.shape || q.1 != s.grid.hot { .Send(.Lit { shape: q.0, name: q.1.clone() }) } else { .Take } } }; let want = if e.kind is .Move { s.shape_at(chosen, spots, e.x, e.y, tables) } else { 0u32 }; if e.kind is .Move && !s.pressed { let near = table_near(tables, e.x, e.y); if near != s.grid.near || s.grid.quiet || !s.grid.hot.is_empty() { return .Send(.Beside { shape: want, table: near }) } }; route(e, s.pressed, s.panes.low, s.touch.shape, want) } }
+            if s.cells.on { sheet_bar(s, mut v) }
             if s.panes.split && !s.panes.low { other_pane(s, mut v, area) }
             }
             beside_pane(s, mut v, false, clear)

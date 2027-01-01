@@ -147,3 +147,36 @@ test "any commands in any order undo back to the start" (seed: u64) {
     std.r#test.assert_eq("back to the start", e.text_of(Area { sheet: 0u32, r0: 0u32, c0: 0u32, r1: 30u32, c1: 30u32 }), was)
     while e.c.redo() is .Some(_) {}
 }
+
+test "rules color cells and rulers find them" {
+    let e = sheet_of([("A1", "1"), ("A2", "5"), ("A3", "9"), ("B1", "5"), ("B2", "=A1")])
+    e.pick("A1:A3")
+    let _ = e.ask("sheet.highlight", [("kind", "greater"), ("a", "=$$B$$1"), ("color", "FFC7CE")])
+    let _ = e.ask("sheet.bars", [("color", "638EC6")])
+    let s = e.c.b.stats(0u32, 1.0)
+    assert e.c.b.dress(s, 0u32, 1u32, 0u32, 1.0).fill == 0u32 && e.c.b.dress(s, 0u32, 2u32, 0u32, 1.0).fill == doc.COLOR_SET | 0xffc7ceu32
+    assert e.c.b.dress(s, 0u32, 2u32, 0u32, 1.0).bar is .Some(_)
+    e.pick("B1:B3")
+    let _ = e.ask("sheet.highlight", [("kind", "formula"), ("a", "=A1>4"), ("color", "00FF00")])
+    let s = e.c.b.stats(0u32, 1.0)
+    assert e.c.b.dress(s, 0u32, 1u32, 1u32, 1.0).fill == doc.COLOR_SET | 0x00ff00u32 && e.c.b.dress(s, 0u32, 0u32, 1u32, 1.0).fill == 0u32
+    e.pick("A2")
+    let _ = e.ask("sheet.rowHeight", [("points", "40")])
+    e.pick("A4")
+    let _ = e.ask("sheet.hideRows", [])
+    let l = e.sheet().ruler(true)
+    for r in 0..9u32 { assert l.pos(r + 1u32) - l.pos(r) == e.sheet().height(r) }
+    assert l.find(l.pos(2u32) + 1.0) == 2u32 && l.find(l.pos(900000u32) + 1.0) == 900000u32
+}
+
+test "enter goes back under the cell a run of tabs began in" {
+    let e = sheet_of([])
+    e.go(2u32, 1u32)
+    e.next(0i64, 1i64)
+    e.next(0i64, 1i64)
+    assert (e.row, e.col) == (2u32, 3u32)
+    e.next(1i64, 0i64)
+    assert (e.row, e.col) == (3u32, 1u32)
+    e.next(1i64, 0i64)
+    assert (e.row, e.col) == (4u32, 1u32)
+}

@@ -18,6 +18,7 @@ pub fn State.visit_page(mut s: State, page: u64) {
 
 /// Keep the document viewport, pointer coordinates and clipping edge in step.
 pub fn State.nav_width(s: State) -> f32 {
+    if s.cells.on { return 0.0 }
     if s.panes.focus || s.panes.nav_open == 0.0 { return 0.0 }
     if !s.glides() { return NAV }
     std.f32.round(NAV * s.panes.nav_open)

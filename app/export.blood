@@ -93,6 +93,7 @@ pub fn stem(path: str) -> str {
 
 /// Draws every page for paper. The view is put back afterwards.
 priv fn leaves(mut s: State, only: Option<u64>) -> Vec<paper.Leaf> {
+    if s.cells.on { return cell_leaves(mut s, only) }
     let story = s.e.active
     let (anchor, caret) = (s.e.anchor, s.e.caret)
     s.e.open_story(0u32)
@@ -186,7 +187,7 @@ priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs } {
         }
     }
     let marks: Vec<paper.Heading> = []
-    for i in 0..s.e.d.paras.len() {
+    for i in 0..(if s.cells.on { 0u64 } else { s.e.d.paras.len() }) {
         let level = s.e.d.resolve_at(i).outline
         if level == 0u32 || level > 9u32 { continue }
         let name = s.e.shown_text(i).trim().clone()

@@ -26,6 +26,57 @@ pub fn open_book(path: str) -> Result<calc.Calc, str> needs { std.sys.Fs, std.sy
     match xlsx.read(move data) { .Ok(o) => .Ok(calc.Calc.new(o.b, o.due, now)), .Err(m) => .Err(m) }
 }
 
+/// The same, empty when there is no such file yet.
+pub fn open_sheet(path: str) -> Result<calc.Calc, str> needs { std.sys.Fs, std.sys.Clock } {
+    let there = !path.is_empty() && (std.sys.Fs.exists(path) catch { _ => false })
+    if there { open_book(path) } else { .Ok(calc.Calc.new(calc.Book.new(), [], sheet_now())) }
+}
+
+/// An empty document that lends a spreadsheet its fonts.
+pub fn carrier(b: calc.Book) -> doc.Document {
+    let d = doc.Document.blank()
+    for l in b.looks { if !l.font.is_empty() { let _ = d.font_index(l.font) } }
+    if !b.font.is_empty() { let _ = d.font_index(b.font) }
+    d
+}
+
+/// Shows a spreadsheet in the tab in front.
+pub fn State.take_book(mut s: State, move c: calc.Calc) { s.cells = Cells.of(move c, true); let (r, q) = (s.cells.e.row, s.cells.e.col); s.cells.e.go(r, q); s.settle_cells(); s.show_cell(s.cells.e.row, s.cells.e.col) }
+
+/// How much has been done in a tab, to tell whether its copy is of now.
+pub fn worth(e: engine.Editor, c: Cells) -> u64 { if c.on { c.e.c.count } else { e.edits() } }
+
+/// What the format a name asks for can't hold.
+pub fn left_out_cells(b: calc.Book, path: str) -> str { let low = path.lower(); if low.ends_with(".csv") || low.ends_with(".tsv") || low.ends_with(".txt") { if b.sheets.len() > 1u64 { " Only the values of this sheet are in it." } else { " Only values are in it, without formulas and looks." } } else { "" } }
+
+/// Opens an address from a cell in the browser.
+pub fn open_web(to: str) -> str needs { std.sys.Host } {
+    let low = to.lower()
+    if !low.starts_with("https://") && !low.starts_with("http://") && !low.starts_with("mailto:") { return "Only web and mail addresses are opened from a link. This one leads to $to" }
+    let cmd = std.sys.command("xdg-open")
+    std.sys.arg(mut cmd, to)
+    let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+    if got.is_empty() { "The browser can't be opened" } else { "Opened $to" }
+}
+
+/// Puts a picture over the cells, its corner at the chosen one.
+pub fn State.put_on_cells(mut s: State, path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
+    let p = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => return .Err("$path isn't a picture that can be shown") }
+    let kind = picture_kind(bytes) ?? return .Err("Use a PNG, JPEG, GIF or BMP picture")
+    let (n, here) = (s.cells.e.front(), s.cells.e.place())
+    let (w, h) = (p.w.to_f32() * 0.75, p.h.to_f32() * 0.75)
+    let u = std.num.min(360.0 / std.num.max(w, 1.0), 1.0)
+    s.cells.e.c.plan(n)
+    let f = calc.Figure { x: s.cells.across.pos(s.cells.e.col), y: s.cells.down.pos(s.cells.e.row), w: w * u, h: h * u, values: [], photo: move bytes, ending: kind }
+    s.cells.e.c.b.sheets[n.to_u64()].figures.push(move f)
+    s.cells.e.c.b.sheets[n.to_u64()].redrawn = true
+    s.cells.e.c.finish("Picture", here, here)
+    s.cells.figure = .Some(s.cells.e.sheet().figures.len() - 1u64)
+    s.settle_cells()
+    .Ok("")
+}
+
 /// Writes a spreadsheet; a problem comes back in words.
 pub fn save_book(mut c: calc.Calc, path: str) -> Option<str> needs { std.sys.Fs } {
     let low = path.lower()
@@ -35,8 +86,10 @@ pub fn save_book(mut c: calc.Calc, path: str) -> Option<str> needs { std.sys.Fs 
 }
 
 /// `redline convert` for spreadsheets.
-priv fn convert_book(from: str, to: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+priv fn convert_book(from: str, to: str) -> u8 needs { std.sys.Host } {
     let c = match open_book(from) { .Ok(c) => c, .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 } }
+    let low = to.lower()
+    if low.ends_with(".pdf") || low.ends_with(".png") { return draw_book(move c, from, to) }
     if save_book(mut c, to) is .Some(m) { std.sys.Stdio.eprintln(m); return 1u8 }
     std.sys.Stdio.eprintln("Saved $to.")
     0u8
@@ -44,3 +97,74 @@ priv fn convert_book(from: str, to: str) -> u8 needs { std.sys.Fs, std.sys.Clock
 
 /// A file's name without its folder and ending.
 priv fn leaf_name(path: str) -> str { let t = docx.leaf(path); let i = t.len(); while i > 0u64 && t.byte(i - 1u64) != 46u8 { i -= 1u64 }; if i < 2u64 { t } else { t[0u64..i - 1u64].clone() } }
+
+/// A spreadsheet as a PDF or as pictures, without a window.
+priv fn draw_book(move c: calc.Calc, from: str, to: str) -> u8 needs { std.sys.Host } {
+    let d = carrier(c.b)
+    let text = book_text(c.b)
+    let Loaded { book, faces, found, .. } = load_fonts(d)
+    let s = new_state(engine.Editor.new(move d, move book, move faces))
+    let known = move found
+    let _ = cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, text)
+    s.take_book(move c)
+    s.e.path = from.clone()
+    match if to.lower().ends_with(".png") { export_pictures(mut s, to) } else { export(mut s, to, false) } { .Ok(m) => { std.sys.Stdio.eprintln(m); 0u8 }, .Err(m) => { std.sys.Stdio.eprintln(m); 1u8 } }
+}
+
+/// Draws every sheet for paper: as many pages as its cells take, across first and then down.
+pub fn cell_leaves(mut s: State, only: Option<u64>) -> Vec<paper.Leaf> {
+    let out: Vec<paper.Leaf> = []
+    let (front, size, zoom) = (s.cells.e.front(), s.size, s.zoom)
+    s.size = 1.0
+    s.window = false
+    let page: u64 = 0u64
+    for n in 0..s.cells.e.c.b.sheets.len() {
+        if s.cells.e.c.b.sheets[n].hidden { continue }
+        s.cells.e.c.b.front = n.to_u32()
+        s.settle_cells()
+        let t = s.cells.e.sheet()
+        let (rows, cols) = t.used()
+        for f in t.figures { rows = std.num.max(rows, s.cells.down.find(f.y + f.h) + 1u32); cols = std.num.max(cols, s.cells.across.find(f.x + f.w) + 1u32) }
+        if rows == 0u32 || cols == 0u32 { continue }
+        let (w, h) = (t.paper.0.to_f32() / 20.0, t.paper.1.to_f32() / 20.0)
+        if t.wide == (w < h) { let q = w; w = h; h = q }
+        let m = t.margins
+        let (left, top) = (m[0u64].to_f32() / 20.0, m[2u64].to_f32() / 20.0)
+        let (rw, rh) = (std.num.max(w - left - m[1u64].to_f32() / 20.0, 20.0), std.num.max(h - top - m[3u64].to_f32() / 20.0, 20.0))
+        let u = if t.fit == 0u32 { 1.0 } else { std.num.clamp(rw * t.fit.to_f32() / std.num.max(s.cells.across.pos(cols), 1.0), 0.1, 1.0) }
+        let downs = cuts_of(s.cells.down, rows, rh / u)
+        let acrosses = cuts_of(s.cells.across, cols, rw / u + 0.05)
+        // What rules make of the cells on paper.
+        if !s.cells.stats.is_empty() { for r in 0..std.num.min(rows, 20000u32) { for c in 0..cols { let k = calc.key(r, c); if !s.cells.dress.contains(k) { let d = s.cells.e.c.b.dress(s.cells.stats, n.to_u32(), r, c, s.cells.e.c.now); s.cells.dress.insert(k, d) } } } }
+        for a in acrosses { for d in downs {
+            let here = page
+            page += 1u64
+            if only is .Some(x) { if x != here { continue } }
+            let k = paper.SCALE * u
+            let ink = paper.Ink.new()
+            let p = Patch { r0: d.0, c0: a.0, r1: d.1, c1: a.1, ox: left * paper.SCALE - s.cells.across.pos(a.0) * k, oy: top * paper.SCALE - s.cells.down.pos(d.0) * k, k, lines: false }
+            s.patch_ink(mut ink, p)
+            s.figures_ink(mut ink, .Some(p))
+            out.push(paper.Leaf { ink: move ink, w, h, left: 0.0, top: 0.0, page: here, links: [] })
+        } }
+    }
+    s.cells.e.c.b.front = front
+    s.size = size
+    s.zoom = zoom
+    s.window = true
+    s.settle_cells()
+    out
+}
+
+/// Cuts rows or columns into pages that hold `room` each: the first and last of every one.
+fn cuts_of(l: calc.Ruler, n: u32, room: f32) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let from: u32 = 0u32
+    while from < n {
+        let to = from
+        while to + 1u32 < n && l.pos(to + 2u32) - l.pos(from) <= room { to += 1u32 }
+        out.push((from, to))
+        from = to + 1u32
+    }
+    out
+}

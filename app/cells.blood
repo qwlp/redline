@@ -1,0 +1,1098 @@
+/// A spreadsheet in the window: where its cells are, and what the mouse and the keys do to them.
+namespace app
+
+/// What is being typed into a cell, and the cell. `caret` and `from` are bytes of the text.
+pub struct Typing { pub text: str, pub caret: u64, pub from: u64, pub row: u32, pub col: u32, pub sheet: u32
+    /// Started by typing, so the arrows leave the cell.
+    pub fresh: bool
+    /// The reference that clicking or the arrows put in, and the cells it is of.
+    pub pick: Option<(u64, u64)> = .None, pub spot: Option<calc.Area> = .None
+    /// The line of the list of functions that Tab takes.
+    pub on: u64 = 0u64 }
+
+/// What the mouse is dragging.
+pub enum Tow { None, Choose, Rows(u32), Cols(u32), Width { col: u32, from: f32, at: f32 }, Height { row: u32, from: f32, at: f32 }, Fill(calc.Area), Carry { row: u32, col: u32 }, Point { row: u32, col: u32 }, Figure { at: u64, handle: u32, x: f32, y: f32, from: (f32, f32, f32, f32) }, Words }
+
+/// A list open at a cell: a filter's values, or what a limit offers.
+pub struct Menu { pub col: u32, pub row: u32, pub filter: bool, pub items: Vec<(str, bool)>, pub first: u64 = 0u64 }
+
+pub struct Cells {
+    /// This tab holds a spreadsheet.
+    pub on: bool = false
+    pub e: calc.Editor
+    /// How far the part that moves is scrolled, in points.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub typing: Option<Typing> = .None
+    pub tow: Tow = .None
+    /// Where the filled or carried cells would go.
+    pub ghost: Option<calc.Area> = .None
+    pub figure: Option<u64> = .None
+    pub menu: Option<Menu> = .None
+    pub down: calc.Ruler
+    pub across: calc.Ruler
+    /// What these two and the rules were made for: the sheet and its changes.
+    pub made: (u32, u64)
+    pub known: u64 = 0u64
+    /// Moving chooses more, as after C-SPC.
+    pub mark: bool = false
+    pub stats: Vec<calc.Stat>
+    pub dress: Map<u64, calc.Dress>
+    /// The book's fonts in the window's document, by name.
+    pub fonts: Map<str, u32>
+    pub looks: u64 = 0u64
+    /// Pictures over the cells, by sheet and place, in the window's document.
+    pub photos: Map<u64, u32>
+    pub sums: Option<calc.Totals> = .None
+    /// First sheet tab in view, and what was looked for last.
+    pub tab: u64 = 0u64
+    pub hunt: calc.Hunt
+    /// The size of the cells' part of the window.
+    pub w: f32 = 800.0
+    pub h: f32 = 500.0
+}
+
+pub fn Cells.new() -> Cells { Cells.of(calc.Calc.new(calc.Book.new(), [], 46000.0), false) }
+
+pub fn Cells.of(move c: calc.Calc, on: bool) -> Cells { let n = c.count; Cells { on, made: (1000000u32, 0u64), e: calc.Editor.new(move c), down: calc.Ruler.none(), across: calc.Ruler.none(), stats: [], dress: Map.new(), fonts: Map.new(), photos: Map.new(), hunt: calc.Hunt { what: "" }, known: n } }
+
+/// The heads over the columns, the line that is typed in above them, and the sheets' names below.
+pub const HEADS: f32 = 22.0
+pub const TYPE_BAR: f32 = 31.0
+pub const SHEET_BAR: f32 = 30.0
+
+/// How wide the rows' numbers are.
+pub fn State.side_w(s: State) -> f32 { let n = s.cells.down.find(s.cells.y + s.cells.h / s.k() + 1.0) + 1u32; if n > 99999u32 { 62.0 } else if n > 9999u32 { 54.0 } else if n > 999u32 { 46.0 } else { 38.0 } }
+
+/// Where a column starts in the window's grid.
+pub fn State.col_x(s: State, c: u32) -> f32 { let f = s.cells.e.sheet().frozen.1; s.snap(s.side_w() + (s.cells.across.pos(c) - (if c < f { 0.0 } else { s.cells.x })) * s.k()) }
+
+pub fn State.row_y(s: State, r: u32) -> f32 { let f = s.cells.e.sheet().frozen.0; s.snap(HEADS + (s.cells.down.pos(r) - (if r < f { 0.0 } else { s.cells.y })) * s.k()) }
+
+/// The edge of the rows and columns that stay.
+pub fn State.held(s: State) -> (f32, f32) { let f = s.cells.e.sheet().frozen; (s.snap(s.side_w() + s.cells.across.pos(f.1) * s.k()), s.snap(HEADS + s.cells.down.pos(f.0) * s.k())) }
+
+pub fn State.col_at(s: State, x: f32) -> u32 { let (hx, _) = s.held(); let p = (x - s.side_w()) / s.k(); s.cells.across.find(std.num.max(if x < hx { p } else { p + s.cells.x }, 0.0)) }
+
+pub fn State.row_at(s: State, y: f32) -> u32 { let (_, hy) = s.held(); let p = (y - HEADS) / s.k(); s.cells.down.find(std.num.max(if y < hy { p } else { p + s.cells.y }, 0.0)) }
+
+/// The box some cells take in the window, as far as it goes.
+pub fn State.area_box(s: State, a: calc.Area) -> (f32, f32, f32, f32) { let (x, y) = (s.col_x(a.c0), s.row_y(a.r0)); (x, y, s.col_x(a.c1 + 1u32) - x, s.row_y(a.r1 + 1u32) - y) }
+
+/// The column or row whose edge is at a place in the heads.
+fn State.edge_at(s: State, p: f32, rows: bool) -> Option<u32> {
+    let k = if rows { s.row_at(p) } else { s.col_at(p) }
+    let (a, b) = if rows { (s.row_y(k), s.row_y(k + 1u32)) } else { (s.col_x(k), s.col_x(k + 1u32)) }
+    if b - p < 4.5 { return .Some(k) }
+    if p - a < 4.5 && k > 0u32 { return .Some(k - 1u32) }
+    .None
+}
+
+/// Where the chosen cells' corner is that fills when it is dragged.
+pub fn State.corner(s: State) -> (f32, f32) { let b = s.area_box(s.cells.e.area()); (b.0 + b.2, b.1 + b.3) }
+
+pub fn State.figure_box(s: State, f: calc.Figure) -> (f32, f32, f32, f32) { let (k, w) = (s.k(), s.side_w()); (w + (f.x - s.cells.x) * k, HEADS + (f.y - s.cells.y) * k, f.w * k, f.h * k) }
+
+/// The chart or picture under the pointer, topmost first, and which of its handles.
+fn State.figure_at(s: State, x: f32, y: f32) -> Option<(u64, u32)> {
+    let all: view Vec<calc.Figure> = s.cells.e.sheet().figures
+    if s.cells.figure is .Some(i) && i < all.len() { let b = s.figure_box(all[i]); for h in 0..8u32 { let p = handle_at(paper.Spot { object: 0u32, x: b.0, y: b.1, w: b.2, h: b.3, page: 0u64, floats: true }, h); if std.f32.abs(x - p.0) < 7.0 && std.f32.abs(y - p.1) < 7.0 { return .Some((i, h)) } } }
+    for q in 0..all.len() { let i = all.len() - 1u64 - q; let b = s.figure_box(all[i]); if x >= b.0 && y >= b.1 && x < b.0 + b.2 && y < b.1 + b.3 { return .Some((i, 8u32)) } }
+    .None
+}
+
+/// Whether a cell has a filter's button: the row of names over a filtered list or a table.
+pub fn State.has_button(s: State, r: u32, c: u32) -> bool { if s.cells.e.sheet().filter is .Some(a) { a.r0 == r && c >= a.c0 && c <= a.c1 } else { false } }
+
+/// The pointer's shape at a place.
+pub fn State.cell_shape(s: State, x: f32, y: f32) -> u32 {
+    if x < s.side_w() { return if y < HEADS { ARROW } else if s.edge_at(y, true) is .Some(_) { UPDOWN } else { ALONG } }
+    if y < HEADS { return if s.edge_at(x, false) is .Some(_) { SIDEWAYS } else { ACROSS } }
+    if s.figure_at(x, y) is .Some(h) { return match h.1 { 0u32 | 4u32 => FALLING, 2u32 | 6u32 => RISING, 1u32 | 5u32 => UPDOWN, 3u32 | 7u32 => SIDEWAYS, _ => MOVE } }
+    let (r, c) = (s.row_at(y), s.col_at(x))
+    if s.has_button(r, c) { if s.col_x(c + 1u32) - x < 20.0 { return HAND } }
+    if s.cells.typing is .Some(t) { if t.row == r && t.col == c { return BEAM } }
+    if s.cells.typing is .None {
+        let q = s.corner()
+        if std.f32.abs(x - q.0) < 5.0 && std.f32.abs(y - q.1) < 5.0 { return CROSS }
+        if s.cells.e.areas.len() == 1u64 { let b = s.area_box(s.cells.e.area()); let near: f32 = 3.0; if x > b.0 - near && x < b.0 + b.2 + near && y > b.1 - near && y < b.1 + b.3 + near && !(x > b.0 + near && x < b.0 + b.2 - near && y > b.1 + near && y < b.1 + b.3 - near) { return MOVE } }
+        if s.cells.e.sheet().links.contains(calc.key(r, c)) { return HAND }
+    }
+    CROSS
+}
+
+// ---- Keeping up with the book.
+
+/// Brings what is drawn from up to date with the book.
+pub fn State.settle_cells(mut s: State) {
+    if !s.cells.on { return }
+    let n = s.cells.e.front()
+    let count = s.cells.e.c.count
+    if s.cells.known != count { s.cells.known = count; s.e.changed = true }
+    if s.cells.looks != s.cells.e.c.b.looks.len() {
+        for i in s.cells.looks..s.cells.e.c.b.looks.len() { let f = s.cells.e.c.b.looks[i].font.clone(); s.know_font(f) }
+        let f = s.cells.e.c.b.font.clone()
+        s.know_font(f)
+        s.cells.looks = s.cells.e.c.b.looks.len()
+        s.cells.made = (1000000u32, 0u64)
+    }
+    if s.cells.made != (n, count) {
+        s.cells.made = (n, count)
+        s.fit_rows(n)
+        s.cells.down = s.cells.e.sheet().ruler(true)
+        s.cells.across = s.cells.e.sheet().ruler(false)
+        s.cells.stats = s.cells.e.c.b.stats(n, s.cells.e.c.now)
+        s.cells.dress = Map.new()
+        s.cells.sums = .None
+        s.know_photos(n)
+        if s.cells.figure is .Some(i) { if i >= s.cells.e.sheet().figures.len() { s.cells.figure = .None } }
+    }
+    if s.cells.sums is .None { s.cells.sums = .Some(s.cells.e.totals()) }
+    // The rules' colors for what is in view.
+    if !s.cells.stats.is_empty() {
+        let f = s.cells.e.sheet().frozen
+        let (r0, c0) = (s.row_at(s.held().1 + 1.0), s.col_at(s.held().0 + 1.0))
+        let (r1, c1) = (s.row_at(s.cells.h) + 1u32, s.col_at(s.cells.w) + 1u32)
+        for r in 0..r1 + 1u32 { if r >= f.0 && r < r0 { continue }; for c in 0..c1 + 1u32 { if c >= f.1 && c < c0 { continue }; let k = calc.key(r, c); if !s.cells.dress.contains(k) { let d = s.cells.e.c.b.dress(s.cells.stats, n, r, c, s.cells.e.c.now); s.cells.dress.insert(k, d) } } }
+    }
+}
+
+fn State.know_font(mut s: State, name: str) { if !name.is_empty() && !s.cells.fonts.contains(name) { let i = s.e.d.font_index(name); s.cells.fonts.insert(name.clone(), i) } }
+
+/// The face and size, in points, of a look.
+pub fn State.face_of(s: State, l: calc.Look, bold: bool = false) -> (u32, f32) {
+    let name: view str = if l.font.is_empty() { s.cells.e.c.b.font } else { l.font }
+    let c = doc.CharProps { font: s.cells.fonts.lookup(name) ?? 0u32, bold: if l.bold || bold { .On } else { .Inherit }, italic: if l.italic { .On } else { .Inherit }, ..doc.CharProps {} }
+    (s.e.faces.slot(c), (if l.size == 0u32 { s.cells.e.c.b.size } else { l.size }).to_f32() / 2.0)
+}
+
+pub fn State.width_in(s: State, slot: u32, size: f32, t: str) -> f32 { layout.text_width(s.e.book, s.e.faces, slot, size, t) }
+
+/// Text in lines no wider than some room.
+pub fn State.broken(s: State, t: str, slot: u32, size: f32, room: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for para in t.split("\n") {
+        let line = ""
+        for w in para.split(" ") {
+            let next = if line.is_empty() { w.clone() } else { "$line $w" }
+            if s.width_in(slot, size, next) <= room { line = move next; continue }
+            if !line.is_empty() { out.push(move line) }
+            line = w.clone()
+            // A word longer than the line goes on in the next.
+            while s.width_in(slot, size, line) > room && line.len() > 1u64 {
+                let n = s.fitting_letters(line, slot, size, room)
+                if n == 0u64 || n >= line.len() { break }
+                out.push(line[0u64..n].clone())
+                line = line[n..line.len()].clone()
+            }
+        }
+        out.push(move line)
+    }
+    out
+}
+
+/// How many bytes of a text fit in some room, at least one letter.
+pub fn State.fitting_letters(s: State, t: str, slot: u32, size: f32, room: f32) -> u64 {
+    let w: f32 = 0.0
+    let at: u64 = 0u64
+    while at < t.len() { let d = std.text.decode_char(t, at); w += s.width_in(slot, size, t[at..at + d.len]); if w > room && at > 0u64 { return at }; at += d.len }
+    t.len()
+}
+
+/// Rows without a height of their own grow with big letters and broken lines.
+fn State.fit_rows(mut s: State, n: u32) {
+    let i = n.to_u64()
+    let big: Vec<bool> = []
+    let any = false
+    for l in s.cells.e.c.b.looks { let b = l.wrap || l.size > s.cells.e.c.b.size + 1u32; big.push(b); any = any || b }
+    let tall: Map<u32, f32> = Map.new()
+    if any {
+        let t: view calc.Sheet = s.cells.e.c.b.sheets[i]
+        for k in t.cells.keys_view() {
+            let Some(x) = t.cells.get_view(k) else { continue }
+            if !big[x.look.to_u64()] || x.value is .Empty { continue }
+            let (r, c) = calc.unkey(k)
+            if t.heights.contains(r) { continue }
+            let l: view calc.Look = s.cells.e.c.b.looks[x.look.to_u64()]
+            let (slot, size) = s.face_of(l)
+            let lines = if l.wrap && t.merge_at(r, c) is .None { s.broken(s.cells.e.c.b.shown(n, r, c).text, slot, size, std.num.max(t.width(c) - 4.0, 4.0)).len() } else { 1u64 }
+            let h = std.num.min(std.f32.ceil(lines.to_f32() * size * 1.22 + 1.6), 409.0)
+            if h > t.usual_h && h > (tall.lookup(r) ?? 0.0) { tall.insert(r, h) }
+        }
+    }
+    s.cells.e.c.b.sheets[i].tall = move tall
+}
+
+/// Pictures over the cells stand among the window's document's, which are shown and printed alike.
+fn State.know_photos(mut s: State, n: u32) {
+    for i in 0..s.cells.e.sheet().figures.len() {
+        let size = s.cells.e.sheet().figures[i].photo.len()
+        if size == 0u64 { continue }
+        let b = s.cells.e.sheet().figures[i].photo.clone()
+        let k = std.hash.fnv1a(b.view_of())
+        if s.cells.photos.contains(k) { continue }
+        let m = s.e.d.media.len()
+        s.e.d.media.push(doc.Media { part: "word/media/cells$m.${s.cells.e.sheet().figures[i].ending}", bytes: move b })
+        s.cells.photos.insert(k, m.to_u32())
+    }
+    let _ = n
+}
+
+/// Everything written in a book, to find fonts for its letters.
+pub fn book_text(b: calc.Book) -> str {
+    let seen: Set<u32> = Set.new()
+    let out = ""
+    for s in b.sheets { for c in s.name.chars() { let u: u32 = c; if u >= 128u32 && seen.insert(u) { out.push(math.sign(u)) } }; for k in s.cells.keys_view() { if s.cells.get_view(k) is .Some(x) { if x.value is .Text(t) { for c in t.chars() { let u: u32 = c; if u >= 128u32 && seen.insert(u) { out.push(math.sign(u)) } } } } } }
+    out
+}
+
+/// Scrolls until the cell typed in, or the corner being dragged, is in sight.
+pub fn State.show_cell(mut s: State, r: u32, c: u32) {
+    let f = s.cells.e.sheet().frozen
+    let k = s.k()
+    let (hx, hy) = s.held()
+    if c >= f.1 {
+        let (a, b) = (s.cells.across.pos(c), s.cells.across.pos(c + 1u32))
+        let start = s.cells.across.pos(f.1)
+        let room = std.num.max((s.cells.w - hx - 12.0) / k, 10.0)
+        if a - start < s.cells.x { s.cells.x = a - start } else if b - start > s.cells.x + room { s.cells.x = std.num.min(b - start - room, a - start) }
+    }
+    if r >= f.0 {
+        let (a, b) = (s.cells.down.pos(r), s.cells.down.pos(r + 1u32))
+        let start = s.cells.down.pos(f.0)
+        let room = std.num.max((s.cells.h - hy - 12.0) / k, 10.0)
+        if a - start < s.cells.y { s.cells.y = a - start } else if b - start > s.cells.y + room { s.cells.y = std.num.min(b - start - room, a - start) }
+    }
+}
+
+/// How far the cells can be scrolled: past what is used, and with room to go on.
+pub fn State.most_cells(s: State) -> (f32, f32) {
+    let t = s.cells.e.sheet()
+    let (r, c) = (std.num.min(std.num.max(t.rows, s.cells.e.row + 1u32) + 60u32, calc.ROWS), std.num.min(std.num.max(t.cols, s.cells.e.col + 1u32) + 20u32, calc.COLS))
+    let k = s.k()
+    (std.num.max(s.cells.across.pos(c) - s.cells.w / k, s.cells.x), std.num.max(s.cells.down.pos(r) - s.cells.h / k, s.cells.y))
+}
+
+// ---- Typing.
+
+/// Starts typing in the cell, with what it holds or something new.
+pub fn State.start_typing(mut s: State, t: Option<str>) {
+    let (n, r, c) = (s.cells.e.front(), s.cells.e.row, s.cells.e.col)
+    let fresh = t is .Some(_)
+    let text = match t { .Some(t) => t.clone(), .None => s.cells.e.c.b.source_of(n, r, c) }
+    let at = text.len()
+    s.cells.typing = .Some(Typing { text, caret: at, from: at, row: r, col: c, sheet: n, fresh })
+    s.cells.figure = .None
+    s.cells.menu = .None
+    s.show_cell(r, c)
+}
+
+/// Puts what was typed into the cell. False when it can't be.
+pub fn State.end_typing(mut s: State, all: bool) -> bool {
+    let Some(t) = s.cells.typing.clone() else { return true }
+    if s.cells.e.front() != t.sheet { s.cells.e.turn_to(t.sheet); s.cells.e.go(t.row, t.col) }
+    if t.text == s.cells.e.c.b.source_of(t.sheet, t.row, t.col) && !all { s.cells.typing = .None; return true }
+    match s.cells.e.type_in(t.text, all) {
+        .Ok(_) => { s.cells.typing = .None; s.typed.push(t.text); s.status = ""; true }
+        .Err(m) => { s.status = m.clone(); false }
+    }
+}
+
+fn Typing.put(mut t: Typing, w: str) {
+    let (a, b) = (std.num.min(t.caret, t.from), std.num.max(t.caret, t.from))
+    t.text = "${t.text[0u64..a]}$w${t.text[b..t.text.len()]}"
+    t.caret = a + w.len()
+    t.from = t.caret
+    t.pick = .None
+    t.spot = .None
+    t.on = 0u64
+}
+
+/// Whether a reference could stand where the caret is.
+fn Typing.wants_cell(t: Typing) -> bool {
+    if !t.text.starts_with("=") { return false }
+    if t.pick is .Some(p) { return p.1 == t.caret }
+    let i = t.caret
+    while i > 0u64 && t.text.byte(i - 1u64) == 32u8 { i -= 1u64 }
+    i > 0u64 && "=+-*/^&(,;<>:".contains(t.text[i - 1u64..i])
+}
+
+/// Puts a reference to some cells where the caret is, in place of the one before it.
+fn State.point_to(mut s: State, a: calc.Area) {
+    let n = s.cells.e.front()
+    let name = s.cells.e.c.b.sheets[n.to_u64()].name.clone()
+    if s.cells.typing is .Some(t) {
+        let u = t.clone()
+        if u.pick is .Some(p) { u.from = p.0; u.caret = p.1 }
+        let w = "${if u.sheet == n { "" } else { calc.sheet_mark(name) }}${a.text()}"
+        let at = std.num.min(u.from, u.caret)
+        u.put(w)
+        u.pick = .Some((at, at + w.len()))
+        u.spot = .Some(a)
+        s.cells.typing = .Some(u)
+    }
+}
+
+const EVERYDAY: [str; 16] = ["SUM", "AVERAGE", "COUNT", "COUNTA", "COUNTIF", "IF", "IFERROR", "MAX", "MIN", "ROUND", "SUMIF", "TODAY", "VLOOKUP", "XLOOKUP", "INDEX", "MATCH"]
+
+/// Functions whose names begin like the word before the caret.
+pub fn Typing.offers(t: Typing) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if !t.text.starts_with("=") || t.caret != t.from { return out }
+    let i = t.caret
+    while i > 1u64 && (calc.is_letter(t.text.byte(i - 1u64)) || calc.is_digit(t.text.byte(i - 1u64)) || t.text.byte(i - 1u64) == 46u8) { i -= 1u64 }
+    if i == t.caret || !calc.is_letter(t.text.byte(i)) || (t.caret < t.text.len() && t.text.byte(t.caret) == 40u8) { return out }
+    let w = t.text[i..t.caret].upper()
+    // The ones used most come first.
+    for q in EVERYDAY { if q.starts_with(w) { for k in 0..calc.FUNCTIONS.len { if calc.FUNCTIONS[k].0 == q { out.push(k) } } } }
+    for k in 0..calc.FUNCTIONS.len { if out.len() >= 8u64 { break }; if calc.FUNCTIONS[k].0.starts_with(w) && !out.contains(k) { out.push(k) } }
+    out
+}
+
+/// The function whose brackets the caret is in, and which of its arguments.
+pub fn Typing.inside(t: Typing) -> Option<(str, u64)> {
+    if !t.text.starts_with("=") { return .None }
+    let open: Vec<(str, u64)> = []
+    let (word, quoted) = ("", false)
+    for i in 1..t.caret {
+        let b = t.text.byte(i)
+        if b == 34u8 { quoted = !quoted; continue }
+        if quoted { continue }
+        if b == 40u8 { open.push((word.upper(), 0u64)); word = ""; continue }
+        if b == 41u8 { let _ = open.try_pop(); word = ""; continue }
+        if b == 44u8 { if open.try_pop() is .Some(o) { open.push((o.0.clone(), o.1 + 1u64)) } }
+        if calc.is_letter(b) || calc.is_digit(b) || b == 46u8 { word.push(t.text[i..i + 1u64]) } else { word = "" }
+    }
+    while open.try_pop() is .Some(o) { if !o.0.is_empty() { return .Some(o) } }
+    .None
+}
+
+fn State.take_offer(mut s: State, i: u64) -> bool {
+    let Some(t) = s.cells.typing.clone() else { return false }
+    let all = t.offers()
+    if i >= all.len() { return false }
+    let u = t.clone()
+    let at = u.caret
+    while at > 1u64 && (calc.is_letter(u.text.byte(at - 1u64)) || calc.is_digit(u.text.byte(at - 1u64)) || u.text.byte(at - 1u64) == 46u8) { at -= 1u64 }
+    u.from = at
+    u.put("${calc.FUNCTIONS[all[i]].0}(")
+    s.cells.typing = .Some(u)
+    true
+}
+
+fn before(t: str, i: u64) -> u64 { let i = i; if i == 0u64 { return 0u64 }; i -= 1u64; while i > 0u64 && t.byte(i) & 0xc0u8 == 0x80u8 { i -= 1u64 }; i }
+
+fn after_letter(t: str, i: u64) -> u64 { if i >= t.len() { t.len() } else { i + std.text.decode_char(t, i).len } }
+
+fn word_step(t: str, i: u64, back: bool) -> u64 {
+    let i = i
+    let part: fn(u8) -> bool = { b => calc.is_letter(b) || calc.is_digit(b) || b >= 128u8 }
+    if back { while i > 0u64 && !part(t.byte(i - 1u64)) { i -= 1u64 }; while i > 0u64 && part(t.byte(i - 1u64)) { i -= 1u64 } } else { while i < t.len() && part(t.byte(i)) { i += 1u64 }; while i < t.len() && !part(t.byte(i)) { i += 1u64 } }
+    i
+}
+
+/// A key while something is being typed. False when it means nothing there.
+fn State.typing_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    let Some(was) = s.cells.typing.clone() else { return false }
+    let t = was.clone()
+    let (shift, word) = (mods.shift, mods.cmd || mods.ctrl)
+    let offers = t.offers().len()
+    let (down, across): (i64, i64) = match key { .Up => (-1i64, 0i64), .Down => (1i64, 0i64), .Left => (0i64, -1i64), .Right => (0i64, 1i64), _ => (0i64, 0i64) }
+    if down != 0i64 || across != 0i64 {
+        if down != 0i64 && offers > 0u64 { t.on = (t.on.to_i64() + down + offers.to_i64()).to_u64() % offers; s.cells.typing = .Some(t); return true }
+        if t.wants_cell() && (t.fresh || t.pick is .Some(_)) {
+            // The arrows point at a cell.
+            let a = t.spot ?? calc.Area.one(t.sheet, t.row, t.col)
+            let sheet = s.cells.e.sheet()
+            let b = if shift { let p = sheet.step(a.r1, a.c1, down, across, word); calc.Area.of(a.sheet, (a.r0, a.c0), p) } else { let p = sheet.step(a.r0, a.c0, down, across, word); calc.Area.one(a.sheet, p.0, p.1) }
+            s.point_to(b)
+            s.show_cell(b.r1, b.c1)
+            return true
+        }
+        if t.fresh && !shift && !word { if s.end_typing(false) { s.cells.e.next(down, across); s.show_cell(s.cells.e.row, s.cells.e.col) }; return true }
+        if down != 0i64 { t.caret = if down < 0i64 { 0u64 } else { t.text.len() } } else if t.caret != t.from && !shift { t.caret = if across < 0i64 { std.num.min(t.caret, t.from) } else { std.num.max(t.caret, t.from) } } else { t.caret = if word { word_step(t.text, t.caret, across < 0i64) } else if across < 0i64 { before(t.text, t.caret) } else { after_letter(t.text, t.caret) } }
+        if !shift { t.from = t.caret }
+        t.pick = .None
+        t.spot = .None
+        s.cells.typing = .Some(t)
+        return true
+    }
+    match key {
+        .Escape => { s.cells.typing = .None; s.status = ""; s.cells.e.turn_to(was.sheet); s.cells.e.go(was.row, was.col); return true }
+        .Enter if mods.opt => t.put("\n")
+        .Enter => { if s.end_typing(word) { if !word { s.cells.e.next(if shift { -1i64 } else { 1i64 }, 0i64) }; s.show_cell(s.cells.e.row, s.cells.e.col) }; return true }
+        .Tab => { if offers > 0u64 && s.take_offer(t.on) { return true }; if s.end_typing(false) { s.cells.e.next(0i64, if shift { -1i64 } else { 1i64 }); s.show_cell(s.cells.e.row, s.cells.e.col) }; return true }
+        .Space => t.put(" ")
+        .Home => { t.caret = 0u64; if !shift { t.from = 0u64 } }
+        .End => { t.caret = t.text.len(); if !shift { t.from = t.caret } }
+        .Backspace => { if t.caret == t.from { t.from = if word { word_step(t.text, t.caret, true) } else { before(t.text, t.caret) } }; t.put("") }
+        .Delete => { if t.caret == t.from { t.from = if word { word_step(t.text, t.caret, false) } else { after_letter(t.text, t.caret) } }; t.put("") }
+        .F { n: 2u8 } => t.fresh = !t.fresh
+        // Goes round the ways a reference can be fixed.
+        .F { n: 4u8 } => {
+            for r in calc.refs_in(t.text) {
+                if t.caret < r.from || t.caret > r.to { continue }
+                let turn: fn(calc.Corner) -> calc.Corner = { c => let (a, b) = match (c.fix_r, c.fix_c) { (false, false) => (true, true), (true, true) => (true, false), (true, false) => (false, true), _ => (false, false) }; calc.Corner { fix_r: a, fix_c: b, ..c } }
+                let w = "${t.text[r.from..r.head]}${turn(r.a).text()}${if r.b is .Some(b) { ":${turn(b).text()}" } else { "" }}"
+                t.from = r.from
+                t.caret = r.to
+                t.put(w)
+                break
+            }
+        }
+        .Char { ch } if word => {
+            let c = layout.upper(ch)
+            if c == 65u32 { t.from = 0u64; t.caret = t.text.len() } else { return !(c == 67u32 || c == 86u32 || c == 88u32) }
+        }
+        _ => return false
+    }
+    s.cells.typing = .Some(t)
+    true
+}
+
+/// A key while nothing is typed: moving about, and what needs no command.
+fn State.cells_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    let (shift, word) = (mods.shift, mods.cmd || mods.ctrl)
+    if mods.opt && !(key is .Down) { return false }
+    if s.cells.figure is .Some(i) {
+        match key {
+            .Escape => { s.cells.figure = .None; return true }
+            .Delete | .Backspace => { s.drop_figure(i); return true }
+            .Left | .Right | .Up | .Down => { let d: f32 = if word { 1.0 } else { 8.0 }; s.move_figure(i, 8u32, match key { .Left => -d, .Right => d, _ => 0.0 }, match key { .Up => -d, .Down => d, _ => 0.0 }); return true }
+            .Enter | .Space | .Tab => return true
+            _ => {}
+        }
+    }
+    let (down, across): (i64, i64) = match key { .Up => (-1i64, 0i64), .Down => (1i64, 0i64), .Left => (0i64, -1i64), .Right => (0i64, 1i64), _ => (0i64, 0i64) }
+    if mods.opt { if key is .Down { let (r, c) = (s.cells.e.row, s.cells.e.col); return s.open_list(r, c) }; return false }
+    if down != 0i64 || across != 0i64 {
+        if shift {
+            let f = s.cells.e.far
+            let p = s.cells.e.sheet().step(f.0, f.1, down, across, word)
+            s.cells.e.reach(p.0, p.1)
+            s.show_cell(p.0, p.1)
+        } else if word { let p = s.cells.e.sheet().step(s.cells.e.row, s.cells.e.col, down, across, true); s.cells.e.go(p.0, p.1); s.show_cell(p.0, p.1) } else {
+            let a = s.cells.e.area()
+            let m = s.cells.e.sheet().merge_at(s.cells.e.row, s.cells.e.col)
+            let (r, c) = if m is .Some(q) { (if down > 0i64 { q.r1 } else { q.r0 }, if across > 0i64 { q.c1 } else { q.c0 }) } else { (s.cells.e.row, s.cells.e.col) }
+            let _ = a
+            let p = s.cells.e.sheet().step(r, c, down, across, false)
+            s.cells.e.go(p.0, p.1)
+            s.show_cell(p.0, p.1)
+        }
+        s.cells.sums = .None
+        return true
+    }
+    let page = std.num.max((s.row_at(s.cells.h).to_i64() - s.row_at(s.held().1 + 1.0).to_i64()) - 1i64, 1i64)
+    let (r, c) = if shift { s.cells.e.far } else { (s.cells.e.row, s.cells.e.col) }
+    let to: Option<(u32, u32)> = match key {
+        .Home => .Some(if word { s.cells.e.sheet().frozen } else { (r, if c > s.cells.e.sheet().frozen.1 { s.cells.e.sheet().frozen.1 } else { 0u32 }) })
+        .End if word => .Some((std.num.max(s.cells.e.sheet().rows, 1u32) - 1u32, std.num.max(s.cells.e.sheet().cols, 1u32) - 1u32))
+        .PageUp if !word => .Some((std.num.max(r.to_i64() - page, 0i64).to_u32(), c))
+        .PageDown if !word => .Some((std.num.min(r.to_i64() + page, calc.ROWS.to_i64() - 1i64).to_u32(), c))
+        _ => .None
+    }
+    if to is .Some(p) { if shift { s.cells.e.reach(p.0, p.1) } else { s.cells.e.go(p.0, p.1) }; if key is .PageUp | .PageDown { let d = s.cells.down.pos(p.0) - s.cells.down.pos(r); s.cells.y = std.num.max(s.cells.y + d, 0.0) }; s.show_cell(p.0, p.1); s.cells.sums = .None; return true }
+    match key {
+        .PageUp | .PageDown => { s.next_sheet(key is .PageUp); true }
+        .Enter => { s.cells.e.next(if shift { -1i64 } else { 1i64 }, 0i64); s.show_cell(s.cells.e.row, s.cells.e.col); true }
+        .Tab if !word => { s.cells.e.next(0i64, if shift { -1i64 } else { 1i64 }); s.show_cell(s.cells.e.row, s.cells.e.col); true }
+        .Delete => { s.cells.e.wipe("values"); true }
+        .Backspace => { s.start_typing(.Some("")); true }
+        .F { n: 2u8 } if !shift => { s.start_typing(.None); if s.cells.typing is .Some(t) { let u = t.clone(); u.fresh = false; s.cells.typing = .Some(u) }; true }
+        .Space if word && !shift => { let a = s.cells.e.area(); let (r, c) = (s.cells.e.row, s.cells.e.col); s.cells.e.choose(calc.Area { r0: 0u32, r1: calc.ROWS - 1u32, ..a }); s.cells.e.row = r; s.cells.e.col = c; s.cells.sums = .None; true }
+        .Space if shift && !word => { let a = s.cells.e.area(); let (r, c) = (s.cells.e.row, s.cells.e.col); s.cells.e.choose(calc.Area { c0: 0u32, c1: calc.COLS - 1u32, ..a }); s.cells.e.row = r; s.cells.e.col = c; s.cells.sums = .None; true }
+        .Space if !word => { s.start_typing(.Some(" ")); true }
+        .Escape => { if s.cells.menu is .Some(_) { s.cells.menu = .None } else if s.painter != 0u32 { s.painter = 0u32; s.status = "" } else { s.cells.e.clip = .None; s.panes.focus = false }; true }
+        _ => false
+    }
+}
+
+/// The next sheet in sight, or the one before.
+pub fn State.next_sheet(mut s: State, back: bool) {
+    let i = s.cells.e.front().to_u64()
+    let n = s.cells.e.c.b.sheets.len()
+    for k in 1..n { let j = if back { if i < k { break }; i - k } else { if i + k >= n { break }; i + k }; if !s.cells.e.c.b.sheets[j].hidden { s.to_sheet(j.to_u32()); return } }
+}
+
+pub fn State.to_sheet(mut s: State, n: u32) {
+    let pointing = if s.cells.typing is .Some(t) { t.wants_cell() } else { false }
+    if !pointing && !s.end_typing(false) { return }
+    s.cells.e.turn_to(n)
+    s.cells.figure = .None
+    s.cells.menu = .None
+    s.cells.x = 0.0
+    s.cells.y = 0.0
+    s.settle_cells()
+    if !pointing { s.show_cell(s.cells.e.row, s.cells.e.col) }
+}
+
+// ---- Charts and pictures.
+
+fn State.drop_figure(mut s: State, i: u64) {
+    let (n, here) = (s.cells.e.front(), s.cells.e.place())
+    if i >= s.cells.e.sheet().figures.len() { return }
+    s.cells.e.c.plan(n)
+    let _ = s.cells.e.c.b.sheets[n.to_u64()].figures.remove(i) catch { _ => return }
+    s.cells.e.c.b.sheets[n.to_u64()].redrawn = true
+    s.cells.figure = .None
+    s.cells.e.c.finish("Delete", here, here)
+}
+
+fn State.move_figure(mut s: State, i: u64, handle: u32, dx: f32, dy: f32) {
+    let (n, here) = (s.cells.e.front(), s.cells.e.place())
+    if i >= s.cells.e.sheet().figures.len() { return }
+    s.cells.e.c.plan(n)
+    let f = s.cells.e.sheet().figures[i].clone()
+    let to = pulled((f.x, f.y, f.w, f.h), handle, dx, dy, f.chart is .None)
+    let j = n.to_u64()
+    s.cells.e.c.b.sheets[j].figures[i].x = to.0
+    s.cells.e.c.b.sheets[j].figures[i].y = to.1
+    s.cells.e.c.b.sheets[j].figures[i].w = to.2
+    s.cells.e.c.b.sheets[j].figures[i].h = to.3
+    s.cells.e.c.b.sheets[j].redrawn = true
+    s.cells.e.c.finish("Move", here, here)
+}
+
+/// A box with one of its handles pulled; pictures keep their shape at the corners.
+pub fn pulled(b: (f32, f32, f32, f32), handle: u32, dx: f32, dy: f32, same: bool) -> (f32, f32, f32, f32) {
+    let (x, y, w, h) = b
+    if handle >= 8u32 { return (std.num.max(x + dx, 0.0), std.num.max(y + dy, 0.0), w, h) }
+    let (left, right) = (handle == 0u32 || handle >= 6u32, handle >= 2u32 && handle <= 4u32)
+    let (top, low) = (handle <= 2u32, handle >= 4u32 && handle <= 6u32)
+    let nw = std.num.max(if left { w - dx } else if right { w + dx } else { w }, 12.0)
+    let nh = std.num.max(if top { h - dy } else if low { h + dy } else { h }, 12.0)
+    if same && handle % 2u32 == 0u32 && w > 0.0 { nh = h * nw / w }
+    (std.num.max(if left { x + w - nw } else { x }, 0.0), std.num.max(if top { y + h - nh } else { y }, 0.0), nw, nh)
+}
+
+/// Opens the list a cell has: its filter's, or what may be typed in it.
+fn State.open_list(mut s: State, r: u32, c: u32) -> bool {
+    if s.has_button(r, c) {
+        let a = s.cells.e.sheet().filter ?? return false
+        let col = c - a.c0
+        let keep: Option<Vec<str>> = .None
+        for v in s.cells.e.sheet().sieves { if v.col == col { keep = .Some(v.keep.clone()) } }
+        let items: Vec<(str, bool)> = []
+        for t in s.cells.e.found_in(col) { let on = if keep is .Some(k) { k.contains(t) } else { true }; items.push((t.clone(), on)) }
+        s.cells.menu = .Some(Menu { col, row: r, filter: true, items })
+        return true
+    }
+    for l in s.cells.e.sheet().limits.clone() {
+        let inside = false
+        for a in l.areas { if a.has(r, c) { inside = true } }
+        if !inside || l.kind != "list" { continue }
+        let items: Vec<(str, bool)> = []
+        let now = s.cells.e.c.b.shown(s.cells.e.front(), r, c).text
+        for t in s.cells.e.c.b.offers(l, s.cells.e.front(), r, c, s.cells.e.c.now) { let on = t == now; items.push((t.clone(), on)) }
+        s.cells.menu = .Some(Menu { col: c, row: r, filter: false, items })
+        return true
+    }
+    false
+}
+
+/// Whether the chosen cell takes its values from a list.
+pub fn State.list_cell(s: State) -> bool { for l in s.cells.e.sheet().limits { if l.kind == "list" { for a in l.areas { if a.has(s.cells.e.row, s.cells.e.col) { return true } } } }; false }
+
+/// A press on something round the cells: a sheet's name, or a line of an open list.
+fn State.book_press(mut s: State, what: str, n: u64) -> Option<str> {
+    match what {
+        "sheet" => s.to_sheet(n.to_u32())
+        "earlier" => s.cells.tab = if s.cells.tab > 0u64 { s.cells.tab - 1u64 } else { 0u64 }
+        "later" => s.cells.tab = std.num.min(s.cells.tab + 1u64, s.cells.e.c.b.sheets.len() - 1u64)
+        "offer" => { let _ = s.take_offer(n) }
+        "ok" => { let _ = s.end_typing(false) }
+        "no" => s.cells.typing = .None
+        "type" => if s.cells.typing is .None { s.start_typing(.None); if s.cells.typing is .Some(t) { let u = t.clone(); u.fresh = false; s.cells.typing = .Some(u) } }
+        "list" => { let (r, c) = (s.cells.e.row, s.cells.e.col); let _ = s.open_list(r, c) }
+        "roll" => if s.cells.menu is .Some(m) { let u = m.clone(); let most = u.items.len().to_i64() - 12i64; u.first = std.num.clamp(u.first.to_i64() + n.to_i64() - 100i64, 0i64, std.num.max(most, 0i64)).to_u64(); s.cells.menu = .Some(u) }
+        "item" => {
+            let Some(m) = s.cells.menu.clone() else { return .None }
+            let u = m.clone()
+            if n >= u.items.len() { return .None }
+            if !u.filter { let t = u.items[n].0.clone(); s.cells.menu = .None; if s.cells.e.type_in(t, false) is .Err(w) { s.status = w } } else { u.items[n].1 = !u.items[n].1; s.cells.menu = .Some(u) }
+        }
+        "every" => if s.cells.menu is .Some(m) { let u = m.clone(); let all = true; for i in u.items { if !i.1 { all = false } }; for i in mut u.items { i.1 = !all }; s.cells.menu = .Some(u) }
+        "sift" => {
+            let Some(m) = s.cells.menu.clone() else { return .None }
+            let keep: Vec<str> = []
+            for i in m.items { if i.1 { keep.push(i.0.clone()) } }
+            let all = keep.len() == m.items.len()
+            s.cells.menu = .None
+            if keep.is_empty() { s.status = "Choose at least one value to show"; return .None }
+            s.cells.e.sieve(m.col, if all { Option.None } else { Option.Some(move keep) })
+        }
+        "up" | "down" => { let Some(m) = s.cells.menu.clone() else { return .None }; s.cells.menu = .None; let Some(a) = s.cells.e.sheet().filter else { return .None }; if s.cells.e.sort(a, true, [(a.c0 + m.col, what == "down")]) is .Err(w) { s.status = w }; let n = s.cells.e.front(); s.cells.e.c.sift(n); s.cells.made = (1000000u32, 0u64) }
+        "rename" => { s.to_sheet(n.to_u32()); return .Some("sheet.rename") }
+        "new" => return .Some("sheet.new")
+        "sheet menu" => {
+            s.to_sheet(n.to_u32())
+            s.touch.menu = []
+            s.touch.on = .None
+            s.touch.word = .None
+            s.offer("New sheet", "sheet.new")
+            s.offer("Rename", "sheet.rename")
+            s.offer("Duplicate", "sheet.duplicate")
+            s.offer("Tab color", "sheet.tabColor")
+            s.part()
+            s.offer("Move left", "sheet.moveLeft")
+            s.offer("Move right", "sheet.moveRight")
+            s.part()
+            s.offer("Hide", "sheet.hide")
+            s.offer("Show hidden", "sheet.unhide")
+            s.offer("Delete", "sheet.delete")
+            let (tall, left) = (menu_places(s.touch.menu).1, 8.0f32 + 90.0 * n.to_f32())
+            s.touch.at = (std.num.clamp(left, 4.0, std.num.max(s.cells.w - WIDE - 8.0, 4.0)), std.num.max(s.cells.h - tall - 8.0, 4.0))
+        }
+        "name" => return .Some("edit.goto")
+        "function" => return .Some("sheet.function")
+        _ => {}
+    }
+    .None
+}
+
+// ---- The mouse.
+
+fn State.cells_down(mut s: State, x: f32, y: f32, clicks: u32, shift: bool, more: bool) -> Option<str> {
+    s.cells.mark = false
+    if s.cells.menu is .Some(_) { s.cells.menu = .None; return .None }
+    let side = s.side_w()
+    let (r, c) = (s.row_at(y), s.col_at(x))
+    // While a formula wants a cell, pressing one puts it in.
+    if s.cells.typing is .Some(t) {
+        if x >= side && y >= HEADS && t.row == r && t.col == c && s.cells.e.front() == t.sheet { let u = t.clone(); let b = s.area_box(calc.Area.one(t.sheet, t.row, t.col)); let p = s.letter_under(x - b.0 - 3.0 * s.k(), u.text); if clicks > 1u32 { u.from = word_step(u.text, p, true); u.caret = word_step(u.text, p, false) } else { u.caret = p; if !shift { u.from = p } }; u.fresh = false; u.pick = .None; s.cells.typing = .Some(u); s.cells.tow = .Words; return .None }
+        if t.wants_cell() {
+            let n = s.cells.e.front()
+            if x < side && y >= HEADS { s.point_to(calc.Area { sheet: n, r0: r, c0: 0u32, r1: r, c1: calc.COLS - 1u32 }) } else if y < HEADS && x >= side { s.point_to(calc.Area { sheet: n, r0: 0u32, c0: c, r1: calc.ROWS - 1u32, c1: c }) } else { s.point_to(calc.Area.one(n, r, c)); s.cells.tow = .Point { row: r, col: c } }
+            return .None
+        }
+        if !s.end_typing(false) { return .None }
+    }
+    s.cells.sums = .None
+    if y < HEADS && x < side { s.cells.e.choose(calc.Area { r0: 0u32, c0: 0u32, r1: calc.ROWS - 1u32, c1: calc.COLS - 1u32 }); return .None }
+    if y < HEADS {
+        if s.edge_at(x, false) is .Some(k) { if clicks > 1u32 { s.fit_cols(k); return .None }; s.cells.tow = .Width { col: k, from: x, at: x }; return .None }
+        s.cells.figure = .None
+        if shift { let f = s.cells.e.col; s.cells.e.choose(calc.Area.of(0u32, (0u32, f), (calc.ROWS - 1u32, c))); s.cells.e.col = f; return .None }
+        let was = s.cells.e.areas.clone()
+        s.cells.e.choose(calc.Area { r0: 0u32, c0: c, r1: calc.ROWS - 1u32, c1: c })
+        if more { let a = s.cells.e.area(); s.cells.e.areas = was; s.cells.e.areas.push(a) }
+        s.cells.e.row = s.row_at(s.held().1 + 1.0)
+        s.cells.tow = .Cols(c)
+        return .None
+    }
+    if x < side {
+        if s.edge_at(y, true) is .Some(k) { if clicks > 1u32 { let here = s.cells.e.place(); let n = s.cells.e.front(); s.cells.e.c.plan(n); let _ = s.cells.e.c.b.sheets[n.to_u64()].heights.remove(k); s.cells.e.c.finish("Row height", here, here); return .None }; s.cells.tow = .Height { row: k, from: y, at: y }; return .None }
+        s.cells.figure = .None
+        if shift { let f = s.cells.e.row; s.cells.e.choose(calc.Area.of(0u32, (f, 0u32), (r, calc.COLS - 1u32))); s.cells.e.row = f; return .None }
+        let was = s.cells.e.areas.clone()
+        s.cells.e.choose(calc.Area { r0: r, c0: 0u32, r1: r, c1: calc.COLS - 1u32 })
+        if more { let a = s.cells.e.area(); s.cells.e.areas = was; s.cells.e.areas.push(a) }
+        s.cells.e.col = s.col_at(s.held().0 + 1.0)
+        s.cells.tow = .Rows(r)
+        return .None
+    }
+    if s.figure_at(x, y) is .Some(h) {
+        let f: view calc.Figure = s.cells.e.sheet().figures[h.0]
+        let from = (f.x, f.y, f.w, f.h)
+        s.cells.figure = .Some(h.0)
+        s.cells.tow = .Figure { at: h.0, handle: h.1, x, y, from }
+        return if clicks > 1u32 && s.cells.e.sheet().figures[h.0].chart is .Some(_) { .Some("sheet.chartTitle") } else { .None }
+    }
+    s.cells.figure = .None
+    if s.has_button(r, c) { if s.col_x(c + 1u32) - x < 20.0 { s.cells.e.go(r, c); let _ = s.open_list(r, c); return .None } }
+    let shape = s.cell_shape(x, y)
+    let q = s.corner()
+    if std.f32.abs(x - q.0) < 5.0 && std.f32.abs(y - q.1) < 5.0 && !shift && !more {
+        // Two presses fill down as far as the list beside goes.
+        if clicks > 1u32 { let a = s.cells.e.area(); let t = s.cells.e.sheet(); let side = if a.c0 > 0u32 && t.any(a.r1 + 1u32, a.c0 - 1u32, a.r1 + 1u32, a.c0 - 1u32) { a.c0 - 1u32 } else { a.c1 + 1u32 }; if t.any(a.r1 + 1u32, side, a.r1 + 1u32, side) { let end = t.step(a.r1, side, 1i64, 0i64, true).0; if s.cells.e.fill(a, calc.Area { r1: end, ..a }, false) is .Err(m) { s.status = m } }; return .None }
+        s.cells.tow = .Fill(s.cells.e.area())
+        return .None
+    }
+    if shape == MOVE && clicks == 1u32 && !shift && !more { s.cells.tow = .Carry { row: r, col: c }; return .None }
+    if clicks > 1u32 { s.cells.e.go(r, c); s.start_typing(.None); if s.cells.typing is .Some(t) { let u = t.clone(); u.fresh = false; s.cells.typing = .Some(u) }; return .None }
+    if shift { s.cells.e.reach(r, c) } else if more {
+        if s.cells.e.sheet().links.lookup(calc.key(r, c)) is .Some(_) { s.cells.e.go(r, c); return .Some("sheet.openLink") }
+        s.cells.e.also(r, c)
+    } else { s.cells.e.go(r, c) }
+    s.cells.tow = .Choose
+    .None
+}
+
+/// The letter of the text being typed at a distance from its start.
+pub fn State.letter_under(s: State, x: f32, t: str) -> u64 {
+    let (slot, size) = s.face_of(s.cells.e.look())
+    let size = size * s.k()
+    let at: u64 = 0u64
+    let w: f32 = 0.0
+    while at < t.len() { let d = std.text.decode_char(t, at); let q = s.width_in(slot, size, t[at..at + d.len]); if w + q / 2.0 > x { return at }; w += q; at += d.len }
+    at
+}
+
+fn State.cells_drag(mut s: State, x: f32, y: f32) {
+    let (r, c) = (s.row_at(std.num.clamp(y, HEADS + 1.0, std.num.max(s.cells.h - 1.0, HEADS + 1.0))), s.col_at(std.num.clamp(x, s.side_w() + 1.0, std.num.max(s.cells.w - 1.0, s.side_w() + 1.0))))
+    match s.cells.tow.clone() {
+        .Choose => { if s.cells.e.far != (r, c) { s.cells.e.reach(r, c); s.cells.sums = .None } }
+        .Cols(f) => { let q = s.cells.e.row; s.cells.e.choose(calc.Area.of(0u32, (0u32, f), (calc.ROWS - 1u32, c))); s.cells.e.row = q; s.cells.e.col = f; s.cells.sums = .None }
+        .Rows(f) => { let q = s.cells.e.col; s.cells.e.choose(calc.Area.of(0u32, (f, 0u32), (r, calc.COLS - 1u32))); s.cells.e.col = q; s.cells.e.row = f; s.cells.sums = .None }
+        .Width { col, from, .. } => s.cells.tow = .Width { col, from, at: std.num.max(x, s.col_x(col)) }
+        .Height { row, from, .. } => s.cells.tow = .Height { row, from, at: std.num.max(y, s.row_y(row)) }
+        .Fill(a) => {
+            // The way it is pulled furthest.
+            let down = std.num.max(r.to_i64() - a.r1.to_i64(), a.r0.to_i64() - r.to_i64())
+            let across = std.num.max(c.to_i64() - a.c1.to_i64(), a.c0.to_i64() - c.to_i64())
+            s.cells.ghost = if down <= 0i64 && across <= 0i64 { .None } else if down >= across { .Some(calc.Area { r0: std.num.min(a.r0, r), r1: std.num.max(a.r1, r), ..a }) } else { .Some(calc.Area { c0: std.num.min(a.c0, c), c1: std.num.max(a.c1, c), ..a }) }
+        }
+        .Carry { row, col } => {
+            let a = s.cells.e.area()
+            let (h, w) = (a.r1 - a.r0, a.c1 - a.c0)
+            let (p, q) = (std.num.max(a.r0.to_i64() + r.to_i64() - row.to_i64(), 0i64).to_u32(), std.num.max(a.c0.to_i64() + c.to_i64() - col.to_i64(), 0i64).to_u32())
+            s.cells.ghost = if (p, q) == (a.r0, a.c0) { .None } else { .Some(calc.Area { r0: p, c0: q, r1: std.num.min(p + h, calc.ROWS - 1u32), c1: std.num.min(q + w, calc.COLS - 1u32), ..a }) }
+        }
+        .Point { row, col } => { let n = s.cells.e.front(); s.point_to(calc.Area.of(n, (row, col), (r, c))) }
+        .Words => { if s.cells.typing is .Some(t) { let u = t.clone(); let b = s.area_box(calc.Area.one(t.sheet, t.row, t.col)); u.caret = s.letter_under(x - b.0 - 3.0 * s.k(), u.text); s.cells.typing = .Some(u) } }
+        .Figure { at, handle, x: fx, y: fy, from } => {
+            if at >= s.cells.e.sheet().figures.len() { return }
+            let (k, n) = (s.k(), s.cells.e.front().to_u64())
+            let same = s.cells.e.sheet().figures[at].chart is .None
+            let to = pulled(from, handle, (x - fx) / k, (y - fy) / k, same)
+            s.cells.e.c.b.sheets[n].figures[at].x = to.0
+            s.cells.e.c.b.sheets[n].figures[at].y = to.1
+            s.cells.e.c.b.sheets[n].figures[at].w = to.2
+            s.cells.e.c.b.sheets[n].figures[at].h = to.3
+        }
+        .None => {}
+    }
+}
+
+fn State.cells_up(mut s: State, keep: bool) {
+    let tow = std.mem.replace(mut s.cells.tow, Tow.None)
+    let ghost = std.mem.replace(mut s.cells.ghost, Option.None)
+    let (n, here) = (s.cells.e.front(), s.cells.e.place())
+    match tow {
+        .Width { col, from, at } => if at != from {
+            let w = std.num.max((at - s.col_x(col)) / s.k(), 0.0)
+            s.cells.e.c.plan(n)
+            let all: Vec<u32> = [col]
+            let a = s.cells.e.area()
+            if a.r0 == 0u32 && a.r1 == calc.ROWS - 1u32 && col >= a.c0 && col <= a.c1 { all = []; for c in a.c0..a.c1 + 1u32 { all.push(c) } }
+            for c in all { let _ = s.cells.e.c.b.sheets[n.to_u64()].hidden_cols.remove(c); if w < 2.0 { let _ = s.cells.e.c.b.sheets[n.to_u64()].hidden_cols.insert(c) } else { s.cells.e.c.b.sheets[n.to_u64()].widths.insert(c, w) } }
+            s.cells.e.c.finish("Column width", here, here)
+        }
+        .Height { row, from, at } => if at != from {
+            let h = std.num.max((at - s.row_y(row)) / s.k(), 0.0)
+            s.cells.e.c.plan(n)
+            let all: Vec<u32> = [row]
+            let a = s.cells.e.area()
+            if a.c0 == 0u32 && a.c1 == calc.COLS - 1u32 && row >= a.r0 && row <= a.r1 && a.r1 - a.r0 < 100000u32 { all = []; for r in a.r0..a.r1 + 1u32 { all.push(r) } }
+            for r in all { let _ = s.cells.e.c.b.sheets[n.to_u64()].hidden_rows.remove(r); if h < 2.0 { let _ = s.cells.e.c.b.sheets[n.to_u64()].hidden_rows.insert(r) } else { s.cells.e.c.b.sheets[n.to_u64()].heights.insert(r, h) } }
+            s.cells.e.c.finish("Row height", here, here)
+        }
+        .Fill(a) => if ghost is .Some(g) { if s.cells.e.fill(a, g, keep) is .Err(m) { s.status = m } }
+        .Carry { .. } => if ghost is .Some(g) {
+            let _ = s.cells.e.pick_up(!keep)
+            let clip = std.mem.replace(mut s.cells.e.clip, Option.None)
+            if clip is .Some(c) { if keep { s.cells.e.clip = .Some(c.clone()); s.cells.e.choose(calc.Area.one(n, g.r0, g.c0)); let _ = s.cells.e.paste("all"); s.cells.e.clip = .None } else if s.cells.e.carry(c, calc.Area.one(n, g.r0, g.c0)) is .Err(m) { s.status = m } }
+        }
+        .Figure { at, handle, from, .. } => {
+            if at >= s.cells.e.sheet().figures.len() { return }
+            let i = n.to_u64()
+            let f: view calc.Figure = s.cells.e.sheet().figures[at]
+            let to = (f.x, f.y, f.w, f.h)
+            let _ = handle
+            if to != from {
+                // As it was first, so that undoing finds it there.
+                let put: fn(mut calc.Figure, (f32, f32, f32, f32)) = { mut f, b => f.x = b.0; f.y = b.1; f.w = b.2; f.h = b.3 }
+                put(mut s.cells.e.c.b.sheets[i].figures[at], from)
+                s.cells.e.c.plan(n)
+                put(mut s.cells.e.c.b.sheets[i].figures[at], to)
+                s.cells.e.c.b.sheets[i].redrawn = true
+                s.cells.e.c.finish("Move", here, here)
+            }
+        }
+        _ => {}
+    }
+    if s.painter != 0u32 && s.cells.e.clip is .Some(_) { let _ = s.cells.e.paste("looks"); if s.painter == 1u32 { s.painter = 0u32; s.cells.e.clip = .None } }
+}
+
+/// Makes the chosen columns as wide as what is in them.
+pub fn State.fit_cols(mut s: State, c: u32) {
+    let (n, here) = (s.cells.e.front(), s.cells.e.place())
+    let a = s.cells.e.area()
+    let all: Vec<u32> = [c]
+    if a.r0 == 0u32 && a.r1 == calc.ROWS - 1u32 && c >= a.c0 && c <= a.c1 { all = []; for k in a.c0..std.num.min(a.c1 + 1u32, std.num.max(s.cells.e.sheet().cols, a.c0 + 1u32)) { all.push(k) } }
+    let most: Map<u32, f32> = Map.new()
+    for k in s.cells.e.sheet().cells.keys_view() {
+        let (r, q) = calc.unkey(k)
+        if !all.contains(q) || s.cells.e.sheet().merge_at(r, q) is .Some(_) { continue }
+        let t = s.cells.e.c.b.shown(n, r, q).text
+        if t.is_empty() { continue }
+        let (slot, size) = s.face_of(s.cells.e.c.b.looks[s.cells.e.sheet().look_at(r, q).to_u64()])
+        let w: f32 = 0.0
+        for l in t.split("\n") { w = std.num.max(w, s.width_in(slot, size, l)) }
+        if s.has_button(r, q) { w += 16.0 }
+        if w > (most.lookup(q) ?? 0.0) { most.insert(q, w) }
+    }
+    s.cells.e.c.plan(n)
+    for k in all { if most.lookup(k) is .Some(w) { s.cells.e.c.b.sheets[n.to_u64()].widths.insert(k, std.num.min(std.f32.ceil(w + 6.0), 1300.0)) } }
+    s.cells.e.c.finish("Fit columns", here, here)
+}
+
+fn State.cells_menu(mut s: State, x: f32, y: f32) {
+    let (r, c) = (s.row_at(y), s.col_at(x))
+    let side = s.side_w()
+    s.touch.menu = []
+    s.touch.on = .None
+    s.touch.word = .None
+    if s.figure_at(x, y) is .Some(h) {
+        s.cells.figure = .Some(h.0)
+        if s.cells.e.sheet().figures[h.0].chart is .Some(_) { s.offer("Change kind", "sheet.chartKind"); s.offer("Title", "sheet.chartTitle") }
+        s.offer("Delete", "sheet.deleteFigure")
+    } else {
+        let inside = false
+        for a in s.cells.e.areas { if a.has(if y < HEADS { a.r0 } else { r }, if x < side { a.c0 } else { c }) { inside = true } }
+        if !inside { let _ = s.cells_down(x, y, 1u32, false, false); s.cells.tow = .None }
+        s.offer_as(1u32, "Cut", "edit.cut")
+        s.offer_as(1u32, "Copy", "edit.copy")
+        s.offer_as(1u32, "Paste", "edit.paste")
+        s.offer_as(1u32, "Select all", "select.all")
+        s.part()
+        s.offer("Paste special", "sheet.pasteSpecial")
+        s.part()
+        if x >= side { s.offer("Insert columns", "sheet.insertColumns") }
+        if y >= HEADS { s.offer("Insert rows", "sheet.insertRows") }
+        if x >= side { s.offer("Delete columns", "sheet.deleteColumns") }
+        if y >= HEADS { s.offer("Delete rows", "sheet.deleteRows") }
+        s.offer("Clear", "sheet.clear")
+        s.part()
+        if y < HEADS { s.offer("Column width", "sheet.columnWidth"); s.offer("Fit to text", "sheet.autofit"); s.offer("Hide", "sheet.hideColumns"); s.offer("Show hidden", "sheet.showColumns") } else if x < side { s.offer("Row height", "sheet.rowHeight"); s.offer("Hide", "sheet.hideRows"); s.offer("Show hidden", "sheet.showRows") } else {
+            s.offer("Sort A to Z", "sheet.sortUp")
+            s.offer("Filter", "sheet.filter")
+            s.offer("Note", "sheet.note")
+            s.offer("Link", "insert.link")
+        }
+    }
+    let tall = menu_places(s.touch.menu).1
+    s.touch.at = (std.num.clamp(x, 4.0, std.num.max(s.cells.w - WIDE - 8.0, 4.0)), std.num.clamp(y, 4.0, std.num.max(s.cells.h - tall - 8.0, 4.0)))
+}
+
+/// A key for the cells, or for what is being typed in one.
+pub fn State.cells_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool { if s.cells.typing is .Some(_) { s.typing_key(key, mods) } else { s.cells_key(key, mods) } }
+
+/// Letters for the chosen cell.
+pub fn State.cells_text(mut s: State, text: str) {
+    s.cells.mark = false
+    if s.cells.typing is .Some(t) { let u = t.clone(); u.put(text); s.cells.typing = .Some(u) } else if s.cells.figure is .None { s.start_typing(.Some(text.clone())) }
+    s.typed.push(text)
+}
+
+/// Copies what is selected in the text being typed, and takes it out if it is cut.
+pub fn State.cut_typing(mut s: State, out: bool, host: u64) needs { ui.WindowHost } {
+    let Some(t) = s.cells.typing.clone() else { return }
+    let u = t.clone()
+    let (a, b) = (std.num.min(u.caret, u.from), std.num.max(u.caret, u.from))
+    if b <= a { return }
+    let _ = ui.WindowHost.clipboard_write(host, std.bytes.of_str(u.text[a..b].clone()))
+    if out { u.put(""); s.cells.typing = .Some(u) }
+}
+
+/// Takes what the window was told when a spreadsheet is in front. False leaves it to the rest.
+pub fn State.cells_first(mut s: State, m: Msg, host: u64, mut cmds: ui.Cmds<Msg>) -> bool needs { ui.WindowHost } {
+    let quiet = m_quiet(s)
+    let run: Option<str> = .None
+    match m {
+        .Text { text } => { if quiet { return false }; if text.is_empty() { return true }; s.cells.menu = .None; s.touch.composing = ""; if s.emacs.on { s.type_in(text, host, mut cmds) } else { s.cells_text(text) } }
+        .Key { key, mods } => {
+            if quiet || !s.touch.menu.is_empty() || !s.bar.drop.is_empty() { return false }
+            if s.emacs_wants(key, mods) { return false }
+            let was = s.cells.typing is .Some(_)
+            let done = s.cells_press(key, mods)
+            if key is .Escape { s.cells.mark = false }
+            if !done {
+                if was && (mods.cmd || mods.ctrl) { if key is .Char { ch } { let c = layout.upper(ch); if c == 86u32 { let t = clip_text(host); if s.cells.typing is .Some(q) { let u = q.clone(); u.put(t); s.cells.typing = .Some(u) }; return true }; if let_go_text(c) { s.cut_typing(c == 88u32, host); return true } } }
+                if !was || mods.cmd || mods.ctrl || mods.opt || key is .F { .. } { if was && !s.end_typing(false) { return true }; return false }
+            }
+        }
+        .Compose { text } => { s.touch.composing = text.clone(); if s.cells.typing is .None && !text.is_empty() { s.start_typing(.Some("")) }; s.typed.push(text) }
+        .Settle => return false
+        .Down { x, y, clicks, shift, follow, .. } => {
+            if !s.touch.menu.is_empty() { s.touch.menu = []; cmds.focus(pages_id()); return true }
+            s.pressed = true
+            run = s.cells_down(x, y, clicks, shift, follow)
+        }
+        .Drag { x, y, .. } => {
+            s.cells_drag(x, y)
+            s.touch.pull = (x, y)
+            let out = x > s.cells.w - 4.0 || y > s.cells.h - 4.0 || (x < s.held().0 && s.cells.x > 0.0) || (y < s.held().1 && s.cells.y > 0.0)
+            if out && !s.touch.pulling && s.cells.tow is .Choose | .Cols(_) | .Rows(_) | .Fill(_) | .Carry { .. } | .Point { .. } { s.touch.pulling = true; cmds.after(std.time.millis(16i64), .Pull) }
+        }
+        .Pull => {
+            let (x, y) = s.touch.pull
+            let (hx, hy) = s.held()
+            let by: fn(f32, f32, f32) -> f32 = { p, lo, hi => if p > hi - 4.0 { std.num.min((p - hi + 8.0) * 0.5, 40.0) } else if p < lo { std.num.max((p - lo - 8.0) * 0.5, -40.0) } else { 0.0 } }
+            let (dx, dy) = (if s.cells.tow is .Rows(_) { 0.0 } else { by(x, hx, s.cells.w) }, if s.cells.tow is .Cols(_) { 0.0 } else { by(y, hy, s.cells.h) })
+            if !s.pressed || (dx == 0.0 && dy == 0.0) { s.touch.pulling = false; return true }
+            let (mx, my) = s.most_cells()
+            s.cells.x = std.num.clamp(s.cells.x + dx / s.k(), 0.0, mx + 200.0)
+            s.cells.y = std.num.clamp(s.cells.y + dy / s.k(), 0.0, my + 400.0)
+            s.cells_drag(x, y)
+            cmds.after(std.time.millis(16i64), .Pull)
+        }
+        .Up { copy } => { s.pressed = false; s.touch.pulling = false; s.cells_up(copy) }
+        .Wheel { dy, zoom, aside, x, y, .. } => {
+            if s.cells.menu is .Some(_) { let _ = s.book_press("roll", if dy > 0.0 { 102u64 } else { 98u64 }); return true }
+            if zoom {
+                // The place under the pointer stays there.
+                let (c, r) = ((x - s.side_w()) / s.k(), (y - HEADS) / s.k())
+                s.turn = .None
+                s.zoom = std.num.clamp(s.zoom * std.f32.exp(0.0 - dy * (if (dy / 36.0).round() == dy / 36.0 { 0.0048 } else { 0.008 })), SMALLEST, LARGEST)
+                s.cells.x = std.num.max(s.cells.x + c - (x - s.side_w()) / s.k(), 0.0)
+                s.cells.y = std.num.max(s.cells.y + r - (y - HEADS) / s.k(), 0.0)
+                return true
+            }
+            let (mx, my) = s.most_cells()
+            let by = dy * (if (dy / 36.0).round() == dy / 36.0 { 1.7 } else { 1.0 }) / s.k()
+            if aside { s.cells.x = std.num.clamp(s.cells.x + by, 0.0, mx) } else { s.cells.y = std.num.clamp(s.cells.y + by, 0.0, my) }
+        }
+        .Rail { which, what, at } => s.slide(which, what, at)
+        .Menu { x, y } => { if !s.end_typing(false) { return true }; s.pressed = false; s.cells.menu = .None; s.cells_menu(x, y); cmds.focus(pages_id()) }
+        .Over { shape } => s.touch.shape = shape
+        .Book { what, n } => { run = s.book_press(what, n); cmds.focus(pages_id()) }
+        .Write { x, drag } => {
+            if s.cells.typing is .None { s.start_typing(.None) }
+            let p = if s.cells.typing is .Some(t) { bar_letter(s, t.text, x) } else { 0u64 }
+            if s.cells.typing is .Some(t) { let u = t.clone(); u.caret = p; if !drag { u.from = p }; u.fresh = false; u.pick = .None; s.cells.typing = .Some(u) }
+            cmds.focus(pages_id())
+        }
+        // Anything else that is done first puts in what was typed.
+        .Do { .. } | .Run { .. } | .Take { .. } | .Choose { .. } | .TabTo { .. } | .TabShut { .. } | .Page { .. } | .Leave => { s.cells.menu = .None; if s.cells.typing is .Some(_) { if !s.end_typing(false) { return true } }; return false }
+        _ => return false
+    }
+    if run is .Some(id) { start_command(mut s, id, host, mut cmds) }
+    true
+}
+
+fn let_go_text(c: u32) -> bool { c == 67u32 || c == 88u32 }
+
+
+priv const SHARED: str = " edit.formatPainter tools.search tools.customizeKeyboard tools.customizeRibbon file.new file.open file.save file.saveAs file.close file.exportPdf file.print file.info file.options file.recover view.zoomIn view.zoomOut view.zoom100 view.zoom view.darkMode view.darkPage view.sharpText view.focus view.fullScreenView view.newWindow view.nextTab view.previousTab view.moveToWindow view.switchWindows view.toggleRibbon view.dropTab file.newSheet file.newSlides file.share file.exportPng view.sideBySide view.syncScroll "
+
+/// The window's commands while a kind of work is in front.
+pub fn commands_for(sheet: bool) -> Vec<engine.Command> {
+    let all = all_commands()
+    if !sheet { return all }
+    let out = calc.commands()
+    for c in all { if SHARED.contains(" ${c.id} ") { out.push(c.clone()) } }
+    out
+}
+
+/// Has the ribbon, the keys and the palette follow the kind of work in front.
+pub fn State.settle_kind(mut s: State) {
+    if s.kind_set == s.cells.on { return }
+    s.kind_set = s.cells.on
+    s.commands = commands_for(s.cells.on)
+    s.bar.plan = plan_of(s.commands, if s.cells.on { SHEET_PLAN } else { PLAN })
+    s.bar.drop = ""
+    s.tab = "Home"
+    s.adopt_keys()
+    s.set_keys()
+}
+
+/// Carries out a command on the spreadsheet in front. None leaves it to the window.
+pub fn State.cells_perform(mut s: State, id: str, a: engine.Args, host: u64) -> Option<Result<str, str>> needs { ui.WindowHost } {
+    if SHARED.contains(" $id ") && id != "edit.formatPainter" && id != "file.info" { return .None }
+    if !s.end_typing(false) { return .Some(.Err(s.status.clone())) }
+    let n = s.cells.e.front().to_u64()
+    match id {
+        "edit.copy" | "edit.cut" => {
+            let r = s.cells.e.perform(id, a)
+            if r is .Ok(_) { if s.cells.e.clip is .Some(c) { let t = if c.text.is_empty() { " " } else { c.text.clone() }; if ui.WindowHost.clipboard_write(host, std.bytes.of_str(t)) != 1u64 { return .Some(.Err("The clipboard didn't take the cells")) } } }
+            return .Some(r)
+        }
+        "edit.paste" => {
+            let t = clip_text(host)
+            let own = if s.cells.e.clip is .Some(c) { t == c.text || (c.text.is_empty() && t == " ") } else { false }
+            if own { return .Some(s.cells.e.paste("all")) }
+            if t.is_empty() { return .Some(.Err("There is nothing to paste")) }
+            s.typed.push(t)
+            return .Some(s.cells.e.paste_text(t))
+        }
+        "edit.formatPainter" => { let _ = s.cells.e.pick_up(false); s.painter = 1u32; return .Some(.Ok("Drag over cells to give them this look")) }
+        "file.info" => return .Some(.Ok(s.about_book()))
+        "edit.find" | "edit.findNext" | "edit.findPrevious" => {
+            if a.has("text") { s.cells.hunt = calc.Hunt { what: a.text("text"), case: a.yes("case"), whole: a.yes("whole"), everywhere: a.yes("everywhere") } }
+            if s.cells.hunt.what.is_empty() { return .Some(.Err("Type what to find")) }
+            let h = s.cells.hunt.clone()
+            let found = s.cells.e.find(h, id == "edit.findPrevious")
+            s.settle_cells()
+            s.show_cell(s.cells.e.row, s.cells.e.col)
+            return .Some(if found { let k = s.cells.e.find_all(h).len(); .Ok("$k ${if k == 1u64 { "cell has" } else { "cells have" }} it. F3 goes to the next") } else { .Err("No cell has ${h.what}") })
+        }
+        "edit.replace" => {
+            if !a.has("text") { return .Some(.Err("Type what to replace")) }
+            let h = calc.Hunt { what: a.text("text"), case: a.yes("case"), whole: a.yes("whole"), everywhere: a.yes("everywhere") }
+            s.typed.push(a.text("with"))
+            let k = s.cells.e.replace(h, a.text("with"), true)
+            return .Some(.Ok("$k ${if k == 1u64 { "cell" } else { "cells" }} changed"))
+        }
+        "sheet.autofit" => { let c = s.cells.e.area().c0; let whole = s.cells.e.area(); let (r, q) = (s.cells.e.row, s.cells.e.col); s.cells.e.choose(calc.Area { r0: 0u32, r1: calc.ROWS - 1u32, ..whole }); s.fit_cols(c); s.cells.e.choose(whole); s.cells.e.row = r; s.cells.e.col = q; return .Some(.Ok("")) }
+        "sheet.function" => { let t = a.text("name").trim().upper(); if calc.find_function(t) is .None { return .Some(.Err("There is no function called $t")) }; s.start_typing(.Some("=$t(")); return .Some(.Ok("")) }
+        "sheet.openLink" => {
+            let to = s.cells.e.sheet().links.lookup(calc.key(s.cells.e.row, s.cells.e.col)) ?? return .Some(.Err("There is no link here"))
+            if to.starts_with("#") { let r = s.cells.e.go_to(to); s.settle_cells(); s.show_cell(s.cells.e.row, s.cells.e.col); return .Some(r) }
+            s.given = engine.Args.none().with("to", to)
+            s.want = .Some(("sheet.openLink", to))
+            return .Some(.Ok(""))
+        }
+        "sheet.picture" => { if !a.has("path") { return .Some(.Err("Type a file name")) }; s.want = .Some((id.clone(), a.text("path").trim().clone())); return .Some(.Ok("")) }
+        "sheet.chartKind" | "sheet.chartTitle" | "sheet.deleteFigure" => {
+            let here = s.cells.e.place()
+            let i = s.cells.figure ?? (if s.cells.e.sheet().figures.len() == 1u64 { 0u64 } else { return .Some(.Err("Choose a chart first")) })
+            if id == "sheet.deleteFigure" { s.drop_figure(i); return .Some(.Ok("")) }
+            if i >= s.cells.e.sheet().figures.len() { return .Some(.Err("Choose a chart first")) }
+            s.cells.e.c.plan(n.to_u32())
+            if id == "sheet.chartTitle" { s.cells.e.c.b.sheets[n].figures[i].title = a.text("title") } else if s.cells.e.c.b.sheets[n].figures[i].chart is .Some(c) { let d = c.clone(); d.kind = calc.chart_kind(a.text("kind")); s.cells.e.c.b.sheets[n].figures[i].chart = .Some(d) }
+            s.cells.e.c.b.sheets[n].redrawn = true
+            s.cells.e.c.finish("Chart", here, here)
+            return .Some(.Ok(""))
+        }
+        "sheet.note" => { let b = engine.Args { m: a.m.clone() }; b = (move b).with("author", s.e.author); return .Some(s.cells.e.perform(id, b)) }
+        _ => {}
+    }
+    let r = s.cells.e.perform(id, a)
+    if r is .Err(m) { if m == "?" { return .Some(.Err("That works on documents, not on spreadsheets")) } }
+    s.cells.sums = .None
+    s.settle_cells()
+    if id == "sheet.chart" { let k = s.cells.e.sheet().figures.len(); if k > 0u64 { s.cells.figure = .Some(k - 1u64) } } else if !(id.starts_with("format.") || id.starts_with("sheet.freeze") || id == "sheet.unfreeze" || id == "select.all") { s.show_cell(s.cells.e.row, s.cells.e.col) }
+    .Some(r)
+}
+
+/// What a command's field starts with on a spreadsheet.
+pub fn State.cells_now(s: State, id: str, x: engine.Field) -> Option<str> {
+    let l = s.cells.e.look()
+    let t = s.cells.e.sheet()
+    let (r, c) = (s.cells.e.row, s.cells.e.col)
+    match (id.clone(), x.name.clone()) {
+        ("format.font", _) => .Some(if l.font.is_empty() { s.cells.e.c.b.font.clone() } else { l.font.clone() })
+        ("format.size", _) => .Some(calc.number_text((if l.size == 0u32 { s.cells.e.c.b.size } else { l.size }).to_f64() / 2.0))
+        ("sheet.format", _) => .Some(calc.format_name(l.format))
+        ("sheet.customFormat", _) => .Some(if l.format.is_empty() { "General" } else { l.format.clone() })
+        ("sheet.rename", _) => .Some(t.name.clone())
+        ("sheet.rowHeight", _) => .Some(calc.number_text(calc.round_to(t.height(r).to_f64(), 2i64)))
+        ("sheet.columnWidth", _) => .Some(calc.number_text(calc.round_to((t.width(c).to_f64() - 3.75) / 5.25, 2i64)))
+        ("sheet.note", _) => .Some((t.notes.lookup(calc.key(r, c)) ?? ("", "")).1.clone())
+        ("insert.link", _) => .Some(t.links.lookup(calc.key(r, c)) ?? x.value.clone())
+        ("edit.goto", _) => .Some(calc.address(r, c))
+        ("edit.find" | "edit.replace", "text") => .Some(s.cells.hunt.what.clone())
+        ("sheet.sort", "column") => .Some(calc.letters(c))
+        ("sheet.chartTitle", _) => if s.cells.figure is .Some(i) { if i < t.figures.len() { .Some(t.figures[i].title.clone()) } else { .None } } else { .None }
+        _ => .None
+    }
+}
+
+fn State.about_book(s: State) -> str {
+    let b: view calc.Book = s.cells.e.c.b
+    let (cells, formulas) = (0u64, 0u64)
+    for t in b.sheets { for k in t.cells.keys_view() { if t.cells.get_view(k) is .Some(x) { if !(x.value is .Empty) { cells += 1u64 }; if !x.formula.is_empty() { formulas += 1u64 } } } }
+    "${if s.e.path.is_empty() { "A new spreadsheet" } else { s.e.path.clone() }}\nSheets: ${b.sheets.len()}\nCells in use: $cells\nFormulas: $formulas\nTables: ${b.tables.len()}\nNames: ${b.names.len()}${if s.e.changed { "\nThere are changes that aren't saved" } else { "" }}"
+}

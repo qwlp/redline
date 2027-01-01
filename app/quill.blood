@@ -179,7 +179,7 @@ pub fn State.roll_to(mut s: State, by: f32) {
 /// What closing asks when there are changes.
 pub fn leave_box(s: State, mut v: ui.View<Msg>) {
     let own = !s.e.path.is_empty()
-    let name = title_of(s.e).replace(" *", "")
+    let name = s.title_at(s.no).replace(" *", "")
     s.dialog(mut v, "leave", "", .Part { how: "stay" }) { mut v =>
         let g = v.open_stack("what", ui.Box.fixed(400.0, 56.0))
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 2.0, 50.0, 50.0), fill: s.tint(), radius: 12.0 })

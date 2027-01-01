@@ -29,7 +29,7 @@ for line in open(os.path.join(root, 'tools', 'icons.txt')):
 names = sorted({n for _, n in rows})
 large = sorted(large)
 # Letters, lines and arrows are better without a shape behind them.
-BARE = {'check', 'x', 'plus', 'minus', 'hash', 'dots-three', 'function', 'pi', 'radical', 'repeat', 'code', 'sort-ascending', 'swap', 'wave-sine', 'cursor-text', 'line-vertical'}
+BARE = {'check', 'x', 'plus', 'minus', 'hash', 'dots-three', 'function', 'pi', 'radical', 'repeat', 'code', 'sort-ascending', 'swap', 'wave-sine', 'cursor-text', 'line-vertical', 'percent', 'sort-descending', 'hash', 'caret-right'}
 def usual(n): return 'regular' if n in BARE or re.match('text-|caret-|list|arrow', n) and n != 'arrow-square-out' else 'duotone'
 def file_of(n): return n + {'regular': '', 'duotone': '-duotone'}[usual(n)] + '.svg'
 wanted = {file_of(n): usual(n) for n in names if n[0] != '*'} | {f'{n}-light.svg': 'light' for n in large if n[0] != '*'}

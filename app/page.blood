@@ -31,6 +31,9 @@ pub fn Page.new() -> Page { Page { name: ui.TextField {} } }
 
 priv const SIDE: f32 = 196.0
 
+/// What a spreadsheet can be saved as.
+pub const SHEET_KINDS: [(str, str); 4] = [("xlsx", "Excel workbook"), ("csv", "Values of this sheet"), ("tsv", "The same with tabs"), ("pdf", "PDF")]
+
 pub const KINDS: [(str, str); 8] = [("docx", "Word document"), ("odt", "OpenDocument"), ("pdf", "PDF"), ("rtf", "Rich text"), ("html", "Web page"), ("md", "Markdown"), ("txt", "Plain text"), ("tex", "LaTeX")]
 
 pub fn State.open_page(mut s: State, part: str) {
@@ -44,7 +47,7 @@ pub fn State.open_page(mut s: State, part: str) {
         let t = if s.e.path.is_empty() { s.first_words() } else { docx.leaf(s.e.path) }
         let k = kind_of(t)
         s.page.kind = "docx"
-        for x in KINDS { if x.0 == k { s.page.kind = k.clone() } }
+        if s.cells.on { for x in SHEET_KINDS { if x.0 == k { s.page.kind = k.clone() } } } else { for x in KINDS { if x.0 == k { s.page.kind = k.clone() } } }
         s.page.name = ui.TextField { value: if s.e.path.is_empty() { "$t.docx" } else { t.clone() } }
         if part == "Export PDF" { s.page.kind = "pdf"; s.page.name = ui.TextField { value: "${stem(s.page.name.value)}.pdf" } }
         s.page.name.select(0u64, stem(s.page.name.value).len())
@@ -64,7 +67,7 @@ priv fn State.first_words(s: State) -> str {
     if out.is_empty() { "Document" } else { out }
 }
 
-priv const READS: str = " docx docm dotx dotm doc odt ott fodt rtf html htm xhtml md markdown txt text tex mht mhtml "
+priv const READS: str = " xlsx xlsm xltx csv tsv ods docx docm dotx dotm doc odt ott fodt rtf html htm xhtml md markdown txt text tex mht mhtml "
 
 pub fn when(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
     let t = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
@@ -91,7 +94,7 @@ pub fn State.look_round(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.C
     s.page.left = []
     for n in left_behind() {
         let from = read_or(state_dir("unsaved/$n.from"), "")
-        s.page.left.push(Leaf { folder: false, name: if from.starts_with("/") { docx.leaf(from) } else { "New document" }, path: if from.starts_with("/") { folder_of(from) } else { "Never saved" }, when: when(state_dir("unsaved/$n.docx")) ?? "" })
+        s.page.left.push(Leaf { folder: false, name: if from.starts_with("/") { docx.leaf(from) } else if from == "a new spreadsheet" { "New spreadsheet" } else { "New document" }, path: if from.starts_with("/") { folder_of(from) } else { "Never saved" }, when: when(state_dir("unsaved/$n.docx")) ?? "" })
     }
     s.page.places = [Leaf { folder: true, name: "Home folder", path: home.clone(), when: "=home" }]
     for x in [("Documents", "=document"), ("Downloads", "=downloads"), ("Desktop", "=desktop")] { let p = std.path.join(home, x.0); if there(p) { s.page.places.push(Leaf { folder: true, name: x.0.clone(), path: move p, when: x.1.clone() }) } }
@@ -199,15 +202,16 @@ priv fn part_new(s: State, mut v: ui.View<Msg>) {
     heading(s, mut v, "New")
     v.row("tiles", ui.Box { h: .Fixed { pt: 176.0 }, gap: 16.0 }) { mut v =>
         let n = std.num.min(s.page.models.len(), if v.width() > 1100.0 { 5u64 } else { 3u64 })
-        for i in 0..n + 1u64 {
+        for i in 0..n + 2u64 {
+            let sheet = i == 1u64
             let st = s.card_style(mut v)
             let g = v.open_stack_ix(i, ui.Box { style: st, ..ui.Box.fixed(132.0, 170.0) })
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(26.0, 14.0, 80.0, 108.0), fill: rgb(0xffffffu32), radius: 2.0, border_w: 1.0, border_color: s.hair() })
-            if i > 0u64 { for k in 0..7u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(36.0, 28.0 + k.to_f32() * 11.0, if k == 0u64 { 34.0 } else if k == 6u64 { 40.0 } else { 60.0 }, if k == 0u64 { 5.0 } else { 3.0 }), fill: rgb(if k == 0u64 { 0xb0122bu32 } else { 0xd9d6ddu32 }), radius: 1.5 }) } } else { s.glyph(mut v, s.icon("styles.create"), 54.0, 56.0, 24.0, rgb(0xb0122bu32)) }
-            let name = if i == 0u64 { "Blank document" } else { s.page.models[i - 1u64].clone() }
+            if sheet { s.glyph(mut v, s.icon("file.newSheet"), 52.0, 54.0, 28.0, rgb(0xb0122bu32)) } else if i > 0u64 { for k in 0..7u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(36.0, 28.0 + k.to_f32() * 11.0, if k == 0u64 { 34.0 } else if k == 6u64 { 40.0 } else { 60.0 }, if k == 0u64 { 5.0 } else { 3.0 }), fill: rgb(if k == 0u64 { 0xb0122bu32 } else { 0xd9d6ddu32 }), radius: 1.5 }) } } else { s.glyph(mut v, s.icon("styles.create"), 54.0, 56.0, 24.0, rgb(0xb0122bu32)) }
+            let name = if i == 0u64 { "Blank document" } else if sheet { "Blank spreadsheet" } else { s.page.models[i - 2u64].clone() }
             words(mut v, name, 6.0, 134.0, 120.0, 22.0, 12.5, s.ink(), THIN, .Center)
             v.end(move g)
-            v.on_click(if i == 0u64 { Msg.Do { id: "file.new" } } else { Msg.Run { id: "file.newFromTemplate", name: "name", value: name.clone() } })
+            v.on_click(if i == 0u64 { Msg.Do { id: "file.new" } } else if sheet { Msg.Do { id: "file.newSheet" } } else { Msg.Run { id: "file.newFromTemplate", name: "name", value: name.clone() } })
             v.describe(0u8, name)
         }
     }
@@ -239,7 +243,7 @@ priv fn left_list(s: State, mut v: ui.View<Msg>) {
 
 priv fn recent_list(s: State, mut v: ui.View<Msg>) {
     v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
-        for i in 0..s.page.recent.len() { let x: view Leaf = s.page.recent[i]; wide_row(s, mut v, i, "=document", x.name, folder_of(x.path), x.when, false, .File { path: x.path.clone() }) }
+        for i in 0..s.page.recent.len() { let x: view Leaf = s.page.recent[i]; wide_row(s, mut v, i, if is_book(x.path) { "file.newSheet" } else { "=document" }, x.name, folder_of(x.path), x.when, false, .File { path: x.path.clone() }) }
     }
 }
 
@@ -280,7 +284,9 @@ priv fn part_files(s: State, mut v: ui.View<Msg>) {
             }
             if saving {
                 v.row("kinds", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
-                    for k in KINDS {
+                    let all: Vec<(str, str)> = []
+                    if s.cells.on { for k in SHEET_KINDS { all.push((k.0.clone(), k.1.clone())) } } else { for k in KINDS { all.push((k.0.clone(), k.1.clone())) } }
+                    for k in all {
                         let on = s.page.kind == k.0
                         let st = v.style(ui.Style { pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, font: ui.Font.sized(12.0, THIN), color: .Some(if on { s.accent() } else { s.ink() }), bg: .Some(if on { s.tint() } else { s.card() }), hover_bg: .Some(s.over()) })
                         v.button_styled(k.0, k.1, st, .Kind { ending: k.0.clone() })
@@ -292,7 +298,7 @@ priv fn part_files(s: State, mut v: ui.View<Msg>) {
                 if s.page.leaves.is_empty() && s.page.note.is_empty() { note(s, mut v, "No folders or documents here") }
                 for i in 0..std.num.min(s.page.leaves.len(), 400u64) {
                     let x: view Leaf = s.page.leaves[i]
-                    wide_row(s, mut v, i, if x.folder { "=folder" } else { "=document" }, x.name, "", x.when, false, if x.folder { Msg.Folder { path: x.path.clone() } } else { Msg.File { path: x.path.clone() } })
+                    wide_row(s, mut v, i, if x.folder { "=folder" } else if is_book(x.path) { "file.newSheet" } else { "=document" }, x.name, "", x.when, false, if x.folder { Msg.Folder { path: x.path.clone() } } else { Msg.File { path: x.path.clone() } })
                 }
                 if s.page.leaves.len() > 400u64 { note(s, mut v, "${s.page.leaves.len() - 400u64} more aren't listed. Type the name instead") }
             }
@@ -321,7 +327,7 @@ priv fn part_info(s: State, mut v: ui.View<Msg>) {
         v.col("facts", ui.Box { w: .Fixed { pt: 290.0 }, h: .Hug, gap: 7.0, style: st }) { mut v =>
             heading(s, mut v, "About this document")
             let ink = v.style(ui.Style { font: ui.Font.sized(12.5, THIN), color: .Some(s.ink()) })
-            let all = s.about_file().split("\n")
+            let all = (if s.cells.on { s.about_book() } else { s.about_file() }).split("\n")
             for i in 0..all.len() { v.text("f$i", all[i], ink) }
         }
     }

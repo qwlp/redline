@@ -3,7 +3,7 @@ namespace app
 
 /// A document that is open but not the one being edited. Its fonts are with the one that is.
 /// `mark` is how far a copy of its unsaved changes has been put by.
-pub struct Shelved { pub e: engine.Editor, pub scroll: f32, pub zoom: f32, pub pan: f32, pub pics: Map<u64, ui.ImageId>, pub looks: Map<u64, ui.ImageId>, pub drawable: Vec<u32>, pub no: u32, pub mark: u64 }
+pub struct Shelved { pub e: engine.Editor, pub cells: Cells, pub scroll: f32, pub zoom: f32, pub pan: f32, pub pics: Map<u64, ui.ImageId>, pub looks: Map<u64, ui.ImageId>, pub drawable: Vec<u32>, pub no: u32, pub mark: u64 }
 
 /// The second pane: whose document it shows, on which side, and how wide it is. It is drawn from
 /// `ink`, made again whenever what `drawn` holds has changed.
@@ -83,6 +83,14 @@ pub fn title_of(e: engine.Editor) -> str {
     "$name${if e.changed { " *" } else { "" }}"
 }
 
+/// The same for any tab, whatever it holds.
+pub fn State.title_at(s: State, no: u32) -> str {
+    let t = title_of(s.editor_of(no))
+    if s.is_sheet(no) { t.replace("New document", "New spreadsheet").clone() } else { t }
+}
+
+pub fn State.is_sheet(s: State, no: u32) -> bool { if s.at_no(no) is .Some(i) { s.others[i].cells.on } else { no == s.no && s.cells.on } }
+
 /// Puts the document being edited aside, leaving an empty one with its fonts in its place.
 pub fn State.shelve(mut s: State) {
     s.leave_past()
@@ -91,7 +99,7 @@ pub fn State.shelve(mut s: State) {
     let spell = std.mem.replace(mut s.e.spell, engine.Spell.new())
     let e = std.mem.replace(mut s.e, engine.Editor.new(doc.Document.new(), move book, layout.Faces.new()))
     s.e.spell = move spell
-    s.others.push(Shelved { e: move e, scroll: s.scroll, zoom: s.aim(), pan: s.pan, pics: std.mem.replace(mut s.pics, Map.new()), looks: std.mem.replace(mut s.looks, Map.new()), drawable: std.mem.take(mut s.drawable), no: s.no, mark: s.prefs.mark })
+    s.others.push(Shelved { e: move e, cells: std.mem.replace(mut s.cells, Cells.new()), scroll: s.scroll, zoom: s.aim(), pan: s.pan, pics: std.mem.replace(mut s.pics, Map.new()), looks: std.mem.replace(mut s.looks, Map.new()), drawable: std.mem.take(mut s.drawable), no: s.no, mark: s.prefs.mark })
     s.prefs.mark = 0u64
     s.count += 1u32
     s.no = s.count
@@ -128,6 +136,7 @@ priv fn State.trade(mut s: State, i: u64) {
     let o = s.others.remove(i) catch { _ => return }
     std.mem.swap(mut s.e, mut o.e)
     std.mem.swap(mut s.e.book, mut o.e.book)
+    std.mem.swap(mut s.cells, mut o.cells)
     std.mem.swap(mut s.scroll, mut o.scroll)
     std.mem.swap(mut s.zoom, mut o.zoom)
     std.mem.swap(mut s.pan, mut o.pan)
@@ -345,7 +354,7 @@ pub fn State.move_desk(mut s: State, now: u64) -> bool {
         let at: Option<u64> = .None
         for j in 0..s.row.order.len() { if s.row.order[j] == no { at = .Some(j) } }
         if at is .Some(j) {
-            let name = title_of(s.editor_of(no)).replace(" *", "")
+            let name = s.title_at(no).replace(" *", "")
             if name != s.row.slips[i].name { s.row.slips[i].name = move name }
             let x = from + j.to_f32() * each
             if s.row.haul is .Some(h) && h.no == no && h.live && h.to == 0u32 {
@@ -389,7 +398,7 @@ pub fn State.go_beside(mut s: State) {
 
 priv fn State.beside_look(s: State, i: u64) -> ((u32, u64), (f32, f32), (f32, f32, f32)) {
     let o: view Shelved = s.others[i]
-    ((o.no, o.e.edits()), (o.scroll, o.zoom), (s.beside.w, s.beside.h, s.fine))
+    ((o.no, worth(o.e, o.cells)), (if o.cells.on { o.cells.x + o.cells.y * 3.0 } else { o.scroll }, o.zoom), (s.beside.w, s.beside.h, s.fine))
 }
 
 pub fn State.beside_due(s: State) -> bool { if s.beside_ix() is .Some(i) { !s.panes.focus && s.beside_look(i) != s.beside.drawn } else { false } }
@@ -408,6 +417,9 @@ pub fn State.as_beside(mut s: State, work: |mut State| -> ()) {
     s.panes.sideways = false
     let mode = s.mode()
     if !(mode is .Print) { let (a, b) = s.room_for(mode); s.e.set_mode(mode, a, b) }
+    s.cells.w = s.beside.w
+    s.cells.h = s.beside.h
+    s.settle_cells()
     s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
     work(mut s)
     s.trade(i)
@@ -431,6 +443,7 @@ pub fn State.ink_beside(mut s: State) {
 /// Scrolls or sizes the document in the second pane.
 pub fn State.roll_beside(mut s: State, dy: f32, zoom: bool) {
     let Some(i) = s.beside_ix() else { return }
+    if s.others[i].cells.on && !zoom { s.others[i].cells.y = std.num.max(s.others[i].cells.y + dy / (s.others[i].zoom * s.inch()), 0.0); return }
     let notch = (dy / 36.0).round() == dy / 36.0
     if zoom {
         let was = s.others[i].zoom
@@ -547,7 +560,7 @@ pub fn State.desk_command(mut s: State, id: str, a: engine.Args) -> Result<str, 
             let go: Vec<str> = ["--new-window"]
             if changed {
                 // The other window takes over the copy kept for recovery, so nothing is lost on the way.
-                if s.at_no(no) is .Some(i) { put_by(mut s.others[i].e, no) } else { put_by(mut s.e, no) }
+                if s.at_no(no) is .Some(i) { put_by(mut s.others[i].e, mut s.others[i].cells, no) } else { put_by(mut s.e, mut s.cells, no) }
                 if !has_copy(own_name(no)) { return .Err("The document couldn't be handed to another window") }
                 go = ["--adopt", own_name(no)]
             } else if !path.is_empty() { go.push(path.clone()) }
@@ -566,9 +579,9 @@ pub fn State.desk_command(mut s: State, id: str, a: engine.Args) -> Result<str, 
             if s.others.is_empty() { return .Err("Only this document is open") }
             let want = a.text("name").trim().clone()
             if want.is_empty() { let to = s.neighbor(false); s.pick_tab(to); return .Ok("") }
-            for n in s.row.order.clone() { if n != s.no && title_of(s.editor_of(n)).lower().contains(want.lower()) { s.pick_tab(n); return .Ok("") } }
+            for n in s.row.order.clone() { if n != s.no && s.title_at(n).lower().contains(want.lower()) { s.pick_tab(n); return .Ok("") } }
             let t = "Open:"
-            for o in s.others { t.push(" ${title_of(o.e)}.") }
+            for o in s.others { t.push(" ${s.title_at(o.no)}.") }
             return .Err(t)
         }
         "view.sideBySide" => {

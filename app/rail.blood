@@ -11,6 +11,8 @@ priv const EDGE: f32 = 3.0
 /// below, 3 the second pane's.
 priv fn State.rail(s: State, which: u32) -> Option<(f32, f32, f32)> {
     let (long, seen, at, most) = match which {
+        1u32 if s.cells.on => { let (_, hy) = s.held(); (s.view_h - HEADS - 2.0 * EDGE, std.num.max(s.view_h - hy, 1.0), s.cells.y * s.k(), s.most_cells().1 * s.k()) }
+        2u32 if s.cells.on => { let (hx, _) = s.held(); (s.view_w - s.side_w() - 2.0 * EDGE - THICK, std.num.max(s.view_w - hx, 1.0), s.cells.x * s.k(), s.most_cells().0 * s.k()) }
         1u32 => (s.view_h - 2.0 * EDGE, s.view_h, s.scroll, if s.panes.sideways { 0.0 } else { s.max_scroll() })
         2u32 => (s.view_w - 2.0 * EDGE - THICK, s.view_w, if s.panes.sideways { s.scroll } else { s.pan }, if s.panes.sideways { s.max_scroll() } else { s.max_pan() })
         _ => { let i = s.at_no(s.beside.no) ?? return .None; (s.beside.h - 2.0 * EDGE, s.beside.h, s.others[i].scroll, s.beside.most) }
@@ -38,6 +40,7 @@ pub fn State.slide(mut s: State, which: u32, what: u32, at: f32) {
         if s.at_no(s.beside.no) is .Some(i) { s.others[i].scroll = part * s.beside.most }
         return
     }
+    if s.cells.on { let (mx, my) = s.most_cells(); if which == 2u32 { s.cells.x = part * mx } else { s.cells.y = part * my }; return }
     s.hold()
     if which == 2u32 && !s.panes.sideways { s.pan = part * s.max_pan(); return }
     let to = part * s.max_scroll()
@@ -50,6 +53,7 @@ pub fn rail_box(s: State, mut v: ui.View<Msg>, which: u32, mut zones: Vec<Zone>)
     let flat = which == 2u32
     let (w, h) = if which == 3u32 { (s.beside.w, s.beside.h) } else { (s.view_w, s.view_h) }
     let (x, y) = if flat { (EDGE, h - THICK) } else { (w - THICK, EDGE) }
+    if s.cells.on && which != 3u32 { if flat { x += s.side_w() } else { y += HEADS } }
     let (bw, bh) = if flat { (r.0, THICK) } else { (THICK, r.0) }
     if which != 3u32 { zones.push(Zone { x, y, w: bw, h: bh, shape: ARROW, hot: "rail $which" }) }
     let held = s.rail.held == which
@@ -72,7 +76,7 @@ pub fn rail_box(s: State, mut v: ui.View<Msg>, which: u32, mut zones: Vec<Zone>)
         }
     } }
     v.end(move g)
-    if held && which == 1u32 {
+    if held && which == 1u32 && !s.cells.on {
         let t = "Page ${std.num.min(s.page_under(s.view_h / 2.0) + 1u64, s.page_count())} of ${s.page_count()}"
         let tw = wide(mut v, t, 12.5) + 24.0
         let c = at(mut v, "page told", x - tw - 8.0, std.num.clamp(EDGE + r.1 + r.2 / 2.0 - 15.0, 4.0, std.num.max(h - 34.0, 4.0)))

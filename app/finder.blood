@@ -22,7 +22,7 @@ priv const PICTURES: str = " png jpg jpeg gif bmp "
 /// The endings a command can read, or nothing if it doesn't start from a file.
 pub fn takes(id: str) -> str {
     match id {
-        "insert.picture" | "picture.change" => PICTURES.clone()
+        "insert.picture" | "picture.change" | "sheet.picture" => PICTURES.clone()
         "insert.textFromFile" => " docx docm dotx dotm doc odt ott fodt rtf html htm xhtml md markdown txt text tex mht mhtml "
         "tools.templates" => " docx docm dotx dotm odt ott "
         "insert.spreadsheet" => " csv xlsx xlsm ods tsv "

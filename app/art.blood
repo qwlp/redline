@@ -334,7 +334,7 @@ pub fn paint_wide(s: State, mut v: paper.Ink, text: str, slot: u32, size: f32, c
 }
 
 /// Whether some text needs its letters' outlines.
-pub fn State.stretches(s: State) -> bool { for c in s.e.d.cells { if c.turn != 0u32 { return true } }; for g in s.e.d.drawings { if g.text_turn != 0u32 { return true } }; for c in s.e.d.formats { if c.stretch != 0u32 && c.stretch != 100u32 { return true } }; for x in s.e.d.styles { if x.chars.stretch != 0u32 && x.chars.stretch != 100u32 { return true } }; false }
+pub fn State.stretches(s: State) -> bool { if s.cells.on { for l in s.cells.e.c.b.looks { if l.turn >= 45i32 && l.turn <= 90i32 || l.turn <= -45i32 { return true } }; return false }; for c in s.e.d.cells { if c.turn != 0u32 { return true } }; for g in s.e.d.drawings { if g.text_turn != 0u32 { return true } }; for c in s.e.d.formats { if c.stretch != 0u32 && c.stretch != 100u32 { return true } }; for x in s.e.d.styles { if x.chars.stretch != 0u32 && x.chars.stretch != 100u32 { return true } }; false }
 
 /// Reads the font files whose outlines a drawing lacked. Returns whether there were any.
 pub fn State.fetch(mut s: State, slots: Vec<u32>) -> bool needs { std.sys.Fs } {

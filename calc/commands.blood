@@ -3,112 +3,114 @@
 namespace calc
 
 priv const TABLE: str = "
-edit.undo|=Home|Clipboard|Undo|Ctrl+Z|
-edit.redo|=Home|Clipboard|Redo|Ctrl+Y|
-edit.paste|=Home|Clipboard|Paste|Ctrl+V|
-edit.cut|=Home|Clipboard|Cut|Ctrl+X|
-edit.copy|=Home|Clipboard|Copy|Ctrl+C|
-sheet.pasteSpecial|=Home|Clipboard|Paste special|Ctrl+Alt+V|what:Paste:c=values/formulas/looks/turned/widths:values
-format.font|=Home|Font|Font||name:Font:t:
-format.size|=Home|Font|Size||size:Size in points:n:11
-format.growFont|=Home|Font|Grow|Ctrl+Shift+>|
-format.shrinkFont|=Home|Font|Shrink|Ctrl+Shift+<|
-format.bold|=Home|Font|Bold|Ctrl+B|
-format.italic|=Home|Font|Italic|Ctrl+I|
-format.underline|=Home|Font|Underline|Ctrl+U|
-format.strikethrough|=Home|Font|Strikethrough|Ctrl+5|
-format.color|=Home|Font|Font color||color:Color:k:C00000
-sheet.fill|=Home|Font|Fill color||color:Color:k:FFFF00
-sheet.borders|=Home|Font|Borders||where:Borders:c=all/outside/bottom/top/left/right/thickOutside/topAndDoubleBottom/none:all;color:Color:k:000000
-format.clear|=Home|Font|Clear formatting||
-para.alignLeft|=Home|Alignment|Align left|Ctrl+L|
-para.alignCenter|=Home|Alignment|Center|Ctrl+E|
-para.alignRight|=Home|Alignment|Align right|Ctrl+R|
-sheet.alignTop|=Home|Alignment|Align top||
-sheet.alignMiddle|=Home|Alignment|Align middle||
-sheet.alignBottom|=Home|Alignment|Align bottom||
-para.outdent|=Home|Alignment|Less indent||
-para.indent|=Home|Alignment|More indent||
-sheet.wrap|=Home|Alignment|Wrap text||
-sheet.merge|=Home|Alignment|Merge cells||how:Merge:c=center/across/merge/unmerge:center
-sheet.turn|=Home|Alignment|Turn text||degrees:Degrees, from -90 to 90:n:45
-sheet.format|=Home|Number|Number format||name:Format:c=General/Number/Currency/Accounting/Short date/Long date/Time/Percent/Fraction/Scientific/Text:Number
-sheet.customFormat|=Home|Number|Custom format|Ctrl+1|code:Format code:t:#,##0.00
-sheet.currency|=Home|Number|Currency|Ctrl+Shift+$$|
-sheet.percent|=Home|Number|Percent|Ctrl+Shift+%|
-sheet.comma|=Home|Number|Thousands|Ctrl+Shift+!|
-sheet.moreDecimals|=Home|Number|More decimals||
-sheet.fewerDecimals|=Home|Number|Fewer decimals||
-sheet.highlight|=Home|Styles|Highlight cells||kind:Cells that are:c=greater/less/between/equal/not equal/text/begins/ends/duplicate/unique/top/bottom/above average/below average/blank/not blank/error/formula:greater;a:Value or formula:t:0;b:And (for between):t:;color:Fill:k:FFC7CE;text:Letters:k:9C0006
-sheet.scale|=Home|Styles|Color scale||low:Lowest:k:F8696B;mid:Middle:k:FFEB84;high:Highest:k:63BE7B
-sheet.bars|=Home|Styles|Data bars||color:Color:k:638EC6
-sheet.clearRules|=Home|Styles|Clear rules||
-sheet.table|=Home|Styles|Format as table|Ctrl+T|
-sheet.insertRows|=Home|Cells|Insert rows|Ctrl+Shift+=|
-sheet.insertColumns|=Home|Cells|Insert columns||
-sheet.deleteRows|=Home|Cells|Delete rows|Ctrl+-|
-sheet.deleteColumns|=Home|Cells|Delete columns||
-sheet.rowHeight|=Home|Cells|Row height||points:Height in points:n:15
-sheet.columnWidth|=Home|Cells|Column width||letters:Width in letters:n:8.43
-sheet.autofit|=Home|Cells|Fit columns to text||
-sheet.hideRows|=Home|Cells|Hide rows|Ctrl+9|
-sheet.showRows|=Home|Cells|Show hidden rows|Ctrl+Shift+(|
-sheet.hideColumns|=Home|Cells|Hide columns|Ctrl+0|
-sheet.showColumns|=Home|Cells|Show hidden columns||
-sheet.sum|=Home|Editing|Sum|Alt+=|name:Work out:c=SUM/AVERAGE/COUNT/MAX/MIN:SUM
-sheet.fillDown|=Home|Editing|Fill down|Ctrl+D|
-sheet.fillRight|=Home|Editing|Fill right||
-sheet.clear|=Home|Editing|Clear||what:Clear:c=values/looks/notes/everything:values
-edit.find|=Home|Editing|Find|Ctrl+F|
-edit.replace|=Home|Editing|Replace|Ctrl+H|
-edit.goto|=Home|Editing|Go to|Ctrl+G|cell:Cell, area or name:t:A1
-select.all|=Home|Editing|Select all|Ctrl+A|
-sheet.insertTable|=Insert|Table|Table||
-sheet.chart|=Insert|Charts|Chart|Alt+F1|kind:Kind:c=column/bar/line/area/pie/ring/scatter:column;title:Title:t:
-sheet.chartKind|=Insert|Charts|Change kind||kind:Kind:c=column/bar/line/area/pie/ring/scatter:line
-sheet.chartTitle|=Insert|Charts|Chart title||title:Title:t:
-sheet.picture|=Insert|Pictures|Picture||
-sheet.deleteFigure|=Insert|Pictures|Delete chart or picture||
-insert.link|=Insert|Links|Link|Ctrl+K|to:Address, or #Sheet1!A1:t:https://
-sheet.unlink|=Insert|Links|Remove link||
-sheet.note|=Insert|Notes|Note|Shift+F2|text:Note:t:
-sheet.deleteNote|=Insert|Notes|Delete note||
-sheet.function|=Formulas|Functions|Insert function|Shift+F3|name:Function:t:SUM
-sheet.totals|=Formulas|Functions|Sum below or beside||name:Work out:c=SUM/AVERAGE/COUNT/MAX/MIN:SUM
-sheet.name|=Formulas|Names|Name these cells||name:Name:t:
-sheet.deleteName|=Formulas|Names|Delete name||name:Name:t:
-sheet.showFormulas|=Formulas|Check|Show formulas|Ctrl+`|
-sheet.recalculate|=Formulas|Check|Work out again|F9|
-sheet.reads|=Formulas|Check|Go to what it reads|Ctrl+[|
-sheet.sortUp|=Data|Sort|Sort A to Z||
-sheet.sortDown|=Data|Sort|Sort Z to A||
-sheet.sort|=Data|Sort|Sort||column:Column:t:A;down:Largest first:b:;then:Then by column:t:;thenDown:Largest first:b:;heads:The first row has names:b:yes
-sheet.filter|=Data|Filter|Filter|Ctrl+Shift+L|
-sheet.clearFilter|=Data|Filter|Show all rows||
-sheet.limit|=Data|Tools|Data validation||kind:Allow:c=list/whole/decimal/date/length/custom/any:list;op:Is:c=between/notBetween/equal/notEqual/greaterThan/lessThan/greaterThanOrEqual/lessThanOrEqual:between;a:Values or lowest:t:Yes,No;b:Highest:t:;message:What to say when it isn't:t:
-sheet.removeDuplicates|=Data|Tools|Remove duplicates||
-sheet.split|=Data|Tools|Split text into columns||mark:Split at:t:,
-sheet.tableTotals|=Data|Table|Total row||
-sheet.tableStyle|=Data|Table|Table style||style:Style:t:TableStyleMedium2
-sheet.tableToCells|=Data|Table|Turn table into cells||
-sheet.orientation|=Layout|Page|Orientation||way:Orientation:c=portrait/landscape:landscape
-sheet.paper|=Layout|Page|Paper size||name:Paper:c=Letter/A4/A3/A5/Legal/Tabloid:A4
-sheet.margins|=Layout|Page|Margins||name:Margins:c=normal/narrow/wide:normal
-sheet.fit|=Layout|Page|Fit to width||pages:Pages across, 0 for actual size:n:1
-sheet.new|=Layout|Sheets|New sheet|Shift+F11|
-sheet.rename|=Layout|Sheets|Rename sheet||name:Name:t:
-sheet.duplicate|=Layout|Sheets|Duplicate sheet||
-sheet.delete|=Layout|Sheets|Delete sheet||
-sheet.moveLeft|=Layout|Sheets|Move sheet left||
-sheet.moveRight|=Layout|Sheets|Move sheet right||
-sheet.tabColor|=Layout|Sheets|Tab color||color:Color:k:C00000
-sheet.hide|=Layout|Sheets|Hide sheet||
-sheet.unhide|=Layout|Sheets|Show hidden sheets||
-sheet.freeze|=View|Show|Freeze here||
-sheet.freezeRow|=View|Show|Freeze top row||
-sheet.freezeColumn|=View|Show|Freeze first column||
-sheet.unfreeze|=View|Show|Unfreeze||
-sheet.lines|=View|Show|Gridlines||
+edit.undo|Home|Clipboard|Undo|Ctrl+Z|
+edit.redo|Home|Clipboard|Redo|Ctrl+Y|
+edit.paste|Home|Clipboard|Paste|Ctrl+V|
+edit.cut|Home|Clipboard|Cut|Ctrl+X|
+edit.copy|Home|Clipboard|Copy|Ctrl+C|
+sheet.pasteSpecial|Home|Clipboard|Paste special|Ctrl+Alt+V|what:Paste:c=values/formulas/looks/turned/widths:values
+format.font|Home|Font|Font||name:Font:t:
+format.size|Home|Font|Size||size:Size in points:n:11
+format.growFont|Home|Font|Grow|Ctrl+Shift+>|
+format.shrinkFont|Home|Font|Shrink|Ctrl+Shift+<|
+format.bold|Home|Font|Bold|Ctrl+B|
+format.italic|Home|Font|Italic|Ctrl+I|
+format.underline|Home|Font|Underline|Ctrl+U|
+format.strikethrough|Home|Font|Strikethrough|Ctrl+5|
+format.color|Home|Font|Font color||color:Color:k:C00000
+sheet.fill|Home|Font|Fill color||color:Color:k:FFFF00
+sheet.borders|Home|Font|Borders||where:Borders:c=all/outside/bottom/top/left/right/thickOutside/topAndDoubleBottom/none:all;color:Color:k:000000
+format.clear|Home|Font|Clear formatting||
+para.alignLeft|Home|Alignment|Align left|Ctrl+L|
+para.alignCenter|Home|Alignment|Center|Ctrl+E|
+para.alignRight|Home|Alignment|Align right|Ctrl+R|
+sheet.alignTop|Home|Alignment|Align top||
+sheet.alignMiddle|Home|Alignment|Align middle||
+sheet.alignBottom|Home|Alignment|Align bottom||
+para.outdent|Home|Alignment|Less indent||
+para.indent|Home|Alignment|More indent||
+sheet.wrap|Home|Alignment|Wrap text||
+sheet.merge|Home|Alignment|Merge cells||how:Merge:c=center/across/merge/unmerge:center
+sheet.turn|Home|Alignment|Turn text||degrees:Degrees, from -90 to 90:n:45
+sheet.format|Home|Number|Number format||name:Format:c=General/Number/Currency/Accounting/Short date/Long date/Time/Percent/Fraction/Scientific/Text:Number
+sheet.customFormat|Home|Number|Custom format|Ctrl+1|code:Format code:t:#,##0.00
+sheet.currency|Home|Number|Currency|Ctrl+Shift+$$|
+sheet.percent|Home|Number|Percent|Ctrl+Shift+%|
+sheet.comma|Home|Number|Thousands|Ctrl+Shift+!|
+sheet.moreDecimals|Home|Number|More decimals||
+sheet.fewerDecimals|Home|Number|Fewer decimals||
+sheet.highlight|Home|Styles|Highlight cells||kind:Cells that are:c=greater/less/between/equal/not equal/text/begins/ends/duplicate/unique/top/bottom/above average/below average/blank/not blank/error/formula:greater;a:Value or formula:t:0;b:And (for between):t:;color:Fill:k:FFC7CE;text:Letters:k:9C0006
+sheet.scale|Home|Styles|Color scale||low:Lowest:k:F8696B;mid:Middle:k:FFEB84;high:Highest:k:63BE7B
+sheet.bars|Home|Styles|Data bars||color:Color:k:638EC6
+sheet.clearRules|Home|Styles|Clear rules||
+sheet.table|Home|Styles|Format as table|Ctrl+T|
+sheet.insertRows|Home|Cells|Insert rows|Ctrl+Shift+=|
+sheet.insertColumns|Home|Cells|Insert columns||
+sheet.deleteRows|Home|Cells|Delete rows|Ctrl+-|
+sheet.deleteColumns|Home|Cells|Delete columns||
+sheet.rowHeight|Home|Cells|Row height||points:Height in points:n:15
+sheet.columnWidth|Home|Cells|Column width||letters:Width in letters:n:8.43
+sheet.autofit|Home|Cells|Fit columns to text||
+sheet.hideRows|Home|Cells|Hide rows|Ctrl+9|
+sheet.showRows|Home|Cells|Show hidden rows|Ctrl+Shift+(|
+sheet.hideColumns|Home|Cells|Hide columns|Ctrl+0|
+sheet.showColumns|Home|Cells|Show hidden columns||
+sheet.sum|Home|Editing|Sum|Alt+=|name:Work out:c=SUM/AVERAGE/COUNT/MAX/MIN:SUM
+sheet.fillDown|Home|Editing|Fill down|Ctrl+D|
+sheet.fillRight|Home|Editing|Fill right||
+sheet.clear|Home|Editing|Clear||what:Clear:c=values/looks/notes/everything:values
+edit.find|Home|Editing|Find|Ctrl+F|text:Find:t:;case:Match case:b:no;whole:Whole cells only:b:no;everywhere:In every sheet:b:no
+edit.findNext|Home|Editing|Find next|F3|
+edit.findPrevious|Home|Editing|Find previous|Shift+F3|
+edit.replace|Home|Editing|Replace|Ctrl+H|text:Find:t:;with:Replace with:t:;case:Match case:b:no;whole:Whole cells only:b:no;everywhere:In every sheet:b:no
+edit.goto|Home|Editing|Go to|Ctrl+G|cell:Cell, area or name:t:A1
+select.all|Home|Editing|Select all|Ctrl+A|
+sheet.insertTable|Insert|Table|Table||
+sheet.chart|Insert|Charts|Chart|Alt+F1|kind:Kind:c=column/bar/line/area/pie/ring/scatter:column;title:Title:t:
+sheet.chartKind|Insert|Charts|Change kind||kind:Kind:c=column/bar/line/area/pie/ring/scatter:line
+sheet.chartTitle|Insert|Charts|Chart title||title:Title:t:
+sheet.picture|Insert|Pictures|Picture||
+sheet.deleteFigure|Insert|Pictures|Delete chart or picture||
+insert.link|Insert|Links|Link|Ctrl+K|to:Address, or #Sheet1!A1:t:https://
+sheet.unlink|Insert|Links|Remove link||
+sheet.note|Insert|Notes|Note|Shift+F2|text:Note:t:
+sheet.deleteNote|Insert|Notes|Delete note||
+sheet.function|Formulas|Functions|Insert function|Shift+F3|name:Function:t:SUM
+sheet.totals|Formulas|Functions|Sum below or beside||name:Work out:c=SUM/AVERAGE/COUNT/MAX/MIN:SUM
+sheet.name|Formulas|Names|Name these cells||name:Name:t:
+sheet.deleteName|Formulas|Names|Delete name||name:Name:t:
+sheet.showFormulas|Formulas|Check|Show formulas|Ctrl+`|
+sheet.recalculate|Formulas|Check|Work out again|F9|
+sheet.reads|Formulas|Check|Go to what it reads|Ctrl+[|
+sheet.sortUp|Data|Sort|Sort A to Z||
+sheet.sortDown|Data|Sort|Sort Z to A||
+sheet.sort|Data|Sort|Sort||column:Column:t:A;down:Largest first:b:;then:Then by column:t:;thenDown:Largest first:b:;heads:The first row has names:b:yes
+sheet.filter|Data|Filter|Filter|Ctrl+Shift+L|
+sheet.clearFilter|Data|Filter|Show all rows||
+sheet.limit|Data|Tools|Data validation||kind:Allow:c=list/whole/decimal/date/length/custom/any:list;op:Is:c=between/notBetween/equal/notEqual/greaterThan/lessThan/greaterThanOrEqual/lessThanOrEqual:between;a:Values or lowest:t:Yes,No;b:Highest:t:;message:What to say when it isn't:t:
+sheet.removeDuplicates|Data|Tools|Remove duplicates||
+sheet.split|Data|Tools|Split text into columns||mark:Split at:t:,
+sheet.tableTotals|Data|Table|Total row||
+sheet.tableStyle|Data|Table|Table style||style:Style:t:TableStyleMedium2
+sheet.tableToCells|Data|Table|Turn table into cells||
+sheet.orientation|Layout|Page|Orientation||way:Orientation:c=portrait/landscape:landscape
+sheet.paper|Layout|Page|Paper size||name:Paper:c=Letter/A4/A3/A5/Legal/Tabloid:A4
+sheet.margins|Layout|Page|Margins||name:Margins:c=normal/narrow/wide:normal
+sheet.fit|Layout|Page|Fit to width||pages:Pages across, 0 for actual size:n:1
+sheet.new|Layout|Sheets|New sheet|Shift+F11|
+sheet.rename|Layout|Sheets|Rename sheet||name:Name:t:
+sheet.duplicate|Layout|Sheets|Duplicate sheet||
+sheet.delete|Layout|Sheets|Delete sheet||
+sheet.moveLeft|Layout|Sheets|Move sheet left||
+sheet.moveRight|Layout|Sheets|Move sheet right||
+sheet.tabColor|Layout|Sheets|Tab color||color:Color:k:C00000
+sheet.hide|Layout|Sheets|Hide sheet||
+sheet.unhide|Layout|Sheets|Show hidden sheets||
+sheet.freeze|View|Show|Freeze here||
+sheet.freezeRow|View|Show|Freeze top row||
+sheet.freezeColumn|View|Show|Freeze first column||
+sheet.unfreeze|View|Show|Unfreeze||
+sheet.lines|View|Show|Gridlines||
 "
 
 pub fn commands() -> Vec<engine.Command> { engine.read_commands(TABLE) }

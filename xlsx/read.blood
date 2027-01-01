@@ -278,7 +278,7 @@ fn read_rule(raw: str, areas: Vec<calc.Area>, styles: Styles) -> calc.Rule {
 
 /// Charts and pictures over the cells. Anything else stays in the file unseen.
 fn read_drawing(z: zip.Archive, name: str, styles: Styles, mut s: calc.Sheet) {
-    let t = part(z, name)
+    let t = docx.marked(part(z, name), "xdr")
     if t.is_empty() { return }
     let rels = relations(z, name)
     for k in kids(docx.part_of(t, "xdr:wsDr")) {
@@ -288,7 +288,7 @@ fn read_drawing(z: zip.Archive, name: str, styles: Styles, mut s: calc.Sheet) {
         let f = calc.Figure { x, y, w: std.num.max(w, 4.0), h: std.num.max(h, 4.0), values: [], photo: [] }
         let chart = docx.part_of(k.1, "c:chart")
         if !chart.is_empty() {
-            let raw = part(z, by_id(rels, docx.head_attr(chart, "r:id")))
+            let raw = docx.marked(part(z, by_id(rels, docx.head_attr(chart, "r:id"))), "c")
             let c = docx.read_chart(raw) ?? continue
             f.title = c.title.clone()
             f.chart = .Some(c)

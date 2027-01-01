@@ -70,3 +70,7 @@ test "damaged workbooks are refused or read, never trapped" (seed: u64) {
     let x = calc.Work.new(1.0, seed + 99u64)
     for _ in 0..12u64 { let bad = data.clone(); for _ in 0..3u64 { let i = (x.random() * bad.len().to_f64()).to_u64(); bad[i] = (x.random() * 255.0).to_u8() }; let _ = read(move bad) }
 }
+
+test "names written without their mark are given it" {
+    assert docx.marked("<?xml version=\"1.0\"?><chart a=\"b c/d\"><c:ser/><v>1</v></chart>", "c") == "<?xml version=\"1.0\"?><c:chart a=\"b c/d\"><c:ser/><c:v>1</c:v></c:chart>"
+}
