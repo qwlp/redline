@@ -1,0 +1,75 @@
+/// Text files with a sheet's values, parted by commas, semicolons or tabs.
+namespace xlsx
+
+/// The mark that parts the values: the one most lines agree on.
+pub fn mark_in(t: str) -> u8 {
+    let best: (u8, u64) = (44u8, 0u64)
+    for m in [44u8, 59u8, 9u8, 124u8] {
+        let (n, quoted, lines) = (0u64, false, 0u64)
+        for i in 0..std.num.min(t.len(), 20000u64) { let b = t.byte(i); if b == 34u8 { quoted = !quoted } else if !quoted { if b == m { n += 1u64 }; if b == 10u8 { lines += 1u64; if lines > 20u64 { break } } } }
+        if n > best.1 { best = (m, n) }
+    }
+    best.0
+}
+
+/// A sheet of the values in a text file, and the formulas in it still to be worked out.
+pub fn read_csv(t: str, name: str, year: i64) -> Opened {
+    let due: Vec<(u32, u64)> = []
+    let b = calc.Book.new()
+    b.sheets[0u64].name = if name.is_empty() { "Sheet1" } else { calc.sheet_name(name) }
+    let t = if t.starts_with("\u{feff}") { t[3u64..t.len()].clone() } else { t.clone() }
+    let mark = mark_in(t)
+    let (i, r, c) = (0u64, 0u32, 0u32)
+    let looks: Map<str, u32> = Map.new()
+    while i < t.len() && r < calc.ROWS {
+        let word = ""
+        let quoted = t.byte(i) == 34u8
+        if quoted {
+            i += 1u64
+            let from = i
+            while i < t.len() { if t.byte(i) == 34u8 { if i + 1u64 < t.len() && t.byte(i + 1u64) == 34u8 { word.push(t[from..i + 1u64]); i += 2u64; from = i; continue }; break }; i += 1u64 }
+            word.push(t[from..std.num.min(i, t.len())])
+            i += 1u64
+        }
+        let from = std.num.min(i, t.len())
+        while i < t.len() && t.byte(i) != mark && t.byte(i) != 10u8 && t.byte(i) != 13u8 { i += 1u64 }
+        let end = std.num.min(i, t.len())
+        word.push(t[from..end])
+        if c < calc.COLS && !word.is_empty() {
+            if word.starts_with("=") && word.len() > 1u64 && calc.read_formula(word[1u64..word.len()], [], 0u32) is .Ok(_) { b.sheets[0u64].put(r, c, calc.Cell { formula: word[1u64..word.len()].clone() }); due.push((0u32, calc.key(r, c))); word = "" }
+            let (v, code) = if word.is_empty() { (calc.Value.Empty, "") } else if quoted { (calc.Value.Text(word.clone()), "") } else { calc.typed(word, year) }
+            let look: u32 = 0u32
+            if !code.is_empty() { look = if looks.lookup(code) is .Some(n) { n } else { let n = b.intern(calc.Look { format: code.clone() }); looks.insert(code.clone(), n); n } }
+            if !(v is .Empty) { b.sheets[0u64].put(r, c, calc.Cell { value: move v, look }) }
+        }
+        if i >= t.len() { break }
+        if t.byte(i) == mark { c += 1u32; i += 1u64; continue }
+        if t.byte(i) == 13u8 && i + 1u64 < t.len() && t.byte(i + 1u64) == 10u8 { i += 1u64 }
+        i += 1u64
+        r += 1u32
+        c = 0u32
+    }
+    Opened { b: move b, due: move due }
+}
+
+/// A sheet as text, as it is shown.
+pub fn write_csv(b: calc.Book, n: u32, mark: str) -> str {
+    let s: view calc.Sheet = b.sheets[n.to_u64()]
+    let out = ""
+    for r in 0..s.rows {
+        for c in 0..s.cols {
+            if c > 0u32 { out.push(mark) }
+            let t = b.shown(n, r, c).text
+            if t.contains(mark) || t.contains("\"") || t.contains("\n") { out.push("\"${t.replace("\"", "\"\"")}\"") } else { out.push(t.trim()) }
+        }
+        out.push("\r\n")
+    }
+    out
+}
+
+/// A sheet of plain words, each read as if typed.
+pub fn from_rows(rows: Vec<Vec<str>>, year: i64) -> calc.Book {
+    let b = calc.Book.new()
+    for r in 0..rows.len() { for c in 0..rows[r].len() { if !rows[r][c].is_empty() && r < calc.ROWS.to_u64() && c < calc.COLS.to_u64() { let (v, code) = calc.typed(rows[r][c], year); let look = if code.is_empty() { 0u32 } else { b.intern(calc.Look { format: code }) }; b.sheets[0u64].put(r.to_u32(), c.to_u32(), calc.Cell { value: move v, look }) } } }
+    b
+}

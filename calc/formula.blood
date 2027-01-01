@@ -453,3 +453,41 @@ pub fn shifted(t: str, home: str, s: Shift) -> str {
     out.push(t[done..t.len()])
     out
 }
+
+/// The names `LET` and `LAMBDA` make in a formula, in small letters.
+pub fn lambda_names(t: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let low = t.lower()
+    if !low.contains("let(") && !low.contains("lambda(") { return out }
+    if read_formula(t, [], 0u32) is .Ok(e) { names_made(e, mut out) }
+    out
+}
+
+fn names_made(e: Expr, mut out: Vec<str>) {
+    match e {
+        .Call { name, args, .. } => {
+            let n = args.len()
+            for i in 0..n { let own = (name == "LAMBDA" && i + 1u64 < n) || (name == "LET" && i % 2u64 == 0u64 && i + 1u64 < n); if own { if args[i] is .Name(w) { out.push(w.clone()); continue } }; names_made(args[i], mut out) }
+        }
+        .Minus(x) | .Percent(x) | .One(x) | .Spilled(x) => names_made(x[0u64], mut out)
+        .Two { args, .. } => for a in args { names_made(a, mut out) }
+        .Invoke { f, args } => { names_made(f[0u64], mut out); for a in args { names_made(a, mut out) } }
+        _ => {}
+    }
+}
+
+/// Whether a formula's outermost function gives a list, so that files mark it as one.
+pub fn gives_list(t: str) -> bool {
+    let n = (try t.find("(")).ok() ?? return false
+    match t[0u64..n].upper() { "SORT" | "SORTBY" | "FILTER" | "UNIQUE" | "SEQUENCE" | "RANDARRAY" | "TRANSPOSE" | "TAKE" | "DROP" | "VSTACK" | "HSTACK" | "CHOOSECOLS" | "CHOOSEROWS" | "TOCOL" | "TOROW" | "WRAPROWS" | "WRAPCOLS" | "EXPAND" | "TEXTSPLIT" | "MAP" | "BYROW" | "BYCOL" | "SCAN" | "MAKEARRAY" | "MMULT" | "MINVERSE" | "MUNIT" | "FREQUENCY" | "MODE.MULT" => true, _ => false }
+}
+
+/// A name a sheet may have: some signs can't be in one, and 31 letters are the most.
+pub fn sheet_name(t: str) -> str {
+    let out = ""
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i < t.len() && n < 31u64 { let c = letter_at(t, i); i += c.len(); if c == ":" || c == "\\" || c == "/" || c == "?" || c == "*" || c == "[" || c == "]" { continue }; out.push(c); n += 1u64 }
+    let out = out.trim().clone()
+    if out.is_empty() { "Sheet" } else { out }
+}

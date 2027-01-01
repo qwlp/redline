@@ -106,7 +106,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
     if about_itself(args) is .Some(code) { return code }
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
     if args.len() >= 3u64 && args[0u64] == "run" { return run_commands(args) }
-    if args.len() == 3u64 && args[0u64] == "convert" { return convert(args[1u64], args[2u64]) }
+    if args.len() == 3u64 && args[0u64] == "convert" { return if is_book(args[1u64]) { convert_book(args[1u64], args[2u64]) } else { convert(args[1u64], args[2u64]) } }
     // Part of a command is a mistake, not a file to open.
     if args.len() > 0u64 && (args[0u64] == "convert" || args[0u64] == "run") {
         std.sys.Stdio.eprintln("Use: redline convert IN OUT, or redline run IN OUT \"id name=value;…\" …")

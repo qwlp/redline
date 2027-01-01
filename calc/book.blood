@@ -53,10 +53,10 @@ pub struct Cell {
 
 /// A rule that colors cells by what they hold. `kind` is one of: greater, less, between, equal, not equal, text, duplicate,
 /// unique, top, bottom, above average, below average, formula, blank, not blank, scale, bar.
-pub struct Rule { pub areas: Vec<Area>, pub kind: str, pub a: str = "", pub b: str = "", pub n: u32 = 10u32, pub percent: bool = false, pub color: u32 = 0u32, pub fill: u32 = 0u32, pub bold: bool = false, pub low: u32 = 0u32, pub mid: u32 = 0u32, pub high: u32 = 0u32, pub stop: bool = false }
+pub struct Rule { pub areas: Vec<Area>, pub kind: str, pub a: str = "", pub b: str = "", pub n: u32 = 10u32, pub percent: bool = false, pub color: u32 = 0u32, pub fill: u32 = 0u32, pub bold: bool = false, pub low: u32 = 0u32, pub mid: u32 = 0u32, pub high: u32 = 0u32, pub stop: bool = false, pub order: u32 = 0u32, pub raw: str = "" }
 
 /// What may be typed in some cells: `kind` is list, whole, decimal, date, length or custom.
-pub struct Limit { pub areas: Vec<Area>, pub kind: str, pub op: str = "between", pub a: str = "", pub b: str = "", pub title: str = "", pub message: str = "", pub soft: bool = false }
+pub struct Limit { pub areas: Vec<Area>, pub kind: str, pub op: str = "between", pub a: str = "", pub b: str = "", pub title: str = "", pub message: str = "", pub soft: bool = false, pub raw: str = "" }
 
 /// Something drawn over the cells, its corner in points from the sheet's.
 pub struct Figure { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub chart: Option<doc.Chart> = .None, pub title: str = "", pub names: str = "", pub values: Vec<(str, str)>, pub photo: Vec<u8>, pub ending: str = "" }
@@ -108,6 +108,11 @@ pub struct Sheet {
     pub kept: Vec<(str, str)>
     /// Where the sheet came from in the file.
     pub part: str = ""
+    /// Something is drawn on it that we don't show; and whether drawings or notes were changed here,
+    /// so that they have to be written again.
+    pub odd_figures: bool = false
+    pub redrawn: bool = false
+    pub renoted: bool = false
 }
 
 pub struct Name { pub name: str, pub text: str, pub home: Option<u32>, pub expr: Expr }
@@ -124,6 +129,11 @@ pub struct Book {
     pub size: u32 = 22u32
     /// The file it was read from, for the parts we don't know.
     pub source: Vec<u8>
+    /// Text with letters of different looks, as the file wrote it.
+    pub rich: Map<str, str>
+    /// Sheets of other kinds, and names only programs use.
+    pub others: Vec<str>
+    pub kept_names: Vec<str>
 }
 
 pub fn key(r: u32, c: u32) -> u64 { r.to_u64() << 14u64 | c.to_u64() }
@@ -134,7 +144,7 @@ pub fn Sheet.new(name: str) -> Sheet {
     Sheet { name: name.clone(), cells: Map.new(), widths: Map.new(), heights: Map.new(), col_looks: Map.new(), row_looks: Map.new(), hidden_cols: Set.new(), hidden_rows: Set.new(), sifted: Set.new(), merges: [], rules: [], limits: [], figures: [], notes: Map.new(), links: Map.new(), sieves: [], kept: [], frozen: (0u32, 0u32), paper: (12240i32, 15840i32) }
 }
 
-pub fn Book.new() -> Book { Book { sheets: [Sheet.new("Sheet1")], looks: [Look {}], names: [], tables: [], source: [] } }
+pub fn Book.new() -> Book { Book { sheets: [Sheet.new("Sheet1")], looks: [Look {}], names: [], tables: [], source: [], rich: Map.new(), others: [], kept_names: [] } }
 
 pub fn Book.sheet_names(b: Book) -> Vec<str> { let out: Vec<str> = []; for s in b.sheets { out.push(s.name.clone()) }; out }
 

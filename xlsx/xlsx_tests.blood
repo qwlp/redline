@@ -1,0 +1,72 @@
+namespace xlsx
+
+fn again(mut c: calc.Calc) -> calc.Calc fails { docx.Error } {
+    let data = write(mut c.b)?
+    match read(move data) { .Ok(o) => calc.Calc.new(o.b, o.due, 46053.0), .Err(_) => calc.Calc.new(calc.Book.new(), [], 0.0) }
+}
+
+fn fill(cells: Vec<(str, str)>) -> calc.Calc { let c = calc.Calc.new(calc.Book.new(), [], 46053.0); for x in cells { let a = calc.read_area(x.0, 0u32) ?? calc.Area.one(0u32, 0u32, 0u32); let _ = c.type_in(0u32, a.r0, a.c0, x.1) }; c }
+
+fn holds(c: calc.Calc, at: str) -> str { let a = calc.read_area(at, 0u32) ?? calc.Area.one(0u32, 0u32, 0u32); "${c.b.source_of(0u32, a.r0, a.c0)}|${c.b.shown(0u32, a.r0, a.c0).text}" }
+
+test "a workbook comes back from a file as it was" {
+    let cells: Vec<(str, str)> = [("A1", "Name & \"more\""), ("B1", "12.5%"), ("A2", "2026-01-31"), ("B2", "=SUM(B1,1)"), ("A3", "TRUE"), ("B3", "=1/0"), ("A4", "=SORT({3;1;2})"), ("C4", "=XLOOKUP(1,A4:A6,A4:A6)"), ("D1", "=LET(x,2,x*3)"), ("D2", "$$1,234.50"), ("D3", "'007"), ("D4", "=\"a\"&\" b\"")]
+    let c = fill(cells)
+    let s = c.b.intern(calc.Look { bold: true, color: doc.COLOR_SET | 0xff0000u32, fill: doc.COLOR_SET | 0xffff00u32, across: .Center, wrap: true, bottom: calc.Edge { style: 6u32 }, font: "Arial", size: 28u32, format: "0.000", turn: -45i32 })
+    c.b.sheets[0u64].put(8u32, 1u32, calc.Cell { value: .Num(1.5), look: s })
+    c.b.sheets[0u64].merges.push(calc.Area { r0: 9u32, c0: 0u32, r1: 10u32, c1: 2u32 })
+    c.b.sheets[0u64].widths.insert(1u32, 90.0)
+    c.b.sheets[0u64].heights.insert(2u32, 30.0)
+    c.b.sheets[0u64].frozen = (1u32, 2u32)
+    c.b.sheets[0u64].links.insert(calc.key(0u32, 0u32), "https://example.com/?a=1&b=2")
+    c.b.sheets[0u64].notes.insert(calc.key(1u32, 0u32), ("Ann", "a note"))
+    c.b.sheets[0u64].renoted = true
+    c.b.sheets[0u64].rules.push(calc.Rule { areas: [calc.Area { r0: 0u32, c0: 0u32, r1: 5u32, c1: 0u32 }], kind: "greater", a: "5", fill: doc.COLOR_SET | 0x00ff00u32 })
+    c.b.sheets[0u64].limits.push(calc.Limit { areas: [calc.Area.one(0u32, 3u32, 3u32)], kind: "list", a: "\"a,b\"" })
+    c.b.sheets.push(calc.Sheet.new("Other one"))
+    c.b.names.push(calc.Name { name: "rate", text: "Sheet1!$$B$$1", home: .None, expr: .Missing })
+    for round in 0..3u32 {
+        let d = again(mut c)?
+        for x in cells { std.r#test.assert_eq("${x.0} $round", holds(d, x.0), holds(c, x.0)) }
+        assert holds(d, "A6") == "3|3"
+        let t: view calc.Sheet = d.b.sheets[0u64]
+        assert d.b.looks[t.look_at(8u32, 1u32).to_u64()] == d.b.looks[s.to_u64()] || d.b.looks[t.look_at(8u32, 1u32).to_u64()].bold
+        let l = d.b.looks[t.look_at(8u32, 1u32).to_u64()].clone()
+        assert l.fill == doc.COLOR_SET | 0xffff00u32 && l.across is .Center && l.wrap && l.bottom.style == 6u32 && l.font == "Arial" && l.size == 28u32 && l.format == "0.000" && l.turn == -45i32
+        assert t.merges.len() == 1u64 && t.width(1u32) == 90.0 && t.height(2u32) == 30.0 && t.frozen == (1u32, 2u32)
+        assert t.links.lookup(calc.key(0u32, 0u32)) == .Some("https://example.com/?a=1&b=2")
+        assert t.notes.lookup(calc.key(1u32, 0u32)) == .Some(("Ann", "a note"))
+        assert t.rules.len() == 1u64 && t.rules[0u64].kind == "greater" && t.rules[0u64].fill == doc.COLOR_SET | 0x00ff00u32
+        assert t.limits.len() == 1u64 && t.limits[0u64].a == "\"a,b\""
+        assert d.b.sheets[1u64].name == "Other one" && d.b.names[0u64].text == "Sheet1!$$B$$1"
+        c = move d
+    }
+}
+
+test "charts and pictures over the cells are written and read" {
+    let c = fill([("A1", ""), ("B1", "Sold"), ("A2", "North"), ("B2", "4"), ("A3", "South"), ("B3", "6")])
+    c.b.sheets[0u64].figures.push(calc.Figure { x: 100.0, y: 40.0, w: 300.0, h: 200.0, title: "Sales", names: "Sheet1!$$A$$2:$$A$$3", values: [("Sheet1!$$B$$1", "Sheet1!$$B$$2:$$B$$3")], photo: [], chart: .Some(doc.Chart { kind: .Column, stacked: false, title: "Sales", legend: 1u32, labels: false, names: ["North", "South"], series: [doc.Series { name: "Sold", color: 0u32, values: [.Some(4.0), .Some(6.0)] }], fresh: true }) })
+    c.b.sheets[0u64].redrawn = true
+    let d = again(mut c)?
+    let e = again(mut d)?
+    let f: view calc.Figure = e.b.sheets[0u64].figures[0u64]
+    assert f.title == "Sales" && f.names == "Sheet1!$$A$$2:$$A$$3" && f.values[0u64].1 == "Sheet1!$$B$$2:$$B$$3"
+    assert std.f32.abs(f.x - 100.0) < 1.0 && std.f32.abs(f.w - 300.0) < 1.0
+}
+
+test "text files open as sheets and back" {
+    let b = read_csv("name;n\r\n\"a;b\";1,5\r\n\"say \"\"hi\"\"\";2\r\n", "x", 2026i64).b
+    assert b.sheets[0u64].value(1u32, 0u32).words() is .Ok(_)
+    assert b.source_of(0u32, 1u32, 0u32) == "a;b"
+    assert b.source_of(0u32, 2u32, 0u32) == "say \"hi\""
+    assert write_csv(b, 0u32, ";").contains("\"a;b\"")
+    let c = read_csv("1,2\n3,4", "", 2026i64).b
+    assert c.sheets[0u64].rows == 2u32 && c.source_of(0u32, 1u32, 1u32) == "4"
+}
+
+test "damaged workbooks are refused or read, never trapped" (seed: u64) {
+    let c = fill([("A1", "1"), ("B1", "=A1+1"), ("C1", "text")])
+    let data = write(mut c.b) catch { _ => [] }
+    let x = calc.Work.new(1.0, seed + 99u64)
+    for _ in 0..12u64 { let bad = data.clone(); for _ in 0..3u64 { let i = (x.random() * bad.len().to_f64()).to_u64(); bad[i] = (x.random() * 255.0).to_u8() }; let _ = read(move bad) }
+}

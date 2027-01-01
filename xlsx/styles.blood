@@ -1,0 +1,214 @@
+/// How cells look, in the file and here.
+namespace xlsx
+
+/// A workbook's looks as the file numbers them, with its theme's colors.
+pub struct Styles { pub looks: Vec<calc.Look>, pub extras: Vec<calc.Look>, pub theme: Vec<u32>, pub font: str, pub size: u32 }
+
+/// Formats the file names only by number.
+priv const BUILT: [(u32, str); 28] = [(1u32, "0"), (2u32, "0.00"), (3u32, "#,##0"), (4u32, "#,##0.00"), (5u32, "$$#,##0_);($$#,##0)"), (6u32, "$$#,##0_);[Red]($$#,##0)"), (7u32, "$$#,##0.00_);($$#,##0.00)"), (8u32, "$$#,##0.00_);[Red]($$#,##0.00)"), (9u32, "0%"), (10u32, "0.00%"), (11u32, "0.00E+00"), (12u32, "# ?/?"), (13u32, "# ??/??"), (14u32, "m/d/yyyy"), (15u32, "d-mmm-yy"), (16u32, "d-mmm"), (17u32, "mmm-yy"), (18u32, "h:mm AM/PM"), (19u32, "h:mm:ss AM/PM"), (20u32, "h:mm"), (21u32, "h:mm:ss"), (22u32, "m/d/yyyy h:mm"), (37u32, "#,##0_);(#,##0)"), (38u32, "#,##0_);[Red](#,##0)"), (39u32, "#,##0.00_);(#,##0.00)"), (40u32, "#,##0.00_);[Red](#,##0.00)"), (45u32, "mm:ss"), (49u32, "@")]
+
+priv const INDEXED: [u32; 64] = [0x000000u32, 0xffffffu32, 0xff0000u32, 0x00ff00u32, 0x0000ffu32, 0xffff00u32, 0xff00ffu32, 0x00ffffu32, 0x000000u32, 0xffffffu32, 0xff0000u32, 0x00ff00u32, 0x0000ffu32, 0xffff00u32, 0xff00ffu32, 0x00ffffu32, 0x800000u32, 0x008000u32, 0x000080u32, 0x808000u32, 0x800080u32, 0x008080u32, 0xc0c0c0u32, 0x808080u32, 0x9999ffu32, 0x993366u32, 0xffffccu32, 0xccffffu32, 0x660066u32, 0xff8080u32, 0x0066ccu32, 0xccccffu32, 0x000080u32, 0xff00ffu32, 0xffff00u32, 0x00ffffu32, 0x800080u32, 0x800000u32, 0x008080u32, 0x0000ffu32, 0x00ccffu32, 0xccffffu32, 0xccffccu32, 0xffff99u32, 0x99ccffu32, 0xff99ccu32, 0xcc99ffu32, 0xffcc99u32, 0x3366ffu32, 0x33ccccu32, 0x99cc00u32, 0xffcc00u32, 0xff9900u32, 0xff6600u32, 0x666699u32, 0x969696u32, 0x003366u32, 0x339966u32, 0x003300u32, 0x333300u32, 0x993300u32, 0x993366u32, 0x333399u32, 0x333333u32]
+
+fn whole(t: str) -> u32 { (try std.num.parse_u32(t)).ok() ?? 0u32 }
+
+fn real(t: str) -> f64 { (try std.num.parse_f64(t)).ok() ?? 0.0 }
+
+fn from_hex(t: str) -> Option<u32> { let n = (try std.num.parse_u64_radix(t, 16u8)).ok() ?? return .None; .Some((n & 0xffffffu64).to_u32()) }
+
+/// The theme's twelve colors, in the order the file counts them.
+pub fn read_theme(t: str) -> Vec<u32> {
+    let usual: Vec<u32> = [0xffffffu32, 0x000000u32, 0xe7e6e6u32, 0x44546au32, 0x4472c4u32, 0xed7d31u32, 0xa5a5a5u32, 0xffc000u32, 0x5b9bd5u32, 0x70ad47u32, 0x0563c1u32, 0x954f72u32]
+    let scheme = docx.part_of(t, "a:clrScheme")
+    if scheme.is_empty() { return usual }
+    let names: [str; 12] = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"]
+    for k in (try docx.children(scheme)).ok() ?? [] {
+        for i in 0..12u64 { if names[i] == k.0 {
+            let v = docx.head_attr(docx.part_of(k.1, "a:srgbClr"), "val")
+            if v.is_empty() { v = docx.head_attr(docx.part_of(k.1, "a:sysClr"), "lastClr") }
+            if from_hex(v) is .Some(c) { usual[i] = c }
+        } }
+    }
+    usual
+}
+
+/// A color made lighter (up to 1) or darker (down to -1).
+pub fn tinted(c: u32, tint: f64) -> u32 {
+    if tint == 0.0 { return c }
+    let out: u32 = 0u32
+    for i in 0..3u32 { let v = (c >> (16u32 - i * 8u32) & 255u32).to_f64(); let w = if tint < 0.0 { v * (1.0 + tint) } else { v + (255.0 - v) * tint }; out = out << 8u32 | std.f64.clamp(w + 0.5, 0.0, 255.0).to_u32() }
+    out
+}
+
+pub fn read_color(raw: str, theme: Vec<u32>) -> u32 {
+    if raw.is_empty() || docx.head_attr(raw, "auto") == "1" { return 0u32 }
+    let tint = real(docx.head_attr(raw, "tint"))
+    let rgb = docx.head_attr(raw, "rgb")
+    if from_hex(rgb) is .Some(c) { return doc.COLOR_SET | tinted(c, tint) }
+    let t = docx.head_attr(raw, "theme")
+    if !t.is_empty() { let i = whole(t).to_u64(); return if i < theme.len() { doc.COLOR_SET | tinted(theme[i], tint) } else { 0u32 } }
+    let n = docx.head_attr(raw, "indexed")
+    if !n.is_empty() { let i = whole(n).to_u64(); return if i < 64u64 { doc.COLOR_SET | tinted(INDEXED[i], tint) } else { 0u32 } }
+    0u32
+}
+
+fn on(raw: str) -> bool { !raw.is_empty() && !(docx.head_attr(raw, "val") == "0" || docx.head_attr(raw, "val") == "false") }
+
+fn kids(raw: str) -> Vec<(str, str)> { if raw.is_empty() { [] } else { (try docx.children(raw)).ok() ?? [] } }
+
+fn read_font(raw: str, theme: Vec<u32>, mut l: calc.Look) {
+    for k in kids(raw) { match k.0 {
+        "b" => l.bold = on(k.1)
+        "i" => l.italic = on(k.1)
+        "strike" => l.strike = on(k.1)
+        "u" => l.underline = match docx.head_attr(k.1, "val") { "double" | "doubleAccounting" => 2u32, "none" => 0u32, _ => 1u32 }
+        "sz" => l.size = (real(docx.head_attr(k.1, "val")) * 2.0 + 0.5).to_u32()
+        "color" => l.color = read_color(k.1, theme)
+        "name" | "rFont" => l.font = docx.head_attr(k.1, "val")
+        _ => {}
+    } }
+}
+
+fn read_fill(raw: str, theme: Vec<u32>, extra: bool) -> u32 {
+    let p = docx.part_of(raw, "patternFill")
+    if p.is_empty() { let g = docx.part_of(raw, "stop"); return if g.is_empty() { 0u32 } else { read_color(docx.part_of(g, "color"), theme) } }
+    let kind = docx.head_attr(p, "patternType")
+    if kind == "none" || (kind.is_empty() && !extra) { return 0u32 }
+    let (a, b) = (read_color(docx.part_of(p, "fgColor"), theme), read_color(docx.part_of(p, "bgColor"), theme))
+    if extra { return if b != 0u32 { b } else { a } }
+    if kind == "solid" || kind.is_empty() { a } else if kind == "gray125" { 0u32 } else if b != 0u32 { b } else { a }
+}
+
+priv const LINES: [str; 8] = ["none", "thin", "medium", "thick", "dashed", "dotted", "double", "hair"]
+
+fn read_edge(raw: str, theme: Vec<u32>) -> calc.Edge {
+    let t = docx.head_attr(raw, "style")
+    let style = match t { "" | "none" => 0u32, "thin" => 1u32, "medium" | "mediumDashed" | "mediumDashDot" | "mediumDashDotDot" | "slantDashDot" => 2u32, "thick" => 3u32, "dashed" | "dashDot" | "dashDotDot" => 4u32, "dotted" => 5u32, "double" => 6u32, "hair" => 7u32, _ => 1u32 }
+    calc.Edge { style, color: read_color(docx.part_of(raw, "color"), theme) }
+}
+
+fn read_borders(raw: str, theme: Vec<u32>, mut l: calc.Look) { for k in kids(raw) { let e = read_edge(k.1, theme); match k.0 { "left" | "start" => l.left = e, "right" | "end" => l.right = e, "top" => l.top = e, "bottom" => l.bottom = e, _ => {} } } }
+
+fn read_align(raw: str, mut l: calc.Look) {
+    l.across = match docx.head_attr(raw, "horizontal") { "left" => .Left, "center" => .Center, "right" => .Right, "fill" => .Fill, "justify" | "distributed" => .Justify, "centerContinuous" => .CenterAcross, _ => .Auto }
+    l.down = match docx.head_attr(raw, "vertical") { "top" => .Top, "center" | "justify" | "distributed" => .Middle, _ => .Bottom }
+    l.wrap = docx.head_attr(raw, "wrapText") == "1" || docx.head_attr(raw, "wrapText") == "true"
+    l.shrink = docx.head_attr(raw, "shrinkToFit") == "1"
+    l.indent = std.num.min(whole(docx.head_attr(raw, "indent")), 50u32)
+    let turn = whole(docx.head_attr(raw, "textRotation")).to_i32()
+    l.turn = if turn == 255i32 { 255i32 } else if turn > 90i32 { 90i32 - std.num.min(turn, 180i32) } else { turn }
+}
+
+/// Reads the styles part.
+pub fn read_styles(t: str, move theme: Vec<u32>) -> Styles {
+    let out = Styles { looks: [], extras: [], theme: move theme, font: "Calibri", size: 22u32 }
+    let codes: Map<u32, str> = Map.new()
+    for b in BUILT { codes.insert(b.0, b.1.clone()) }
+    for k in kids(docx.part_of(t, "numFmts")) { codes.insert(whole(docx.head_attr(k.1, "numFmtId")), docx.head_attr(k.1, "formatCode")) }
+    let fonts = kids(docx.part_of(t, "fonts"))
+    let fills = kids(docx.part_of(t, "fills"))
+    let borders = kids(docx.part_of(t, "borders"))
+    let usual = calc.Look {}
+    if !fonts.is_empty() { read_font(fonts[0u64].1, out.theme, mut usual); if !usual.font.is_empty() { out.font = usual.font.clone() }; if usual.size > 0u32 { out.size = usual.size } }
+    for k in kids(docx.part_of(t, "cellXfs")) {
+        let l = calc.Look {}
+        let (f, p, b) = (whole(docx.head_attr(k.1, "fontId")).to_u64(), whole(docx.head_attr(k.1, "fillId")).to_u64(), whole(docx.head_attr(k.1, "borderId")).to_u64())
+        if f < fonts.len() { read_font(fonts[f].1, out.theme, mut l) }
+        if l.font == out.font { l.font = "" }
+        if l.size == out.size { l.size = 0u32 }
+        if p < fills.len() { l.fill = read_fill(fills[p].1, out.theme, false) }
+        if b < borders.len() { read_borders(borders[b].1, out.theme, mut l) }
+        l.format = codes.lookup(whole(docx.head_attr(k.1, "numFmtId"))) ?? ""
+        if l.format.lower() == "general" { l.format = "" }
+        for q in kids(k.1) { if q.0 == "alignment" { read_align(q.1, mut l) } else if q.0 == "protection" { l.unlocked = docx.head_attr(q.1, "locked") == "0" } }
+        out.looks.push(move l)
+    }
+    if out.looks.is_empty() { out.looks.push(calc.Look {}) }
+    for k in kids(docx.part_of(t, "dxfs")) {
+        let l = calc.Look {}
+        read_font(docx.part_of(k.1, "font"), out.theme, mut l)
+        l.fill = read_fill(docx.part_of(k.1, "fill"), out.theme, true)
+        read_borders(docx.part_of(k.1, "border"), out.theme, mut l)
+        out.extras.push(move l)
+    }
+    out
+}
+
+fn color_xml(tag: str, c: u32) -> str { if c & doc.COLOR_SET == 0u32 { "" } else { "<$tag rgb=\"FF${docx.hex(c)}\"/>" } }
+
+fn font_xml(l: calc.Look, b: calc.Book) -> str {
+    let out = "<font>"
+    if l.bold { out.push("<b/>") }
+    if l.italic { out.push("<i/>") }
+    if l.strike { out.push("<strike/>") }
+    if l.underline == 1u32 { out.push("<u/>") } else if l.underline > 1u32 { out.push("<u val=\"double\"/>") }
+    let size = if l.size == 0u32 { b.size } else { l.size }
+    out.push("<sz val=\"${docx.number_of(size.to_f64() / 2.0)}\"/>")
+    out.push(if l.color == 0u32 { "<color theme=\"1\"/>" } else { color_xml("color", l.color) })
+    out.push("<name val=\"${docx.esc(if l.font.is_empty() { b.font } else { l.font })}\"/><family val=\"2\"/></font>")
+    out
+}
+
+fn edge_xml(tag: str, e: calc.Edge) -> str { if e.style == 0u32 { "<$tag/>" } else { "<$tag style=\"${LINES[std.num.min(e.style, 7u32).to_u64()]}\">${if e.color == 0u32 { "<color auto=\"1\"/>" } else { color_xml("color", e.color) }}</$tag>" } }
+
+fn border_xml(l: calc.Look) -> str { "<border>${edge_xml("left", l.left)}${edge_xml("right", l.right)}${edge_xml("top", l.top)}${edge_xml("bottom", l.bottom)}<diagonal/></border>" }
+
+fn align_xml(l: calc.Look) -> str {
+    let out = ""
+    let a = match l.across { .Left => "left", .Center => "center", .Right => "right", .Fill => "fill", .Justify => "justify", .CenterAcross => "centerContinuous", _ => "" }
+    if !a.is_empty() { out.push(" horizontal=\"$a\"") }
+    let d = match l.down { .Top => "top", .Middle => "center", _ => "" }
+    if !d.is_empty() { out.push(" vertical=\"$d\"") }
+    if l.turn != 0i32 { out.push(" textRotation=\"${if l.turn < 0i32 { 90i32 - l.turn } else { l.turn }}\"") }
+    if l.wrap { out.push(" wrapText=\"1\"") }
+    if l.indent > 0u32 { out.push(" indent=\"${l.indent}\"") }
+    if l.shrink { out.push(" shrinkToFit=\"1\"") }
+    if out.is_empty() { "" } else { "<alignment$out/>" }
+}
+
+/// The pieces of a styles part that grow as looks are added.
+struct Growing { parts: Vec<str>, had: u64 }
+
+fn Growing.add(mut g: Growing, move x: str) -> u64 { for i in g.had..g.parts.len() { if g.parts[i] == x { return i } }; g.parts.push(move x); g.parts.len() - 1u64 }
+
+fn grown(t: str, tag: str) -> Growing { let out: Vec<str> = []; for k in kids(docx.part_of(t, tag)) { out.push(k.1.clone()) }; let n = out.len(); Growing { parts: move out, had: n } }
+
+fn Growing.xml(g: Growing, tag: str) -> str { let t = "<$tag count=\"${g.parts.len()}\">"; for p in g.parts { t.push(p) }; t.push("</$tag>"); t }
+
+priv const BARE: str = "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"0\"></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"0\"></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles><dxfs count=\"0\"></dxfs><tableStyles count=\"0\" defaultTableStyle=\"TableStyleMedium2\" defaultPivotStyle=\"PivotStyleLight16\"/></styleSheet>"
+
+/// The styles part with looks it didn't have yet added: the first ones keep their numbers. `extras`
+/// are the looks rules give cells, whose numbers come back.
+pub fn write_styles(old: str, b: calc.Book, extras: Vec<calc.Look>) -> (str, Vec<u64>) {
+    let t = if old.is_empty() { BARE } else { old.clone() }
+    let (fonts, fills, borders, forms, looks, dxfs) = (grown(t, "fonts"), grown(t, "fills"), grown(t, "borders"), grown(t, "numFmts"), grown(t, "cellXfs"), grown(t, "dxfs"))
+    let codes: Map<str, u32> = Map.new()
+    for c in BUILT { codes.insert(c.1.clone(), c.0) }
+    let next: u32 = 164u32
+    for f in forms.parts { let n = whole(docx.head_attr(f, "numFmtId")); codes.insert(docx.head_attr(f, "formatCode"), n); next = std.num.max(next, n + 1u32) }
+    for i in looks.parts.len()..b.looks.len() {
+        let l: view calc.Look = b.looks[i]
+        let f = fonts.add(font_xml(l, b))
+        let p = if l.fill == 0u32 { 0u64 } else { fills.add("<fill><patternFill patternType=\"solid\">${color_xml("fgColor", l.fill)}<bgColor indexed=\"64\"/></patternFill></fill>") }
+        let e = if l.left.style + l.right.style + l.top.style + l.bottom.style == 0u32 { 0u64 } else { borders.add(border_xml(l)) }
+        let n = if l.format.is_empty() || l.format == "General" { 0u32 } else if codes.lookup(l.format) is .Some(n) { n } else { forms.parts.push("<numFmt numFmtId=\"$next\" formatCode=\"${docx.esc(l.format)}\"/>"); codes.insert(l.format.clone(), next); next += 1u32; next - 1u32 }
+        let a = align_xml(l)
+        let lock = if l.unlocked { "<protection locked=\"0\"/>" } else { "" }
+        looks.parts.push("<xf numFmtId=\"$n\" fontId=\"$f\" fillId=\"$p\" borderId=\"$e\" xfId=\"0\"${if n != 0u32 { " applyNumberFormat=\"1\"" } else { "" }}${if f != 0u64 { " applyFont=\"1\"" } else { "" }}${if p != 0u64 { " applyFill=\"1\"" } else { "" }}${if e != 0u64 { " applyBorder=\"1\"" } else { "" }}${if a.is_empty() { "" } else { " applyAlignment=\"1\"" }}${if lock.is_empty() { "" } else { " applyProtection=\"1\"" }}${if a.is_empty() && lock.is_empty() { "/>" } else { ">$a$lock</xf>" }}")
+    }
+    let at: Vec<u64> = []
+    for l in extras {
+        let font = "${if l.bold { "<b/>" } else { "" }}${if l.italic { "<i/>" } else { "" }}${color_xml("color", l.color)}"
+        at.push(dxfs.add("<dxf>${if font.is_empty() { "" } else { "<font>$font</font>" }}${if l.fill == 0u32 { "" } else { "<fill><patternFill>${color_xml("bgColor", l.fill)}</patternFill></fill>" }}</dxf>"))
+    }
+    let out = t.clone()
+    for g in [("fonts", fonts.xml("fonts")), ("fills", fills.xml("fills")), ("borders", borders.xml("borders")), ("cellXfs", looks.xml("cellXfs")), ("dxfs", dxfs.xml("dxfs"))] {
+        let was = docx.part_of(out, g.0)
+        out = if was.is_empty() { out.replace("</styleSheet>", "${g.1}</styleSheet>").clone() } else { out.replace(was, g.1).clone() }
+    }
+    if !forms.parts.is_empty() {
+        let was = docx.part_of(out, "numFmts")
+        let now = forms.xml("numFmts")
+        out = if was.is_empty() { let first = docx.part_of(out, "fonts"); out.replace(first, "$now$first").clone() } else { out.replace(was, now).clone() }
+    }
+    (out, move at)
+}

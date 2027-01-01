@@ -1,0 +1,46 @@
+/// Opening and saving spreadsheets.
+namespace app
+
+/// The endings of files that open as spreadsheets.
+pub const BOOK_ENDS: [str; 6] = [".xlsx", ".xlsm", ".xltx", ".csv", ".tsv", ".ods"]
+
+pub fn is_book(path: str) -> bool { let p = path.lower(); for e in BOOK_ENDS { if p.ends_with(e) { return true } }; false }
+
+/// Days since the end of 1899, with the time of day as a part of one: how sheets count time.
+pub fn sheet_now() -> f64 needs { std.sys.Clock } {
+    let t = today()
+    calc.day_number(t.year, t.month, t.day) + (t.hour * 60i64 + t.minute).to_f64() / 1440.0
+}
+
+/// A spreadsheet from a file, with its formulas ready to work.
+pub fn open_book(path: str) -> Result<calc.Calc, str> needs { std.sys.Fs, std.sys.Clock } {
+    let data = std.sys.Fs.read(path) catch { _ => return .Err("$path can't be read") }
+    let now = sheet_now()
+    let low = path.lower()
+    if low.ends_with(".csv") || low.ends_with(".tsv") {
+        let t = formats.decode(data.view_of())
+        let o = xlsx.read_csv(t, leaf_name(path), calc.date_of(now).0)
+        return .Ok(calc.Calc.new(o.b, o.due, now))
+    }
+    if low.ends_with(".ods") { return match docx.read_ods(move data) { .Ok(rows) => .Ok(calc.Calc.new(xlsx.from_rows(rows, calc.date_of(now).0), [], now)), .Err(m) => .Err(m) } }
+    match xlsx.read(move data) { .Ok(o) => .Ok(calc.Calc.new(o.b, o.due, now)), .Err(m) => .Err(m) }
+}
+
+/// Writes a spreadsheet; a problem comes back in words.
+pub fn save_book(mut c: calc.Calc, path: str) -> Option<str> needs { std.sys.Fs } {
+    let low = path.lower()
+    let data = if low.ends_with(".csv") || low.ends_with(".tsv") || low.ends_with(".txt") { std.bytes.of_str(xlsx.write_csv(c.b, c.b.front, if low.ends_with(".csv") { "," } else { "\t" })) } else { xlsx.write(mut c.b) catch { _ => return .Some("The spreadsheet can't be written") } }
+    std.sys.Fs.write_atomic(path, data.view_of()) catch { _ => return .Some("$path can't be written") }
+    .None
+}
+
+/// `redline convert` for spreadsheets.
+priv fn convert_book(from: str, to: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let c = match open_book(from) { .Ok(c) => c, .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 } }
+    if save_book(mut c, to) is .Some(m) { std.sys.Stdio.eprintln(m); return 1u8 }
+    std.sys.Stdio.eprintln("Saved $to.")
+    0u8
+}
+
+/// A file's name without its folder and ending.
+priv fn leaf_name(path: str) -> str { let t = docx.leaf(path); let i = t.len(); while i > 0u64 && t.byte(i - 1u64) != 46u8 { i -= 1u64 }; if i < 2u64 { t } else { t[0u64..i - 1u64].clone() } }

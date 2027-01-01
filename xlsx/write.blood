@@ -1,0 +1,412 @@
+/// Writes Excel workbooks. A book that came from a file keeps what we don't know of it.
+namespace xlsx
+
+priv const HEAD: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+priv const MAIN: str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+priv const REL: str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+priv const TYPE: str = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+priv const DRAW: str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
+
+/// Functions newer than the format write a prefix before their name.
+priv const NEWER: str = " ACOT ACOTH AGGREGATE ARABIC ARRAYTOTEXT BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV BITAND BITLSHIFT BITOR BITRSHIFT BITXOR BYCOL BYROW CEILING.MATH CEILING.PRECISE CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT CHISQ.TEST CHOOSECOLS CHOOSEROWS COMBINA CONCAT CONFIDENCE.NORM CONFIDENCE.T COT COTH COVARIANCE.P COVARIANCE.S CSC CSCH DAYS DECIMAL DROP ENCODEURL ERF.PRECISE ERFC.PRECISE EXPAND EXPON.DIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST FILTER FLOOR.MATH FLOOR.PRECISE FORECAST.LINEAR FORMULATEXT GAMMA GAMMA.DIST GAMMA.INV GAMMALN.PRECISE GAUSS HSTACK HYPGEOM.DIST IFNA IFS ISFORMULA ISOMITTED ISOWEEKNUM LAMBDA LET LOGNORM.DIST LOGNORM.INV MAKEARRAY MAP MAXIFS MINIFS MODE.MULT MODE.SNGL MUNIT NEGBINOM.DIST NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV NUMBERVALUE PDURATION PERCENTILE.EXC PERCENTILE.INC PERCENTRANK.EXC PERCENTRANK.INC PERMUTATIONA PHI POISSON.DIST QUARTILE.EXC QUARTILE.INC RANDARRAY RANK.AVG RANK.EQ REDUCE RRI SCAN SEC SECH SEQUENCE SHEET SHEETS SKEW.P SORT SORTBY STDEV.P STDEV.S SWITCH T.DIST T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST TAKE TEXTAFTER TEXTBEFORE TEXTJOIN TEXTSPLIT TOCOL TOROW UNICHAR UNICODE UNIQUE VALUETOTEXT VAR.P VAR.S VSTACK WEIBULL.DIST WRAPCOLS WRAPROWS XLOOKUP XMATCH XOR Z.TEST "
+
+/// A formula as files write it.
+pub fn file_formula(t: str) -> str {
+    let out = ""
+    let (i, quoted): (u64, u8) = (0u64, 0u8)
+    let names = calc.lambda_names(t)
+    while i < t.len() {
+        let b = t.byte(i)
+        if quoted != 0u8 { if b == quoted { quoted = 0u8 }; out.push(t[i..i + 1u64 + more(t, i)]); i += 1u64 + more(t, i); continue }
+        if b == 34u8 || b == 39u8 { quoted = b; out.push(t[i..i + 1u64]); i += 1u64; continue }
+        if calc.is_letter(b) || b == 95u8 || b >= 128u8 {
+            let from = i
+            while i < t.len() && (calc.is_letter(t.byte(i)) || calc.is_digit(t.byte(i)) || t.byte(i) == 46u8 || t.byte(i) == 95u8 || t.byte(i) >= 128u8) { i += 1u64 }
+            let w = t[from..i].clone()
+            let u = w.upper()
+            if i < t.len() && t.byte(i) == 40u8 { if NEWER.contains(" $u ") { out.push("_xlfn."); if u == "FILTER" || u == "SORT" { out.push("_xlws.") } } } else { let low = w.lower(); for n in names { if n == low { out.push("_xlpm."); break } } }
+            out.push(w)
+            continue
+        }
+        if calc.is_digit(b) || b == 36u8 { let from = i; while i < t.len() && (calc.is_digit(t.byte(i)) || calc.is_letter(t.byte(i)) || t.byte(i) == 36u8 || t.byte(i) == 46u8) { i += 1u64 }; out.push(t[from..i]); continue }
+        out.push(t[i..i + 1u64])
+        i += 1u64
+    }
+    out
+}
+
+/// How many more bytes a letter has after its first.
+fn more(t: str, i: u64) -> u64 { let b = t.byte(i); if b < 192u8 { 0u64 } else if b < 224u8 { 1u64 } else if b < 240u8 { 2u64 } else { 3u64 } }
+
+/// The strings cells share, numbered as they come.
+struct Shared { at: Map<str, u64>, all: Vec<str>, uses: u64 }
+
+fn Shared.number(mut s: Shared, t: str) -> u64 { s.uses += 1u64; if s.at.lookup(t) is .Some(n) { return n }; let n = s.all.len(); s.at.insert(t.clone(), n); s.all.push(t.clone()); n }
+
+fn text_xml(t: str) -> str { let e = docx.esc(t); "<t xml:space=\"preserve\">$e</t>" }
+
+fn cell_xml(b: calc.Book, s: calc.Sheet, sheet: u32, r: u32, c: u32, x: calc.Cell, mut shared: Shared) -> str {
+    let at = calc.address(r, c)
+    let look = if x.look == 0u32 { "" } else { " s=\"${x.look}\"" }
+    let f = if x.formula.is_empty() { "" } else {
+        let spread = calc.spill_of(b, sheet, r, c)
+        let t = docx.esc(file_formula(x.formula))
+        if spread is .Some(a) { if !a.single() || calc.gives_list(x.formula) { "<f t=\"array\" ref=\"${if a.single() { "$at:$at" } else { Area_text(a) }}\">$t</f>" } else { "<f>$t</f>" } } else { "<f>$t</f>" }
+    }
+    let _ = s
+    match x.value {
+        .Empty => if f.is_empty() { "<c r=\"$at\"$look/>" } else { "<c r=\"$at\"$look>$f</c>" }
+        .Num(n) => "<c r=\"$at\"$look>$f<v>${docx.number_of(n)}</v></c>"
+        .Bool(v) => "<c r=\"$at\"$look t=\"b\">$f<v>${if v { 1u32 } else { 0u32 }}</v></c>"
+        .Bad(q) => "<c r=\"$at\"$look t=\"e\">$f<v>${if q is .Spill | .Circular { "#VALUE!" } else { q.text() }}</v></c>"
+        .Text(t) => if f.is_empty() { "<c r=\"$at\"$look t=\"s\"><v>${shared.number(t)}</v></c>" } else { "<c r=\"$at\"$look t=\"str\">$f<v>${docx.esc(t)}</v></c>" }
+        _ => "<c r=\"$at\"$look/>"
+    }
+}
+
+fn Area_text(a: calc.Area) -> str { a.text() }
+
+fn areas_text(all: Vec<calc.Area>) -> str { let t = ""; for a in all { if !t.is_empty() { t.push(" ") }; t.push(a.text()) }; t }
+
+fn number(v: f32) -> str { calc.number_text(calc.round_to(v.to_f64(), 4i64)) }
+
+fn put(mut out: std.bytes.Bytes, t: str) { out.push_str(t) }
+
+/// Every sheet's cells from top to bottom.
+fn rows_xml(b: calc.Book, n: u32, mut shared: Shared, mut out: std.bytes.Bytes) {
+    let s: view calc.Sheet = b.sheets[n.to_u64()]
+    let keys = s.cells.keys()
+    keys.sort()
+    let rows: Vec<u32> = []
+    for k in keys { let r = calc.unkey(k).0; if rows.is_empty() || rows[rows.len() - 1u64] != r { rows.push(r) } }
+    let more = false
+    for m in [s.heights.keys(), s.row_looks.keys(), s.hidden_rows.items(), s.sifted.items()] { for r in m { rows.push(r); more = true } }
+    if more { rows.sort(); let once: Vec<u32> = []; for r in rows { if once.is_empty() || once[once.len() - 1u64] != r { once.push(r) } }; rows = move once }
+    put(mut out, "<sheetData>")
+    let i: u64 = 0u64
+    for r in rows {
+        let extra = ""
+        if s.heights.lookup(r) is .Some(h) { extra.push(" ht=\"${number(h)}\" customHeight=\"1\"") }
+        if s.is_hidden(r) { extra.push(" hidden=\"1\"") }
+        if s.row_looks.lookup(r) is .Some(l) { extra.push(" s=\"$l\" customFormat=\"1\"") }
+        put(mut out, "<row r=\"${r + 1u32}\"$extra>")
+        while i < keys.len() && calc.unkey(keys[i]).0 == r { let (_, c) = calc.unkey(keys[i]); if s.cells.get_view(keys[i]) is .Some(x) { put(mut out, cell_xml(b, s, n, r, c, x, mut shared)) }; i += 1u64 }
+        put(mut out, "</row>")
+    }
+    put(mut out, "</sheetData>")
+}
+
+fn cols_xml(s: calc.Sheet) -> str {
+    let all: Vec<u32> = []
+    for m in [s.widths.keys(), s.col_looks.keys(), s.hidden_cols.items()] { for c in m { all.push(c) } }
+    if all.is_empty() { return "" }
+    all.sort()
+    let out = "<cols>"
+    let last: u32 = 0u32
+    for c in all {
+        if c + 1u32 == last { continue }
+        last = c + 1u32
+        let w = s.widths.lookup(c) ?? s.usual_w
+        out.push("<col min=\"$last\" max=\"$last\" width=\"${calc.number_text(letters_wide(w))}\"${if s.widths.contains(c) { " customWidth=\"1\"" } else { "" }}${if s.col_looks.lookup(c) is .Some(l) { " style=\"$l\"" } else { "" }}${if s.hidden_cols.contains(c) { " hidden=\"1\"" } else { "" }}/>")
+    }
+    "$out</cols>"
+}
+
+/// What a rule looks like when it holds.
+fn rule_look(r: calc.Rule) -> calc.Look { calc.Look { color: r.color, fill: r.fill, bold: r.bold } }
+
+fn rule_xml(r: calc.Rule, dxf: u64, order: u64) -> str {
+    if !r.raw.is_empty() { return r.raw.clone() }
+    let head = "priority=\"$order\"${if r.stop { " stopIfTrue=\"1\"" } else { "" }}"
+    let d = " dxfId=\"$dxf\""
+    let first = if r.areas.is_empty() { "A1" } else { calc.address(r.areas[0u64].r0, r.areas[0u64].c0) }
+    let op = match r.kind { "greater" => "greaterThan", "less" => "less" , "between" => "between", "not between" => "notBetween", "equal" => "equal", "not equal" => "notEqual", "at least" => "greaterThanOrEqual", "at most" => "lessThanOrEqual", _ => "" }
+    if !op.is_empty() { return "<cfRule type=\"cellIs\"$d $head operator=\"${if op == "less" { "lessThan" } else { op }}\"><formula>${docx.esc(file_formula(r.a))}</formula>${if r.b.is_empty() { "" } else { "<formula>${docx.esc(file_formula(r.b))}</formula>" }}</cfRule>" }
+    let q = docx.esc(r.a.replace("\"", "\"\"").clone())
+    let w = docx.esc(r.a)
+    match r.kind {
+        "text" => "<cfRule type=\"containsText\"$d $head operator=\"containsText\" text=\"$w\"><formula>NOT(ISERROR(SEARCH(\"$q\",$first)))</formula></cfRule>"
+        "not text" => "<cfRule type=\"notContainsText\"$d $head operator=\"notContains\" text=\"$w\"><formula>ISERROR(SEARCH(\"$q\",$first))</formula></cfRule>"
+        "begins" => "<cfRule type=\"beginsWith\"$d $head operator=\"beginsWith\" text=\"$w\"><formula>LEFT($first,LEN(\"$q\"))=\"$q\"</formula></cfRule>"
+        "ends" => "<cfRule type=\"endsWith\"$d $head operator=\"endsWith\" text=\"$w\"><formula>RIGHT($first,LEN(\"$q\"))=\"$q\"</formula></cfRule>"
+        "duplicate" => "<cfRule type=\"duplicateValues\"$d $head/>"
+        "unique" => "<cfRule type=\"uniqueValues\"$d $head/>"
+        "top" | "bottom" => "<cfRule type=\"top10\"$d $head${if r.percent { " percent=\"1\"" } else { "" }}${if r.kind == "bottom" { " bottom=\"1\"" } else { "" }} rank=\"${r.n}\"/>"
+        "above average" => "<cfRule type=\"aboveAverage\"$d $head/>"
+        "below average" => "<cfRule type=\"aboveAverage\"$d $head aboveAverage=\"0\"/>"
+        "blank" => "<cfRule type=\"containsBlanks\"$d $head><formula>LEN(TRIM($first))=0</formula></cfRule>"
+        "not blank" => "<cfRule type=\"notContainsBlanks\"$d $head><formula>LEN(TRIM($first))&gt;0</formula></cfRule>"
+        "error" => "<cfRule type=\"containsErrors\"$d $head><formula>ISERROR($first)</formula></cfRule>"
+        "scale" => { let mid = if r.mid == 0u32 { ("", "") } else { ("<cfvo type=\"percentile\" val=\"50\"/>", "<color rgb=\"FF${docx.hex(r.mid)}\"/>") }; "<cfRule type=\"colorScale\" $head><colorScale><cfvo type=\"min\"/>${mid.0}<cfvo type=\"max\"/><color rgb=\"FF${docx.hex(r.low)}\"/>${mid.1}<color rgb=\"FF${docx.hex(r.high)}\"/></colorScale></cfRule>" }
+        "bar" => "<cfRule type=\"dataBar\" $head><dataBar><cfvo type=\"min\"/><cfvo type=\"max\"/><color rgb=\"FF${docx.hex(r.high)}\"/></dataBar></cfRule>"
+        _ => "<cfRule type=\"expression\"$d $head><formula>${docx.esc(file_formula(r.a))}</formula></cfRule>"
+    }
+}
+
+fn limit_xml(l: calc.Limit) -> str {
+    let at = areas_text(l.areas)
+    if !l.raw.is_empty() { let was = docx.head_attr(l.raw, "sqref"); return l.raw.replace("sqref=\"$was\"", "sqref=\"$at\"").clone() }
+    let kind = if l.kind == "length" { "textLength" } else { l.kind.clone() }
+    "<dataValidation type=\"$kind\"${if l.op == "between" || l.kind == "list" || l.kind == "custom" { "" } else { " operator=\"${l.op}\"" }}${if l.soft { " errorStyle=\"warning\"" } else { "" }} allowBlank=\"1\" showInputMessage=\"1\" showErrorMessage=\"1\"${if l.title.is_empty() { "" } else { " errorTitle=\"${docx.esc(l.title)}\"" }}${if l.message.is_empty() { "" } else { " error=\"${docx.esc(l.message)}\"" }} sqref=\"$at\"><formula1>${docx.esc(file_formula(l.a))}</formula1>${if l.b.is_empty() { "" } else { "<formula2>${docx.esc(file_formula(l.b))}</formula2>" }}</dataValidation>"
+}
+
+/// The order the parts of a sheet stand in.
+priv const ORDER: [str; 39] = ["sheetPr", "dimension", "sheetViews", "sheetFormatPr", "cols", "sheetData", "sheetCalcPr", "sheetProtection", "protectedRanges", "scenarios", "autoFilter", "sortState", "dataConsolidate", "customSheetViews", "mergeCells", "phoneticPr", "conditionalFormatting", "dataValidations", "hyperlinks", "printOptions", "pageMargins", "pageSetup", "headerFooter", "rowBreaks", "colBreaks", "customProperties", "cellWatches", "ignoredErrors", "smartTags", "drawing", "legacyDrawing", "legacyDrawingHF", "picture", "oleObjects", "controls", "webPublishItems", "tableParts", "extLst", "AlternateContent"]
+
+fn rank(name: str) -> u64 { for i in 0..ORDER.len { if ORDER[i] == name { return i } }; 38u64 }
+
+/// Where a place on the sheet is: the cell, and how far into it.
+fn cell_at(s: calc.Sheet, x: f32, y: f32) -> (u32, f32, u32, f32) {
+    let (c, r, a, b): (u32, u32, f32, f32) = (0u32, 0u32, x, y)
+    while c < calc.COLS - 1u32 && a >= s.width(c) { a -= s.width(c); c += 1u32 }
+    while r < calc.ROWS - 1u32 && b >= s.height(r) { b -= s.height(r); r += 1u32 }
+    (c, std.num.max(a, 0.0), r, std.num.max(b, 0.0))
+}
+
+fn emu(v: f32) -> i64 { (v.to_f64() * 12700.0).to_i64() }
+
+fn anchor_xml(tag: str, p: (u32, f32, u32, f32)) -> str { "<xdr:$tag><xdr:col>${p.0}</xdr:col><xdr:colOff>${emu(p.1)}</xdr:colOff><xdr:row>${p.2}</xdr:row><xdr:rowOff>${emu(p.3)}</xdr:rowOff></xdr:$tag>" }
+
+/// Puts a chart's real places in for those of the small workbook it was made with.
+fn chart_xml(f: calc.Figure, c: doc.Chart, theme: Vec<u32>) -> str {
+    let t = doc.Theme.none()
+    let _ = theme
+    let out = docx.chart_part(doc.Chart { title: f.title.clone(), ..c.clone() }, t)
+    let rows = c.names.len()
+    for i in 0..f.values.len() {
+        let col = docx.column_name(i + 1u64)
+        if !f.values[i].0.is_empty() { out = out.replace("<c:f>Sheet1!${col}1</c:f>", "<c:f>${docx.esc(f.values[i].0)}</c:f>").clone() }
+        out = out.replace("<c:f>Sheet1!${col}2:$col${rows + 1u64}</c:f>", "<c:f>${docx.esc(f.values[i].1)}</c:f>").clone()
+    }
+    if !f.names.is_empty() { out = out.replace("<c:f>Sheet1!A2:A${rows + 1u64}</c:f>", "<c:f>${docx.esc(f.names)}</c:f>").clone() }
+    // No workbook lies inside: the numbers are in this one.
+    out.replace("<c:externalData r:id=\"rId1\"><c:autoUpdate val=\"0\"/></c:externalData>", "").clone()
+}
+
+/// Writes what is drawn on a sheet and gives the part's name.
+fn write_drawing(mut p: docx.Package, s: calc.Sheet, n: u64, theme: Vec<u32>) -> str fails { docx.Error } {
+    let name = "xl/drawings/redline$n.xml"
+    let out = "$HEAD<xdr:wsDr xmlns:xdr=\"$DRAW\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"$REL\" xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">"
+    let _ = p.z.remove(docx.rels_path(name))
+    for i in 0..s.figures.len() {
+        let f: view calc.Figure = s.figures[i]
+        let id = i + 2u64
+        out.push("<xdr:twoCellAnchor>${anchor_xml("from", cell_at(s, f.x, f.y))}${anchor_xml("to", cell_at(s, f.x + f.w, f.y + f.h))}")
+        if f.chart is .Some(c) {
+            let part = "xl/charts/redline${n}_$id.xml"
+            p.put(part, std.bytes.of_str(chart_xml(f, c, theme)))?
+            p.declare(part, "application/vnd.openxmlformats-officedocument.drawingml.chart+xml")?
+            let r = p.relate(name, "chart", part, false)?
+            out.push("<xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"$id\" name=\"Chart $id\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><c:chart r:id=\"$r\"/></a:graphicData></a:graphic></xdr:graphicFrame>")
+        } else {
+            let part = "xl/media/redline${n}_$id.${f.ending}"
+            p.put(part, f.photo.view_of())?
+            p.declare(part, match f.ending { "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif", "svg" => "image/svg+xml", _ => "image/${f.ending}" })?
+            let r = p.relate(name, "image", part, false)?
+            out.push("<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"$id\" name=\"Picture $id\"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed=\"$r\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x=\"${emu(f.x)}\" y=\"${emu(f.y)}\"/><a:ext cx=\"${emu(f.w)}\" cy=\"${emu(f.h)}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>")
+        }
+        out.push("<xdr:clientData/></xdr:twoCellAnchor>")
+    }
+    out.push("</xdr:wsDr>")
+    p.put(name, std.bytes.of_str(out))?
+    p.declare(name, "application/vnd.openxmlformats-officedocument.drawing+xml")?
+    name
+}
+
+/// Notes, and the old drawing Excel wants for showing them. Gives the name of that drawing.
+fn write_notes(mut p: docx.Package, s: calc.Sheet, part: str, n: u64) -> str fails { docx.Error } {
+    let who: Vec<str> = []
+    let (list, shapes) = ("", "")
+    let keys = s.notes.keys()
+    keys.sort()
+    for k in keys {
+        let .Some(note) = s.notes.get_view(k) else { continue }
+        let (r, c) = calc.unkey(k)
+        let at = who.len()
+        for i in 0..who.len() { if who[i] == note.0 { at = i } }
+        if at == who.len() { who.push(note.0.clone()) }
+        list.push("<comment ref=\"${calc.address(r, c)}\" authorId=\"$at\"><text><r>${text_xml(note.1)}</r></text></comment>")
+        shapes.push("<v:shape id=\"_x0000_s${1025u64 + n * 1024u64 + k % 1000u64}\" type=\"#_x0000_t202\" style=\"position:absolute;margin-left:60pt;margin-top:2pt;width:108pt;height:60pt;z-index:1;visibility:hidden\" fillcolor=\"#ffffe1\" o:insetmode=\"auto\"><v:fill color2=\"#ffffe1\"/><v:shadow on=\"t\" color=\"black\" obscured=\"t\"/><v:path o:connecttype=\"none\"/><v:textbox style=\"mso-direction-alt:auto\"/><x:ClientData ObjectType=\"Note\"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>${c + 1u32}, 15, $r, 2, ${c + 3u32}, 15, ${r + 4u32}, 1</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>$r</x:Row><x:Column>$c</x:Column></x:ClientData></v:shape>")
+    }
+    let authors = ""
+    for w in who { authors.push("<author>${docx.esc(w)}</author>") }
+    let name = "xl/redline_notes$n.xml"
+    p.put(name, std.bytes.of_str("$HEAD<comments xmlns=\"$MAIN\"><authors>$authors</authors><commentList>$list</commentList></comments>"))?
+    p.declare(name, "$TYPE.comments+xml")?
+    let _ = p.relate(part, "comments", name, false)?
+    let old = "xl/drawings/redline_notes$n.vml"
+    p.put(old, std.bytes.of_str("<xml xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:x=\"urn:schemas-microsoft-com:office:excel\"><o:shapelayout v:ext=\"edit\"><o:idmap v:ext=\"edit\" data=\"${n + 1u64}\"/></o:shapelayout><v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\"><v:stroke joinstyle=\"miter\"/><v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/></v:shapetype>$shapes</xml>"))?
+    let t = p.text("[Content_Types].xml")
+    if !t.contains("Extension=\"vml\"") { p.put("[Content_Types].xml", std.bytes.of_str(t.replace("</Types>", "<Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/></Types>")))? }
+    p.relate(part, "vmlDrawing", old, false)?
+}
+
+/// Takes the relations of some kinds out of a part's list.
+fn unrelate(mut p: docx.Package, part: str, kinds: [str]) fails { docx.Error } {
+    let path = docx.rels_path(part)
+    let t = p.text(path)
+    if t.is_empty() { return }
+    let now = t.clone()
+    for k in kids(docx.part_of(t, "Relationships")) { let kind = docx.leaf(docx.head_attr(k.1, "Type")); for w in kinds { if w == kind { now = now.replace(k.1, "").clone() } } }
+    if now != t { p.put(path, std.bytes.of_str(now))? }
+}
+
+fn write_sheet(b: calc.Book, n: u32, mut p: docx.Package, mut shared: Shared, dxfs: Vec<u64>, mut dxf: u64, mut tables: u64, theme: Vec<u32>) fails { docx.Error } {
+    let s: view calc.Sheet = b.sheets[n.to_u64()]
+    let part = s.part.clone()
+    let parts: Vec<(u64, str)> = []
+    let own = { let t: [str; 18] = ["dimension", "sheetViews", "sheetFormatPr", "cols", "sheetData", "mergeCells", "conditionalFormatting", "dataValidations", "hyperlinks", "pageMargins", "pageSetup", "tableParts", "sheetPr", "legacyDrawing", "drawing", "autoFilter", "", ""]; t }
+    let kept: Map<str, str> = Map.new()
+    for k in s.kept { let mine = false; for w in own { if w == k.0 { mine = true } }; if mine { kept.insert(k.0.clone(), k.1.clone()) } else { parts.push((rank(k.0), k.1.clone())) } }
+    // Sheet properties: the tab's color and whether pages are fitted.
+    let code = docx.head_attr(kept.lookup("sheetPr") ?? "", "codeName")
+    let pr = "${if s.tab == 0u32 { "" } else { "<tabColor rgb=\"FF${docx.hex(s.tab)}\"/>" }}${if s.fit > 0u32 { "<pageSetUpPr fitToPage=\"1\"/>" } else { "" }}"
+    if !pr.is_empty() || !code.is_empty() { parts.push((0u64, "<sheetPr${if code.is_empty() { "" } else { " codeName=\"${docx.esc(code)}\"" }}>$pr</sheetPr>")) }
+    parts.push((1u64, "<dimension ref=\"${if s.rows == 0u32 { "A1" } else { "A1:${calc.address(s.rows - 1u32, std.num.max(s.cols, 1u32) - 1u32)}" }}\"/>"))
+    let (fr, fc) = s.frozen
+    let pane = if fr == 0u32 && fc == 0u32 { "" } else { let at = if fr > 0u32 && fc > 0u32 { "bottomRight" } else if fr > 0u32 { "bottomLeft" } else { "topRight" }; "<pane${if fc > 0u32 { " xSplit=\"$fc\"" } else { "" }}${if fr > 0u32 { " ySplit=\"$fr\"" } else { "" }} topLeftCell=\"${calc.address(fr, fc)}\" activePane=\"$at\" state=\"frozen\"/><selection pane=\"$at\"/>" }
+    parts.push((2u64, "<sheetViews><sheetView${if s.no_lines { " showGridLines=\"0\"" } else { "" }}${if n == b.front { " tabSelected=\"1\"" } else { "" }} workbookViewId=\"0\">$pane</sheetView></sheetViews>"))
+    parts.push((3u64, "<sheetFormatPr${if s.usual_w == 48.0 { "" } else { " defaultColWidth=\"${calc.number_text(letters_wide(s.usual_w))}\"" }} defaultRowHeight=\"${number(s.usual_h)}\"${if s.usual_h == 15.0 { "" } else { " customHeight=\"1\"" }}/>"))
+    let cols = cols_xml(s)
+    if !cols.is_empty() { parts.push((4u64, move cols)) }
+    if s.filter is .Some(a) {
+        if s.sieves.is_empty() && kept.contains("autoFilter") { parts.push((10u64, kept.lookup("autoFilter") ?? "")) } else {
+            let t = "<autoFilter ref=\"${a.text()}\">"
+            for v in s.sieves { let blank = false; let f = ""; for w in v.keep { if w.is_empty() { blank = true } else { f.push("<filter val=\"${docx.esc(w)}\"/>") } }; t.push("<filterColumn colId=\"${v.col}\"><filters${if blank { " blank=\"1\"" } else { "" }}>$f</filters></filterColumn>") }
+            parts.push((10u64, "$t</autoFilter>"))
+        }
+    }
+    if !s.merges.is_empty() { let t = ""; for m in s.merges { t.push("<mergeCell ref=\"${m.text()}\"/>") }; parts.push((14u64, "<mergeCells count=\"${s.merges.len()}\">$t</mergeCells>")) }
+    for i in 0..s.rules.len() { let r: view calc.Rule = s.rules[i]; if r.areas.is_empty() { continue }; let d = if r.raw.is_empty() && r.kind != "scale" && r.kind != "bar" { dxf += 1u64; dxfs[dxf - 1u64] } else { 0u64 }; parts.push((16u64, "<conditionalFormatting sqref=\"${areas_text(r.areas)}\">${rule_xml(r, d, i + 1u64)}</conditionalFormatting>")) }
+    let limits = ""
+    let count: u64 = 0u64
+    for l in s.limits { if !l.areas.is_empty() { limits.push(limit_xml(l)); count += 1u64 } }
+    if count > 0u64 { parts.push((17u64, "<dataValidations count=\"$count\">$limits</dataValidations>")) }
+    unrelate(mut p, part, ["hyperlink", "table"])?
+    if s.links.len() > 0u64 {
+        let t = ""
+        for k in s.links.keys() { let (r, c) = calc.unkey(k); let to = s.links.lookup(k) ?? ""; if to.starts_with("#") { t.push("<hyperlink ref=\"${calc.address(r, c)}\" location=\"${docx.esc(to[1u64..to.len()])}\"/>") } else { t.push("<hyperlink ref=\"${calc.address(r, c)}\" r:id=\"${p.relate(part, "hyperlink", to, true)?}\"/>") } }
+        parts.push((18u64, "<hyperlinks>$t</hyperlinks>"))
+    }
+    let m: fn(i32) -> str = { v => calc.number_text(calc.round_to(v.to_f64() / 1440.0, 4i64)) }
+    let old = kept.lookup("pageMargins") ?? ""
+    parts.push((20u64, "<pageMargins left=\"${m(s.margins[0u64])}\" right=\"${m(s.margins[1u64])}\" top=\"${m(s.margins[2u64])}\" bottom=\"${m(s.margins[3u64])}\" header=\"${if old.is_empty() { "0.3" } else { docx.head_attr(old, "header") }}\" footer=\"${if old.is_empty() { "0.3" } else { docx.head_attr(old, "footer") }}\"/>"))
+    let size = match s.paper.0 { 11906i32 => "9", 16838i32 => "8", 8391i32 => "11", 15840i32 => "3", _ => if s.paper.1 == 20160i32 { "5" } else { "1" } }
+    parts.push((21u64, "<pageSetup paperSize=\"$size\"${if s.fit > 0u32 { " fitToWidth=\"${s.fit}\" fitToHeight=\"0\"" } else { "" }} orientation=\"${if s.wide { "landscape" } else { "portrait" }}\"/>"))
+    if s.redrawn {
+        unrelate(mut p, part, ["drawing"])?
+        if !s.figures.is_empty() { let d = write_drawing(mut p, s, n.to_u64(), theme)?; parts.push((29u64, "<drawing r:id=\"${p.relate(part, "drawing", d, false)?}\"/>")) }
+    } else if kept.contains("drawing") { parts.push((29u64, kept.lookup("drawing") ?? "")) }
+    if s.renoted {
+        unrelate(mut p, part, ["comments", "vmlDrawing"])?
+        if s.notes.len() > 0u64 { parts.push((30u64, "<legacyDrawing r:id=\"${write_notes(mut p, s, part, n.to_u64())?}\"/>")) }
+    } else if kept.contains("legacyDrawing") { parts.push((30u64, kept.lookup("legacyDrawing") ?? "")) }
+    let list = ""
+    let many: u64 = 0u64
+    for t in b.tables { if t.area.sheet == n {
+        tables += 1u64
+        many += 1u64
+        let name = "xl/tables/redline$tables.xml"
+        let cs = ""
+        for c in t.area.c0..t.area.c1 + 1u32 { let v = s.value(t.area.r0, c); let w = v.words().ok() ?? ""; cs.push("<tableColumn id=\"${c - t.area.c0 + 1u32}\" name=\"${docx.esc(if w.is_empty() { "Column${c - t.area.c0 + 1u32}" } else { w })}\"/>") }
+        let body = if t.totals { calc.Area { r1: t.area.r1 - 1u32, ..t.area } } else { t.area }
+        p.put(name, std.bytes.of_str("$HEAD<table xmlns=\"$MAIN\" id=\"$tables\" name=\"${docx.esc(t.name)}\" displayName=\"${docx.esc(t.name)}\" ref=\"${t.area.text()}\"${if t.totals { " totalsRowCount=\"1\"" } else { " totalsRowShown=\"0\"" }}><autoFilter ref=\"${body.text()}\"/><tableColumns count=\"${t.area.cols()}\">$cs</tableColumns><tableStyleInfo name=\"${docx.esc(t.style)}\" showFirstColumn=\"0\" showLastColumn=\"0\" showRowStripes=\"${if t.banded { 1u32 } else { 0u32 }}\" showColumnStripes=\"0\"/></table>"))?
+        p.declare(name, "$TYPE.table+xml")?
+        list.push("<tablePart r:id=\"${p.relate(part, "table", name, false)?}\"/>")
+    } }
+    if many > 0u64 { parts.push((36u64, "<tableParts count=\"$many\">$list</tableParts>")) }
+    // The element's own namespaces, so that what we keep still means something.
+    let root = ""
+    let was = p.text(part)
+    if (try was.find("<worksheet")).ok() is .Some(at) { let end = (try was[at..was.len()].find(">")).ok() ?? 0u64; root = was[at..at + end + 1u64].clone(); if root.ends_with("/>") { root = "" } }
+    if root.is_empty() { root = "<worksheet xmlns=\"$MAIN\" xmlns:r=\"$REL\">" }
+    if !root.contains("xmlns:r=") { root = root.replace("<worksheet", "<worksheet xmlns:r=\"$REL\"").clone() }
+    let out = std.bytes.Bytes.new()
+    put(mut out, "$HEAD$root")
+    let filled = false
+    for i in 0..39u64 { if i == 5u64 { rows_xml(b, n, mut shared, mut out); filled = true } else { for q in parts { if q.0 == i { put(mut out, q.1) } } } }
+    let _ = filled
+    put(mut out, "</worksheet>")
+    p.put(part, out.view_of())?
+    p.declare(part, "$TYPE.worksheet+xml")?
+}
+
+/// A workbook as an Excel file.
+pub fn write(mut b: calc.Book) -> Vec<u8> fails { docx.Error } {
+    let fresh = b.source.is_empty()
+    let p = docx.Package { z: if fresh { zip.Archive.new() } else { zip.Archive.from_bytes(b.source.view_of()) catch { _ => zip.Archive.new() } } }
+    if fresh {
+        p.put("[Content_Types].xml", std.bytes.of_str("$HEAD<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>"))?
+        let _ = p.relate("", "officeDocument", "xl/workbook.xml", false)?
+    }
+    let main = named(relations(p.z, ""), "officeDocument")
+    if main.is_empty() { main = "xl/workbook.xml" }
+    let old = p.text(main)
+    let rels = relations(p.z, main)
+    let theme = read_theme(part(p.z, named(rels, "theme")))
+    // Excel works the order of calculation out again.
+    let chain = named(rels, "calcChain")
+    if !chain.is_empty() { let _ = p.z.remove(chain); unrelate(mut p, main, ["calcChain"])?; let t = p.text("[Content_Types].xml"); for k in kids(docx.part_of(t, "Types")) { if docx.head_attr(k.1, "PartName") == "/$chain" { p.put("[Content_Types].xml", std.bytes.of_str(t.replace(k.1, "")))? } } }
+    // New sheets get parts of their own, and those dropped go.
+    let used: Set<str> = Set.new()
+    for s in b.sheets { let _ = used.insert(s.part.clone()) }
+    for s in mut b.sheets { if s.part.is_empty() { let n: u64 = 1u64; while used.contains("xl/worksheets/sheet$n.xml") || p.z.find("xl/worksheets/sheet$n.xml") is .Some(_) { n += 1u64 }; s.part = "xl/worksheets/sheet$n.xml"; let _ = used.insert(s.part.clone()) } }
+    for r in rels { if r.1 == "worksheet" && !used.contains(r.2) { let t = p.text(docx.rels_path(main)); for k in kids(docx.part_of(t, "Relationships")) { if docx.head_attr(k.1, "Id") == r.0 { p.put(docx.rels_path(main), std.bytes.of_str(t.replace(k.1, "")))? } }; let _ = p.z.remove(r.2); let _ = p.z.remove(docx.rels_path(r.2)); let t = p.text("[Content_Types].xml"); for k in kids(docx.part_of(t, "Types")) { if docx.head_attr(k.1, "PartName") == "/${r.2}" { p.put("[Content_Types].xml", std.bytes.of_str(t.replace(k.1, "")))? } } } }
+    let extras: Vec<calc.Look> = []
+    for s in b.sheets { for r in s.rules { if !r.areas.is_empty() && r.raw.is_empty() && r.kind != "scale" && r.kind != "bar" { extras.push(rule_look(r)) } } }
+    let style_part = named(rels, "styles")
+    if style_part.is_empty() { style_part = "xl/styles.xml" }
+    let (styles, dxfs) = write_styles(p.text(style_part), b, extras)
+    p.put(style_part, std.bytes.of_str(styles))?
+    p.declare(style_part, "$TYPE.styles+xml")?
+    let _ = if named(rels, "styles").is_empty() { p.relate(main, "styles", style_part, false)? } else { "" }
+    let shared = Shared { at: Map.new(), all: [], uses: 0u64 }
+    let (dxf, tables): (u64, u64) = (0u64, 0u64)
+    for n in 0..b.sheets.len() { write_sheet(b, n.to_u32(), mut p, mut shared, dxfs, mut dxf, mut tables, theme)? }
+    let strings = std.bytes.Bytes.new()
+    put(mut strings, "$HEAD<sst xmlns=\"$MAIN\" count=\"${shared.uses}\" uniqueCount=\"${shared.all.len()}\">")
+    for t in shared.all { if b.rich.get_view(t) is .Some(r) { put(mut strings, r) } else { put(mut strings, "<si>${text_xml(t)}</si>") } }
+    put(mut strings, "</sst>")
+    let string_part = named(rels, "sharedStrings")
+    if string_part.is_empty() { string_part = "xl/sharedStrings.xml"; let _ = p.relate(main, "sharedStrings", string_part, false)? }
+    p.put(string_part, strings.view_of())?
+    p.declare(string_part, "$TYPE.sharedStrings+xml")?
+    // The workbook part lists the sheets and names.
+    let now = relations(p.z, main)
+    let (sheets, names) = ("", "")
+    let id: u64 = 0u64
+    for s in b.sheets {
+        id += 1u64
+        let r = ""
+        for q in now { if q.2 == s.part { r = q.0.clone() } }
+        if r.is_empty() { r = p.relate(main, "worksheet", s.part, false)? }
+        sheets.push("<sheet name=\"${docx.esc(s.name)}\" sheetId=\"$id\"${if s.hidden { " state=\"hidden\"" } else { "" }} r:id=\"$r\"/>")
+    }
+    for o in b.others { id += 1u64; sheets.push(o.replace("sheetId=\"${docx.head_attr(o, "sheetId")}\"", "sheetId=\"$id\"")) }
+    for n in b.names { names.push("<definedName name=\"${docx.esc(n.name)}\"${if n.home is .Some(h) { " localSheetId=\"$h\"" } else { "" }}>${docx.esc(file_formula(n.text))}</definedName>") }
+    for i in 0..b.sheets.len() { if b.sheets[i].filter is .Some(a) { names.push("<definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"$i\" hidden=\"1\">${docx.esc(calc.sheet_mark(b.sheets[i].name))}$$${calc.letters(a.c0)}$$${a.r0 + 1u32}:$$${calc.letters(a.c1)}$$${a.r1 + 1u32}</definedName>") } }
+    for k in b.kept_names { if !k.contains("_FilterDatabase") { let at = docx.head_attr(k, "localSheetId"); if at.is_empty() || whole(at).to_u64() < b.sheets.len() { names.push(k) } } }
+    let list = if names.is_empty() { "" } else { "<definedNames>$names</definedNames>" }
+    let views = "<bookViews><workbookView activeTab=\"${b.front}\"/></bookViews>"
+    let out = if old.is_empty() { "$HEAD<workbook xmlns=\"$MAIN\" xmlns:r=\"$REL\">$views<sheets>$sheets</sheets>$list<calcPr calcId=\"191029\" fullCalcOnLoad=\"1\"/></workbook>" } else {
+        let root = { let at = (try old.find("<workbook")).ok() ?? 0u64; let end = (try old[at..old.len()].find(">")).ok() ?? 0u64; old[at..at + end + 1u64].clone() }
+        let t = "$HEAD$root"
+        let placed = false
+        for k in kids(docx.part_of(old, "workbook")) {
+            match k.0 {
+                "bookViews" => t.push(views)
+                "workbookPr" => t.push(k.1.replace(" date1904=\"1\"", "").replace(" date1904=\"true\"", ""))
+                "sheets" => { if !old.contains("<bookViews") { t.push(views) }; t.push("<sheets>$sheets</sheets>"); t.push(list); placed = true }
+                "definedNames" => {}
+                "calcPr" => t.push("<calcPr calcId=\"191029\" fullCalcOnLoad=\"1\"/>")
+                _ => t.push(k.1)
+            }
+        }
+        let _ = placed
+        "$t</workbook>"
+    }
+    p.put(main, std.bytes.of_str(out))?
+    if fresh { p.declare(main, "$TYPE.sheet.main+xml")? }
+    let bytes = p.z.to_bytes()
+    bytes
+}

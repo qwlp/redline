@@ -1,0 +1,334 @@
+/// Reads Excel workbooks. Parts we don't know are left in the file and written back with it.
+namespace xlsx
+
+/// What a file gives: the book, and the formulas it has no values for.
+pub struct Opened { pub b: calc.Book, pub due: Vec<(u32, u64)> }
+
+fn part(z: zip.Archive, name: str) -> str { let b = (try z.bytes(name, zip.Options.default())).ok() ?? return ""; b.to_str() catch { _ => "" } }
+
+/// The relations of a part: id, kind and target.
+fn relations(z: zip.Archive, of: str) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    let t = part(z, if of.is_empty() { "_rels/.rels" } else { docx.rels_path(of) })
+    for k in kids(docx.part_of(t, "Relationships")) {
+        let to = docx.head_attr(k.1, "Target")
+        if docx.head_attr(k.1, "TargetMode") != "External" { to = if to.starts_with("/") { to[1u64..to.len()].clone() } else { std.path.normalize(if docx.folder(of).is_empty() { to.clone() } else { "${docx.folder(of)}/$to" }) } }
+        let kind = docx.head_attr(k.1, "Type")
+        out.push((docx.head_attr(k.1, "Id"), docx.leaf(kind), move to))
+    }
+    out
+}
+
+fn named(rels: Vec<(str, str, str)>, kind: str) -> str { for r in rels { if r.1 == kind { return r.2.clone() } }; "" }
+
+fn by_id(rels: Vec<(str, str, str)>, id: str) -> str { for r in rels { if r.0 == id { return r.2.clone() } }; "" }
+
+/// The text of a shared string or a cell's own: its runs, without the small letters that help reading.
+fn words_in(raw: str) -> str {
+    let out = ""
+    for k in kids(raw) { if k.0 == "t" { out.push(docx.spaced(k.1)) } else if k.0 == "r" { for q in kids(k.1) { if q.0 == "t" { out.push(docx.spaced(q.1)) } } } }
+    unescaped(out)
+}
+
+/// `_x000D_` stands for a character XML can't hold.
+fn unescaped(t: str) -> str { if t.contains("_x000") { let a = t.replace("_x000D_", "").clone(); let b = a.replace("_x000A_", "\n").clone(); b.replace("_x0009_", "\t").clone() } else { t.clone() } }
+
+/// A formula as people write it: without the prefixes new functions have in files.
+pub fn plain_formula(t: str) -> str { let a = t.replace("_xlfn.", "").clone(); let b = a.replace("_xlws.", "").clone(); b.replace("_xlpm.", "").clone() }
+
+/// Points from a width counted in letters, and back.
+pub fn width_of(n: f64) -> f32 { (std.f64.trunc((256.0 * n + 18.0) / 256.0 * 7.0) * 0.75).to_f32() }
+
+pub fn letters_wide(w: f32) -> f64 { std.f64.round(w.to_f64() / 0.75 / 7.0 * 256.0) / 256.0 }
+
+/// Areas written one after another with spaces between.
+fn areas_in(t: str, sheet: u32) -> Vec<calc.Area> { let out: Vec<calc.Area> = []; for w in t.split(" ") { if calc.read_area(w, sheet) is .Some(a) { out.push(a) } }; out }
+
+pub fn read(move data: Vec<u8>) -> Result<Opened, str> {
+    let z = zip.Archive.from_bytes(data.view_of()) catch { _ => return .Err("This isn't an Excel workbook, or it is damaged") }
+    let main = named(relations(z, ""), "officeDocument")
+    if main.is_empty() { main = "xl/workbook.xml" }
+    let t = part(z, main)
+    if t.is_empty() { return .Err("This isn't an Excel workbook, or it is damaged") }
+    if z.find("xl/workbook.bin") is .Some(_) { return .Err("Binary workbooks (.xlsb) can't be opened: save it as .xlsx first") }
+    let rels = relations(z, main)
+    let theme = read_theme(part(z, named(rels, "theme")))
+    let styles = read_styles(part(z, named(rels, "styles")), theme)
+    let old_days = docx.head_attr(docx.part_of(t, "workbookPr"), "date1904")
+    let days: f64 = if old_days == "1" || old_days == "true" { 1462.0 } else { 0.0 }
+    let strings: Vec<str> = []
+    let rich: Map<str, str> = Map.new()
+    let shared = part(z, named(rels, "sharedStrings"))
+    if !shared.is_empty() { for k in kids(docx.part_of(shared, "sst")) { if k.0 == "si" { let w = words_in(k.1); if k.1.contains("<r>") { rich.insert(w.clone(), k.1.clone()) }; strings.push(move w) } } }
+    let b = calc.Book.new()
+    b.sheets = []
+    b.looks = styles.looks.clone()
+    b.font = styles.font.clone()
+    b.size = styles.size
+    b.rich = move rich
+    let due: Vec<(u32, u64)> = []
+    for k in kids(docx.part_of(t, "sheets")) {
+        if k.0 != "sheet" { continue }
+        let s = calc.Sheet.new(docx.head_attr(k.1, "name"))
+        s.part = by_id(rels, docx.head_attr(k.1, "r:id"))
+        s.hidden = docx.head_attr(k.1, "state").contains("idden")
+        let n = b.sheets.len().to_u32()
+        let raw = part(z, s.part)
+        // Sheets that only hold a chart or macros are kept in the file but not shown.
+        if raw.is_empty() || docx.part_of(raw, "sheetData").is_empty() && !raw.contains("sheetData") { b.others.push(k.1.clone()); continue }
+        read_sheet(z, raw, n, strings, styles, days, mut s, mut b.tables, mut due)
+        b.sheets.push(move s)
+    }
+    if b.sheets.is_empty() { return .Err("This workbook has no sheets that can be shown") }
+    for k in kids(docx.part_of(t, "definedNames")) {
+        let name = docx.head_attr(k.1, "name")
+        let at = docx.head_attr(k.1, "localSheetId")
+        if name.starts_with("_xlnm.") || docx.head_attr(k.1, "hidden") == "1" { b.kept_names.push(k.1.clone()); continue }
+        b.names.push(calc.Name { name, text: plain_formula(docx.text_in(k.1)), home: if at.is_empty() { .None } else { .Some(whole(at)) }, expr: .Missing })
+    }
+    let front = whole(docx.head_attr(docx.part_of(t, "workbookView"), "activeTab"))
+    b.front = std.num.min(front, b.sheets.len().to_u32() - 1u32)
+    while b.sheets[b.front.to_u64()].hidden && b.front.to_u64() + 1u64 < b.sheets.len() { b.front += 1u32 }
+    b.source = move data
+    .Ok(Opened { b: move b, due: move due })
+}
+
+fn read_sheet(z: zip.Archive, raw: str, n: u32, strings: Vec<str>, styles: Styles, days: f64, mut s: calc.Sheet, mut tables: Vec<calc.Table>, mut due: Vec<(u32, u64)>) {
+    let rels = relations(z, s.part)
+    let shared: Map<str, (u32, u32, str)> = Map.new()
+    let c = docx.Cursor.open(std.bytes.of_str(raw))
+    let inside = false
+    let row: u32 = 0u32
+    let col: u32 = 0u32
+    loop {
+        if !((try c.next()).ok() ?? false) { break }
+        let kind = c.kind()
+        if !(kind is .StartTag | .EmptyTag) { continue }
+        let name = c.name()
+        if !inside { if name == "worksheet" { inside = true }; continue }
+        match name {
+            "sheetData" => {}
+            "row" => {
+                let r = whole(c.attr("r") ?? "")
+                row = if r > 0u32 { r - 1u32 } else { row + 1u32 }
+                col = 0u32
+                if row >= calc.ROWS { break }
+                if c.attr("ht") is .Some(h) { let v = real(h).to_f32(); if v > 0.0 { s.heights.insert(row, v) } }
+                if c.attr("hidden") is .Some(h) { if h == "1" || h == "true" { let _ = s.hidden_rows.insert(row) } }
+                if c.attr("customFormat") is .Some(_) { s.row_looks.insert(row, look_at(c.attr("s"), styles)) }
+            }
+            "c" => {
+                let empty = kind is .EmptyTag
+                if c.attr("r") is .Some(a) { if calc.read_corner(a) is .Some(k) { col = k.c ?? col; row = k.r ?? row } }
+                if col >= calc.COLS { continue }
+                let cell = calc.Cell { look: look_at(c.attr("s"), styles) }
+                let how = c.attr("t") ?? "n"
+                if !empty { read_cell(mut c, how, strings, n, (row, col), mut shared, mut cell, mut due) }
+                if days != 0.0 { if cell.value is .Num(v) { if calc.is_date(styles.looks[cell.look.to_u64()].format) { cell.value = .Num(v + days) } } }
+                if cell.look != 0u32 || !(cell.value is .Empty) || !cell.formula.is_empty() { s.put(row, col, move cell) }
+                col += 1u32
+            }
+            "cols" => {
+                let all = (try c.element()).ok() ?? ""
+                for k in kids(all) {
+                    let (a, b) = (whole(docx.head_attr(k.1, "min")), whole(docx.head_attr(k.1, "max")))
+                    if a == 0u32 { continue }
+                    let w = docx.head_attr(k.1, "width")
+                    let st = docx.head_attr(k.1, "style")
+                    let hide = docx.head_attr(k.1, "hidden") == "1" || docx.head_attr(k.1, "hidden") == "true"
+                    // A width for all the rest of the sheet is its usual one.
+                    if b - a > 2000u32 && !w.is_empty() && !hide { s.usual_w = width_of(real(w)) }
+                    for i in a - 1u32..std.num.min(b, if b - a > 2000u32 { a + 255u32 } else { calc.COLS }) { if !w.is_empty() { s.widths.insert(i, width_of(real(w))) }; if hide { let _ = s.hidden_cols.insert(i) }; if !st.is_empty() && st != "0" { s.col_looks.insert(i, look_at(.Some(st.clone()), styles)) } }
+                }
+            }
+            "sheetFormatPr" => {
+                let (h, w) = (c.attr("defaultRowHeight") ?? "", c.attr("defaultColWidth") ?? "")
+                if real(h) > 0.0 { s.usual_h = real(h).to_f32() }
+                if real(w) > 0.0 { s.usual_w = width_of(real(w)) }
+                let _ = (try c.element()).ok()
+            }
+            "sheetPr" => { let t = (try c.element()).ok() ?? ""; s.tab = read_color(docx.part_of(t, "tabColor"), styles.theme); s.kept.push((name, move t)) }
+            "dimension" => { let _ = (try c.element()).ok() }
+            "sheetViews" => {
+                let t = (try c.element()).ok() ?? ""
+                s.no_lines = docx.head_attr(docx.part_of(t, "sheetView"), "showGridLines") == "0"
+                let p = docx.part_of(t, "pane")
+                if docx.head_attr(p, "state").starts_with("frozen") { s.frozen = (whole(docx.head_attr(p, "ySplit")), whole(docx.head_attr(p, "xSplit"))) }
+            }
+            "mergeCells" => { let t = (try c.element()).ok() ?? ""; for k in kids(t) { if calc.read_area(docx.head_attr(k.1, "ref"), n) is .Some(a) { s.merges.push(a) } } }
+            "autoFilter" => {
+                let t = (try c.element()).ok() ?? ""
+                s.filter = calc.read_area(docx.head_attr(t, "ref"), n)
+                let plain = true
+                for k in kids(t) { if k.0 == "filterColumn" { let keep: Vec<str> = []; let f = docx.part_of(k.1, "filters"); if f.is_empty() { plain = false }; for q in kids(f) { if q.0 == "filter" { keep.push(docx.head_attr(q.1, "val")) } }; if docx.head_attr(f, "blank") == "1" { keep.push("") }; s.sieves.push(calc.Sieve { col: whole(docx.head_attr(k.1, "colId")), keep: move keep }) } }
+                if !plain { s.sieves.clear(); s.kept.push((name, t.clone())) }
+                if s.filter is .Some(a) { if !s.sieves.is_empty() { for r in a.r0 + 1u32..a.r1 + 1u32 { if s.hidden_rows.remove(r) { let _ = s.sifted.insert(r) } } } }
+            }
+            "conditionalFormatting" => { let t = (try c.element()).ok() ?? ""; let areas = areas_in(docx.head_attr(t, "sqref"), n); for k in kids(t) { if k.0 == "cfRule" { s.rules.push(read_rule(k.1, areas, styles)) } } }
+            "dataValidations" => {
+                let t = (try c.element()).ok() ?? ""
+                for k in kids(t) {
+                    let kind = docx.head_attr(k.1, "type")
+                    let op = docx.head_attr(k.1, "operator")
+                    let a = plain_formula(docx.text_in(docx.part_of(k.1, "formula1")))
+                    s.limits.push(calc.Limit { areas: areas_in(docx.head_attr(k.1, "sqref"), n), kind: match kind { "textLength" => "length", "" | "none" => "any", _ => kind.clone() }, op: if op.is_empty() { "between" } else { op.clone() }, a, b: plain_formula(docx.text_in(docx.part_of(k.1, "formula2"))), title: docx.head_attr(k.1, "errorTitle"), message: docx.head_attr(k.1, "error"), soft: !docx.head_attr(k.1, "errorStyle").is_empty(), raw: k.1.clone() })
+                }
+            }
+            "hyperlinks" => { let t = (try c.element()).ok() ?? ""; for k in kids(t) { if calc.read_area(docx.head_attr(k.1, "ref"), n) is .Some(a) { let id = docx.head_attr(k.1, "r:id"); let to = if id.is_empty() { "#${docx.head_attr(k.1, "location")}" } else { by_id(rels, id) }; s.links.insert(calc.key(a.r0, a.c0), move to) } } }
+            "pageMargins" => { let m = [real(c.attr("left") ?? ""), real(c.attr("right") ?? ""), real(c.attr("top") ?? ""), real(c.attr("bottom") ?? "")]; for i in 0..4u64 { s.margins[i] = std.f64.clamp(m[i] * 1440.0, 0.0, 8000.0).to_i32() }; let t = (try c.element()).ok() ?? ""; s.kept.push((name, move t)) }
+            "pageSetup" => {
+                s.wide = (c.attr("orientation") ?? "") == "landscape"
+                s.paper = match c.attr("paperSize") ?? "" { "9" => (11906i32, 16838i32), "8" => (16838i32, 23811i32), "5" => (12240i32, 20160i32), "11" => (8391i32, 11906i32), "3" => (15840i32, 24480i32), _ => (12240i32, 15840i32) }
+                if raw.contains("fitToPage=\"1\"") { s.fit = whole(c.attr("fitToWidth") ?? "1") }
+                let t = (try c.element()).ok() ?? ""
+                s.kept.push((name, move t))
+            }
+            "drawing" => { let id = c.attr("id") ?? ""; let t = (try c.element()).ok() ?? ""; read_drawing(z, by_id(rels, id), styles, mut s); s.kept.push((name, move t)) }
+            "tableParts" => {
+                let _ = (try c.element()).ok()
+                for r in rels { if r.1 == "table" {
+                    let t = docx.part_of(part(z, r.2), "table")
+                    if calc.read_area(docx.head_attr(t, "ref"), n) is .Some(a) {
+                        let st = docx.part_of(t, "tableStyleInfo")
+                        let name = docx.head_attr(t, "displayName")
+                        tables.push(calc.Table { name: if name.is_empty() { docx.head_attr(t, "name") } else { move name }, area: a, totals: whole(docx.head_attr(t, "totalsRowCount")) > 0u32, style: docx.head_attr(st, "name"), banded: docx.head_attr(st, "showRowStripes") != "0" })
+                    }
+                } }
+            }
+            _ => { let t = (try c.element()).ok() ?? ""; if !t.is_empty() { s.kept.push((name, move t)) } }
+        }
+    }
+    let notes = part(z, named(rels, "comments"))
+    if !notes.is_empty() {
+        let who: Vec<str> = []
+        for k in kids(docx.part_of(notes, "authors")) { who.push(docx.text_in(k.1)) }
+        for k in kids(docx.part_of(notes, "commentList")) { if calc.read_corner(docx.head_attr(k.1, "ref")) is .Some(a) { let i = whole(docx.head_attr(k.1, "authorId")).to_u64(); s.notes.insert(calc.key(a.r ?? 0u32, a.c ?? 0u32), (if i < who.len() { who[i].clone() } else { "" }, words_in(docx.part_of(k.1, "text")))) } }
+    }
+}
+
+fn look_at(t: Option<str>, styles: Styles) -> u32 { let n = whole(t ?? ""); if n.to_u64() < styles.looks.len() { n } else { 0u32 } }
+
+/// What is in a cell, up to its end.
+fn read_cell(mut c: docx.Cursor, how: str, strings: Vec<str>, sheet: u32, at: (u32, u32), mut shared: Map<str, (u32, u32, str)>, mut cell: calc.Cell, mut due: Vec<(u32, u64)>) {
+    let value = ""
+    let has = false
+    loop {
+        if !((try c.next()).ok() ?? false) { break }
+        if c.kind() is .EndTag { if c.name() == "c" { break }; continue }
+        if !(c.kind() is .StartTag | .EmptyTag) { continue }
+        match c.name() {
+            "v" => { if c.kind() is .StartTag { value = docx.spaced((try c.element()).ok() ?? ""); has = true } }
+            "f" => {
+                let (kind, si, own) = (c.attr("t") ?? "", c.attr("si") ?? "", c.attr("ref") ?? "")
+                let t = if c.kind() is .StartTag { plain_formula(docx.spaced((try c.element()).ok() ?? "")) } else { "" }
+                if kind == "shared" {
+                    if t.is_empty() { if shared.lookup(si) is .Some(m) { t = calc.shifted(m.2, "", .Copied { down: at.0.to_i64() - m.0.to_i64(), across: at.1.to_i64() - m.1.to_i64() }) } } else { shared.insert(si, (at.0, at.1, t.clone())) }
+                }
+                cell.single = kind != "array"
+                if kind == "array" && !own.is_empty() { cell.single = calc.read_corner(own) is .Some(_) }
+                cell.formula = move t
+            }
+            "is" => { let t = (try c.element()).ok() ?? ""; cell.value = .Text(words_in(t)) }
+            _ => if c.kind() is .StartTag { let _ = (try c.element()).ok() }
+        }
+    }
+    if has {
+        cell.value = match how {
+            "s" => { let i = whole(value).to_u64(); if i < strings.len() { .Text(strings[i].clone()) } else { .Empty } }
+            "b" => .Bool(value.trim() == "1" || value.trim() == "true")
+            "e" => .Bad(calc.fault_of(value) ?? .Value)
+            "str" => .Text(unescaped(value))
+            "d" => calc.typed(value.replace("T", " ").clone(), 2026i64).0
+            _ => if (try std.num.parse_f64(value.trim())).ok() is .Some(n) { .Num(n) } else { .Empty }
+        }
+    } else if !cell.formula.is_empty() { due.push((sheet, calc.key(at.0, at.1))) }
+}
+
+fn read_rule(raw: str, areas: Vec<calc.Area>, styles: Styles) -> calc.Rule {
+    let kind = docx.head_attr(raw, "type")
+    let fs: Vec<str> = []
+    for k in kids(raw) { if k.0 == "formula" { fs.push(plain_formula(docx.text_in(k.1))) } }
+    let r = calc.Rule { areas: areas.clone(), kind: "", raw: raw.clone(), stop: docx.head_attr(raw, "stopIfTrue") == "1", order: whole(docx.head_attr(raw, "priority")) }
+    if !fs.is_empty() { r.a = fs[0u64].clone() }
+    if fs.len() > 1u64 { r.b = fs[1u64].clone() }
+    let d = docx.head_attr(raw, "dxfId")
+    if !d.is_empty() { let i = whole(d).to_u64(); if i < styles.extras.len() { let l: view calc.Look = styles.extras[i]; r.color = l.color; r.fill = l.fill; r.bold = l.bold } }
+    r.n = if docx.head_attr(raw, "rank").is_empty() { 10u32 } else { whole(docx.head_attr(raw, "rank")) }
+    r.percent = docx.head_attr(raw, "percent") == "1"
+    r.kind = match kind {
+        "cellIs" => match docx.head_attr(raw, "operator") { "greaterThan" => "greater", "lessThan" => "less", "between" => "between", "notBetween" => "not between", "equal" => "equal", "notEqual" => "not equal", "greaterThanOrEqual" => "at least", "lessThanOrEqual" => "at most", _ => "" }
+        "containsText" => { r.a = docx.head_attr(raw, "text"); "text" }
+        "notContainsText" => { r.a = docx.head_attr(raw, "text"); "not text" }
+        "beginsWith" => { r.a = docx.head_attr(raw, "text"); "begins" }
+        "endsWith" => { r.a = docx.head_attr(raw, "text"); "ends" }
+        "duplicateValues" => "duplicate"
+        "uniqueValues" => "unique"
+        "top10" => if docx.head_attr(raw, "bottom") == "1" { "bottom" } else { "top" }
+        "aboveAverage" => if docx.head_attr(raw, "aboveAverage") == "0" { "below average" } else { "above average" }
+        "expression" => "formula"
+        "containsBlanks" => "blank"
+        "notContainsBlanks" => "not blank"
+        "containsErrors" => "error"
+        "dataBar" => { r.high = read_color(docx.part_of(raw, "color"), styles.theme); "bar" }
+        "colorScale" => { let cs: Vec<u32> = []; for k in kids(docx.part_of(raw, "colorScale")) { if k.0 == "color" { cs.push(read_color(k.1, styles.theme)) } }; if cs.len() < 2u64 { "" } else { r.low = cs[0u64]; r.high = cs[cs.len() - 1u64]; r.mid = if cs.len() > 2u64 { cs[1u64] } else { 0u32 }; "scale" } }
+        _ => ""
+    }
+    r
+}
+
+/// Charts and pictures over the cells. Anything else stays in the file unseen.
+fn read_drawing(z: zip.Archive, name: str, styles: Styles, mut s: calc.Sheet) {
+    let t = part(z, name)
+    if t.is_empty() { return }
+    let rels = relations(z, name)
+    for k in kids(docx.part_of(t, "xdr:wsDr")) {
+        if k.0 != "twoCellAnchor" && k.0 != "oneCellAnchor" && k.0 != "absoluteAnchor" { continue }
+        let (x, y) = if k.0 == "absoluteAnchor" { let p = docx.part_of(k.1, "xdr:pos"); ((real(docx.head_attr(p, "x")) / 12700.0).to_f32(), (real(docx.head_attr(p, "y")) / 12700.0).to_f32()) } else { corner_at(s, docx.part_of(k.1, "xdr:from")) }
+        let (w, h) = if k.0 == "twoCellAnchor" { let (p, q) = corner_at(s, docx.part_of(k.1, "xdr:to")); (p - x, q - y) } else { let e = docx.part_of(k.1, "xdr:ext"); ((real(docx.head_attr(e, "cx")) / 12700.0).to_f32(), (real(docx.head_attr(e, "cy")) / 12700.0).to_f32()) }
+        let f = calc.Figure { x, y, w: std.num.max(w, 4.0), h: std.num.max(h, 4.0), values: [], photo: [] }
+        let chart = docx.part_of(k.1, "c:chart")
+        if !chart.is_empty() {
+            let raw = part(z, by_id(rels, docx.head_attr(chart, "r:id")))
+            let c = docx.read_chart(raw) ?? continue
+            f.title = c.title.clone()
+            f.chart = .Some(c)
+            read_sources(raw, mut f)
+            s.figures.push(move f)
+            continue
+        }
+        let id = docx.head_attr(docx.part_of(k.1, "a:blip"), "r:embed")
+        if id.is_empty() { s.odd_figures = true; continue }
+        let to = by_id(rels, id)
+        f.photo = (try z.bytes(to, zip.Options.default())).ok() ?? []
+        f.ending = docx.suffix(to)
+        if !f.photo.is_empty() { s.figures.push(move f) }
+    }
+    let _ = styles
+}
+
+/// Where a chart's numbers come from.
+fn read_sources(raw: str, mut f: calc.Figure) {
+    let rest = raw.clone()
+    loop {
+        let ser = docx.part_of(rest, "c:ser")
+        if ser.is_empty() { break }
+        let cat = docx.part_of(docx.part_of(ser, "c:cat"), "c:f")
+        if cat.is_empty() { cat = docx.part_of(docx.part_of(ser, "c:xVal"), "c:f") }
+        let val = docx.part_of(docx.part_of(ser, "c:val"), "c:f")
+        if val.is_empty() { val = docx.part_of(docx.part_of(ser, "c:yVal"), "c:f") }
+        if f.names.is_empty() { f.names = docx.text_in(cat) }
+        f.values.push((docx.text_in(docx.part_of(docx.part_of(ser, "c:tx"), "c:f")), docx.text_in(val)))
+        let at = (try rest.find(ser)).ok() ?? break
+        rest = rest[at + ser.len()..rest.len()].clone()
+    }
+}
+
+/// A place given by a cell and how far into it, in points.
+fn corner_at(s: calc.Sheet, raw: str) -> (f32, f32) {
+    let get: fn(str, str) -> f64 = { raw, tag => real(docx.text_in(docx.part_of(raw, tag))) }
+    let (c, r) = (get(raw, "xdr:col"), get(raw, "xdr:row"))
+    let (x, y): (f32, f32) = (0.0, 0.0)
+    for i in 0..std.f64.clamp(c, 0.0, 16383.0).to_u32() { x += s.width(i) }
+    for i in 0..std.f64.clamp(r, 0.0, 100000.0).to_u32() { y += s.height(i) }
+    (x + (get(raw, "xdr:colOff") / 12700.0).to_f32(), y + (get(raw, "xdr:rowOff") / 12700.0).to_f32())
+}
