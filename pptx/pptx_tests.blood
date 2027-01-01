@@ -115,3 +115,25 @@ test "a shape's run of colors is read, kept and written to a document" {
     }
     assert found
 }
+
+test "a presentation read on all cores is the same as on one" {
+    provide { std.tasks.PoolTasks } {
+        let d = blank() catch { _ => { assert false; return } }
+        let b = write(mut d) catch { _ => { assert false; return } }
+        let one = read(b.clone()) catch { _ => { assert false; return } }
+        let all = read_wide(b.clone()) catch { _ => { assert false; return } }
+        assert one.slides.len() == all.slides.len() && one.slides.len() > 1u64
+        assert one.objects.len() == all.objects.len() && one.origins.len() == all.origins.len()
+        for i in 1..one.objects.len() { assert one.objects[i].name == all.objects[i].name && one.objects[i].raw == all.objects[i].raw }
+        let (x, y) = (write(mut one) catch { _ => { assert false; return } }, write(mut all) catch { _ => { assert false; return } })
+        assert x == y
+    }
+}
+
+test "numbers left open are settled through the whole document" {
+    let w = Whole { bytes: [], d: Deck.over(docx.Package { z: zip.Archive.new() }, (0i64, 0i64)), wants: [], made: [], count: 0u64, stances: [], theme: "", lists: Lists { known: Map.new() }, links: "", given: Map.new(), ids: 0u64, shapes: 0u64, z: 0u64, origins: [] }
+    let one: fn(str) -> Drawn = { t => Drawn { body: "${later("r", 0u64)} ${later("n", 1u64)} $t ${later("z", 2u64)} ${later("h", 1u64)}", links: ["ppt/media/a.png"], lists: [(0u64, "x"), (1u64, "y")], origins: [], shapes: 1u64, z: 2u64 } }
+    std.r#test.assert_eq("first", w.settle(one("é")), "rS1 2 é 2 1024")
+    // The same picture and plain list again, but the list that counts starts anew.
+    std.r#test.assert_eq("second", w.settle(one("")), "rS1 3  4 3072")
+}

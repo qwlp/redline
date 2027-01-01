@@ -553,7 +553,7 @@ priv fn launch(args: Vec<str>) -> bool needs { std.sys.Host } {
 }
 
 /// Runs a command about the open documents. The main loop calls it, as it has the files.
-pub fn State.desk_command(mut s: State, id: str, a: engine.Args) -> Result<str, str> needs { std.sys.Host } {
+pub fn State.desk_command(mut s: State, id: str, a: engine.Args) -> Result<str, str> needs { std.sys.Host, std.tasks.Tasks } {
     let no = if a.has("no") { a.int("no", 0i32).to_u32() } else { s.no }
     match id {
         "file.timeline" => return s.time_travel(a)

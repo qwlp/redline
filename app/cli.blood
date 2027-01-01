@@ -15,7 +15,7 @@ pub fn parse_call(line: str) -> (str, engine.Args) {
 }
 
 /// `run IN OUT "id name=value;name=value"...`: applies commands in order and saves the result.
-priv fn run_commands(args: Vec<str>) -> u8 needs { std.sys.Host } {
+priv fn run_commands(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let d = match open_file(args[1u64]) { .Ok(d) => d, .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 } }
     let Loaded { book, faces, found, .. } = load_fonts(d)
     let known = move found

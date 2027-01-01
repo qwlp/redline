@@ -51,7 +51,7 @@ pub fn spare_versions(names: Vec<str>) -> Vec<str> {
 }
 
 /// Opens the line, or goes to a place on it.
-pub fn State.time_travel(mut s: State, a: engine.Args) -> Result<str, str> needs { std.sys.Host } {
+pub fn State.time_travel(mut s: State, a: engine.Args) -> Result<str, str> needs { std.sys.Host, std.tasks.Tasks } {
     if s.past.on && !a.has("at") { s.leave_past(); return .Ok("") }
     if !s.past.on {
         if s.e.path.is_empty() { return .Err("Save it first. Every save keeps the version before it") }

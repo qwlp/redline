@@ -46,7 +46,7 @@ priv fn State.change_places(mut s: State, move t: Shelved) -> Shelved {
 }
 
 /// Reads a version and puts it in front.
-priv fn State.show_then(mut s: State, path: str) -> Result<str, str> needs { std.sys.Host } {
+priv fn State.show_then(mut s: State, path: str) -> Result<str, str> needs { std.sys.Host, std.tasks.Tasks } {
     let t = Shelved { e: engine.Editor.new(doc.Document.new(), font.Book.new(), layout.Faces.new()), cells: Cells.new(), scroll: s.scroll, zoom: s.zoom, pan: 0.0, pics: Map.new(), looks: Map.new(), drawable: [], no: s.no, mark: 0u64 }
     if s.cells.on {
         let c = match open_sheet(path) { .Ok(c) => move c, .Err(m) => return .Err(m) }
@@ -82,7 +82,7 @@ pub fn State.present_again(mut s: State) {
 }
 
 /// Goes to a place on the line: a version, or now.
-pub fn State.visit_then(mut s: State, at: u64) -> Result<str, str> needs { std.sys.Host } {
+pub fn State.visit_then(mut s: State, at: u64) -> Result<str, str> needs { std.sys.Host, std.tasks.Tasks } {
     let slide = if s.cells.on { 0u64 } else { s.e.slide_here() }
     s.past.count = 0u64
     if at >= s.past.all.len() { s.present_again(); if !s.cells.on { s.to_page(std.num.min(slide, s.page_count() - 1u64)) }; return .Ok("") }

@@ -46,11 +46,31 @@ pub fn split_key(k: u64) -> (u32, u32, u32) { let (r, c) = unkey(k & 0x3ffffffff
 
 /// Takes over a workbook. `due` are formulas whose values the file didn't have.
 pub fn Calc.new(move b: Book, due: Vec<(u32, u64)>, now: f64) -> Calc {
-    let c = Calc { b, code: Map.new(), near: Map.new(), wide: Map.new(), restless: Set.new(), blocked: Set.new(), changed: [], step: Step.new(), done: [], undone: [], count: 0u64, now, seed: now.to_u64() * 2654435761u64 + 7u64 }
-    c.read_names()
+    let c = Calc.over(move b, now)
     c.read_all()
+    c.start(due)
+    c
+}
+
+/// The same with the formulas read on all cores.
+pub fn Calc.new_wide(move b: Book, due: Vec<(u32, u64)>, now: f64) -> Calc needs { std.tasks.Tasks } {
+    let c = Calc.over(move b, now)
+    let names = c.b.sheet_names()
+    let found = c.formulas()
+    let read = std.tasks.par_map_dynamic(found.view_of(), 512u64) { f => c.b.learnt(f, names) }
+    for x in move read { c.note(move x) }
+    c.start(due)
+    c
+}
+
+fn Calc.start(mut c: Calc, due: Vec<(u32, u64)>) {
     for d in due { c.changed.push(d.0.to_u64() << 34u64 | d.1) }
     c.work()
+}
+
+fn Calc.over(move b: Book, now: f64) -> Calc {
+    let c = Calc { b, code: Map.new(), near: Map.new(), wide: Map.new(), restless: Set.new(), blocked: Set.new(), changed: [], step: Step.new(), done: [], undone: [], count: 0u64, now, seed: now.to_u64() * 2654435761u64 + 7u64 }
+    c.read_names()
     c
 }
 
@@ -67,20 +87,37 @@ fn Calc.read_all(mut c: Calc) {
     c.restless = Set.new()
     c.blocked = Set.new()
     let names = c.b.sheet_names()
+    for f in c.formulas() { c.note(c.b.learnt(f, names)) }
+}
+
+/// Every formula in the book: its sheet, its place and its text.
+fn Calc.formulas(c: Calc) -> Vec<(u32, u64, str)> {
+    let out: Vec<(u32, u64, str)> = []
     for s in 0..c.b.sheets.len() {
-        let found: Vec<(u64, str)> = []
-        for k in c.b.sheets[s].cells.keys_view() { if c.b.sheets[s].cells.get_view(k) is .Some(x) { if !x.formula.is_empty() { found.push((k, x.formula.clone())) } } }
-        for f in found { c.learn(s.to_u32(), f.0, f.1, names) }
+        for k in c.b.sheets[s].cells.keys_view() { if c.b.sheets[s].cells.get_view(k) is .Some(x) { if !x.formula.is_empty() { out.push((s.to_u32(), k, x.formula.clone())) } } }
     }
+    out
+}
+
+/// A formula as read: its cell, what it says, the cells it reads, and whether it can change by itself.
+struct Learnt { k: u64, e: Expr, areas: Vec<Area>, restless: bool }
+
+fn Book.learnt(b: Book, f: (u32, u64, str), names: Vec<str>) -> Learnt {
+    let k = f.0.to_u64() << 34u64 | f.1
+    let e = match read_formula(f.2, names, f.0) { .Ok(e) => e, .Err(_) => Expr.Bad(.Name) }
+    let areas: Vec<Area> = []
+    let restless = false
+    b.reads(e, k, mut areas, mut restless, 0u64)
+    Learnt { k, e: move e, areas: move areas, restless }
 }
 
 /// Takes note of a formula and what it reads.
 fn Calc.learn(mut c: Calc, sheet: u32, at: u64, t: str, names: Vec<str>) {
-    let k = sheet.to_u64() << 34u64 | at
-    let e = match read_formula(t, names, sheet) { .Ok(e) => e, .Err(_) => Expr.Bad(.Name) }
-    let areas: Vec<Area> = []
-    let restless = false
-    c.b.reads(e, k, mut areas, mut restless, 0u64)
+    c.note(c.b.learnt((sheet, at, t.clone()), names))
+}
+
+fn Calc.note(mut c: Calc, move x: Learnt) {
+    let Learnt { k, e, areas, restless } = move x
     for a in areas {
         if a.rows() * a.cols() <= 12u64 {
             for r in a.r0..a.r1 + 1u32 { for q in a.c0..a.c1 + 1u32 { let n = full_key(a.sheet, r, q); c.near.push_entry(n, k) } }

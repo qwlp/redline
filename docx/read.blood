@@ -638,6 +638,13 @@ pub const MAIN: str = "word/document.xml"
 
 pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
     let zipped = zip.Archive.from_bytes(bytes.view_of()) catch { _ => fail .NotADocument { why: "it isn't a DOCX file, or it is damaged" } }
+    let d = read_parts(move zipped)?
+    d.source = move bytes
+    d
+}
+
+/// Reads a document from its parts.
+pub fn read_parts(move zipped: zip.Archive) -> doc.Document fails { Error } {
     let opts = zip.Options.default()
     let main = zipped.bytes(MAIN, opts) catch { _ => fail .NotADocument { why: "it has no readable main document part" } }
     let theme = doc.Theme.none()
@@ -706,7 +713,6 @@ pub fn read(move bytes: Vec<u8>) -> doc.Document fails { Error } {
     r.d.paras[n - 1u64].props.section = last
     r.d.number_notes()
     let Reader { d, .. } = move r
-    d.source = move bytes
     d
 }
 

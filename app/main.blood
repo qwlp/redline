@@ -29,9 +29,9 @@ pub const NEEDS_WORD: str = "This file has a password. Type it in and open the f
 pub fn blank_deck() -> Result<doc.Document, str> { let d = pptx.blank() catch { e => return .Err(why(e)) }; .Ok(move d) }
 
 /// Opens a file. One with a password also opens with the word in REDLINE_PASSWORD, for use without a window.
-pub fn open_file(path: str) -> Result<doc.Document, str> needs { std.sys.Fs, std.sys.Env } { open_with(path, std.sys.Env.var("REDLINE_PASSWORD") ?? "") }
+pub fn open_file(path: str) -> Result<doc.Document, str> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } { open_with(path, std.sys.Env.var("REDLINE_PASSWORD") ?? "") }
 
-pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { std.sys.Fs } {
+pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { std.sys.Fs, std.tasks.Tasks } {
     if path.is_empty() { return .Ok(doc.Document.blank()) }
     let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => return .Err("Can't look at $path") }
     if !there { return if kind_of(path) == "pptx" { blank_deck() } else { .Ok(doc.Document.blank()) } }
@@ -47,7 +47,7 @@ pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { 
         "mht" => return .Ok(formats.read_archive(bytes.view_of()))
         "tex" => { let x = beside(path, formats.tex_sources(bytes.view_of())); return .Ok(formats.read_tex_with(bytes.view_of(), x)) }
         "rtf" => return .Ok(formats.read_rtf(bytes.view_of()))
-        "pptx" => return match try pptx.read(move bytes) { .Ok(d) => .Ok(move d), .Err(e) => .Err("Can't open $path: ${why(e)}") }
+        "pptx" => return match try pptx.read_wide(move bytes) { .Ok(d) => .Ok(move d), .Err(e) => .Err("Can't open $path: ${why(e)}") }
         "odt" => return match formats.read_odt(bytes.view_of()) { .Ok(d) => .Ok(move d), .Err(m) => .Err("Can't open $path: $m") }
         _ => {}
     }
@@ -105,7 +105,7 @@ pub fn sealed(d: doc.Document, move plain: Vec<u8>) -> Vec<u8> needs { std.sys.R
     box.lock(plain, d.secret, r)
 }
 
-priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops } {
+priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, std.tasks.Tasks } {
     let args = std.os.args()
     if about_itself(args) is .Some(code) { return code }
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
@@ -617,7 +617,7 @@ priv fn State.keep_plate(mut s: State, old: Map<u64, ui.ImageId>, previous: Map<
     }
 }
 
-priv fn resave(from: str, to: str) -> u8 needs { std.sys.Host } {
+priv fn resave(from: str, to: str) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     match open_file(from) {
         .Err(m) => { std.sys.Stdio.eprintln(m); 1u8 }
         .Ok(d) => {
@@ -628,7 +628,7 @@ priv fn resave(from: str, to: str) -> u8 needs { std.sys.Host } {
 }
 
 /// Times opening and typing, without a window.
-priv fn bench(path: str) -> u8 needs { std.sys.Host } {
+priv fn bench(path: str) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let t0 = std.perf.now_ns()
     let d = match open_file(path) { .Ok(d) => d, .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 } }
     let t1 = std.perf.now_ns()

@@ -13,21 +13,21 @@ pub fn sheet_now() -> f64 needs { std.sys.Clock } {
 }
 
 /// A spreadsheet from a file, with its formulas ready to work.
-pub fn open_book(path: str) -> Result<calc.Calc, str> needs { std.sys.Fs, std.sys.Clock } {
+pub fn open_book(path: str) -> Result<calc.Calc, str> needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let data = std.sys.Fs.read(path) catch { _ => return .Err("$path can't be read") }
     let now = sheet_now()
     let low = path.lower()
     if low.ends_with(".csv") || low.ends_with(".tsv") {
         let t = formats.decode(data.view_of())
         let o = xlsx.read_csv(t, leaf_name(path), calc.date_of(now).0)
-        return .Ok(calc.Calc.new(o.b, o.due, now))
+        return .Ok(calc.Calc.new_wide(o.b, o.due, now))
     }
     if low.ends_with(".ods") { return match docx.read_ods(move data) { .Ok(rows) => .Ok(calc.Calc.new(xlsx.from_rows(rows, calc.date_of(now).0), [], now)), .Err(m) => .Err(m) } }
-    match xlsx.read(move data) { .Ok(o) => .Ok(calc.Calc.new(o.b, o.due, now)), .Err(m) => .Err(m) }
+    match xlsx.read_wide(move data) { .Ok(o) => .Ok(calc.Calc.new_wide(o.b, o.due, now)), .Err(m) => .Err(m) }
 }
 
 /// The same, empty when there is no such file yet.
-pub fn open_sheet(path: str) -> Result<calc.Calc, str> needs { std.sys.Fs, std.sys.Clock } {
+pub fn open_sheet(path: str) -> Result<calc.Calc, str> needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let there = !path.is_empty() && (std.sys.Fs.exists(path) catch { _ => false })
     if there { open_book(path) } else { .Ok(calc.Calc.new(calc.Book.new(), [], sheet_now())) }
 }
@@ -86,7 +86,7 @@ pub fn save_book(mut c: calc.Calc, path: str) -> Option<str> needs { std.sys.Fs 
 }
 
 /// `redline convert` for spreadsheets.
-priv fn convert_book(from: str, to: str) -> u8 needs { std.sys.Host } {
+priv fn convert_book(from: str, to: str) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let c = match open_book(from) { .Ok(c) => c, .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 } }
     let low = to.lower()
     if low.ends_with(".pdf") || low.ends_with(".png") { return draw_book(move c, from, to) }
@@ -99,7 +99,7 @@ priv fn convert_book(from: str, to: str) -> u8 needs { std.sys.Host } {
 priv fn leaf_name(path: str) -> str { let t = docx.leaf(path); let i = t.len(); while i > 0u64 && t.byte(i - 1u64) != 46u8 { i -= 1u64 }; if i < 2u64 { t } else { t[0u64..i - 1u64].clone() } }
 
 /// A spreadsheet as a PDF or as pictures, without a window.
-priv fn draw_book(move c: calc.Calc, from: str, to: str) -> u8 needs { std.sys.Host } {
+priv fn draw_book(move c: calc.Calc, from: str, to: str) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let d = carrier(c.b)
     let text = book_text(c.b)
     let Loaded { book, faces, found, .. } = load_fonts(d)

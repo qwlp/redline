@@ -44,8 +44,39 @@ pub fn letters_wide(w: f32) -> f64 { std.f64.round(w.to_f64() / 0.75 / 7.0 * 256
 /// Areas written one after another with spaces between.
 fn areas_in(t: str, sheet: u32) -> Vec<calc.Area> { let out: Vec<calc.Area> = []; for w in t.split(" ") { if calc.read_area(w, sheet) is .Some(a) { out.push(a) } }; out }
 
+/// A workbook being read. Its sheets know nothing of each other, so each may be read on any core.
+struct Opening { z: zip.Archive, main: str, rels: Vec<(str, str, str)>, styles: Styles, days: f64
+    /// The markup of the words that cells share, and then the words.
+    items: Vec<str>, strings: Vec<str>
+    /// The sheets by their lines in the workbook.
+    lines: Vec<str> }
+
+/// What reading a sheet gives.
+struct Leaf { s: calc.Sheet, tables: Vec<calc.Table>, due: Vec<(u32, u64)> }
+
+/// Reads a workbook. `read_wide` does the same on all cores.
 pub fn read(move data: Vec<u8>) -> Result<Opened, str> {
-    let z = zip.Archive.from_bytes(data.view_of()) catch { _ => return .Err("This isn't an Excel workbook, or it is damaged") }
+    let o = Opening.of(data.view_of())?
+    for t in o.items { o.strings.push(words_in(t)) }
+    let raws: Vec<str> = []
+    for l in o.lines { raws.push(o.markup(l)) }
+    let wants = o.shown(raws)
+    let leaves: Vec<Leaf> = []
+    for i in wants { leaves.push(o.leaf(raws, i)) }
+    o.close(move data, raws, move leaves)
+}
+
+pub fn read_wide(move data: Vec<u8>) -> Result<Opened, str> needs { std.tasks.Tasks } {
+    let o = Opening.of(data.view_of())?
+    o.strings = std.tasks.par_map_dynamic(o.items.view_of(), 512u64) { t => words_in(t) }
+    let raws = std.tasks.par_map_dynamic(o.lines.view_of(), 1u64) { l => o.markup(l) }
+    let wants = o.shown(raws)
+    let leaves = std.tasks.par_map_dynamic(wants.view_of(), 1u64) { i => o.leaf(raws, i) }
+    o.close(move data, raws, move leaves)
+}
+
+fn Opening.of(data: [u8]) -> Result<Opening, str> {
+    let z = zip.Archive.from_bytes(data) catch { _ => return .Err("This isn't an Excel workbook, or it is damaged") }
     let main = named(relations(z, ""), "officeDocument")
     if main.is_empty() { main = "xl/workbook.xml" }
     let t = part(z, main)
@@ -56,27 +87,48 @@ pub fn read(move data: Vec<u8>) -> Result<Opened, str> {
     let styles = read_styles(part(z, named(rels, "styles")), theme)
     let old_days = docx.head_attr(docx.part_of(t, "workbookPr"), "date1904")
     let days: f64 = if old_days == "1" || old_days == "true" { 1462.0 } else { 0.0 }
-    let strings: Vec<str> = []
-    let rich: Map<str, str> = Map.new()
+    let items: Vec<str> = []
     let shared = part(z, named(rels, "sharedStrings"))
-    if !shared.is_empty() { for k in kids(docx.part_of(shared, "sst")) { if k.0 == "si" { let w = words_in(k.1); if k.1.contains("<r>") { rich.insert(w.clone(), k.1.clone()) }; strings.push(move w) } } }
+    if !shared.is_empty() { for k in kids(docx.part_of(shared, "sst")) { if k.0 == "si" { items.push(k.1.clone()) } } }
+    let lines: Vec<str> = []
+    for k in kids(docx.part_of(t, "sheets")) { if k.0 == "sheet" { lines.push(k.1.clone()) } }
+    .Ok(Opening { z: move z, main: move t, rels: move rels, styles: move styles, days, items: move items, strings: [], lines: move lines })
+}
+
+fn Opening.markup(o: Opening, line: str) -> str { part(o.z, by_id(o.rels, docx.head_attr(line, "r:id"))) }
+
+/// The sheets to show, each with the number it gets. Those that only hold a chart or macros are kept in the
+/// file but not shown.
+fn Opening.shown(o: Opening, raws: Vec<str>) -> Vec<(u64, u32)> {
+    let out: Vec<(u64, u32)> = []
+    for i in 0..o.lines.len() { if raws[i].contains("sheetData") { out.push((i, out.len().to_u32())) } }
+    out
+}
+
+fn Opening.leaf(o: Opening, raws: Vec<str>, i: (u64, u32)) -> Leaf {
+    let line: view str = o.lines[i.0]
+    let s = calc.Sheet.new(docx.head_attr(line, "name"))
+    s.part = by_id(o.rels, docx.head_attr(line, "r:id"))
+    s.hidden = docx.head_attr(line, "state").contains("idden")
+    let (tables, due): (Vec<calc.Table>, Vec<(u32, u64)>) = ([], [])
+    read_sheet(o.z, raws[i.0], i.1, o.strings, o.styles, o.days, mut s, mut tables, mut due)
+    Leaf { s: move s, tables: move tables, due: move due }
+}
+
+fn Opening.close(o: Opening, move data: Vec<u8>, raws: Vec<str>, move leaves: Vec<Leaf>) -> Result<Opened, str> {
+    let t: view str = o.main
     let b = calc.Book.new()
     b.sheets = []
-    b.looks = styles.looks.clone()
-    b.font = styles.font.clone()
-    b.size = styles.size
-    b.rich = move rich
+    b.looks = o.styles.looks.clone()
+    b.font = o.styles.font.clone()
+    b.size = o.styles.size
+    for i in 0..o.items.len() { if o.items[i].contains("<r>") { b.rich.insert(o.strings[i].clone(), o.items[i].clone()) } }
+    for i in 0..o.lines.len() { if !raws[i].contains("sheetData") { b.others.push(o.lines[i].clone()) } }
     let due: Vec<(u32, u64)> = []
-    for k in kids(docx.part_of(t, "sheets")) {
-        if k.0 != "sheet" { continue }
-        let s = calc.Sheet.new(docx.head_attr(k.1, "name"))
-        s.part = by_id(rels, docx.head_attr(k.1, "r:id"))
-        s.hidden = docx.head_attr(k.1, "state").contains("idden")
-        let n = b.sheets.len().to_u32()
-        let raw = part(z, s.part)
-        // Sheets that only hold a chart or macros are kept in the file but not shown.
-        if raw.is_empty() || docx.part_of(raw, "sheetData").is_empty() && !raw.contains("sheetData") { b.others.push(k.1.clone()); continue }
-        read_sheet(z, raw, n, strings, styles, days, mut s, mut b.tables, mut due)
+    for l in move leaves {
+        let Leaf { s, tables, due: late } = move l
+        for x in move tables { b.tables.push(move x) }
+        for x in late { due.push(x) }
         b.sheets.push(move s)
     }
     if b.sheets.is_empty() { return .Err("This workbook has no sheets that can be shown") }

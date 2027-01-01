@@ -121,12 +121,20 @@ fn level_xml(i: u64, l: Look) -> str {
     "<w:lvl w:ilvl=\"$i\"><w:start w:val=\"1\"/><w:numFmt w:val=\"$kind\"/><w:lvlText w:val=\"${docx.esc(text)}\"/><w:pPr><w:ind w:left=\"${l.left}\" ${if l.first < 0i32 { "w:hanging=\"${0i32 - l.first}\"" } else { "w:firstLine=\"${l.first}\"" }}/></w:pPr>${if l.bullet_color.is_empty() { "" } else { "<w:rPr><w:color w:val=\"${l.bullet_color}\"/></w:rPr>" }}</w:lvl>"
 }
 
-/// The number of the list with these looks. Counted ones start again in every shape.
-fn Lists.list(mut s: Lists, all: Vec<Look>, shape: u64) -> u32 {
+/// The number, still to be settled, of the list with these looks. Counted ones start again in every shape.
+fn Deck.list(mut d: Deck, all: Vec<Look>, shape: u64) -> str {
     let t = ""
     let counts = false
     for i in 0..all.len() { t.push(level_xml(i, all[i])); if all[i].bullet.starts_with("a") { counts = true } }
-    let key = if counts { "$shape|$t" } else { t.clone() }
+    let own = if counts { shape } else { 0u64 }
+    for i in 0..d.lists.len() { if d.lists[i].0 == own && d.lists[i].1 == t { return later("n", i) } }
+    d.lists.push((own, move t))
+    later("n", d.lists.len() - 1u64)
+}
+
+/// The number of a list as the whole document has it. One that counts belongs to a shape.
+fn Lists.number(mut s: Lists, shape: u64, t: str) -> u32 {
+    let key = if shape != 0u64 { "$shape|$t" } else { t.clone() }
     if s.known.lookup(key) is .Some(n) { return n }
     s.made += 1u32
     s.bases.push("<w:abstractNum w:abstractNumId=\"${s.made}\"><w:multiLevelType w:val=\"hybridMultilevel\"/>$t</w:abstractNum>")
@@ -191,7 +199,7 @@ pub fn Deck.paras(mut d: Deck, body: str, all: Vec<Look>, k: f64, less: f64) -> 
         if !l.bullet.is_empty() {
             let these: Vec<Look> = []
             for i in 0..all.len() { these.push(if i == n { l.clone() } else { all[i].clone() }) }
-            num = "<w:numPr><w:ilvl w:val=\"$n\"/><w:numId w:val=\"${d.lists.list(these, shape)}\"/></w:numPr>"
+            num = "<w:numPr><w:ilvl w:val=\"$n\"/><w:numId w:val=\"${d.list(these, shape)}\"/></w:numPr>"
         }
         let side = match l.side { "ctr" => "center", "r" => "right", "just" | "dist" => "both", _ => "left" }
         if empty { runs = "<w:r>${run_look(end, k)}<w:t></w:t></w:r>" }

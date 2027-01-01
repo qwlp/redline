@@ -1,0 +1,238 @@
+/// Reading a whole presentation. Slides know nothing of each other, so each is read on its own, and may be
+/// on any core. What has to be numbered through the document (shapes, lists, links) is left open in what
+/// they give, and settled slide after slide at the end, so the result never depends on who was first.
+namespace pptx
+
+/// Stands around a number still to be settled. No file has these: they are set aside for programs' own use.
+priv const OPEN: str = "\u{fdd0}"
+priv const SHUT: str = "\u{fdd1}"
+
+/// A number that waits for what came before. `kind` says which count it belongs to.
+fn later(kind: str, n: u64) -> str { "$OPEN$kind$n$SHUT" }
+
+/// A slide to read: its part, or for an empty slide of a layout that layout and the markup.
+struct Want { part: str, layout: str, raw: str }
+
+/// What can be told from a slide's parts alone.
+struct Slip { part: str, raw: str, layout: str, rels: Map<str, str>, extra: Map<str, str>, slide: doc.Slide }
+
+/// Colors and styles of text in use under a master.
+struct Stance { key: str, palette: Palette, styles: [str; 4] }
+
+/// One thing to draw: a slide, or what shows behind all slides that look alike.
+struct Job { slip: u64, stance: u64, layout: u64, master: u64, behind: bool, bare: bool, head: str }
+
+/// What a slide or its layout gives: its markup with numbers left open, and what they count.
+struct Drawn { body: str, links: Vec<str>, lists: Vec<(u64, str)>, origins: Vec<doc.Origin>, shapes: u64, z: u64 }
+
+/// The presentation as it comes together.
+struct Whole { bytes: Vec<u8>, d: Deck, wants: Vec<Want>, made: Vec<(str, (str, str), str)>, count: u64, stances: Vec<Stance>, theme: str
+    lists: Lists
+    /// Relations of the part being written, with the ids given so far.
+    links: str, given: Map<str, str>, ids: u64
+    shapes: u64, z: u64, origins: Vec<doc.Origin> }
+
+fn Whole.open(move bytes: Vec<u8>) -> Whole fails { docx.Error } {
+    let z = zip.Archive.from_bytes(bytes.view_of()) catch { _ => fail .NotADocument { why: "it isn't a presentation, or it is damaged" } }
+    let p = docx.Package { z: move z }
+    let main = p.text(PRES)
+    if main.is_empty() { fail .NotADocument { why: "it has no presentation in it" } }
+    let paper = docx.part_of(main, "p:sldSz")
+    let size = (std.num.clamp(whole(attr(paper, "cx")), 914400i64, 20000000i64), std.num.clamp(whole(attr(paper, "cy")), 914400i64, 20000000i64))
+    let own = rels_of(p, PRES)
+    let made = patterns_of(p)
+    // Slides first, then one for each layout, which are taken out again at the end.
+    let wants: Vec<Want> = []
+    for k in kids(docx.part_of(main, "p:sldIdLst")) { if own.lookup(attr(k.1, "r:id")) is .Some(part) { wants.push(Want { part, layout: "", raw: "" }) } }
+    let count = wants.len()
+    for m in made { wants.push(Want { part: "", layout: m.0.clone(), raw: m.2.clone() }) }
+    Whole { bytes: move bytes, d: Deck.over(move p, size), wants: move wants, made: move made, count, stances: [], theme: "", lists: Lists { known: Map.new() }, links: "", given: Map.new(), ids: 0u64, shapes: 0u64, z: 0u64, origins: [] }
+}
+
+/// The drawings of the diagrams a part shows.
+fn drawings_of(p: docx.Package, rels: Map<str, str>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for k in rels.keys_view() { let to = rels.lookup(k) ?? continue; if to.contains("/diagrams/data") { let part = to.replace("/data", "/drawing").clone(); let t = p.text(part); out.insert(part, move t) } }
+    out
+}
+
+fn Whole.slip(w: Whole, i: u64) -> Slip {
+    let q: view Want = w.wants[i]
+    let p: view docx.Package = w.d.p
+    if q.part.is_empty() { return Slip { part: "", raw: q.raw.clone(), layout: q.layout.clone(), rels: Map.new(), extra: Map.new(), slide: doc.Slide {} } }
+    let raw = p.text(q.part)
+    if raw.is_empty() { return Slip { part: q.part.clone(), raw, layout: "", rels: Map.new(), extra: Map.new(), slide: doc.Slide {} } }
+    let layout = related(p, q.part, "slideLayout")
+    let rels = rels_of(p, q.part)
+    let extra = drawings_of(p, rels)
+    let (enters, takes, stays) = entrance(raw)
+    let slide = doc.Slide { part: q.part.clone(), layout: layout.clone(), hidden: attr(docx.part_of(raw, "p:sld"), "show") == "0", notes: notes_of(p, q.part), enters, takes, stays }
+    Slip { part: q.part.clone(), raw: move raw, layout: move layout, rels: move rels, extra: move extra, slide: move slide }
+}
+
+/// Everything there is to draw, in order, cut into parts to hand out.
+fn Whole.plan(mut w: Whole, slips: Vec<Slip>) -> Vec<Vec<Job>> {
+    let all: Vec<Job> = []
+    let heads: Map<str, str> = Map.new()
+    for i in 0..slips.len() {
+        let s: view Slip = slips[i]
+        if s.raw.is_empty() { continue }
+        let master = w.d.enter(s.raw, s.layout)
+        if w.theme.is_empty() { w.theme = related(w.d.p, master, "theme") }
+        let stance = w.stances.len()
+        for k in 0..w.stances.len() { if w.stances[k].key == w.d.now { stance = k } }
+        if stance == w.stances.len() { w.stances.push(Stance { key: w.d.now.clone(), palette: w.d.palette.clone(), styles: w.d.styles.clone() }) }
+        let (layout, master) = (w.d.layout, w.d.master)
+        let over = docx.part_of(s.raw, "a:overrideClrMapping")
+        // What the layout shows, once for all the slides that show the same.
+        let ground = docx.part_of(s.raw, "p:bg")
+        let bare = attr(docx.part_of(s.raw, "p:sld"), "showMasterSp") == "0"
+        let id = "${s.layout}|$bare|$over|${if ground.contains("r:embed") { s.part.clone() } else { "" }}|$ground"
+        if heads.lookup(id) is .None {
+            heads.insert(id.clone(), "rH${heads.len() + 1u64}")
+            all.push(Job { slip: i, stance, layout, master, behind: true, bare, head: heads.lookup(id) ?? "" })
+        }
+        all.push(Job { slip: i, stance, layout, master, behind: false, bare, head: heads.lookup(id) ?? "" })
+    }
+    let out: Vec<Vec<Job>> = []
+    for j in all { let n = out.len(); if n > 0u64 && out[n - 1u64].len() < 12u64 { out[n - 1u64].push(j.clone()) } else { out.push([j.clone()]) } }
+    out
+}
+
+fn Whole.draw(w: Whole, slips: Vec<Slip>, jobs: Vec<Job>) -> Vec<Drawn> {
+    let out: Vec<Drawn> = []
+    let d = Deck.over(docx.Package { z: zip.Archive.new() }, w.d.size)
+    d.sheets = w.d.sheets.clone()
+    for j in jobs {
+        let s: view Slip = slips[j.slip]
+        let t: view Stance = w.stances[j.stance]
+        if d.now != t.key { d.now = t.key.clone(); d.palette = t.palette.clone(); d.styles = t.styles.clone(); d.seen = Map.new() }
+        d.layout = j.layout
+        d.master = j.master
+        d.behind = j.behind
+        d.shapes = 0u64
+        d.z = 0u64
+        let body = ""
+        if j.behind {
+            // The nearest background is the one seen.
+            let (l, m) = (d.sheets[j.layout].raw.clone(), d.sheets[j.master].raw.clone())
+            d.turn(s.rels, s.extra, s.part)
+            body = d.ground(s.raw)
+            for n in [j.layout, j.master] { if body.is_empty() { d.turn_to(w.d.p, n); body = d.ground(d.sheets[n].raw.clone()) } }
+            if !j.bare {
+                if attr(docx.part_of(l, "p:sldLayout"), "showMasterSp") != "0" { d.turn_to(w.d.p, j.master); body.push(d.tree(m)) }
+                d.turn_to(w.d.p, j.layout)
+                body.push(d.tree(l))
+            }
+        } else {
+            d.turn(s.rels, s.extra, s.part)
+            body = d.tree(s.raw)
+        }
+        out.push(Drawn { body, links: std.mem.take(mut d.links), lists: std.mem.take(mut d.lists), origins: std.mem.take(mut d.origins), shapes: d.shapes, z: d.z })
+    }
+    out
+}
+
+/// Turns to another part, whose ids mean other things.
+fn Deck.turn(mut d: Deck, rels: Map<str, str>, extra: Map<str, str>, part: str) { d.rels = rels.clone(); d.extra = extra.clone(); d.part = part.clone() }
+
+fn Deck.turn_to(mut d: Deck, p: docx.Package, n: u64) { let rels = d.sheets[n].rels.clone(); let extra = drawings_of(p, rels); let part = d.sheets[n].part.clone(); d.turn(rels, extra, part) }
+
+/// Gives something the numbers it has in the whole document.
+fn Whole.settle(mut w: Whole, move x: Drawn) -> str {
+    let Drawn { body, links, lists, origins, shapes, z } = move x
+    let ids: Vec<str> = []
+    for to in links { ids.push(w.link(to)) }
+    let nums: Vec<u32> = []
+    for l in lists { nums.push(w.lists.number(if l.0 == 0u64 { 0u64 } else { l.0 + w.shapes }, l.1)) }
+    let before = w.origins.len()
+    for o in move origins { w.origins.push(move o) }
+    let out = ""
+    let from: u64 = 0u64
+    while (try body[from..body.len()].find(OPEN)).ok() is .Some(q) {
+        let at = from + q + OPEN.len()
+        let end = at + ((try body[at..body.len()].find(SHUT)).ok() ?? break)
+        out.push(body[from..from + q])
+        if end > at {
+            let n = whole(body[at + 1u64..end].clone()).to_u64()
+            match body[at..at + 1u64] {
+                "r" => if n < ids.len() { out.push(ids[n]) }
+                "n" => if n < nums.len() { out.push("${nums[n]}") }
+                "o" => out.push("${before + n}")
+                "h" => out.push("${(w.z + n) * 1024u64}")
+                _ => out.push("${w.z + n}")
+            }
+        }
+        from = end + SHUT.len()
+    }
+    out.push(body[from..body.len()])
+    w.shapes += shapes
+    w.z += z
+    out
+}
+
+/// The id of a relation of the part being written, made if it is new.
+fn Whole.link(mut w: Whole, to: str) -> str {
+    if w.given.lookup(to) is .Some(n) { return n.clone() }
+    w.ids += 1u64
+    let n = "rS${w.ids}"
+    let web = to.contains(":") && !to.starts_with("ppt/")
+    let kind = if web { "hyperlink" } else if to.contains("/charts/") { "chart" } else if to.contains("/media/") { "image" } else { "other" }
+    w.links.push("<Relationship Id=\"$n\" Type=\"$R/$kind\" Target=\"${if web { "" } else { "/" }}${docx.esc(to)}\"${if web { " TargetMode=\"External\"" } else { "" }}/>")
+    w.given.insert(to.clone(), n.clone())
+    n
+}
+
+/// A part of the document made up in memory, which is read again at once and so isn't packed.
+fn Whole.put(mut w: Whole, part: str, t: str) fails { docx.Error } { w.d.p.z.put(part, std.bytes.of_str(t), .Stored) catch { _ => fail .NotADocument { why: "it is too large to open" } } }
+
+/// Puts the slides together into the document, which is then read.
+fn Whole.close(move w: Whole, move slips: Vec<Slip>, jobs: Vec<Vec<Job>>, move drawn: Vec<Vec<Drawn>>) -> doc.Document fails { docx.Error } {
+    let size = w.d.size
+    let setup = "<w:pgSz w:w=\"${size.0 / 635i64}\" w:h=\"${size.1 / 635i64}\"/><w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/>"
+    let (head_refs, body, heads) = ("", "", 0u64)
+    // The last slide's section is the document's own, so each is written once the next is known.
+    let last = ("", "")
+    let slides: Vec<doc.Slide> = [doc.Slide {}]
+    let at: u64 = 0u64
+    for some in move drawn {
+        let k: u64 = 0u64
+        for x in move some {
+            let j: view Job = jobs[at][k]
+            k += 1u64
+            if j.behind {
+                // The same target in another part may be another thing.
+                let (links, given) = (std.mem.replace(mut w.links, ""), std.mem.replace(mut w.given, Map.new()))
+                let inside = w.settle(move x)
+                heads += 1u64
+                w.put("word/header$heads.xml", root("hdr", "<w:p><w:pPr>$THIN</w:pPr>$inside</w:p>"))?
+                w.put("word/_rels/header$heads.xml.rels", rels_xml(w.links))?
+                w.links = move links
+                w.given = move given
+                head_refs.push("<Relationship Id=\"rH$heads\" Type=\"$R/header\" Target=\"/word/header$heads.xml\"/>")
+                continue
+            }
+            let inside = w.settle(move x)
+            let section = "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"${j.head}\"/>${if !last.1.is_empty() { "<w:type w:val=\"nextPage\"/>" } else { "" }}$setup</w:sectPr>"
+            if !last.0.is_empty() { body.push("<w:p><w:pPr>$THIN${last.1}</w:pPr>${last.0}</w:p>") }
+            last = (if inside.is_empty() { " " } else { inside }, section)
+            if j.slip < w.count { slides.push(slips[j.slip].slide.clone()) }
+        }
+        at += 1u64
+    }
+    if last.1.is_empty() { fail .NotADocument { why: "it has no slides and no layouts" } }
+    body.push("<w:p><w:pPr>$THIN</w:pPr>${last.0}</w:p>${last.1}")
+    w.put("word/document.xml", root("document", "<w:body>$body</w:body>"))?
+    w.put("word/_rels/document.xml.rels", rels_xml("$head_refs${w.links}"))?
+    w.put("word/numbering.xml", root("numbering", "${w.lists.bases}${w.lists.nums}"))?
+    w.put("word/styles.xml", root("styles", "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"${docx.esc(w.d.palette.minor)}\" w:hAnsi=\"${docx.esc(w.d.palette.minor)}\"/><w:sz w:val=\"36\"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>"))?
+    if !w.theme.is_empty() { w.put("word/theme/theme1.xml", w.d.p.text(w.theme))? }
+    let Whole { bytes, d, made, origins, .. } = move w
+    let Deck { p, .. } = move d
+    let docx.Package { z } = move p
+    let out = docx.read_parts(move z)?
+    finish(mut out, move slides, move origins, made)
+    out.source = move bytes
+    out.root = ""
+    out
+}

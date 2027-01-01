@@ -146,7 +146,7 @@ priv fn State.place_on(s: State, para: u64, leaf_of: Vec<u64>) -> (u64, f32) {
     (if page < leaf_of.len() { leaf_of[page] } else { 0u64 }, s.e.l.pages[page].top + at.y)
 }
 
-priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs } {
+priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs, std.tasks.Tasks } {
     let photos: Map<u64, paper.Photo> = Map.new()
     let kept = s.drawable.clone()
     for m in 1..s.e.d.media.len() {
@@ -207,7 +207,7 @@ priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs } {
 }
 
 /// Writes the document as a PDF, or prints it, in which case `to` names the printer.
-pub fn export(mut s: State, to: str, printing: bool) -> Result<str, str> needs { std.sys.Host } {
+pub fn export(mut s: State, to: str, printing: bool) -> Result<str, str> needs { std.sys.Host, std.tasks.Tasks } {
     let story = s.e.active
     let (anchor, caret) = (s.e.anchor, s.e.caret)
     s.e.open_story(0u32)
@@ -242,7 +242,7 @@ pub fn put_picture(mut e: engine.Editor, path: str) -> Result<str, str> needs { 
 }
 
 /// `convert IN OUT.pdf`, without a window.
-priv fn convert(from: str, to: str) -> u8 needs { std.sys.Host } {
+priv fn convert(from: str, to: str) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     if !(std.sys.Fs.exists(from) catch { std.sys.IoError { .. } => false }) { std.sys.Stdio.eprintln("There is no file called $from"); return 1u8 }
     let d = match open_file(from) { .Ok(d) => d, .Err(m) => { std.sys.Stdio.eprintln(m); return 1u8 } }
     if !d.notice.is_empty() { std.sys.Stdio.eprintln(d.notice) }

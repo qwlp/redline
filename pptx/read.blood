@@ -25,12 +25,12 @@ pub struct Sheet { pub part: str, pub raw: str, pub holders: Vec<Holder>, pub re
 pub struct Deck {
     pub p: docx.Package
     pub palette: Palette
-    pub lists: Lists
-    /// The relations of the part being read, and those of the part being written with the ids given so far.
+    /// The relations of the part being read, and the drawings of its diagrams.
     pub rels: Map<str, str>
-    pub links: str
-    pub given: Map<str, str>
-    pub count: u64
+    pub extra: Map<str, str>
+    /// What the shapes read so far relate to, and the lists their paragraphs are in: see `Drawn`.
+    pub links: Vec<str>
+    pub lists: Vec<(u64, str)>
     pub shapes: u64
     pub z: u64
     pub origins: Vec<doc.Origin>
@@ -102,17 +102,12 @@ fn Deck.models(d: Deck, kind: str, slot: str) -> Vec<str> {
     out
 }
 
-/// An id in the document for what a part of the presentation relates to.
+/// An id in the document, still to be settled, for what a part of the presentation relates to.
 pub fn Deck.relate(mut d: Deck, id: str) -> str {
     let to = d.rels.lookup(id) ?? return ""
-    if d.given.lookup(to) is .Some(n) { return n.clone() }
-    d.count += 1u64
-    let n = "rS${d.count}"
-    let web = to.contains(":") && !to.starts_with("ppt/")
-    let kind = if web { "hyperlink" } else if to.contains("/charts/") { "chart" } else if to.contains("/media/") { "image" } else { "other" }
-    d.links.push("<Relationship Id=\"$n\" Type=\"$R/$kind\" Target=\"${if web { "" } else { "/" }}${docx.esc(to)}\"${if web { " TargetMode=\"External\"" } else { "" }}/>")
-    d.given.insert(to, n.clone())
-    n
+    for i in 0..d.links.len() { if d.links[i] == to { return later("r", i) } }
+    d.links.push(move to)
+    later("r", d.links.len() - 1u64)
 }
 
 /// Markup with the ids of pictures and links made the document's.
@@ -334,7 +329,7 @@ fn Deck.frame(mut d: Deck, flat: str) -> Option<(str, Spot, str)> {
     let ids = docx.part_of(flat, "dgm:relIds")
     if !ids.is_empty() {
         let part = (d.rels.lookup(attr(ids, "r:dm")) ?? return .None).replace("/data", "/drawing").clone()
-        let t = d.palette.flat(d.p.text(part))
+        let t = d.palette.flat(d.extra.lookup(part) ?? "")
         let inside = ""
         for e in kids(docx.part_of(t, "dsp:spTree")) { if e.0 == "sp" { if d.shape(e.1) is .Some(o) { inside.push(o.0) } } }
         if inside.is_empty() { return .None }
@@ -349,7 +344,7 @@ fn Deck.frame(mut d: Deck, flat: str) -> Option<(str, Spot, str)> {
 fn Deck.anchored(mut d: Deck, name: str, kind: str, graphic: str, at: Spot, alt: str) -> str {
     d.z += 1u64
     let uri = match kind { "picture" => PIC, "group" => WPG, "chart" => "http://schemas.openxmlformats.org/drawingml/2006/chart", _ => WPS }
-    "<w:r><w:drawing><wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"${d.z * 1024u64}\" behindDoc=\"${if d.behind { "1" } else { "0" }}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"page\"><wp:posOffset>${at.x}</wp:posOffset></wp:positionH><wp:positionV relativeFrom=\"page\"><wp:posOffset>${at.y}</wp:posOffset></wp:positionV><wp:extent cx=\"${at.w}\" cy=\"${at.h}\"/><wp:wrapNone/><wp:docPr id=\"${d.z}\" name=\"${docx.esc(name)}\" descr=\"${docx.esc(alt)}\"/><a:graphic><a:graphicData uri=\"$uri\">$graphic</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"
+    "<w:r><w:drawing><wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"${later("h", d.z)}\" behindDoc=\"${if d.behind { "1" } else { "0" }}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"page\"><wp:posOffset>${at.x}</wp:posOffset></wp:positionH><wp:positionV relativeFrom=\"page\"><wp:posOffset>${at.y}</wp:posOffset></wp:positionV><wp:extent cx=\"${at.w}\" cy=\"${at.h}\"/><wp:wrapNone/><wp:docPr id=\"${later("z", d.z)}\" name=\"${docx.esc(name)}\" descr=\"${docx.esc(alt)}\"/><a:graphic><a:graphicData uri=\"$uri\">$graphic</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"
 }
 
 /// Every shape of a slide, layout or master, as runs of one paragraph.
@@ -386,7 +381,7 @@ fn Deck.tree(mut d: Deck, raw: str) -> str {
         }
         o.whole = move full
         d.origins.push(move o)
-        out.push(d.anchored("wc-origin-${d.origins.len()}|${attr(about, "name")}", f.2, f.0, f.1, attr(about, "descr")))
+        out.push(d.anchored("wc-origin-${later("o", d.origins.len())}|${attr(about, "name")}", f.2, f.0, f.1, attr(about, "descr")))
     }
     out
 }
@@ -443,7 +438,7 @@ fn entrance(raw: str) -> (str, f32, f32) {
 }
 
 pub fn Deck.over(move p: docx.Package, size: (i64, i64)) -> Deck {
-    Deck { p: move p, palette: read_palette("", ""), lists: Lists { known: Map.new() }, rels: Map.new(), links: "", given: Map.new(), count: 0u64, shapes: 0u64, z: 0u64, origins: [], styles: ["", "", "", ""], layout: 0u64, master: 0u64, sheets: [], part: "", behind: false, size, now: "", seen: Map.new() }
+    Deck { p: move p, palette: read_palette("", ""), rels: Map.new(), extra: Map.new(), links: [], lists: [], shapes: 0u64, z: 0u64, origins: [], styles: ["", "", "", ""], layout: 0u64, master: 0u64, sheets: [], part: "", behind: false, size, now: "", seen: Map.new() }
 }
 
 /// Turns to the layout a slide follows: its master, colors and styles of text.
@@ -496,87 +491,26 @@ fn patterns_of(p: docx.Package) -> Vec<(str, (str, str), str)> {
     out
 }
 
+/// Reads a presentation. `read_wide` does the same on all cores.
 pub fn read(move bytes: Vec<u8>) -> doc.Document fails { docx.Error } {
-    let z = zip.Archive.from_bytes(bytes.view_of()) catch { _ => fail .NotADocument { why: "it isn't a presentation, or it is damaged" } }
-    let p = docx.Package { z: move z }
-    let main = p.text(PRES)
-    if main.is_empty() { fail .NotADocument { why: "it has no presentation in it" } }
-    let paper = docx.part_of(main, "p:sldSz")
-    let size = (std.num.clamp(whole(attr(paper, "cx")), 914400i64, 20000000i64), std.num.clamp(whole(attr(paper, "cy")), 914400i64, 20000000i64))
-    let d = Deck.over(move p, size)
-    let own = rels_of(d.p, PRES)
-    let heads: Map<str, str> = Map.new()
-    let (head_refs, body) = ("", "")
-    // The last slide's section is the document's own, so each is written once the next is known.
-    let last = ("", "")
-    let slides: Vec<doc.Slide> = [doc.Slide {}]
-    let first_theme = ""
-    let all = kids(docx.part_of(main, "p:sldIdLst"))
-    let made = patterns_of(d.p)
-    // Slides first, then one for each layout, which are taken out again at the end.
-    let count = all.len()
-    let setup = "<w:pgSz w:w=\"${size.0 / 635i64}\" w:h=\"${size.1 / 635i64}\"/><w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/>"
-    for i in 0..count + made.len() {
-        let part = if i < count { own.lookup(attr(all[i].1, "r:id")) ?? continue } else { "" }
-        let raw = if i < count { d.p.text(part) } else { made[i - count].2.clone() }
-        if raw.is_empty() { continue }
-        let layout = if i < count { related(d.p, part, "slideLayout") } else { made[i - count].0.clone() }
-        let master = d.enter(raw, layout)
-        if first_theme.is_empty() { first_theme = related(d.p, master, "theme") }
-        let m = d.sheets[d.master].raw.clone()
-        let over = docx.part_of(raw, "a:overrideClrMapping")
-        // What the layout shows, once for all the slides that show the same.
-        let ground = docx.part_of(raw, "p:bg")
-        let bare = attr(docx.part_of(raw, "p:sld"), "showMasterSp") == "0"
-        let id = "$layout|$bare|$over|${if ground.contains("r:embed") { part.clone() } else { "" }}|$ground"
-        if heads.lookup(id) is .None {
-            let n = heads.len() + 1u64
-            let (links, given) = (std.mem.replace(mut d.links, ""), std.mem.replace(mut d.given, Map.new()))
-            d.behind = true
-            let inside = ""
-            // The nearest background is the one seen.
-            let l = d.sheets[d.layout].raw.clone()
-            for s in [(part.clone(), raw.clone()), (layout.clone(), l.clone()), (master.clone(), m.clone())] { if inside.is_empty() { d.rels = rels_of(d.p, s.0); inside = d.ground(s.1) } }
-            if !bare {
-                if attr(docx.part_of(l, "p:sldLayout"), "showMasterSp") != "0" { d.rels = rels_of(d.p, master); d.part = master.clone(); inside.push(d.tree(m)) }
-                d.rels = rels_of(d.p, layout)
-                d.part = layout.clone()
-                inside.push(d.tree(l))
-            }
-            d.behind = false
-            d.p.put("word/header$n.xml", std.bytes.of_str(root("hdr", "<w:p><w:pPr>$THIN</w:pPr>$inside</w:p>")))?
-            d.p.put("word/_rels/header$n.xml.rels", std.bytes.of_str(rels_xml(d.links)))?
-            d.links = move links
-            d.given = move given
-            head_refs.push("<Relationship Id=\"rH$n\" Type=\"$R/header\" Target=\"/word/header$n.xml\"/>")
-            heads.insert(id.clone(), "rH$n")
-        }
-        d.rels = if part.is_empty() { Map.new() } else { rels_of(d.p, part) }
-        d.part = part.clone()
-        // The same target in another part may be another thing.
-        let inside = d.tree(raw)
-        let section = "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"${heads.lookup(id) ?? ""}\"/>${if !last.1.is_empty() { "<w:type w:val=\"nextPage\"/>" } else { "" }}$setup</w:sectPr>"
-        if !last.0.is_empty() { body.push("<w:p><w:pPr>$THIN${last.1}</w:pPr>${last.0}</w:p>") }
-        last = (if inside.is_empty() { " " } else { inside }, section)
-        let (enters, takes, stays) = entrance(raw)
-        if i < count { slides.push(doc.Slide { part: part.clone(), layout: layout.clone(), hidden: attr(docx.part_of(raw, "p:sld"), "show") == "0", notes: notes_of(d.p, part), enters, takes, stays }) }
-    }
-    if last.1.is_empty() { fail .NotADocument { why: "it has no slides and no layouts" } }
-    body.push("<w:p><w:pPr>$THIN</w:pPr>${last.0}</w:p>${last.1}")
-    d.p.put("word/document.xml", std.bytes.of_str(root("document", "<w:body>$body</w:body>")))?
-    d.p.put("word/_rels/document.xml.rels", std.bytes.of_str(rels_xml("$head_refs${d.links}")))?
-    d.p.put("word/numbering.xml", std.bytes.of_str(root("numbering", "${d.lists.bases}${d.lists.nums}")))?
-    d.p.put("word/styles.xml", std.bytes.of_str(root("styles", "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"${docx.esc(d.palette.minor)}\" w:hAnsi=\"${docx.esc(d.palette.minor)}\"/><w:sz w:val=\"36\"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>")))?
-    if !first_theme.is_empty() { d.p.put("word/theme/theme1.xml", std.bytes.of_str(d.p.text(first_theme)))? }
-    let Deck { p, origins, .. } = move d
-    let plain = p.z.to_bytes()
-    let out = docx.read(move plain)?
-    finish(mut out, move slides, move origins, made)
-    out.source = move bytes
-    out.root = ""
-    out
+    let w = Whole.open(move bytes)?
+    let slips: Vec<Slip> = []
+    for i in 0..w.wants.len() { slips.push(w.slip(i)) }
+    let jobs = w.plan(slips)
+    let drawn: Vec<Vec<Drawn>> = []
+    for j in jobs { drawn.push(w.draw(slips, j)) }
+    w.close(move slips, jobs, move drawn)?
 }
 
+pub fn read_wide(move bytes: Vec<u8>) -> doc.Document needs { std.tasks.Tasks } fails { docx.Error } {
+    let w = Whole.open(move bytes)?
+    let order: Vec<u64> = []
+    for i in 0..w.wants.len() { order.push(i) }
+    let slips = std.tasks.par_map_dynamic(order.view_of(), 8u64) { i => w.slip(i) }
+    let jobs = w.plan(slips)
+    let drawn = std.tasks.par_map_dynamic(jobs.view_of(), 1u64) { j => w.draw(slips, j) }
+    w.close(move slips, jobs, move drawn)?
+}
 /// The number of a layout or master, read once.
 fn Deck.sheet(mut d: Deck, part: str) -> u64 {
     for i in 0..d.sheets.len() { if d.sheets[i].part == part { return i } }

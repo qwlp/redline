@@ -35,7 +35,7 @@ priv fn shot_by(mut e: engine.Editor, first: Vec<str>, last: Vec<str>, bad: str)
     r
 }
 
-pub fn file_command(mut e: engine.Editor, id: str, a: engine.Args) -> Result<str, str> needs { std.sys.Host } {
+pub fn file_command(mut e: engine.Editor, id: str, a: engine.Args) -> Result<str, str> needs { std.sys.Host, std.tasks.Tasks } {
     let path = a.text("path").trim().clone()
     if path.is_empty() && !(id == "mailings.printDocuments" || id == "picture.compress" || id == "picture.removeBackground" || id == "insert.screenshot") { return .Err("Type a file name") }
     match id {
