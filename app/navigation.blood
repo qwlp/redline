@@ -18,7 +18,6 @@ pub fn State.visit_page(mut s: State, page: u64) {
 
 /// Keep the document viewport, pointer coordinates and clipping edge in step.
 pub fn State.nav_width(s: State) -> f32 {
-    if s.cells.on { return 0.0 }
     if s.panes.focus || s.panes.nav_open == 0.0 { return 0.0 }
     if !s.glides() { return NAV }
     std.f32.round(NAV * s.panes.nav_open)
@@ -56,15 +55,16 @@ pub fn nav_pane(s: State, mut v: ui.View<Msg>, clear: ui.Insets) {
     v.end(move top)
     let field = v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.ink()), bg: .Some(s.well()), pad: ui.Insets.xy(9.0, 7.0), radius: 7.0, border_w: 1.0, border: .Some(s.hair()) })
     v.row("find", ui.Box.fixed(INSIDE, 32.0)) { mut v =>
-        v.text_field("query", if s.kind() == 2u32 { "Search the slides" } else { "Search this document" }, s.panes.search, .{ style: field }, { move e => .NavSearch { edit: move e } })
+        v.text_field("query", match s.kind() { 1u32 => "Search the cells", 2u32 => "Search the slides", _ => "Search this document" }, s.panes.search, .{ style: field }, { move e => .NavSearch { edit: move e } })
     }
     let tabs = v.open_row("tabs", ui.Box { gap: 2.0, ..ui.Box.fixed(INSIDE, 28.0) })
     let deck = s.kind() == 2u32
+    let plain = s.kind() == 0u32
     for tab in [NavSection.Headings, .Pages, .Results] {
-        if deck && tab is .Pages { continue }
-        let label = match tab { .Headings => if deck { "Slides" } else { "Headings" }, .Pages => "Pages", .Results => "Results" }
+        if !plain && tab is .Pages { continue }
+        let label = match tab { .Headings => if deck { "Slides" } else if plain { "Headings" } else { "Sheets" }, .Pages => "Pages", .Results => "Results" }
         let width = match tab { .Headings => 80.0f32, .Pages => 60.0f32, .Results => INSIDE - 144.0 }
-        let on = tab == s.panes.section || (deck && tab is .Headings && s.panes.section is .Pages)
+        let on = tab == s.panes.section || (!plain && tab is .Headings && s.panes.section is .Pages)
         let st = s.press_style(mut v, on, 6.0)
         let g = v.open_stack(label, ui.Box { style: st, ..ui.Box.fixed(width, 28.0) })
         words(mut v, label, 0.0, 0.0, width, 28.0, 12.5, if on { s.accent() } else { s.quiet() }, if on { FIRM } else { THIN }, .Center)
@@ -74,8 +74,32 @@ pub fn nav_pane(s: State, mut v: ui.View<Msg>, clear: ui.Insets) {
     }
     v.end(move tabs)
     let small = v.style(ui.Style { font: ui.Font.sized(12.0, THIN), color: .Some(s.quiet()), pad: ui.Insets.xy(4.0, 3.0) })
-    let page = s.page_under(s.view_h * 0.5)
+    let page = if s.cells.on { 0u64 } else { s.page_under(s.view_h * 0.5) }
     match s.panes.section {
+        .Headings | .Pages if s.cells.on => {
+            v.scroll("sheets", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+                let all = book_parts(s.cells.e.c.b)
+                for i in 0..all.len() {
+                    let p: view BookPart = all[i]
+                    let on = p.sheet == s.cells.e.front().to_u64() && (if p.what == "sheet" { s.cells.figure is .None } else { p.what == "figure" && s.cells.figure == .Some(p.n % FIGURES) })
+                    nav_row(s, mut v, i, p.name, if p.what == "sheet" { 1u32 } else { 2u32 }, p.note, on, .Book { what: p.what.clone(), n: p.n }, (0u64, 0u64))
+                }
+            }
+        }
+        .Results if s.cells.on => {
+            let n = s.cells.hits.len()
+            v.text("count", if s.panes.search.value.trim().is_empty() { "Enter text to find cells" } else if n == 0u64 { "No cells" } else if n == 1u64 { "1 cell" } else { "$n${if s.cells.more_hits { "+" } else { "" }} cells" }, small)
+            let b: view calc.Book = s.cells.e.c.b
+            v.scroll("cells", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+                for i in 0..n {
+                    let (sheet, r, c) = s.cells.hits[i]
+                    if sheet.to_u64() >= b.sheets.len() { continue }
+                    if i == 0u64 || s.cells.hits[i - 1u64].0 != sheet { v.text("in $sheet", b.sheets[sheet.to_u64()].name, small) }
+                    let here = (sheet, r, c) == (s.cells.e.front(), s.cells.e.row, s.cells.e.col)
+                    nav_row(s, mut v, i, hit_text(b, sheet, r, c, s.cells.hits_for.0), 2u32, calc.Area.one(sheet, r, c).text(), here, .Book { what: "hit", n: i }, (0u64, 0u64))
+                }
+            }
+        }
         .Headings | .Pages if deck => reel(s, mut v, INSIDE, s.reel_tall())
         .Headings => {
             let all = s.headings()
@@ -134,6 +158,51 @@ pub fn nav_pane(s: State, mut v: ui.View<Msg>, clear: ui.Insets) {
     v.end(move reveal)
 }
 
+/// A figure and the sheet it is on are told apart in one number.
+pub const FIGURES: u64 = 65536u64
+
+/// A line of what is in a workbook: a sheet, or a table, chart or picture on it.
+pub struct BookPart { pub what: str, pub n: u64, pub sheet: u64, pub name: str, pub note: str }
+
+/// The sheets in their order, each followed by what is on it. Hidden ones are left out.
+pub fn book_parts(b: calc.Book) -> Vec<BookPart> {
+    let out: Vec<BookPart> = []
+    for i in 0..b.sheets.len() {
+        let t: view calc.Sheet = b.sheets[i]
+        if t.hidden { continue }
+        out.push(BookPart { what: "sheet", n: i, sheet: i, name: t.name.clone(), note: "" })
+        for j in 0..b.tables.len() { if b.tables[j].area.sheet.to_u64() == i { out.push(BookPart { what: "table", n: j, sheet: i, name: b.tables[j].name.clone(), note: b.tables[j].area.text() }) } }
+        for j in 0..t.figures.len() {
+            let f: view calc.Figure = t.figures[j]
+            let kind: str = if f.chart is .Some(_) { "Chart" } else { "Picture" }
+            let named = !f.title.trim().is_empty()
+            out.push(BookPart { what: "figure", n: i * FIGURES + j, sheet: i, name: if named { f.title.clone() } else { kind.clone() }, note: if named { kind.clone() } else { "" } })
+        }
+    }
+    out
+}
+
+/// What a cell that was found says: what it shows, or its formula if the words are only there.
+priv fn hit_text(b: calc.Book, sheet: u32, r: u32, c: u32, want: str) -> str {
+    let t = b.shown(sheet, r, c).text
+    if t.lower().contains(want.lower()) { t } else { b.source_of(sheet, r, c) }
+}
+
+/// Looks again for what is typed in the pane, if that or the book changed. Says whether it did.
+pub fn State.settle_hits(mut s: State) -> bool {
+    if !s.cells.on || !s.panes.nav || !(s.panes.section is .Results) { return false }
+    let want = s.panes.search.value.trim().clone()
+    let count = s.cells.e.c.count
+    if s.cells.hits_for.0 == want && s.cells.hits_for.1 == count { return false }
+    let all = s.cells.e.find_all(calc.Hunt { what: want.clone(), everywhere: true })
+    let seen: Vec<(u32, u32, u32)> = []
+    for h in all { if seen.len() == 300u64 { break }; if !s.cells.e.c.b.sheets[h.0.to_u64()].hidden { seen.push(h) } }
+    s.cells.more_hits = all.len() > 300u64
+    s.cells.hits = move seen
+    s.cells.hits_for = (move want, count)
+    true
+}
+
 priv fn State.page_preview(s: State, page: u64) -> str {
     let l: view layout.Layout = s.body()
     let paras: view Vec<doc.Para> = if s.e.active == 0u32 { s.e.d.paras } else { s.e.aside.paras }
@@ -179,7 +248,8 @@ priv fn nav_row(s: State, mut v: ui.View<Msg>, i: u64, text: str, level: u32, pa
         words(mut v, text[0u64..split], x, 4.0, room, 18.0, size, color, face, .Left)
         words(mut v, shortened(mut v, text[split..text.len()].trim(), size, room - 6.0), x, 22.0, room, 18.0, size, color, face, .Left)
     } else { words(mut v, text, x, 0.0, room, height, size, color, face, .Left) }
-    words(mut v, page, INSIDE - 39.0, 0.0, 31.0, height, 11.5, s.quiet(), THIN, .Right)
+    let side = std.num.max(wide(mut v, page, 11.5) + 2.0, 31.0)
+    words(mut v, page, INSIDE - 8.0 - side, 0.0, side, height, 11.5, s.quiet(), THIN, .Right)
     v.end(move g)
     v.on_click(move msg)
     v.describe(if on { 1u8 } else { 0u8 }, text)

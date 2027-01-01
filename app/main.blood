@@ -220,6 +220,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
             s.measure(info.w, info.h)
             s.fine = std.num.clamp(info.scale, 1.0, 4.0)
             s.settle_cells()
+            if s.settle_hits() { r.invalidate(ui.app.MAIN) }
             // What was drawn for the window's old size is wrong now.
             if was != (s.view_w, s.view_h, s.fine) { r.invalidate(ui.app.MAIN) }
         }
@@ -364,7 +365,6 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
             if s.e.faces.spare.len() > n { s.e.relayout(); r.invalidate(ui.app.MAIN) }
         }
         if s.run_show(now) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
-        if s.arriving() > 0.0 { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
         if s.move_desk(now) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
         let redraw = s.beside_due()
         if redraw { beside_waiting = true }
@@ -461,7 +461,6 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
                     .Ok(d) => {
                         // The one being edited stays open, unless there is nothing in it.
                         if s.untouched() && !w.0.starts_with("file.new") { let_go(s.no) } else { s.shelve() }
-                        s.row.since = now
                         // Fonts already loaded stay; the new document's join them.
                         let (book, _) = (std.mem.replace(mut s.e.book, font.Book.new()), std.mem.replace(mut s.e.faces, layout.Faces.new()))
                         let next = move book
@@ -485,7 +484,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
                         s.files = Map.new()
                         s.drawable = []
                         s.scroll = 0.0
-                        s.reel = Reel { nav: s.reel.nav }
+                        s.reel = Reel {}
                         fonts = s.e.d.fonts.len()
                         // Work fetched back is this window's to keep from now on, so it isn't offered again.
                         if w.0 == "file.copy" && w.1.starts_with(state_dir("unsaved/")) {

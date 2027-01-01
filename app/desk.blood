@@ -67,8 +67,6 @@ pub struct Strip {
     /// The window's size.
     pub w: f32 = 0.0
     pub h: f32 = 0.0
-    /// When another document came to the front.
-    pub since: u64 = 0u64
     /// Files still to open.
     pub queue: Vec<str>
 }
@@ -162,7 +160,6 @@ pub fn State.take_up(mut s: State, i: u64) {
     let spell = std.mem.replace(mut s.others[i].e.spell, engine.Spell.new())
     s.e.spell = move spell
     s.e.spell.forget()
-    s.row.since = s.quill.now
 }
 
 /// Where an open document is among the others.
@@ -200,7 +197,15 @@ priv fn State.neighbor(s: State, back: bool) -> u32 {
 pub fn State.pick_tab(mut s: State, no: u32) {
     if no == s.no { return }
     if s.shows_beside() && no == s.beside.no { s.go_beside(); return }
-    if s.at_no(no) is .Some(i) { s.take_up(i); s.settle_row() }
+    if s.at_no(no) is .Some(i) { s.take_up(i); s.settle_row(); s.arrive() }
+}
+
+/// Fits the window to what has just come to the front, before any of it is drawn.
+priv fn State.arrive(mut s: State) {
+    s.settle_kind()
+    if s.row.w > 0.0 { s.measure(s.row.w, s.row.h) }
+    s.settle_cells()
+    let _ = s.settle_hits()
 }
 
 // Two panes
@@ -387,7 +392,6 @@ pub fn State.go_beside(mut s: State) {
     let Some(i) = s.beside_ix() else { return }
     let old = s.no
     s.take_up(i)
-    s.row.since = 0u64
     s.beside.no = old
     s.beside.left = !s.beside.left
     s.beside.glide = 0.0
@@ -395,6 +399,7 @@ pub fn State.go_beside(mut s: State) {
     s.view_w = s.beside.w
     s.beside.w = w
     s.settle_row()
+    s.arrive()
     s.ink_beside()
 }
 

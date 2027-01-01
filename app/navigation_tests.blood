@@ -1,0 +1,15 @@
+namespace app
+
+test "a workbook's sheets are listed with their tables and charts, without hidden ones" {
+    let b = calc.Book.new()
+    while b.sheets.len() < 3u64 { b.sheets.push(calc.Sheet.new("S${b.sheets.len()}")) }
+    b.sheets[1u64].hidden = true
+    b.sheets[2u64].name = "Costs"
+    b.tables.push(calc.Table { name: "Prices", area: calc.Area { sheet: 2u32, r0: 0u32, c0: 0u32, r1: 3u32, c1: 2u32 } })
+    b.sheets[2u64].figures.push(calc.Figure { x: 0.0, y: 0.0, w: 10.0, h: 10.0, title: "Sales", values: [], photo: [] })
+    let all = book_parts(b)
+    assert all.len() == 4u64
+    assert all[1u64].name == "Costs" && all[1u64].what == "sheet" && all[1u64].n == 2u64
+    assert all[2u64].name == "Prices" && all[2u64].note == "A1:C4" && all[2u64].sheet == 2u64
+    assert all[3u64].name == "Sales" && all[3u64].note == "Picture" && all[3u64].n == 2u64 * FIGURES
+}

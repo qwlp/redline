@@ -47,6 +47,10 @@ pub struct Cells {
     /// First sheet tab in view, and what was looked for last.
     pub tab: u64 = 0u64
     pub hunt: calc.Hunt
+    /// The cells the pane at the left found, whether there are more, and what for: the words and the book's changes.
+    pub hits: Vec<(u32, u32, u32)>
+    pub more_hits: bool = false
+    pub hits_for: (str, u64)
     /// The size of the cells' part of the window.
     pub w: f32 = 800.0
     pub h: f32 = 500.0
@@ -54,7 +58,7 @@ pub struct Cells {
 
 pub fn Cells.new() -> Cells { Cells.of(calc.Calc.new(calc.Book.new(), [], 46000.0), false) }
 
-pub fn Cells.of(move c: calc.Calc, on: bool) -> Cells { let n = c.count; Cells { on, made: (1000000u32, 0u64), e: calc.Editor.new(move c), down: calc.Ruler.none(), across: calc.Ruler.none(), stats: [], dress: Map.new(), fonts: Map.new(), photos: Map.new(), hunt: calc.Hunt { what: "" }, known: n } }
+pub fn Cells.of(move c: calc.Calc, on: bool) -> Cells { let n = c.count; Cells { on, made: (1000000u32, 0u64), e: calc.Editor.new(move c), down: calc.Ruler.none(), across: calc.Ruler.none(), stats: [], dress: Map.new(), fonts: Map.new(), photos: Map.new(), hunt: calc.Hunt { what: "" }, hits: [], hits_for: ("", 0u64), known: n } }
 
 /// The heads over the columns, the line that is typed in above them, and the sheets' names below.
 pub const HEADS: f32 = 22.0
@@ -598,6 +602,25 @@ pub fn State.list_cell(s: State) -> bool { for l in s.cells.e.sheet().limits { i
 fn State.book_press(mut s: State, what: str, n: u64) -> Option<str> {
     match what {
         "sheet" => s.to_sheet(n.to_u32())
+        "table" => if n < s.cells.e.c.b.tables.len() { let name = s.cells.e.c.b.tables[n].name.clone(); if s.end_typing(false) { let _ = s.cells.e.go_to(name); s.cells.figure = .None; s.settle_cells(); s.show_cell(s.cells.e.row, s.cells.e.col) } }
+        "figure" => {
+            // The sheet and the place on it, in one number.
+            s.to_sheet((n / FIGURES).to_u32())
+            let i = n % FIGURES
+            if s.cells.e.front().to_u64() != n / FIGURES || i >= s.cells.e.sheet().figures.len() { return .None }
+            let (x, y, w, h) = { let f: view calc.Figure = s.cells.e.sheet().figures[i]; (f.x, f.y, f.w, f.h) }
+            s.cells.figure = .Some(i)
+            s.show_cell(s.cells.down.find(y + h), s.cells.across.find(x + w))
+            s.show_cell(s.cells.down.find(y), s.cells.across.find(x))
+        }
+        "hit" => if n < s.cells.hits.len() {
+            let (sheet, r, c) = s.cells.hits[n]
+            if sheet != s.cells.e.front() { s.to_sheet(sheet) }
+            if s.cells.e.front() != sheet || !s.end_typing(false) { return .None }
+            s.cells.figure = .None
+            s.cells.e.go(r, c)
+            s.show_cell(r, c)
+        }
         "earlier" => s.cells.tab = if s.cells.tab > 0u64 { s.cells.tab - 1u64 } else { 0u64 }
         "later" => s.cells.tab = std.num.min(s.cells.tab + 1u64, s.cells.e.c.b.sheets.len() - 1u64)
         "offer" => { let _ = s.take_offer(n) }
@@ -977,7 +1000,7 @@ pub fn State.cells_first(mut s: State, m: Msg, host: u64, mut cmds: ui.Cmds<Msg>
 fn let_go_text(c: u32) -> bool { c == 67u32 || c == 88u32 }
 
 
-priv const SHARED: str = " edit.formatPainter tools.search tools.customizeKeyboard tools.customizeRibbon file.new file.open file.save file.saveAs file.close file.exportPdf file.print file.info file.options file.recover file.timeline file.versions view.zoomIn view.zoomOut view.zoom100 view.zoom view.darkMode view.darkPage view.sharpText view.focus view.fullScreenView view.newWindow view.nextTab view.previousTab view.moveToWindow view.switchWindows view.toggleRibbon view.dropTab file.newSheet file.newSlides file.share file.exportPng view.sideBySide view.syncScroll "
+priv const SHARED: str = " edit.formatPainter tools.search tools.customizeKeyboard tools.customizeRibbon file.new file.open file.save file.saveAs file.close file.exportPdf file.print file.info file.options file.recover file.timeline file.versions view.zoomIn view.zoomOut view.zoom100 view.zoom view.darkMode view.darkPage view.sharpText view.focus view.fullScreenView view.newWindow view.nextTab view.previousTab view.moveToWindow view.switchWindows view.toggleRibbon view.dropTab file.newSheet file.newSlides file.share file.exportPng view.sideBySide view.syncScroll view.navigationPane "
 
 /// The window's commands while a kind of work is in front.
 pub fn commands_for(kind: u32) -> Vec<engine.Command> {
@@ -1010,8 +1033,9 @@ priv fn for_documents(id: str) -> bool {
 /// Has the ribbon, the keys and the palette follow the kind of work in front.
 pub fn State.settle_kind(mut s: State) {
     if s.kind_set == s.kind() { return }
-    // Slides have their strip beside them; anything else gets its pane back as it was.
-    if s.kind() == 2u32 { s.reel.nav = s.panes.nav; s.panes.nav = true; s.panes.nav_open = 1.0 } else if s.kind_set == 2u32 { s.panes.nav = s.reel.nav; s.panes.nav_open = if s.reel.nav { 1.0 } else { 0.0 } }
+    // Slides are chosen in the pane at the left, so the first ones open it.
+    if s.kind() == 2u32 && !s.panes.nav_shut { s.panes.nav = true }
+    if s.kind() == 1u32 { s.panes.kept = (s.panes.ruler, s.panes.split); s.panes.ruler = false; s.panes.split = false } else if s.kind_set == 1u32 { s.panes.ruler = s.panes.kept.0; s.panes.split = s.panes.kept.1 }
     s.kind_set = s.kind()
     s.commands = commands_for(s.kind())
     s.bar.plan = plan_of(s.commands, match s.kind() { 1u32 => SHEET_PLAN, 2u32 => deck_plan(), _ => PLAN })

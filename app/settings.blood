@@ -371,7 +371,7 @@ pub fn State.set_up(mut s: State, what: str, value: str) {
         "forget" => { s.page.over = "=left"; s.page.stale = true }
         "tab" => s.setup.tab = value.clone()
         "record" => { s.setup.record = value.clone(); s.setup.keys = ""; s.setup.clash = "" }
-        "nav" => { s.panes.nav = !value.is_empty(); s.wishes.push((what.clone(), value.clone())) }
+        "nav" => { s.panes.nav = !value.is_empty(); s.panes.nav_shut = !s.panes.nav; s.wishes.push((what.clone(), value.clone())) }
         "typewriter" => { s.keep_steady(!value.is_empty()); s.wishes.push((what.clone(), value.clone())) }
         "ruler" => { s.panes.ruler = !value.is_empty(); s.wishes.push((what.clone(), value.clone())) }
         "usual bar" => for x in s.prefs.all { if x.0.starts_with("show ") { s.wishes.push((x.0.clone(), "")) } }

@@ -18,7 +18,7 @@ pub fn State.tab_room(s: State, room: f32) -> (f32, f32) {
 }
 
 pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
-    if !s.cells.on { s.icon_button(mut v, "navigation", s.icon("view.navigationPane"), NAV_X, 6.0, NAV_SIZE, s.panes.nav, s.nav_hint(), .Do { id: "view.navigationPane" }) }
+    s.icon_button(mut v, "navigation", s.icon("view.navigationPane"), NAV_X, 6.0, NAV_SIZE, s.panes.nav, s.nav_hint(), .Do { id: "view.navigationPane" })
     // One mark lies behind the tab in front and glides from tab to tab.
     if s.row.mark.w > 4.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(s.row.mark.x, 5.0, s.row.mark.w - 3.0, TAB_H - 1.0), fill: s.raised(0.13), radius: 9.0 }) }
     if s.shows_beside() { for q in s.row.slips { if q.no == s.beside.no && q.w > 4.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(q.x, 5.0, q.w - 3.0, TAB_H - 1.0), fill: s.raised(0.05), radius: 9.0 }) } } }
@@ -239,21 +239,4 @@ priv fn seam(s: State, mut v: ui.View<Msg>) {
         .Leave => if held { .Pass } else { .Send(.Over { shape: ARROW }) }
         _ => .Pass
     } }
-}
-
-/// A document that has just come to the front fading in.
-pub fn front_marks(s: State, mut v: ui.View<Msg>) {
-    let u = s.arriving()
-    if u > 0.0 {
-        let look = v.style(ui.Style { bg: .Some(rgb(s.skin.desk).with_alpha(u)), overlay: true, blocks_input: false })
-        let g = v.open_stack("veil", ui.Box { w: .Fill, h: .Fill, style: look })
-        v.end(move g)
-    }
-}
-
-/// How much of a document that just came to the front is still covered.
-pub fn State.arriving(s: State) -> f32 {
-    if s.still || s.row.since == 0u64 { return 0.0 }
-    let t = (s.quill.now - std.num.min(s.row.since, s.quill.now)).to_f32() / 160000000.0
-    if t >= 1.0 { 0.0 } else { (1.0 - t) * (1.0 - t) * 0.5 }
 }

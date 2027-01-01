@@ -565,7 +565,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             grid_bar(s, mut v, tables, mut zones)
             rail_box(s, mut v, 1u32, mut zones)
             rail_box(s, mut v, 2u32, mut zones)
-            front_marks(s, mut v)
             menu_box(s, mut v)
             snip_box(s, mut v)
             past_marks(s, mut v)

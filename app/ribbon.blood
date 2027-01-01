@@ -315,6 +315,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .NavSearch { edit } => {
             let _ = s.panes.search.apply_change(edit)
             s.panes.section = if s.panes.search.value.trim().is_empty() { .Headings } else { .Results }
+            let _ = s.settle_hits()
         }
         .NavPage { page } => { s.visit_page(page); cmds.focus(pages_id()) }
         .NavHit { from, to } => {

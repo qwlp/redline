@@ -12,9 +12,7 @@ pub struct Showing { pub at: u64, pub was: Option<u64> = Option.None, pub since:
 /// A slide being dragged along the strip, and whether the strip is what keys go to.
 pub struct Reel { pub on: bool = false, pub scroll: f32 = 0.0, pub held: Option<u64> = Option.None, pub over: u64 = 0u64, pub seen: u64 = 0u64
     /// The size at which slides were last made to fit, which goes on until another is chosen; 0 wants it.
-    pub fits: f32 = 0.0
-    /// Whether the pane at the left was open before there were slides in it.
-    pub nav: bool = false }
+    pub fits: f32 = 0.0 }
 
 priv const SMALL: f32 = 176.0
 priv const BETWEEN: f32 = 14.0

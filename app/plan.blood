@@ -103,7 +103,7 @@ Data|Tools|7|sheet.limit! sheet.removeDuplicates sheet.split|Data/Tools
 Data|Table|5|sheet.tableTotals sheet.tableStyle sheet.tableToCells|Data/Table
 Layout|Page|8|sheet.orientation! sheet.paper! sheet.margins! sheet.fit|Layout/Page
 Layout|Sheets|7|sheet.new! sheet.rename sheet.duplicate sheet.delete sheet.moveLeft sheet.moveRight sheet.tabColor|Layout/Sheets
-View|Show|9|sheet.freeze! sheet.freezeRow sheet.freezeColumn sheet.unfreeze sheet.lines|View/Show
+View|Show|9|sheet.freeze! sheet.freezeRow sheet.freezeColumn sheet.unfreeze sheet.lines view.navigationPane|View/Show
 View|Zoom|7|view.zoom100! view.zoomIn view.zoomOut|View/Zoom
 View|Versions|6|file.timeline!|
 View|Window|5|view.darkMode! view.focus view.fullScreenView|View/Window"

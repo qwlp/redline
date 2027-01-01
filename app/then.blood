@@ -190,7 +190,7 @@ pub fn State.then_first(mut s: State, m: Msg) -> bool {
         }
         .Drag { x, y, .. } => { s.cells_drag(x, y); true }
         .Up { .. } => { s.pressed = false; if s.cells.tow is .Choose | .Rows(_) | .Cols(_) { s.cells_up(false) } else { s.cells.tow = .None }; true }
-        .Book { what, n } => { if what == "sheet" || what == "earlier" || what == "later" { let _ = s.book_press(what, n) }; true }
+        .Book { what, n } => { if what == "sheet" || what == "table" || what == "figure" || what == "hit" || what == "earlier" || what == "later" { let _ = s.book_press(what, n) }; true }
         .Write { .. } => true
         _ => false
     }
