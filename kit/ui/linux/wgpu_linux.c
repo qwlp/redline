@@ -2404,9 +2404,9 @@ static uint16_t ui_linux_size_milli(float size_pt) {
 // Matches get_font (text_linux.c) quarter-pixel sizing from size_milli.
 static uint32_t ui_linux_px_q4(uint16_t size_milli, float sc) {
     float pt = (float)size_milli / 16.0f;
-    if (pt < 6.0f) pt = 6.0f;
+    if (pt < 1.0f) pt = 1.0f;
     float q4 = roundf(pt * sc * 4.0f);
-    return q4 < 24.0f ? 24u : (q4 > 65535.0f ? 65535u : (uint32_t)q4);
+    return q4 < 4.0f ? 4u : (q4 > 65535.0f ? 65535u : (uint32_t)q4);
 }
 
 static uint64_t ui_measure_fnv1a(const uint8_t *bytes, size_t len) {
@@ -2969,9 +2969,9 @@ static bool ui_linux_measure_visible(
     UiText *t, float sc, uint8_t face, uint16_t size_milli,
     const uint8_t *s, uint32_t len, float *out_pt
 ) {
-    // Clamp size_milli >= 96 (6.0 pt, matching text_linux.c's get_font floor) so box_h = 1.5 * real_pt
-    // stays strictly below (size_milli / 16.0) * 2.2 even when caller passes size_pt <= 4.09 pt.
-    uint16_t eff_sm = size_milli < 96u ? 96u : size_milli;
+    // Clamp size_milli >= 16 (1.0 pt, matching text_linux.c's get_font floor) so box_h = 1.5 * real_pt
+    // stays strictly below (size_milli / 16.0) * 2.2 even when caller passes size_pt <= 0.68 pt.
+    uint16_t eff_sm = size_milli < 16u ? 16u : size_milli;
     float real_pt = (float)eff_sm / 16.0f;
     double need_w = (double)len * (double)real_pt * 2.0 + 512.0;
     float box_w = need_w > 1048576.0 ? 1048576.0f : (float)need_w;
@@ -3026,7 +3026,7 @@ float ui_text_measure(
     float sc = (isfinite(scale) && scale >= 0.25f) ? scale : 1.0f;
     uint16_t size_milli = ui_linux_size_milli(size_pt);
     if (size_milli == 0u) return 0.0f;
-    if (size_milli < 96u) size_milli = 96u;
+    if (size_milli < 16u) size_milli = 16u;
     uint8_t face = (uint8_t)(weight < UI_FACE_SLOTS ? weight : 0u);
     if (family && family_len == 9u && memcmp(family, "monospace", 9u) == 0) {
         face = UI_FACE_MONO;

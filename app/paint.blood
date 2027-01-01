@@ -238,7 +238,8 @@ priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run) {
     // times the letters' size, it would wrap the text from the top instead.
     // While the pages change size, letters are taken from the next of a few sizes and shrunk a little:
     // drawing every letter anew for every frame would take longer than the frame.
-    let size = if s.sizing() { rung(r.size) } else { r.size }
+    // Letters come in quarters of a pixel, which is much for very small ones, so those are shrunk to fit too.
+    let size = if s.sizing() { rung(r.size) } else if r.size * s.fine < 9.0 { std.num.max(std.f32.ceil(r.size * s.fine * 4.0 - 0.01) / 4.0 / s.fine, 1.0) } else { r.size }
     let c = r.size / size
     let h = size * 2.15
     let drop = (std.f32.ceil(face.draw_ascent.to_f32() * size / face.units.to_f32()) - std.f32.ceil(face.draw_descent.to_f32() * size / face.units.to_f32()) + h) / 2.0

@@ -311,7 +311,7 @@ bool ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64
 // Slot 'slot' at 'size_milli', made on first use and kept in a small LRU; a slot nobody filled
 // is the regular sans.
 static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
-    // A zero size is the invalid/non-positive sentinel: draw nothing, never clamp up to 6 pt.
+    // A zero size is the invalid/non-positive sentinel: draw nothing, never clamp up to the least size.
     if (!t || size_milli == 0u) return NULL;
     const FaceFile *ff;
     FaceFile script;
@@ -327,9 +327,10 @@ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
         ff = &t->faces[slot];
     }
     float pt = (float)size_milli / 16.0f;
-    if (pt < 6.0f) pt = 6.0f;
+    // Small pictures of pages hold letters far too small to read, which still have to fit their lines.
+    if (pt < 1.0f) pt = 1.0f;
     float q4 = roundf(pt * t->scale * 4.0f);
-    uint32_t px_q4 = q4 < 24.0f ? 24u : (q4 > 65535.0f ? 65535u : (uint32_t)q4);
+    uint32_t px_q4 = q4 < 4.0f ? 4u : (q4 > 65535.0f ? 65535u : (uint32_t)q4);
     uint32_t key = (slot << 16) | px_q4;
     uint32_t free_ix = FONT_CACHE, cold = FONT_CACHE;
     for (uint32_t i = 0; i < FONT_CACHE; i++) {
