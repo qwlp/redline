@@ -238,6 +238,8 @@ pub struct State {
     pub rail: Rail = Rail {}
     /// How much larger than usual the window's own parts are.
     pub size: f32 = 1.15
+    /// The tab what is on the clipboard was copied in.
+    pub giver: u32 = 0u32
     pub no: u32
     pub count: u32
     /// A file with a password that is being opened.

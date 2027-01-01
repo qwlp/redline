@@ -48,3 +48,17 @@ test "a reply and a resolved mark survive a file" {
     for s in d.stories { if s.kind is .Comment { if s.parent != 0u32 && d.stories[s.parent.to_u64()].paras[0u64].text == "why?" { replies += 1u64 }; if s.settled { settled += 1u64 } } }
     assert replies == 1u64 && settled == 2u64
 }
+
+test "shapes with text and pictures come over from another document" {
+    let a = start("x")
+    assert a.run("insert.shape", Args.none().with("kind", "ellipse").with("text", "Round")) is .Ok(_)
+    a.open_story(0u32)
+    a.select_all()
+    let paras = a.copied()
+    let b = start("y")
+    b.insert_paras(b.d.import_paras(a.d, paras))
+    let d = again(mut b)
+    let found = ""
+    for p in d.paras { for s in p.spans { let o = d.formats[s.format.to_u64()].object; if o != 0u32 { for k in d.boxes_in(o) { for q in d.stories[k.to_u64()].paras { found.push(q.text) } } } } }
+    assert found == "Round"
+}

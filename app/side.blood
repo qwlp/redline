@@ -79,7 +79,8 @@ pub fn side_pane(s: State, mut v: ui.View<Msg>, clear: ui.Insets) {
 /// Keeps what was copied, the newest last.
 pub fn State.keep_clip(mut s: State) {
     if s.e.clip.text.is_empty() && s.e.clip.paras.is_empty() { return }
-    if s.clips.len() > 0u64 && s.clips[s.clips.len() - 1u64].text == s.e.clip.text { return }
+    // The same again, perhaps with its look this time.
+    if s.clips.len() > 0u64 && s.clips[s.clips.len() - 1u64].text == s.e.clip.text { let n = s.clips.len() - 1u64; if !s.e.clip.paras.is_empty() { s.clips[n].paras = s.e.clip.paras.clone() }; return }
     if s.clips.len() >= 24u64 { s.clips.reverse(); let _ = s.clips.try_pop(); s.clips.reverse() }
     s.clips.push(engine.Clip { text: s.e.clip.text.clone(), paras: s.e.clip.paras.clone() })
 }

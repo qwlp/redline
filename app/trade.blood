@@ -1,0 +1,88 @@
+/// Copying in one tab and pasting in another. What was copied stays with the tab it came from, and
+/// is taken over when it is wanted, as whatever the other one is made of.
+namespace app
+
+/// Notes that this tab is where the clipboard's content came from.
+pub fn State.gives(mut s: State) { s.giver = s.no }
+
+/// Makes what another tab copied this document's own copy, if that is what the clipboard holds.
+pub fn State.bring(mut s: State, text: str) -> bool {
+    if s.giver == s.no { return false }
+    let Some(i) = s.at_no(s.giver) else { return false }
+    let paras: Vec<doc.Para> = []
+    let boxes = s.e.d.stories.len()
+    if s.others[i].cells.on {
+        let Some(k) = s.others[i].cells.e.clip.clone() else { return false }
+        if !same_clip(k.text, text) { return false }
+        // On a slide the same words are read from further away.
+        let deck = s.e.d.is_deck()
+        let g = s.e.d.section_at(if s.e.active == 0u32 { s.e.caret.para } else { 0u64 })
+        let room = if deck { g.width.to_f32() * 0.9 } else { std.num.max((g.width - g.left - g.right).to_f32(), 1440.0) }
+        let Some(d) = k.as_document(s.others[i].cells.e.c.b, if deck { 18.0 / 11.0 } else { 1.0 }, room) else { return false }
+        paras = s.e.d.import(d)
+    } else {
+        if s.others[i].e.clip.text != text || s.others[i].e.clip.paras.is_empty() { return false }
+        // The text of a box being edited is elsewhere, so the box is left for a moment.
+        let (story, anchor, caret) = (s.others[i].e.active, s.others[i].e.anchor, s.others[i].e.caret)
+        if story != 0u32 { s.others[i].e.open_story(0u32) }
+        let from: Vec<doc.Para> = []
+        for p in s.others[i].e.clip.paras { from.push(p.clone()) }
+        // A table on a slide is in a box of its own, which a document has no need of.
+        if s.others[i].e.d.is_deck() && !s.e.d.is_deck() { from = unboxed(s.others[i].e.d, from, false) }
+        paras = s.e.d.import_paras(s.others[i].e.d, from)
+        if story != 0u32 { s.others[i].e.open_story(story); s.others[i].e.anchor = anchor; s.others[i].e.caret = caret }
+    }
+    if s.e.d.stories.len() > boxes { s.e.lay_stories() }
+    if paras.is_empty() { return false }
+    s.e.clip = engine.Clip { text: text.clone(), paras: move paras }
+    s.giver = s.no
+    true
+}
+
+/// The same for a spreadsheet, whose copies are cells.
+pub fn State.bring_cells(mut s: State, text: str) -> bool {
+    if s.giver == s.no { return false }
+    let Some(i) = s.at_no(s.giver) else { return false }
+    if s.others[i].cells.on {
+        let Some(k) = s.others[i].cells.e.clip.clone() else { return false }
+        if !same_clip(k.text, text) { return false }
+        let q = s.cells.e.clip_of_book(s.others[i].cells.e.c.b, k)
+        s.cells.e.clip = .Some(move q)
+    } else {
+        if s.others[i].e.clip.text != text || s.others[i].e.clip.paras.is_empty() { return false }
+        let (story, anchor, caret) = (s.others[i].e.active, s.others[i].e.anchor, s.others[i].e.caret)
+        if story != 0u32 { s.others[i].e.open_story(0u32) }
+        let from = unboxed(s.others[i].e.d, s.others[i].e.clip.paras, true)
+        let q = s.cells.e.clip_from(s.others[i].e.d, from, text)
+        if story != 0u32 { s.others[i].e.open_story(story); s.others[i].e.anchor = anchor; s.others[i].e.caret = caret }
+        if q.cells.is_empty() { return false }
+        s.cells.e.clip = .Some(move q)
+    }
+    s.giver = s.no
+    true
+}
+
+/// Empty cells are a space on the clipboard.
+priv fn same_clip(own: str, text: str) -> bool { own == text || (own.is_empty() && text == " ") }
+
+/// The paragraphs with what boxes hold in place of the boxes: tables only, or all their text.
+priv fn unboxed(d: doc.Document, paras: Vec<doc.Para>, all: bool) -> Vec<doc.Para> {
+    let out: Vec<doc.Para> = []
+    for p in paras {
+        let found: Vec<doc.Para> = []
+        for f in p.spans {
+            let o = d.formats[f.format.to_u64()].object
+            if o == 0u32 { continue }
+            for k in d.boxes_in(o) {
+                let inside: view Vec<doc.Para> = d.stories[k.to_u64()].paras
+                let table = false
+                for q in inside { if q.cell != 0u32 { table = true } }
+                if !table && !all { continue }
+                // The small line under a table is only there because one has to be.
+                for j in 0..inside.len() { if !(table && inside[j].cell == 0u32 && inside[j].text.is_empty()) { found.push(inside[j].clone()) } }
+            }
+        }
+        if found.is_empty() { out.push(p.clone()) } else { for q in move found { out.push(move q) } }
+    }
+    out
+}

@@ -1008,8 +1008,9 @@ priv fn for_documents(id: str) -> bool {
 /// Has the ribbon, the keys and the palette follow the kind of work in front.
 pub fn State.settle_kind(mut s: State) {
     if s.kind_set == s.kind() { return }
+    // Slides have their strip beside them; anything else gets its pane back as it was.
+    if s.kind() == 2u32 { s.reel.nav = s.panes.nav; s.panes.nav = true; s.panes.nav_open = 1.0 } else if s.kind_set == 2u32 { s.panes.nav = s.reel.nav; s.panes.nav_open = if s.reel.nav { 1.0 } else { 0.0 } }
     s.kind_set = s.kind()
-    if s.kind() == 2u32 { s.panes.nav = true; s.panes.nav_open = 1.0 }
     s.commands = commands_for(s.kind())
     s.bar.plan = plan_of(s.commands, match s.kind() { 1u32 => SHEET_PLAN, 2u32 => deck_plan(), _ => PLAN })
     s.bar.drop = ""
@@ -1023,10 +1024,11 @@ pub fn State.cells_perform(mut s: State, id: str, a: engine.Args, host: u64) -> 
     if SHARED.contains(" $id ") && id != "edit.formatPainter" && id != "file.info" { return .None }
     if !s.end_typing(false) { return .Some(.Err(s.status.clone())) }
     let n = s.cells.e.front().to_u64()
+    if s.giver != s.no && (id == "edit.paste" || id == "sheet.pasteSpecial") { let t = clip_text(host); let _ = s.bring_cells(t) }
     match id {
         "edit.copy" | "edit.cut" => {
             let r = s.cells.e.perform(id, a)
-            if r is .Ok(_) { if s.cells.e.clip is .Some(c) { let t = if c.text.is_empty() { " " } else { c.text.clone() }; if ui.WindowHost.clipboard_write(host, std.bytes.of_str(t)) != 1u64 { return .Some(.Err("The clipboard didn't take the cells")) } } }
+            if r is .Ok(_) { s.gives(); if s.cells.e.clip is .Some(c) { let t = if c.text.is_empty() { " " } else { c.text.clone() }; if ui.WindowHost.clipboard_write(host, std.bytes.of_str(t)) != 1u64 { return .Some(.Err("The clipboard didn't take the cells")) } } }
             return .Some(r)
         }
         "edit.paste" => {

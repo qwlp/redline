@@ -1,0 +1,197 @@
+/// Cells to and from other kinds of files: a copied block as a document with a table, a document's
+/// table as cells, and cells of another workbook as this one's.
+namespace calc
+
+/// The most a table in a document can be: columns as in Word, and no more cells than one can read.
+priv const MOST_ACROSS: u64 = 63u64
+priv const MOST_CELLS: u64 = 20000u64
+
+priv fn rule_of(e: Edge) -> doc.Border {
+    if e.style == 0u32 { return doc.Border {} }
+    doc.Border { size: match e.style { 2u32 => 12i32, 3u32 => 24i32, 7u32 => 2i32, _ => 4i32 }, color: if e.color == 0u32 { doc.COLOR_AUTO } else { e.color } }
+}
+
+priv fn edge_of(b: doc.Border) -> Edge { if b.size <= 0i32 { Edge {} } else { Edge { style: if b.size >= 20i32 { 3u32 } else if b.size >= 10i32 { 2u32 } else { 1u32 }, color: if b.color == doc.COLOR_AUTO { 0u32 } else { b.color } } } }
+
+/// Copied cells as a document that holds only them: a table, or the words of a single cell.
+/// None if there is nothing in them, or too much for a table. `grow` is how much larger it is made,
+/// and `room` the most twips it may be across.
+pub fn Clip.as_document(k: Clip, b: Book, grow: f32, room: f32) -> Option<doc.Document> {
+    let (rows, cols): (u64, u64) = (0u64, 0u64)
+    let at: Map<u64, u64> = Map.new()
+    let edged = false
+    for i in 0..k.cells.len() {
+        let (r, c) = (k.cells[i].0, k.cells[i].1)
+        at.insert(key(r, c), i)
+        let l: view Look = b.looks[k.cells[i].2.look.to_u64()]
+        let lined = l.left.style + l.right.style + l.top.style + l.bottom.style > 0u32
+        if lined { edged = true }
+        if k.cells[i].2.value is .Empty && l.fill == 0u32 && !lined { continue }
+        rows = std.num.max(rows, r.to_u64() + 1u64)
+        cols = std.num.max(cols, c.to_u64() + 1u64)
+    }
+    if rows == 0u64 { return .None }
+    for m in k.merges { if m.r0.to_u64() < rows && m.c0.to_u64() < cols { rows = std.num.max(rows, m.r1.to_u64() + 1u64); cols = std.num.max(cols, m.c1.to_u64() + 1u64) } }
+    if cols > MOST_ACROSS || rows * cols > MOST_CELLS { return .None }
+    let d = doc.Document.blank()
+    let one = rows == 1u64 && cols == 1u64
+    let wide: f32 = 0.0
+    let widths: Vec<f32> = []
+    for c in 0..cols { let w = std.num.max(if c < k.widths.len() { k.widths[c] } else { 48.0 }, 9.0) * 20.0 * grow; widths.push(w); wide += w }
+    let fit = std.num.min(room / std.num.max(wide, 1.0), 1.0)
+    let t = d.tables.len().to_u32()
+    let list: Vec<doc.Row> = []
+    let paras: Vec<doc.Para> = []
+    for r in 0..rows {
+        let row = doc.Row { cells: [], height: 0i32, exact: false, header: false, whole: false, raw: "", trail: "" }
+        let c: u64 = 0u64
+        while c < cols {
+            let span: u64 = 1u64
+            let merge: doc.Merge = .None
+            for m in k.merges {
+                if m.r0.to_u64() > r || m.r1.to_u64() < r || m.c0.to_u64() != c { continue }
+                span = (m.c1 - m.c0).to_u64() + 1u64
+                if m.r1 > m.r0 { merge = if m.r0.to_u64() == r { .Start } else { .Continue } }
+            }
+            let x = match at.lookup(key(r.to_u32(), c.to_u32())) { .Some(i) => k.cells[i].2.clone(), .None => Cell {} }
+            let l = b.looks[x.look.to_u64()].clone()
+            let ix = d.cells.len().to_u32()
+            let props = doc.TableProps { top: rule_of(l.top), left: rule_of(l.left), bottom: rule_of(l.bottom), right: rule_of(l.right) }
+            d.cells.push(doc.Cell { table: t, row: r.to_u32(), col: c.to_u32(), span: span.to_u32(), merge, props, fill: l.fill, anchor: match l.down { .Top => 0.0, .Middle => 0.5, .Bottom => 1.0 }, raw: "", hidden: "", resized: true })
+            row.cells.push(ix)
+            c += span
+            if merge is .Continue { continue }
+            let seen = show(x.value, l.format)
+            let font = d.font_index(if l.font.is_empty() { b.font } else { l.font })
+            let look = doc.CharProps {
+                font, size: ((if l.size == 0u32 { b.size } else { l.size }).to_f32() * grow + 0.5).to_u32()
+                bold: if l.bold { .On } else { .Inherit }, italic: if l.italic { .On } else { .Inherit }, strike: if l.strike { .On } else { .Inherit }
+                underline: match l.underline { 0u32 => .Inherit, 2u32 => .Double, _ => .Single }
+                color: if seen.color != 0u32 { seen.color } else { l.color }
+            }
+            let side: doc.Align = match l.across { .Auto => match x.value { .Num(_) => .Right, .Bool(_) | .Bad(_) => .Center, _ => .Left }, .Right => .Right, .Center | .CenterAcross => .Center, .Justify => .Justify, _ => .Left }
+            let format = d.intern(look)
+            for words in seen.text.split("\n") {
+                let rev = d.stamp()
+                paras.push(doc.Para { text: words.clone(), spans: [doc.Span { end: words.len().to_u32(), format }], props: doc.ParaProps { align: side, before: 0i32, after: 0i32, line: 240i32, rule: .Multiple }, cell: if one { 0u32 } else { ix }, rev })
+            }
+        }
+        list.push(move row)
+    }
+    let grid: Vec<i32> = []
+    for w in widths { grid.push((w * fit).to_i32()) }
+    // Cells nobody drew lines around get thin ones, or nothing would show that this is a table.
+    let line = if edged { doc.Border { size: 0i32 } } else { doc.Border { size: 4i32, color: doc.COLOR_SET | 0xbfbfbfu32 } }
+    let own = doc.TableProps { top: line, left: line, bottom: line, right: line, across: line, down: line }
+    if !one { d.tables.push(doc.Table { rows: move list, grid: move grid, style: 0u32, raw: "", props: own.over(doc.TABLE_BASE), own }) }
+    d.paras = move paras
+    .Some(move d)
+}
+
+/// What was copied in a document, as cells to paste: a table's cells in theirs, and every line
+/// outside one in a row of its own.
+pub fn Editor.clip_from(mut e: Editor, d: doc.Document, paras: Vec<doc.Para>, text: str) -> Clip {
+    let n = e.front()
+    let to = e.area()
+    let cells: Vec<(u32, u32, Cell)> = []
+    let merges: Vec<Area> = []
+    let (rows, cols): (u32, u32) = (0u32, 1u32)
+    let i: u64 = 0u64
+    while i < paras.len() {
+        if paras[i].cell == 0u32 {
+            let c: u32 = 0u32
+            let plain = look_of(d, paras[i])
+            // In the middle of a page is not in the middle of a cell.
+            plain.across = .Auto
+            for t in paras[i].text.split("\t") { e.take_in(mut cells, n, to, rows, c, t.replace("\u{fffc}", ""), plain.clone(), 0u32); c += 1u32 }
+            cols = std.num.max(cols, c)
+            rows += 1u32
+            i += 1u64
+            continue
+        }
+        let t = d.cells[paras[i].cell.to_u64()].table
+        let end = i
+        let (r0, c0, r1): (u32, u32, u32) = (0xffffffffu32, 0xffffffffu32, 0u32)
+        while end < paras.len() && paras[end].cell != 0u32 && d.cells[paras[end].cell.to_u64()].table == t {
+            let x: view doc.Cell = d.cells[paras[end].cell.to_u64()]
+            r0 = std.num.min(r0, x.row)
+            c0 = std.num.min(c0, x.col)
+            r1 = std.num.max(r1, x.row)
+            end += 1u64
+        }
+        while i < end {
+            let at = paras[i].cell
+            let x: view doc.Cell = d.cells[at.to_u64()]
+            let (r, c) = (rows + x.row - r0, x.col - c0)
+            let words = ""
+            let first = i
+            while i < end && paras[i].cell == at { if i > first { words.push("\n") }; words.push(paras[i].text.replace("\u{fffc}", "")); i += 1u64 }
+            let (props, fill) = d.cell_look(at)
+            let l = look_of(d, paras[first])
+            l.top = edge_of(props.top)
+            l.left = edge_of(props.left)
+            l.bottom = edge_of(props.bottom)
+            l.right = edge_of(props.right)
+            l.down = if x.anchor > 0.75 { .Bottom } else if x.anchor > 0.25 { .Middle } else { .Top }
+            if words.contains("\n") { l.wrap = true }
+            let low = r
+            if x.merge is .Start {
+                let all: view Vec<doc.Row> = d.tables[t.to_u64()].rows
+                for k in x.row.to_u64() + 1u64..all.len() {
+                    let more = false
+                    for q in all[k].cells { if d.cells[q.to_u64()].col == x.col && d.cells[q.to_u64()].merge is .Continue { more = true } }
+                    if !more { break }
+                    low += 1u32
+                }
+                r1 = std.num.max(r1, low - rows + r0)
+            }
+            let far = c + std.num.max(x.span, 1u32) - 1u32
+            if low > r || far > c { merges.push(Area { sheet: n, r0: r, c0: c, r1: low, c1: far }) }
+            cols = std.num.max(cols, far + 1u32)
+            e.take_in(mut cells, n, to, r, c, words, move l, fill)
+        }
+        rows += r1 - r0 + 1u32
+    }
+    let area = Area { sheet: n, r0: to.r0, c0: to.c0, r1: std.num.min(to.r0 + std.num.max(rows, 1u32) - 1u32, ROWS - 1u32), c1: std.num.min(to.c0 + cols - 1u32, COLS - 1u32) }
+    Clip { area, cells: move cells, merges: move merges, widths: [], cut: false, text: text.clone() }
+}
+
+/// One cell more, its words read as if they were typed where it will land.
+priv fn Editor.take_in(mut e: Editor, mut cells: Vec<(u32, u32, Cell)>, n: u32, to: Area, r: u32, c: u32, t: str, move l: Look, fill: u32) {
+    let (y, x) = (to.r0 + r, to.c0 + c)
+    if y >= ROWS || x >= COLS { return }
+    // A line of text is not a formula just because it begins with a sign for one.
+    let q = if t.starts_with("=") { Cell { value: .Text(t.clone()) } } else { match e.c.typed_cell(n, y, x, t) { .Ok(q) => q, .Err(_) => Cell { value: .Text(t.clone()) } } }
+    l.format = e.c.b.looks[q.look.to_u64()].format.clone()
+    l.fill = if fill == doc.COLOR_AUTO { 0u32 } else { fill }
+    // Numbers stand at the right by themselves, and words at the left.
+    if l.across is .Left && q.value is .Text(_) || l.across is .Right && q.value is .Num(_) { l.across = .Auto }
+    q.look = e.c.b.intern(l)
+    cells.push((r, c, move q))
+}
+
+priv fn look_of(d: doc.Document, p: doc.Para) -> Look {
+    let c = d.resolve_text(p.format_at(0u64), p)
+    Look {
+        bold: c.bold is .On, italic: c.italic is .On, strike: c.strike is .On
+        underline: match c.underline { .Inherit | .None => 0u32, .Double => 2u32, _ => 1u32 }
+        color: if c.color & doc.COLOR_SET != 0u32 && c.color != doc.COLOR_SET { c.color } else { 0u32 }
+        across: match d.resolve_para(p.props).align { .Right => .Right, .Center => .Center, .Justify => .Justify, _ => .Left }
+    }
+}
+
+/// Another workbook's copied cells as this one's. Formulas come along if all they use is near them;
+/// what reaches into that workbook's other sheets, names or tables comes as its value.
+pub fn Editor.clip_of_book(mut e: Editor, b: Book, k: Clip) -> Clip {
+    let q = k.clone()
+    q.cut = false
+    for x in mut q.cells {
+        x.2.look = e.c.b.intern(b.looks[x.2.look.to_u64()])
+        x.2.spill = .None
+        let f = x.2.formula.lower()
+        let far = f.contains("!") || f.contains("[")
+        for n in b.names { if f.contains(n.name.lower()) { far = true } }
+        if far { x.2.formula = "" }
+    }
+    q
+}

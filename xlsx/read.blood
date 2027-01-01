@@ -232,6 +232,8 @@ fn read_cell(mut c: docx.Cursor, how: str, strings: Vec<str>, sheet: u32, at: (u
             _ => if c.kind() is .StartTag { let _ = (try c.element()).ok() }
         }
     }
+    // Some programs write formulas with an empty value, for whoever opens the file to work out.
+    if has && value.trim().is_empty() && !cell.formula.is_empty() && how != "str" { has = false }
     if has {
         cell.value = match how {
             "s" => { let i = whole(value).to_u64(); if i < strings.len() { .Text(strings[i].clone()) } else { .Empty } }

@@ -481,7 +481,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
                         s.files = Map.new()
                         s.drawable = []
                         s.scroll = 0.0
-                        s.reel = Reel {}
+                        s.reel = Reel { nav: s.reel.nav }
                         fonts = s.e.d.fonts.len()
                         // Work fetched back is this window's to keep from now on, so it isn't offered again.
                         if w.0 == "file.copy" && w.1.starts_with(state_dir("unsaved/")) {

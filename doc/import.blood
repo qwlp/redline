@@ -1,11 +1,14 @@
 /// Brings text from another document into this one.
 namespace doc
 
-priv struct Moves { fonts: Map<u32, u32>, styles: Map<u32, u32>, lists: Map<u32, u32>, objects: Map<u32, u32> }
+priv struct Moves { fonts: Map<u32, u32>, styles: Map<u32, u32>, lists: Map<u32, u32>, objects: Map<u32, u32>, cells: u32 = 0u32 }
 
 /// The other document's paragraphs, with their fonts, styles, lists, tables and pictures carried over.
 /// A style both have by name looks as it does here.
-pub fn Document.import(mut d: Document, from: Document) -> Vec<Para> {
+pub fn Document.import(mut d: Document, from: Document) -> Vec<Para> { d.import_paras(from, from.paras) }
+
+/// The same for some paragraphs of it, wherever in it they are.
+pub fn Document.import_paras(mut d: Document, from: Document, paras: Vec<Para>) -> Vec<Para> {
     let m = Moves { fonts: Map.new(), styles: Map.new(), lists: Map.new(), objects: Map.new() }
     // Styles first get their places, so that they can name each other.
     let fresh: Vec<u64> = []
@@ -42,11 +45,17 @@ pub fn Document.import(mut d: Document, from: Document) -> Vec<Para> {
         t.style = m.styles.lookup(t.style) ?? 0u32
         d.tables.push(move t)
     }
+    m.cells = cells
+    d.paras_over(from, paras, mut m)
+}
+
+/// Paragraphs with everything they name already, or now, brought over.
+priv fn Document.paras_over(mut d: Document, from: Document, paras: Vec<Para>, mut m: Moves) -> Vec<Para> {
     let out: Vec<Para> = []
-    for p in from.paras {
+    for p in paras {
         let q = p.clone()
         q.props = d.paras_from(from, p.props, mut m)
-        q.cell = if p.cell == 0u32 { 0u32 } else { p.cell + cells - 1u32 }
+        q.cell = if p.cell == 0u32 { 0u32 } else { p.cell + m.cells - 1u32 }
         for s in mut q.spans { let c = d.chars_from(from, from.formats[s.format.to_u64()], mut m); s.format = d.intern(c) }
         q.rev = d.stamp()
         out.push(move q)
@@ -56,7 +65,7 @@ pub fn Document.import(mut d: Document, from: Document) -> Vec<Para> {
 
 priv fn Document.chars_from(mut d: Document, from: Document, c: CharProps, mut m: Moves) -> CharProps {
     let font = if c.font == 0u32 { 0u32 } else { match m.fonts.lookup(c.font) { .Some(f) => f, .None => { let f = d.font_index(from.fonts[c.font.to_u64()]); m.fonts.insert(c.font, f); f } } }
-    let object = if c.object == 0u32 { 0u32 } else { match m.objects.lookup(c.object) { .Some(o) => o, .None => { let o = d.object_from(from, from.objects[c.object.to_u64()]); m.objects.insert(c.object, o); o } } }
+    let object = if c.object == 0u32 { 0u32 } else { match m.objects.lookup(c.object) { .Some(o) => o, .None => { let o = d.object_from(from, from.objects[c.object.to_u64()], mut m); m.objects.insert(c.object, o); o } } }
     CharProps { font, object, style: m.styles.lookup(c.style) ?? 0u32, kept: 0u32, ins: 0u32, del: 0u32, ..c }
 }
 
@@ -83,7 +92,7 @@ priv fn Document.paras_from(mut d: Document, from: Document, p: ParaProps, mut m
 }
 
 /// Pictures come with their bytes. What refers to other parts of its file comes as its label.
-priv fn Document.object_from(mut d: Document, from: Document, o: Object) -> u32 {
+priv fn Document.object_from(mut d: Document, from: Document, o: Object, mut m: Moves) -> u32 {
     let n = Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: 0u32, story: 0u32, w: o.w, h: o.h, place: 0u32, drawing: 0u32, finish: 0u32, alt: o.alt.clone(), name: o.name.clone(), sum: o.sum, chart: o.chart, diagram: o.diagram, group: o.group, locked: o.locked, bare: o.bare, origin: 0u32 }
     if o.sum != 0u32 {
         let s: view math.Sum = from.sums[o.sum.to_u64()]
@@ -96,32 +105,52 @@ priv fn Document.object_from(mut d: Document, from: Document, o: Object) -> u32 
         if o.chart != 0u32 { let c = from.charts[o.chart.to_u64()].clone(); c.fresh = true; d.charts.push(move c); n.chart = (d.charts.len() - 1u64).to_u32() } else { let g = from.diagrams[o.diagram.to_u64()].clone(); g.fresh = true; d.diagrams.push(move g); n.diagram = (d.diagrams.len() - 1u64).to_u32() }
         if o.place != 0u32 { n.place = d.add_place(from.places[o.place.to_u64()]) }
         n.raw = docx.object_xml(d, n, 20000u64 + d.objects.len())
-    } else if o.group != 0u32 && from.can_leave(o) {
+    } else if o.group != 0u32 {
         n.group = 0u32
         let all: Vec<Member> = []
-        for m in from.groups[o.group.to_u64()] { let k = d.object_from(from, from.objects[m.object.to_u64()]); all.push(Member { object: k, x: m.x, y: m.y }) }
+        for g in from.groups[o.group.to_u64()] { let k = d.object_from(from, from.objects[g.object.to_u64()], mut m); all.push(Member { object: k, x: g.x, y: g.y }) }
         d.groups.push(move all)
         n.group = (d.groups.len() - 1u64).to_u32()
         if o.place != 0u32 { n.place = d.add_place(from.places[o.place.to_u64()]) }
         n.raw = docx.object_xml(d, n, 20000u64 + d.objects.len())
-    } else if o.media != 0u32 && !from.media[o.media.to_u64()].bytes.is_empty() {
+    } else if o.media != 0u32 && !from.media_bytes(o.media).is_empty() {
         let x: view Media = from.media[o.media.to_u64()]
         let k = d.media.len()
-        d.media.push(Media { part: "word/media/import$k.${x.part.split(".")[x.part.split(".").len() - 1u64]}", bytes: x.bytes.clone() })
+        d.media.push(Media { part: "word/media/import$k.${x.part.split(".")[x.part.split(".").len() - 1u64]}", bytes: from.media_bytes(o.media) })
         n.media = k.to_u32()
         n.finish = d.add_finish(from.finishes[o.finish.to_u64()])
         if o.place != 0u32 { n.place = d.add_place(from.places[o.place.to_u64()]) }
-        n.raw = o.raw.replace("\"wc-media-${o.media}\"", "\"wc-media-$k\"")
-    } else if o.drawing != 0u32 && from.drawings[o.drawing.to_u64()].story == 0u32 {
-        n.drawing = d.add_drawing(from.drawings[o.drawing.to_u64()].clone())
+        // One read from a file of another kind, or still in its own, is described anew.
+        n.raw = if o.raw.contains("\"wc-media-${o.media}\"") { o.raw.replace("\"wc-media-${o.media}\"", "\"wc-media-$k\"").clone() } else { docx.object_xml(d, n, 20000u64 + d.objects.len()) }
+    } else if o.drawing != 0u32 && o.story == 0u32 {
+        let g = from.drawings[o.drawing.to_u64()].clone()
+        let boxed = g.story != 0u32
+        if boxed {
+            let b: view Story = from.stories[g.story.to_u64()]
+            let text = d.paras_over(from, b.paras, mut m)
+            d.stories.push(Story { kind: .Box, paras: move text, part: "", root: "", changed: true, id: 0i32, author: "", date: "", width: b.width, parent: 0u32, settled: false })
+            g.story = (d.stories.len() - 1u64).to_u32()
+        }
+        n.drawing = d.add_drawing(move g)
         if o.place != 0u32 { n.place = d.add_place(from.places[o.place.to_u64()]) }
+        if (boxed || o.raw.is_empty()) && !d.drawings[n.drawing.to_u64()].watermark { n.raw = docx.object_xml(d, n, 20000u64 + d.objects.len()) }
     } else if o.kind is .Field { } else if o.kind is .Open | .Close && !o.raw.contains("r:id=\"rId") { } else {
         // Its markup means nothing without the parts it names.
         n.kind = .Hidden
         n.raw = ""
+        n.chart = 0u32
+        n.diagram = 0u32
     }
     d.objects.push(move n)
     (d.objects.len() - 1u64).to_u32()
+}
+
+/// A picture's bytes, from the file it came in if they weren't needed before.
+pub fn Document.media_bytes(d: Document, m: u32) -> Vec<u8> {
+    let x: view Media = d.media[m.to_u64()]
+    if !x.bytes.is_empty() || d.source.is_empty() { return x.bytes.clone() }
+    let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return [] }
+    z.bytes(x.part, zip.Options.default()) catch { _ => [] }
 }
 
 /// Takes over another document's styles by name, with its defaults. Returns how many.

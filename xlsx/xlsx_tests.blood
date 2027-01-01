@@ -74,3 +74,17 @@ test "damaged workbooks are refused or read, never trapped" (seed: u64) {
 test "names written without their mark are given it" {
     assert docx.marked("<?xml version=\"1.0\"?><chart a=\"b c/d\"><c:ser/><v>1</v></chart>", "c") == "<?xml version=\"1.0\"?><c:chart a=\"b c/d\"><c:ser/><c:v>1</c:v></c:chart>"
 }
+
+test "a formula written with an empty value is worked out on opening" {
+    let strings: Vec<str> = []
+    let shared: Map<str, (u32, u32, str)> = Map.new()
+    let due: Vec<(u32, u64)> = []
+    for x in [("<c r=\"A1\"><f>B1*2</f><v></v></c>", "", 1u64), ("<c r=\"A1\"><f>B1*2</f><v>4</v></c>", "", 0u64), ("<c r=\"A1\" t=\"str\"><f>\"\"</f><v></v></c>", "str", 0u64)] {
+        due.clear()
+        let c = docx.Cursor.open(std.bytes.of_str(x.0))
+        let _ = (try c.next()).ok()
+        let cell = calc.Cell {}
+        read_cell(mut c, x.1, strings, 0u32, (0u32, 0u32), mut shared, mut cell, mut due)
+        assert due.len() == x.2 && !cell.formula.is_empty()
+    }
+}

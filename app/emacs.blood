@@ -724,6 +724,7 @@ priv fn State.act(mut s: State, what: str, arg: Option<i32>, shift: bool, host: 
             if !s.e.has_selection() { s.status = "Nothing is selected"; return }
             if bare == "copy" && !block && !s.e.scattered() && s.e.chosen_object() is .None {
                 s.e.clip = engine.Clip { text: s.e.selected_text(), paras: s.e.copied() }
+                s.gives()
                 s.keep_clip()
                 let _ = ui.WindowHost.clipboard_write(host, std.bytes.of_str(s.e.clip.text))
                 s.unmark()
@@ -866,6 +867,7 @@ priv fn State.kill(mut s: State, to: doc.Pos, wide: bool, host: u64) needs { ui.
     if s.e.locked("text.delete") is .Some(why) { s.status = move why; return }
     let back = to.before(s.e.caret)
     let Some(piece) = s.e.sweep(to, wide) else { return }
+    s.gives()
     let n = s.clips.len()
     if s.emacs.last == "kill" && n > 0u64 {
         let all = if back { engine.join_clips(piece, s.clips[n - 1u64]) } else { engine.join_clips(s.clips[n - 1u64], piece) }
@@ -881,7 +883,11 @@ priv fn State.yank(mut s: State, arg: Option<i32>, host: u64) needs { ui.WindowH
     // What another program copied since comes first.
     let t = clip_text(host)
     let n = s.clips.len()
-    if !t.is_empty() && (n == 0u64 || s.clips[n - 1u64].text != t) { s.e.clip = engine.Clip { text: t.clone(), paras: s.from_markdown(t) }; s.keep_clip(); n = s.clips.len() }
+    if !t.is_empty() && (n == 0u64 || s.clips[n - 1u64].text != t || s.clips[n - 1u64].paras.is_empty() || s.giver != s.no) {
+        if !s.bring(t) && s.e.clip.text != t { s.e.clip = engine.Clip { text: t.clone(), paras: s.from_markdown(t) } }
+        s.keep_clip()
+        n = s.clips.len()
+    }
     if n == 0u64 { s.status = "Nothing was cut or copied"; return }
     s.unmark()
     let nth = std.num.clamp(arg ?? 1i32, 1i32, 24i32).to_i64().to_u64()

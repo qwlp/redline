@@ -59,12 +59,3 @@ pub fn Document.turn_members(mut d: Document, all: Vec<Member>, w: f32, h: f32, 
 
 /// An angle from 0 up to 360.
 pub fn around(a: f32) -> f32 { let r = a - std.f32.floor(a / 360.0) * 360.0; if r >= 360.0 { 0.0 } else { r } }
-
-/// Whether a group can move to another document: its pictures have their bytes and none of it is text.
-pub fn Document.can_leave(d: Document, o: Object) -> bool {
-    for m in d.groups[o.group.to_u64()] {
-        let q: view Object = d.objects[m.object.to_u64()]
-        if d.drawings[q.drawing.to_u64()].story != 0u32 || (q.media != 0u32 && d.media[q.media.to_u64()].bytes.is_empty()) { return false }
-    }
-    true
-}

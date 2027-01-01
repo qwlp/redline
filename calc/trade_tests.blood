@@ -1,0 +1,106 @@
+namespace calc
+
+/// The words of a document's tables, a bar between cells and a line for each row.
+fn table_says(d: doc.Document) -> str {
+    let out = ""
+    let row: u32 = 0u32
+    for i in 0..d.paras.len() {
+        let p: view doc.Para = d.paras[i]
+        if p.cell == 0u32 { out.push("${p.text}."); continue }
+        let c: view doc.Cell = d.cells[p.cell.to_u64()]
+        if c.row != row { out.push("/"); row = c.row }
+        out.push("${p.text}|")
+    }
+    out
+}
+
+test "copied cells become a table that looks as they did, and come back as the same values" {
+    let e = sheet_of([("A1", "Item"), ("B1", "Price"), ("A2", "Tea"), ("B2", "$$1,234.50"), ("A3", "Share"), ("B3", "12%"), ("B4", "=B2*2")])
+    e.pick("A1:B1")
+    let _ = e.ask("format.bold", [])
+    let _ = e.ask("sheet.fill", [("color", "FFE0B0")])
+    e.pick("A1:B4")
+    assert e.ask("edit.copy", []) == ""
+    let Some(k) = e.clip.clone() else { assert false; return }
+    let Some(d) = k.as_document(e.c.b, 1.0, 9360.0) else { assert false; return }
+    assert table_says(d) == "Item|Price|/Tea|$$1,234.50|/Share|12%|/|2469|"
+    let first: view doc.Para = d.paras[0u64]
+    assert d.resolve_text(first.format_at(0u64), first).bold is .On && d.cell_look(first.cell).1 == (doc.COLOR_SET | 0xffe0b0u32)
+    assert d.paras[3u64].props.align is .Right && d.paras[2u64].props.align is .Left
+    // Into another workbook, by way of the table.
+    let f = sheet_of([("C3", "old"), ("D6", "old")])
+    f.pick("C3")
+    let q = f.clip_from(d, d.paras, k.text)
+    f.clip = .Some(move q)
+    assert f.ask("edit.paste", []) == ""
+    assert f.says("C3") == "Item|Item" && f.says("D4") == "1234.5|$$1,234.50" && f.says("D5") == "12%|12%" && f.says("D6") == "2469|2469"
+    f.pick("C3")
+    let l = f.look()
+    assert l.bold && l.fill == (doc.COLOR_SET | 0xffe0b0u32) && l.across is .Auto
+    assert f.ask("edit.undo", []) == "" && f.says("C3") == "old|old" && f.says("D4") == "|"
+}
+
+test "merged cells stay merged both ways" {
+    let e = sheet_of([("A1", "Wide"), ("A2", "Tall"), ("B2", "x"), ("C2", "y"), ("B3", "z")])
+    e.pick("A1:C1")
+    let _ = e.ask("sheet.merge", [])
+    e.pick("A2:A3")
+    let _ = e.ask("sheet.merge", [])
+    e.pick("A1:C3")
+    let _ = e.ask("edit.copy", [])
+    let Some(k) = e.clip.clone() else { assert false; return }
+    assert k.merges.len() == 2u64
+    let Some(d) = k.as_document(e.c.b, 1.0, 9360.0) else { assert false; return }
+    assert table_says(d) == "Wide|/Tall|x|y|/z||"
+    let f = sheet_of([])
+    f.pick("B2")
+    f.clip = .Some(f.clip_from(d, d.paras, k.text))
+    assert f.ask("edit.paste", []) == "" && f.sheet().merges.len() == 2u64
+    assert f.says("B2") == "Wide|Wide" && f.says("B3") == "Tall|Tall" && f.says("C4") == "z|z" && f.says("D3") == "y|y"
+}
+
+test "one cell is its words, and nothing at all is no table" {
+    let e = sheet_of([("B2", "50%")])
+    e.pick("B2")
+    let _ = e.ask("edit.copy", [])
+    let Some(k) = e.clip.clone() else { assert false; return }
+    let Some(d) = k.as_document(e.c.b, 1.0, 9360.0) else { assert false; return }
+    assert table_says(d) == "50%."
+    e.pick("E5:F9")
+    let _ = e.ask("edit.copy", [])
+    let Some(k) = e.clip.clone() else { assert false; return }
+    assert k.as_document(e.c.b, 1.0, 9360.0) is .None
+    // A whole column is only as long as what is in it.
+    e.pick("B:B")
+    let _ = e.ask("edit.copy", [])
+    let Some(k) = e.clip.clone() else { assert false; return }
+    let Some(d) = k.as_document(e.c.b, 1.0, 9360.0) else { assert false; return }
+    assert table_says(d) == "|/50%|"
+}
+
+test "cells of another workbook bring their formulas, unless they reach elsewhere in it" {
+    let e = sheet_of([("A1", "2"), ("B1", "=A1*3")])
+    let _ = e.ask("sheet.new", [])
+    e.c.b.front = 0u32
+    let other = e.c.b.sheets[1u64].name.clone()
+    e.put_in("C1", "='$other'!A1+7")
+    e.pick("A1:C1")
+    let _ = e.ask("edit.copy", [])
+    let Some(k) = e.clip.clone() else { assert false; return }
+    let f = sheet_of([])
+    f.pick("B5")
+    f.clip = .Some(f.clip_of_book(e.c.b, k))
+    assert f.ask("edit.paste", []) == ""
+    assert f.says("B5") == "2|2" && f.says("C5") == "=B5*3|6" && f.says("D5") == "7|7"
+}
+
+test "lines of text go down the rows, and a sign for a formula doesn't make one" {
+    let d = doc.Document.blank()
+    let words: fn(str) -> doc.Para = { t => doc.Para { text: t.clone(), spans: [doc.Span { end: t.len().to_u32(), format: 0u32 }], props: doc.ParaProps {}, cell: 0u32, rev: 1u64 } }
+    d.paras = [words("one\t2"), words("=1+1"), words("")]
+    let e = sheet_of([])
+    e.pick("A1")
+    e.clip = .Some(e.clip_from(d, d.paras, "x"))
+    assert e.ask("edit.paste", []) == ""
+    assert e.says("A1") == "one|one" && e.says("B1") == "2|2" && e.says("A2") == "'=1+1|=1+1"
+}

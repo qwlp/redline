@@ -829,6 +829,7 @@ pub fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result
             // Never delete text the clipboard did not take.
             if !ok { return .Err("The clipboard didn't take the text") }
             s.e.clip = engine.Clip { text: t.clone(), paras: s.e.copied() }
+            s.gives()
             s.keep_clip()
             if id == "edit.cut" { s.e.erase(false, false) }
         }
@@ -842,7 +843,7 @@ pub fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result
             if t.is_empty() { return .Err("There is no text to paste") }
             let fit = id == "edit.pasteMerge" || (id == "edit.pasteSpecial" && a.text("keep") == "stress only")
             // Text from another program may be Markdown.
-            if t != s.e.clip.text { s.e.clip = engine.Clip { text: t.clone(), paras: s.from_markdown(t) } }
+            if !s.bring(t) && t != s.e.clip.text { s.e.clip = engine.Clip { text: t.clone(), paras: s.from_markdown(t) } }
             if fit { s.e.paste_fitting(t) } else { s.e.paste(t, id == "edit.pasteText" || (id == "edit.pasteSpecial" && a.text("keep") == "words only")) }
             s.typed.push(t)
         }
