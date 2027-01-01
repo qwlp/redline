@@ -88,3 +88,15 @@ test "a formula written with an empty value is worked out on opening" {
         assert due.len() == x.2 && !cell.formula.is_empty()
     }
 }
+
+test "a chart whose numbers are in no cells is written with them, and read again" {
+    let c = fill([("A1", "x")])
+    c.b.sheets[0u64].figures.push(calc.Figure { x: 10.0, y: 10.0, w: 300.0, h: 200.0, title: "T", values: [("", ""), ("", "")], photo: [], chart: .Some(doc.Chart { kind: .Column, stacked: false, title: "", legend: 1u32, labels: false, names: ["a", "b"], fresh: true, series: [doc.Series { name: "One & two", color: 0u32, values: [.Some(1.0), .Some(2.5)] }, doc.Series { name: "", color: 0u32, values: [.Some(3.0), .None] }] }) })
+    c.b.sheets[0u64].redrawn = true
+    let d = again(mut c)?
+    let e = again(mut d)?
+    let f: view calc.Figure = e.b.sheets[0u64].figures[0u64]
+    assert f.names == "" && f.values == [("", ""), ("", "")]
+    let Some(n) = e.b.chart_now(f, 0u32) else { assert false; return }
+    assert n.names == ["a", "b"] && n.series[0u64].name == "One & two" && n.series[0u64].values == [.Some(1.0), .Some(2.5)] && n.series[1u64].values[0u64] == .Some(3.0)
+}

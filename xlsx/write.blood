@@ -175,10 +175,14 @@ fn chart_xml(f: calc.Figure, c: doc.Chart, theme: Vec<u32>) -> str {
     let rows = c.names.len()
     for i in 0..f.values.len() {
         let col = docx.column_name(i + 1u64)
-        if !f.values[i].0.is_empty() { out = out.replace("<c:f>Sheet1!${col}1</c:f>", "<c:f>${docx.esc(f.values[i].0)}</c:f>").clone() }
-        out = out.replace("<c:f>Sheet1!${col}2:$col${rows + 1u64}</c:f>", "<c:f>${docx.esc(f.values[i].1)}</c:f>").clone()
+        if !f.values[i].0.is_empty() { out = out.replace("<c:f>Sheet1!${col}1</c:f>", "<c:f>${docx.esc(f.values[i].0)}</c:f>").clone() } else {
+            let name = if i < c.series.len() { docx.esc(c.series[i].name) } else { "" }
+            out = out.replace("<c:tx><c:strRef><c:f>Sheet1!${col}1</c:f><c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>$name</c:v></c:pt></c:strCache></c:strRef></c:tx>", "<c:tx><c:v>$name</c:v></c:tx>").clone()
+        }
+        let place = "Sheet1!${col}2:$col${rows + 1u64}"
+        out = if f.values[i].1.is_empty() { docx.spelled_out(out, place) } else { out.replace("<c:f>$place</c:f>", "<c:f>${docx.esc(f.values[i].1)}</c:f>").clone() }
     }
-    if !f.names.is_empty() { out = out.replace("<c:f>Sheet1!A2:A${rows + 1u64}</c:f>", "<c:f>${docx.esc(f.names)}</c:f>").clone() }
+    if !f.names.is_empty() { out = out.replace("<c:f>Sheet1!A2:A${rows + 1u64}</c:f>", "<c:f>${docx.esc(f.names)}</c:f>").clone() } else { out = docx.spelled_out(out, "Sheet1!A2:A${rows + 1u64}") }
     // No workbook lies inside: the numbers are in this one.
     out.replace("<c:externalData r:id=\"rId1\"><c:autoUpdate val=\"0\"/></c:externalData>", "").clone()
 }

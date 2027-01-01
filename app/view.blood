@@ -243,6 +243,8 @@ pub struct State {
     pub size: f32 = 1.15
     /// The tab what is on the clipboard was copied in.
     pub giver: u32 = 0u32
+    /// The tab whose cells were cut, until they are somewhere else.
+    pub loses: u32 = 0u32
     pub no: u32
     pub count: u32
     /// A file with a password that is being opened.

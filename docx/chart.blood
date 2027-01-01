@@ -48,7 +48,7 @@ pub fn read_chart(t: str) -> Option<doc.Chart> {
         let s = doc.Series { name: "", color: 0u32, values: [] }
         for q in (try children(k.1)).ok() ?? [] {
             match q.0 {
-                "tx" => for p in points(q.1) { s.name.push(p.1) }
+                "tx" => { let ps = points(q.1); if ps.is_empty() { s.name = text_in(part_of(q.1, "c:v")) }; for p in ps { s.name.push(p.1) } }
                 "cat" | "xVal" => if c.names.is_empty() { for p in points(q.1) { while c.names.len() <= p.0 { c.names.push("") }; c.names[p.0] = p.1.clone() } }
                 "val" | "yVal" => for p in points(q.1) { while s.values.len() <= p.0 { s.values.push(.None) }; let v: Option<f64> = (try std.num.parse_f64(p.1)).ok(); s.values[p.0] = v }
                 "spPr" => { let v = head_attr(part_of(q.1, "a:srgbClr"), "val"); if v.len() == 6u64 { s.color = color(.Some(v)) } }
@@ -64,6 +64,23 @@ pub fn read_chart(t: str) -> Option<doc.Chart> {
 priv fn t_chart(t: str) -> str { part_of(t, "c:chart") }
 
 pub fn column_name(n: u64) -> str { let out = ""; let k = n + 1u64; while k > 0u64 { let r = (k - 1u64) % 26u64; out = "${math.sign(65u32 + r.to_u32())}$out"; k = (k - 1u64) / 26u64 }; out }
+
+/// Chart markup with the numbers or words taken from `place` written out, where there are no cells to name.
+pub fn spelled_out(t: str, place: str) -> str {
+    let out = t.clone()
+    for k in ["str", "num"] {
+        let parts = out.split("<c:${k}Ref><c:f>$place</c:f><c:${k}Cache>")
+        let all = parts[0u64].clone()
+        let end = "</c:${k}Cache></c:${k}Ref>"
+        for i in 1..parts.len() {
+            let p = parts[i].clone()
+            let Some(at) = (try p.find(end)).ok() else { return t.clone() }
+            all.push("<c:${k}Lit>${p[0u64..at]}</c:${k}Lit>${p[at + end.len()..p.len()]}")
+        }
+        out = move all
+    }
+    out
+}
 
 /// A number without a needless `.0`.
 pub fn number_of(v: f64) -> str { let t = "$v"; if t.ends_with(".0") { t[0u64..t.len() - 2u64].clone() } else { t } }

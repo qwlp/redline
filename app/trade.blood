@@ -3,7 +3,19 @@
 namespace app
 
 /// Notes that this tab is where the clipboard's content came from.
-pub fn State.gives(mut s: State) { s.giver = s.no }
+pub fn State.gives(mut s: State) { s.giver = s.no; s.loses = 0u32 }
+
+/// Cells that were cut go from where they were, now that they are here.
+pub fn State.end_move(mut s: State) {
+    let no = std.mem.replace(mut s.loses, 0u32)
+    if no == 0u32 { return }
+    let Some(i) = s.at_no(no) else { return }
+    if !s.others[i].cells.on { return }
+    s.others[i].cells.e.cut_out()
+    s.others[i].cells.sums = .None
+    s.others[i].e.changed = true
+    s.status = "Moved here. Undo in the other tab brings them back there"
+}
 
 /// Makes what another tab copied this document's own copy, if that is what the clipboard holds.
 pub fn State.bring(mut s: State, text: str) -> bool {
@@ -20,6 +32,7 @@ pub fn State.bring(mut s: State, text: str) -> bool {
         let room = if deck { g.width.to_f32() * 0.9 } else { std.num.max((g.width - g.left - g.right).to_f32(), 1440.0) }
         let Some(d) = k.as_document(s.others[i].cells.e.c.b, if deck { 18.0 / 11.0 } else { 1.0 }, room) else { return false }
         paras = s.e.d.import(d)
+        if k.cut { s.loses = s.giver; s.end_move() }
     } else {
         if s.others[i].e.clip.text != text || s.others[i].e.clip.paras.is_empty() { return false }
         // The text of a box being edited is elsewhere, so the box is left for a moment.
@@ -48,6 +61,7 @@ pub fn State.bring_cells(mut s: State, text: str) -> bool {
         if !same_clip(k.text, text) { return false }
         let q = s.cells.e.clip_of_book(s.others[i].cells.e.c.b, k)
         s.cells.e.clip = .Some(move q)
+        s.loses = if k.cut { s.giver } else { 0u32 }
     } else {
         if s.others[i].e.clip.text != text || s.others[i].e.clip.paras.is_empty() { return false }
         let (story, anchor, caret) = (s.others[i].e.active, s.others[i].e.anchor, s.others[i].e.caret)
@@ -55,7 +69,7 @@ pub fn State.bring_cells(mut s: State, text: str) -> bool {
         let from = unboxed(s.others[i].e.d, s.others[i].e.clip.paras, true)
         let q = s.cells.e.clip_from(s.others[i].e.d, from, text)
         if story != 0u32 { s.others[i].e.open_story(story); s.others[i].e.anchor = anchor; s.others[i].e.caret = caret }
-        if q.cells.is_empty() { return false }
+        if q.cells.is_empty() && q.figures.is_empty() { return false }
         s.cells.e.clip = .Some(move q)
     }
     s.giver = s.no

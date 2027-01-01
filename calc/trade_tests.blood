@@ -119,3 +119,33 @@ test "an earlier version tells what differs, and single cells come back from it"
     assert now.ask("edit.undo", []) == "" && now.says("A1") == "5|5" && now.says("C1") == "new|new"
     assert now.take_then(then.c.b, "Nowhere", [(0u32, 0u32)]) is .Err(_)
 }
+
+test "a chart goes to a document with its numbers, comes back, and keeps them in another workbook" {
+    let e = sheet_of([("A1", "Item"), ("B1", "Sold"), ("A2", "Tea"), ("B2", "3"), ("A3", "Milk"), ("B3", "5")])
+    e.pick("A1:B3")
+    let _ = e.ask("sheet.chart", [("kind", "column")])
+    assert e.pick_figure(0u64) is .Ok(_) && e.pick_figure(4u64) is .Err(_)
+    let Some(k) = e.clip.clone() else { assert false; return }
+    let Some(d) = k.as_document(e.c.b, 1.0, 4000.0) else { assert false; return }
+    let c = d.charts[d.charts.len() - 1u64].clone()
+    assert c.names == ["Tea", "Milk"] && c.series[0u64].name == "Sold" && c.series[0u64].values == [.Some(3.0), .Some(5.0)]
+    assert d.objects[d.objects.len() - 1u64].w < 200.1
+    let f = sheet_of([("C3", "here")])
+    f.pick("C3")
+    f.clip = .Some(f.clip_from(d, d.paras, k.text))
+    assert f.ask("edit.paste", []) == "" && f.says("C3") == "here|here" && f.sheet().figures.len() == 1u64
+    f.clip = .Some(f.clip_of_book(e.c.b, k))
+    assert f.ask("edit.paste", []) == "" && f.sheet().figures.len() == 2u64 && f.sheet().figures[1u64].x == f.sheet().width(0u32) + f.sheet().width(1u32)
+    for g in f.sheet().figures { let Some(n) = f.c.b.chart_now(g, 0u32) else { assert false; return }; assert n.names == c.names && n.series[0u64].values == c.series[0u64].values && n.series[0u64].name == "Sold" }
+    assert f.ask("edit.undo", []) == "" && f.sheet().figures.len() == 1u64
+}
+
+test "cells cut for another file go from where they were, as one step to undo" {
+    let e = sheet_of([("A1", "1"), ("A2", "=A1+1"), ("B1", "stays")])
+    e.pick("A1:A2")
+    let _ = e.ask("edit.cut", [])
+    e.pick("D9")
+    e.cut_out()
+    assert e.says("A1") == "|" && e.says("A2") == "|" && e.says("B1") == "stays|stays" && e.clip is .None
+    assert e.ask("edit.undo", []) == "" && e.says("A2") == "=A1+1|2"
+}

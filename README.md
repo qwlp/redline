@@ -8,7 +8,7 @@ An office suite for Linux on Wayland, written in [Blood](https://github.com/anom
 
 ## What it does
 
-- Documents, spreadsheets and presentations side by side in tabs, with the same keys, ribbon and search. Cells, tables and shapes can be copied from one kind to another
+- Documents, spreadsheets and presentations side by side in tabs, with the same keys, ribbon and search. Cells, charts, tables, pictures and shapes can be copied from one kind to another
 - Spreadsheets: `.xlsx` and `.csv`, 409 functions, charts, tables, filters, rules and lists
 - Presentations: `.pptx`, layouts, shapes, tables, charts, notes and a full-screen show. What you don't change is saved exactly as it was
 - Opens and saves `.docx`, and opens `.doc`. Also works with OpenDocument, RTF, Markdown, HTML and LaTeX, and exports PDF

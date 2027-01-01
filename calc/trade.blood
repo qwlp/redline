@@ -17,6 +17,7 @@ priv fn edge_of(b: doc.Border) -> Edge { if b.size <= 0i32 { Edge {} } else { Ed
 /// None if there is nothing in them, or too much for a table. `grow` is how much larger it is made,
 /// and `room` the most twips it may be across.
 pub fn Clip.as_document(k: Clip, b: Book, grow: f32, room: f32) -> Option<doc.Document> {
+    if k.cells.is_empty() && k.figures.len() > 0u64 { return .Some(k.figures[0u64].as_page(room)) }
     let (rows, cols): (u64, u64) = (0u64, 0u64)
     let at: Map<u64, u64> = Map.new()
     let edged = false
@@ -153,7 +154,13 @@ pub fn Editor.clip_from(mut e: Editor, d: doc.Document, paras: Vec<doc.Para>, te
         rows += r1 - r0 + 1u32
     }
     let area = Area { sheet: n, r0: to.r0, c0: to.c0, r1: std.num.min(to.r0 + std.num.max(rows, 1u32) - 1u32, ROWS - 1u32), c1: std.num.min(to.c0 + cols - 1u32, COLS - 1u32) }
-    Clip { area, cells: move cells, merges: move merges, widths: [], cut: false, text: text.clone() }
+    let figures = figures_in(d, paras)
+    // A chart by itself brings no cells, or it would empty the one it lands on.
+    let words = false
+    for x in cells { if !(x.2.value is .Empty) { words = true } }
+    if figures.len() > 0u64 && !words { cells = []; merges = []; rows = 0u32; area = Area.one(n, to.r0, to.c0) }
+    for f in mut figures { f.y += rows.to_f32() * e.sheet().usual_h }
+    Clip { area, cells: move cells, merges: move merges, widths: [], cut: false, text: text.clone(), figures: move figures }
 }
 
 /// One cell more, its words read as if they were typed where it will land.
@@ -185,6 +192,8 @@ priv fn look_of(d: doc.Document, p: doc.Para) -> Look {
 pub fn Editor.clip_of_book(mut e: Editor, b: Book, k: Clip) -> Clip {
     let q = k.clone()
     q.cut = false
+    // A chart keeps the numbers it showed, since the cells they came from are elsewhere.
+    for f in mut q.figures { f.names = ""; for v in mut f.values { v = ("", "") } }
     for x in mut q.cells {
         x.2.look = e.c.b.intern(b.looks[x.2.look.to_u64()])
         x.2.spill = .None
@@ -194,4 +203,89 @@ pub fn Editor.clip_of_book(mut e: Editor, b: Book, k: Clip) -> Clip {
         if far { x.2.formula = "" }
     }
     q
+}
+
+/// Copies a chart or picture on the sheet in front.
+pub fn Editor.pick_figure(mut e: Editor, i: u64) -> Result<str, str> {
+    if i >= e.sheet().figures.len() { return .Err("Choose a chart or picture first") }
+    let f = e.sheet().figures[i].clone()
+    f.x = 0.0
+    f.y = 0.0
+    if e.c.b.chart_now(f, e.front()) is .Some(c) { f.chart = .Some(c) }
+    let text = if !f.title.is_empty() { f.title.clone() } else if f.chart is .Some(_) { "Chart" } else { "Picture" }
+    e.clip = .Some(Clip { area: Area.one(e.front(), e.row, e.col), cells: [], merges: [], widths: [], cut: false, text: move text, figures: [move f] })
+    .Ok("")
+}
+
+/// Puts copied charts and pictures with their corner at a cell. Part of a step.
+fn Editor.put_figures(mut e: Editor, all: Vec<Figure>, row: u32, col: u32) {
+    let (x, y): (f32, f32) = (0.0, 0.0)
+    for c in 0u32..col { x += e.sheet().width(c) }
+    for r in 0u32..row { y += e.sheet().height(r) }
+    let n = e.front().to_u64()
+    for f in all { let g = f.clone(); g.x += x; g.y += y; e.c.b.sheets[n].figures.push(move g) }
+    e.c.b.sheets[n].redrawn = true
+}
+
+/// Empties cells that were moved to another file. What was noted at them stays.
+pub fn Editor.cut_out(mut e: Editor) {
+    let Some(k) = std.mem.replace(mut e.clip, Option<Clip>.None) else { return }
+    let (n, here) = (k.area.sheet, e.place())
+    if n.to_u64() >= e.c.b.sheets.len() { return }
+    e.c.plan(n)
+    let left: Vec<Area> = []
+    for m in e.c.b.sheets[n.to_u64()].merges { if !(k.area.has(m.r0, m.c0) && k.area.has(m.r1, m.c1)) { left.push(m) } }
+    e.c.b.sheets[n.to_u64()].merges = move left
+    for x in k.cells { e.c.set(n, k.area.r0 + x.0, k.area.c0 + x.1, Cell {}) }
+    e.c.finish("Move cells", here, here)
+}
+
+/// A chart or picture as a document that holds only it, no wider than `room` twips.
+priv fn Figure.as_page(f: Figure, room: f32) -> doc.Document {
+    let d = doc.Document.blank()
+    let o = doc.Object.plain(.Inline, "", if f.chart is .Some(_) { "Chart" } else { "Picture" })
+    let fit = std.num.min(room / 20.0 / std.num.max(f.w, 1.0), 1.0)
+    o.w = f.w * fit
+    o.h = f.h * fit
+    if f.chart is .Some(c) {
+        let k = c.clone()
+        k.title = f.title.clone()
+        k.fresh = true
+        d.charts.push(move k)
+        o.chart = (d.charts.len() - 1u64).to_u32()
+    } else {
+        d.media.push(doc.Media { part: "word/media/cells.${f.ending}", bytes: f.photo.clone() })
+        o.media = (d.media.len() - 1u64).to_u32()
+    }
+    d.objects.push(move o)
+    let format = d.intern(doc.CharProps { object: (d.objects.len() - 1u64).to_u32() })
+    let rev = d.stamp()
+    d.paras = [doc.Para { text: "\u{fffc}", spans: [doc.Span { end: 3u32, format }], props: doc.ParaProps {}, cell: 0u32, rev }]
+    d
+}
+
+/// The charts and pictures in some paragraphs, one under another.
+priv fn figures_in(d: doc.Document, paras: Vec<doc.Para>) -> Vec<Figure> {
+    let out: Vec<Figure> = []
+    let y: f32 = 0.0
+    for p in paras { for s in p.spans {
+        let o: view doc.Object = d.objects[d.formats[s.format.to_u64()].object.to_u64()]
+        let f = Figure { x: 0.0, y, w: std.num.max(o.w, 8.0), h: std.num.max(o.h, 8.0), values: [], photo: [] }
+        if o.chart != 0u32 {
+            let c = d.charts[o.chart.to_u64()].clone()
+            f.title = c.title.clone()
+            for _ in c.series { f.values.push(("", "")) }
+            c.fresh = true
+            f.chart = .Some(move c)
+        } else if o.media != 0u32 {
+            let parts = d.media[o.media.to_u64()].part.split(".")
+            f.ending = parts[parts.len() - 1u64].lower()
+            if !" png jpg jpeg gif bmp ".contains(" ${f.ending} ") { continue }
+            f.photo = d.media_bytes(o.media)
+            if f.photo.is_empty() { continue }
+        } else { continue }
+        y += f.h + 12.0
+        out.push(move f)
+    } }
+    out
 }

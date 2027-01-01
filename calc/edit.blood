@@ -18,7 +18,9 @@ pub struct Editor {
 }
 
 /// Cells copied or cut, with where they came from.
-pub struct Clip { pub area: Area, pub cells: Vec<(u32, u32, Cell)>, pub merges: Vec<Area>, pub widths: Vec<f32>, pub cut: bool, pub text: str }
+pub struct Clip { pub area: Area, pub cells: Vec<(u32, u32, Cell)>, pub merges: Vec<Area>, pub widths: Vec<f32>, pub cut: bool, pub text: str
+    /// Charts and pictures, measured from the corner of the area.
+    pub figures: Vec<Figure> = [] }
 
 pub fn Editor.new(move c: Calc) -> Editor { let n = c.b.front; Editor { c: move c, areas: [Area.one(n, 0u32, 0u32)], far: (0u32, 0u32) } }
 
@@ -355,6 +357,12 @@ pub fn Editor.paste(mut e: Editor, what: str) -> Result<str, str> {
     let times = if !k.cut && to.rows() % rows == 0u64 && to.cols() % cols == 0u64 && to.rows() * to.cols() <= 400000u64 { (to.rows() / rows, to.cols() / cols) } else { (1u64, 1u64) }
     if to.r0.to_u64() + rows * times.0 > ROWS.to_u64() && k.area.rows() < ROWS.to_u64() || to.c0.to_u64() + cols * times.1 > COLS.to_u64() && k.area.cols() < COLS.to_u64() { return .Err("There is no room for the copied cells here") }
     if k.cut { return e.carry(k, Area.one(n, to.r0, to.c0)) }
+    if k.figures.len() > 0u64 && k.cells.is_empty() {
+        e.c.plan(n)
+        e.put_figures(k.figures, to.r0, to.c0)
+        e.c.finish("Paste", before, before)
+        return .Ok("")
+    }
     let s = e.sheet()
     let target = Area { sheet: n, r0: to.r0, c0: to.c0, r1: std.num.min(to.r0.to_u64() + rows * times.0 - 1u64, ROWS.to_u64() - 1u64).to_u32(), c1: std.num.min(to.c0.to_u64() + cols * times.1 - 1u64, COLS.to_u64() - 1u64).to_u32() }
     for m in s.merges { if target.meets(Area { sheet: n, ..m }) is .Some(x) { if !(target.has(m.r0, m.c0) && target.has(m.r1, m.c1)) { let _ = x; return .Err("That would cut through a merged cell") } } }
@@ -387,6 +395,7 @@ pub fn Editor.paste(mut e: Editor, what: str) -> Result<str, str> {
         }
         if what == "all" || what == "looks" { for m in k.merges { e.c.b.sheets[n.to_u64()].merges.push(Area { sheet: n, r0: m.r0 + r0, c0: m.c0 + c0, r1: m.r1 + r0, c1: m.c1 + c0 }) } }
     } }
+    if what == "all" && k.figures.len() > 0u64 { e.put_figures(k.figures, to.r0, to.c0) }
     e.choose(target)
     let after = e.place()
     e.c.finish("Paste", before, after)
