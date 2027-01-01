@@ -568,7 +568,7 @@ pub fn write(mut d: doc.Document) -> Vec<u8> fails { Error } {
         d.stories[i].part = move part
         refs.insert(i.to_u32(), move id)
     }
-    p.charts(d)?
+    p.charts(d, "word")?
     // Pictures added here.
     for i in 1..d.media.len() {
         if d.media[i].bytes.is_empty() || p.z.find(d.media[i].part) is .Some(_) { continue }

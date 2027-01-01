@@ -85,12 +85,12 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
     let low = v.open_stack("low", ui.Box { w: .Fill, h: .Fill, style: above })
     let on = v.open_stack("on it", ui.Box.fill())
     let end = views_from(room) - 12.0
-    if views_from(room) > 200.0 && !s.cells.on {
+    if views_from(room) > 200.0 && s.kind() == 0u32 {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(room - ZOOM_W - 11.0, 9.0, 1.0, 12.0), fill: s.hair() })
     }
     let all: Vec<Item> = []
     if s.cells.on { cells_foot(s, mut v, room - ZOOM_W - 24.0) } else {
-    all.push(Item { id: "edit.goto", icon: "", text: match s.mode() { .Web => "Web page", .Draft => "Draft", .Outline => "Outline", _ => "Page ${std.num.min(s.page_under(s.view_h / 2.0) + 1u64, s.page_count())} of ${s.page_count()}" }, say: "Go to a page", on: false })
+    all.push(if s.kind() == 2u32 { Item { id: "slide.goTo", icon: "", text: "Slide ${s.e.slide_here() + 1u64} of ${s.e.slide_count()}", say: "Go to a slide", on: false } } else { Item { id: "edit.goto", icon: "", text: match s.mode() { .Web => "Web page", .Draft => "Draft", .Outline => "Outline", _ => "Page ${std.num.min(s.page_under(s.view_h / 2.0) + 1u64, s.page_count())} of ${s.page_count()}" }, say: "Go to a page", on: false } })
     if s.tally.words > 0u64 { all.push(Item { id: "review.wordCount", icon: "", text: if s.e.scattered() { "${s.e.many.all.len() + 1u64} cursors" } else if s.tally.part > 0u64 { "${thousands(s.tally.part)} of ${thousands(s.tally.words)} words" } else { "${thousands(s.tally.words)} ${if s.tally.words == 1u64 { "word" } else { "words" }}" }, say: "Count words, characters and lines", on: s.tally.part > 0u64 }) }
     if s.e.d.track { all.push(Item { id: "review.trackChanges", icon: "review.trackChanges", text: "Tracking changes", say: "Stop tracking changes", on: true }) }
     // Only when there is something to do about it.
@@ -118,7 +118,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
         x += w + 2.0
     }
     let vx = views_from(room)
-    if vx > 200.0 && !s.cells.on {
+    if vx > 200.0 && s.kind() == 0u32 {
         for i in 0..VIEWS.len() {
             let id = VIEWS[i].0
             let on = match id { "view.printLayout" => s.mode() is .Print, "view.webLayout" => s.mode() is .Web, "view.readMode" => s.mode() is .Read, _ => s.panes.focus }

@@ -286,7 +286,8 @@ priv const OBJECT: str = "\u{fffc}"
 pub struct Build { text: str, spans: Vec<doc.Span>, props: doc.ParaProps }
 
 pub fn Build.add(mut b: Build, text: str, format: u32) {
-    if text.is_empty() { return }
+    // An empty run is how the next letters typed here are to look.
+    if text.is_empty() { if b.text.is_empty() && b.spans.is_empty() && format != 0u32 { b.spans.push(doc.Span { end: 0u32, format }) }; return }
     b.text.push(text)
     let end = b.text.len().to_u32()
     let n = b.spans.len()

@@ -1,0 +1,107 @@
+/// A document's paragraphs written as a slide's: only what differs from how the shape shows text anyway.
+namespace pptx
+
+/// What is at hand while text is written: the slide's part, for links, and the shape's looks.
+pub struct Ways { pub part: str, pub all: Vec<Look>, pub k: f64, pub less: f64 }
+
+fn near(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) <= by }
+
+/// A bullet as the document has it, in the same words as `Look.bullet`.
+fn sign_of(l: doc.Level) -> str {
+    let end = if l.text.starts_with("(") { "ParenBoth" } else if l.text.ends_with(")") { "ParenR" } else if l.text.ends_with(".") { "Period" } else { "Plain" }
+    match l.format { .Bullet => "c${if l.text.is_empty() { "•" } else { l.text.clone() }}", .LowerLetter => "aalphaLc$end", .UpperLetter => "aalphaUc$end", .LowerRoman => "aromanLc$end", .UpperRoman => "aromanUc$end", _ => "aarabic$end" }
+}
+
+fn tri(name: str, v: bool, had: bool) -> str { if v == had { "" } else { " $name=\"${if v { "1" } else { "0" }}\"" } }
+
+/// A run's look, as far as it differs.
+fn run_xml(d: doc.Document, c: doc.CharProps, l: Look, k: f64, tag: str, link: str) -> str {
+    let out = "<a:$tag lang=\"en-US\""
+    let size = c.size.to_f64() / 2.0
+    // Sizes are kept in half points, so one that only rounds differently is the same.
+    if !near(size, l.size * k, 0.3) { out.push(" sz=\"${(size / k * 2.0 + 0.5).to_i64() * 50i64}\"") }
+    out.push(tri("b", c.bold is .On, l.bold))
+    out.push(tri("i", c.italic is .On, l.italic))
+    let under = !(c.underline is .Inherit | .None)
+    if under != l.under && link.is_empty() { out.push(if under { " u=\"sng\"" } else { " u=\"none\"" }) }
+    if (c.strike is .On) != l.strike { out.push(if l.strike { " strike=\"noStrike\"" } else { " strike=\"sngStrike\"" }) }
+    if (c.caps is .On) != l.caps { out.push(if l.caps { " cap=\"none\"" } else { " cap=\"all\"" }) }
+    let raise: i32 = match c.vert { .Super => 30000i32, .Sub => -25000i32, _ => 0i32 }
+    if (raise > 0i32) != (l.raise > 0i32) || (raise < 0i32) != (l.raise < 0i32) { out.push(" baseline=\"$raise\"") }
+    if c.spacing != doc.UNSET && c.spacing != 0i32 { out.push(" spc=\"${c.spacing * 5i32}\"") }
+    let inside = ""
+    let color = if c.color & doc.COLOR_SET == 0u32 { "000000" } else { docx.hex(c.color) }
+    if color.upper() != l.color.upper() && link.is_empty() { inside.push("<a:solidFill><a:srgbClr val=\"$color\"/></a:solidFill>") }
+    if c.highlight & doc.COLOR_SET != 0u32 { inside.push("<a:highlight><a:srgbClr val=\"${docx.hex(c.highlight)}\"/></a:highlight>") }
+    let font = d.fonts[c.font.to_u64()].clone()
+    if !font.is_empty() && font != l.font { inside.push("<a:latin typeface=\"${docx.esc(font)}\"/><a:cs typeface=\"${docx.esc(font)}\"/>") }
+    if !link.is_empty() { inside.push("<a:hlinkClick r:id=\"$link\"/>") }
+    if inside.is_empty() { "$out/>" } else { "$out>$inside</a:$tag>" }
+}
+
+/// One paragraph.
+pub fn Deck.para_xml(mut s: Deck, d: doc.Document, p: doc.Para, w: Ways, top: bool) -> str fails { docx.Error } {
+    let q = d.resolve_para(p.props)
+    let listed = q.num != 0u32 && q.num != doc.NOT_LISTED && q.num.to_u64() < d.lists.len()
+    let (left, first) = (if q.left == doc.UNSET { 0i32 } else { q.left }, if q.first == doc.UNSET { 0i32 } else { q.first })
+    let n: u64 = 0u64
+    if listed { n = std.num.min(q.level.to_u64(), 8u64) } else { for i in 0..9u64 { if w.all[i].left == left { n = i; break } } }
+    let l: view Look = w.all[n]
+    let head = if n > 0u64 { " lvl=\"$n\"" } else { "" }
+    let inside = ""
+    let sign = if listed && n < d.lists[q.num.to_u64()].levels.len() { sign_of(d.lists[q.num.to_u64()].levels[n]) } else { "" }
+    if !p.text.is_empty() || !sign.is_empty() {
+        if !near(left.to_f64(), l.left.to_f64(), 2.0) { head.push(" marL=\"${left.to_i64() * 635i64}\"") }
+        if !near(first.to_f64(), l.first.to_f64(), 2.0) { head.push(" indent=\"${first.to_i64() * 635i64}\"") }
+    }
+    let side = match q.align { .Center => "ctr", .Right => "r", .Justify | .Distribute => "just", _ => "l" }
+    if side != l.side && !(side == "l" && l.side == "dist") { head.push(" algn=\"$side\"") }
+    // Room is measured against the letters, as the reader did.
+    let size = l.size * w.k
+    let tw: fn((f64, bool), f64) -> f64 = { r, size => if r.1 { r.0 * size * 24.0 } else { r.0 * 20.0 } }
+    let (before, after) = (if q.before == doc.UNSET { 0.0 } else { q.before.to_f64() }, if q.after == doc.UNSET { 0.0 } else { q.after.to_f64() })
+    if q.line != doc.UNSET {
+        let same = if l.line.1 { q.rule is .Multiple | .Inherit && near(q.line.to_f64(), std.num.clamp(l.line.0 - w.less, 0.1, 10.0) * 240.0, 1.5) } else { !(q.rule is .Multiple | .Inherit) && near(q.line.to_f64(), l.line.0 * 20.0, 1.5) }
+        if !same { inside.push(if q.rule is .Multiple | .Inherit { "<a:lnSpc><a:spcPct val=\"${((q.line.to_f64() / 240.0 + w.less) * 100000.0).to_i64()}\"/></a:lnSpc>" } else { "<a:lnSpc><a:spcPts val=\"${q.line.to_i64() * 5i64}\"/></a:lnSpc>" }) }
+    }
+    if !near(before, tw(l.before, size), 1.5) && !(top && before == 0.0) { inside.push("<a:spcBef><a:spcPts val=\"${(before * 5.0).to_i64()}\"/></a:spcBef>") }
+    if !near(after, tw(l.after, size), 1.5) { inside.push("<a:spcAft><a:spcPts val=\"${(after * 5.0).to_i64()}\"/></a:spcAft>") }
+    if sign.is_empty() { if !l.bullet.is_empty() && !p.text.is_empty() { inside.push("<a:buNone/>") } } else {
+        let had = if l.bullet.starts_with("c") { "c${sign_for(l.bullet[1u64..l.bullet.len()].clone(), l.bullet_font)}" } else { l.bullet.clone() }
+        // Ways of counting that look the same here are one.
+        if sign != had { let what = docx.esc(sign[1u64..sign.len()].clone()); inside.push(if sign.starts_with("c") { "<a:buFont typeface=\"Arial\"/><a:buChar char=\"$what\"/>" } else { "<a:buFont typeface=\"+mj-lt\"/><a:buAutoNum type=\"$what\"/>" }) }
+    }
+    let out = "<a:p>"
+    if !head.is_empty() || !inside.is_empty() { out.push(if inside.is_empty() { "<a:pPr$head/>" } else { "<a:pPr$head>$inside</a:pPr>" }) }
+    let from: u64 = 0u64
+    let links: Vec<str> = []
+    let end = ""
+    for x in p.spans {
+        let to = x.end.to_u64()
+        let c = d.resolve_text(x.format, p)
+        let link = if links.is_empty() { "" } else { links[links.len() - 1u64].clone() }
+        if c.object != 0u32 {
+            let o: view doc.Object = d.objects[c.object.to_u64()]
+            match o.kind {
+                .Open => links.push(if o.raw.starts_with("<w:hyperlink") && !o.label.is_empty() { s.link_to(w.part, o.label)? } else { link })
+                .Close => { let _ = (try links.pop()).ok() }
+                .Field => if o.code.contains("PAGE") && !o.code.contains("NUMPAGES") { out.push("<a:fld id=\"{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}\" type=\"slidenum\">${run_xml(d, c, l, w.k, "rPr", "")}<a:t>‹#›</a:t></a:fld>") } else if !o.label.is_empty() { out.push("<a:r>${run_xml(d, c, l, w.k, "rPr", "")}<a:t>${docx.esc(o.label)}</a:t></a:r>") }
+                .Inline => if o.sum != 0u32 { out.push("<a:r>${run_xml(d, c, l, w.k, "rPr", "")}<a:t>${docx.esc(o.label)}</a:t></a:r>") }
+                _ => {}
+            }
+        } else if !(c.del != 0u32) && !(c.hidden is .On) {
+            let look = run_xml(d, c, l, w.k, "rPr", link)
+            let first = true
+            let words = p.text[from..to].clone()
+            for line in words.split("\u{b}") { if !first { out.push("<a:br>${run_xml(d, c, l, w.k, "rPr", "")}</a:br>") }; first = false; if !line.is_empty() { out.push("<a:r>$look<a:t>${docx.esc(line)}</a:t></a:r>") } }
+        }
+        if to == p.text.len() && c.object == 0u32 { end = run_xml(d, c, l, w.k, "endParaRPr", "") }
+        from = to
+    }
+    "$out$end</a:p>"
+}
+
+/// The id of a link from a slide, to the web or to another slide.
+fn Deck.link_to(mut s: Deck, part: str, to: str) -> str fails { docx.Error } {
+    if to.starts_with("ppt/slides/") { s.p.relate(part, "slide", to, false)? } else { s.p.relate(part, "hyperlink", to, true)? }
+}

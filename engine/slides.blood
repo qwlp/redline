@@ -1,0 +1,412 @@
+/// Working on a presentation's slides. Each is one paragraph of the body, with its shapes standing at
+/// places on the page, so moving or undoing one is moving or undoing a paragraph.
+namespace engine
+
+priv const WAYS: [(str, str); 8] = [("none", ""), ("fade", "fade"), ("push", "push"), ("wipe", "wipe"), ("split", "split"), ("cover", "cover"), ("cut", "cut"), ("dissolve", "dissolve")]
+
+/// The slide the caret is on, counted from 0.
+pub fn Editor.slide_here(e: Editor) -> u64 {
+    if e.active == 0u32 { return std.num.min(e.caret.para, e.d.paras.len() - 1u64) }
+    std.num.min(if e.holder(e.active) is .Some(h) { h.2.para } else { e.body_caret.para }, e.aside.paras.len() - 1u64)
+}
+
+pub fn Editor.slide_count(e: Editor) -> u64 { if e.active == 0u32 { e.d.paras.len() } else { e.aside.paras.len() } }
+
+/// What the slide has besides its shapes.
+pub fn Editor.slide_info(e: Editor, at: u64) -> u64 {
+    let p: view doc.Para = if e.active == 0u32 { e.d.paras[at] } else { e.aside.paras[at] }
+    e.d.sections[p.props.section.to_u64()].slide.to_u64()
+}
+
+/// The same slide record, to change something in.
+fn another(s: doc.Slide) -> doc.Slide { doc.Slide { part: s.part.clone(), layout: s.layout.clone(), hidden: s.hidden, notes: s.notes.clone(), enters: s.enters.clone(), takes: s.takes, stays: s.stays, ground: s.ground, changed: true, mark: s.mark, model: s.model.clone() } }
+
+/// Gives a slide's paragraph a new record.
+fn Editor.with_slide(mut e: Editor, move p: doc.Para, move s: doc.Slide) -> doc.Para {
+    e.d.slides.push(move s)
+    let slide = (e.d.slides.len() - 1u64).to_u32()
+    let sect = e.d.sections[p.props.section.to_u64()]
+    p.props.section = e.d.add_section(doc.Section { slide, begins: .NextPage, ..sect })
+    p
+}
+
+/// A paragraph's objects as new ones, with texts of their own.
+pub fn Editor.own_shapes(mut e: Editor, move p: doc.Para) -> doc.Para {
+    for s in mut p.spans {
+        let c = e.d.formats[s.format.to_u64()]
+        if c.object == 0u32 || !(e.d.objects[c.object.to_u64()].kind is .Inline) { continue }
+        let o = e.own_object(copy(e.d.objects[c.object.to_u64()]))
+        e.d.objects.push(move o)
+        s.format = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32(), ..c })
+    }
+    p
+}
+
+priv fn Editor.own_object(mut e: Editor, move o: doc.Object) -> doc.Object {
+    let g = o.drawing.to_u64()
+    if g != 0u64 && e.d.drawings[g].story != 0u32 {
+        let k = e.d.drawings[g].story.to_u64()
+        let paras = if e.active.to_u64() == k { e.d.paras.clone() } else { e.d.stories[k].paras.clone() }
+        let made = e.fresh_cells(move paras)
+        for p in mut made { p.rev = e.d.stamp() }
+        let d = e.d.drawings[g].clone()
+        d.story = e.add_box(move made, e.d.stories[k].width)
+        o.drawing = e.d.add_drawing(move d)
+    }
+    if o.group != 0u32 {
+        let all = e.d.groups[o.group.to_u64()].clone()
+        for m in mut all { let x = e.own_object(copy(e.d.objects[m.object.to_u64()])); e.d.objects.push(move x); m.object = (e.d.objects.len() - 1u64).to_u32() }
+        e.d.groups.push(move all)
+        o.group = (e.d.groups.len() - 1u64).to_u32()
+    }
+    o
+}
+
+/// Paragraphs whose cells belong to a table of their own, so that a copy can be changed alone.
+priv fn Editor.fresh_cells(mut e: Editor, move paras: Vec<doc.Para>) -> Vec<doc.Para> {
+    let cells: Map<u32, u32> = Map.new()
+    let tables: Map<u32, u32> = Map.new()
+    for p in mut paras {
+        if p.cell == 0u32 { continue }
+        let t = e.d.cells[p.cell.to_u64()].table
+        if tables.lookup(t) is .None {
+            let made = e.d.tables[t.to_u64()].clone()
+            let n = e.d.tables.len().to_u32()
+            for r in mut made.rows { for c in mut r.cells { let x = e.d.cells[c.to_u64()].clone(); x.table = n; e.d.cells.push(move x); let id = (e.d.cells.len() - 1u64).to_u32(); cells.insert(c, id); c = id } }
+            e.d.tables.push(move made)
+            tables.insert(t, n)
+        }
+        p.cell = cells.lookup(p.cell) ?? 0u32
+    }
+    paras
+}
+
+/// The layout with this name or part.
+pub fn Editor.pattern_named(e: Editor, t: str) -> Option<u64> {
+    for i in 0..e.d.patterns.len() { let p: view doc.Pattern = e.d.patterns[i]; if p.layout == t || p.name.lower() == t.lower() { return .Some(i) } }
+    .None
+}
+
+/// A new slide's paragraph after one that exists.
+fn Editor.slide_from(mut e: Editor, n: u64) -> doc.Para {
+    let p = e.own_shapes(e.d.patterns[n].para.clone())
+    let layout = e.d.patterns[n].layout.clone()
+    e.with_slide(move p, doc.Slide { layout: move layout, changed: true })
+}
+
+/// What a new slide after this one looks like: the same, but after the opening one the usual kind.
+priv fn Editor.next_pattern(e: Editor, at: u64) -> u64 {
+    let layout = e.d.slides[e.slide_info(at)].layout.clone()
+    let here = e.pattern_named(layout) ?? 0u64
+    if e.d.patterns[here].kind != "title" { return here }
+    for i in 0..e.d.patterns.len() { if e.d.patterns[i].kind == "obj" || e.d.patterns[i].kind == "tx" { return i } }
+    here
+}
+
+/// Turns to a slide, with nothing on it chosen.
+pub fn Editor.to_slide(mut e: Editor, at: u64) {
+    e.open_story(0u32)
+    let p = std.num.min(at, e.d.paras.len() - 1u64)
+    e.set_caret(doc.Pos { para: p, at: 0u64 }, false)
+}
+
+pub fn is_slide_command(id: str) -> bool { id.starts_with("slide.") }
+
+pub fn Editor.run_slides(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    if !e.d.is_deck() { return .Err("This works on slides. Make or open a presentation first") }
+    let at = e.slide_here()
+    let count = e.slide_count()
+    match id {
+        "slide.next" => { e.to_slide(at + 1u64); return done() }
+        "slide.previous" => { e.to_slide(if at == 0u64 { 0u64 } else { at - 1u64 }); return done() }
+        "slide.first" => { e.to_slide(0u64); return done() }
+        "slide.last" => { e.to_slide(count - 1u64); return done() }
+        "slide.goTo" => {
+            let n = a.int("number", 1i32)
+            if n < 1i32 || n.to_i64().to_u64() > count { return .Err("There are $count slides") }
+            e.to_slide(n.to_i64().to_u64() - 1u64)
+            return done()
+        }
+        _ => {}
+    }
+    if e.active != 0u32 && id != "slide.notes" { e.open_story(0u32) }
+    let now = e.slide_info(at)
+    match id {
+        "slide.new" => {
+            let t = a.text("layout")
+            let n = if t.is_empty() { e.next_pattern(at) } else { e.pattern_named(t) ?? return .Err("There is no layout called $t") }
+            let p = e.slide_from(n)
+            e.put(at + 1u64, 0u64, [move p])
+            e.to_slide(at + 1u64)
+        }
+        "slide.duplicate" => {
+            let p = e.own_shapes(e.d.paras[at].clone())
+            let s = another(e.d.slides[now])
+            if !s.part.is_empty() { s.model = std.mem.replace(mut s.part, "") }
+            let q = e.with_slide(move p, move s)
+            e.put(at + 1u64, 0u64, [move q])
+            e.to_slide(at + 1u64)
+        }
+        "slide.delete" => {
+            if count < 2u64 { return .Err("A presentation keeps at least one slide") }
+            e.put(at, 1u64, [])
+            e.to_slide(at)
+        }
+        "slide.moveUp" | "slide.moveDown" | "slide.move" => {
+            let to = if id == "slide.move" { std.num.clamp(a.int("to", 1i32), 1i32, count.to_i64().to_i32()).to_i64().to_u64() - 1u64 } else if id == "slide.moveUp" { if at == 0u64 { return .Err("This is the first slide") }; at - 1u64 } else { if at + 1u64 >= count { return .Err("This is the last slide") }; at + 1u64 }
+            if to == at { return done() }
+            let (lo, hi) = (std.num.min(at, to), std.num.max(at, to))
+            let made: Vec<doc.Para> = []
+            for i in lo..hi + 1u64 { if i == to && to < at { made.push(e.d.paras[at].clone()) }; if i != at { made.push(e.d.paras[i].clone()) }; if i == to && to > at { made.push(e.d.paras[at].clone()) } }
+            e.put(lo, hi - lo + 1u64, move made)
+            e.to_slide(to)
+        }
+        "slide.layout" => {
+            let t = a.text("layout")
+            let n = e.pattern_named(t) ?? return .Err("There is no layout called $t")
+            return e.lay_out(at, n)
+        }
+        "slide.hide" => { let s = another(e.d.slides[now]); s.hidden = !s.hidden; let off = s.hidden; e.record(at, move s); return .Ok(if off { "The show leaves this slide out" } else { "The show has this slide again" }) }
+        "slide.background" => {
+            let c = a.color("color")
+            if c & doc.COLOR_SET == 0u32 { return .Err("Choose a color") }
+            let all = a.yes("all")
+            let steps: u64 = 0u64
+            for i in 0..count { if all || i == at { e.paint_ground(i, c); steps += 1u64 } }
+            e.join_steps(steps)
+        }
+        "slide.notes" => { let s = another(e.d.slides[now]); s.notes = a.text("text"); e.record(at, move s) }
+        "slide.transition" => {
+            let t = a.text("kind")
+            let way: Option<str> = .None
+            for w in WAYS { if w.0 == t { way = .Some(w.1.clone()) } }
+            let kind = way ?? return .Err("There is no transition called $t")
+            let all = a.yes("all")
+            let steps: u64 = 0u64
+            for i in 0..count {
+                if !all && i != at { continue }
+                let s = another(e.d.slides[e.slide_info(i)])
+                s.enters = kind.clone()
+                s.takes = std.num.clamp(a.num("seconds", 0.7), 0.1, 10.0).to_f32()
+                s.stays = std.num.clamp(a.num("after", 0.0), 0.0, 3600.0).to_f32()
+                e.record(i, move s)
+                steps += 1u64
+            }
+            e.join_steps(steps)
+        }
+        _ => return unknown(id)
+    }
+    done()
+}
+
+/// Puts a changed record in place of a slide's, leaving the caret as it is.
+fn Editor.record(mut e: Editor, at: u64, move s: doc.Slide) {
+    let story = e.active
+    let (anchor, caret) = (e.anchor, e.caret)
+    e.open_story(0u32)
+    let p = e.with_slide(e.d.paras[at].clone(), move s)
+    e.put(at, 1u64, [move p])
+    e.open_story(story)
+    e.anchor = anchor
+    e.caret = caret
+}
+
+/// A slide's background in one color: a page's worth of it behind everything in the slide's header.
+fn Editor.paint_ground(mut e: Editor, at: u64, color: u32) {
+    let s = another(e.d.slides[e.slide_info(at)])
+    s.ground = color
+    let p = e.d.paras[at].clone()
+    let sect = e.d.sections[p.props.section.to_u64()]
+    let head = sect.heads[0u64].to_u64()
+    let paras: Vec<doc.Para> = if head == 0u64 { [new_para("", 0u32, 0u32)] } else { e.d.stories[head].paras.clone() }
+    let g = doc.Drawing.new(.Shape, "rect")
+    g.fill = color
+    g.line = 0u32
+    let o = doc.Object.plain(.Inline, "", "Background")
+    o.w = sect.width.to_f32() / 20.0
+    o.h = sect.height.to_f32() / 20.0
+    o.name = "Background"
+    o.drawing = e.d.add_drawing(move g)
+    o.place = e.d.add_place(doc.Place { wrap: .Behind, across: .Page, down: .Page, z: 0i32 })
+    e.d.objects.push(move o)
+    let format = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32() })
+    // The old background is under the new one, and goes.
+    let q = paras[0u64].clone()
+    let (text, spans): (str, Vec<doc.Span>) = ("\u{fffc}", [doc.Span { end: 3u32, format }])
+    let from: u64 = 0u64
+    for x in q.spans {
+        let end = x.end.to_u64()
+        let n = e.d.formats[x.format.to_u64()].object
+        if !(n != 0u32 && e.d.objects[n.to_u64()].name == "Background") && end > from { text.push(q.text[from..end]); spans.push(doc.Span { end: text.len().to_u32(), format: x.format }) }
+        from = end
+    }
+    q.text = move text
+    q.spans = move spans
+    paras[0u64] = move q
+    for r in mut paras { r.rev = e.d.stamp() }
+    let k = e.add_story(.Header, move paras, "", "")
+    let heads = sect.heads
+    heads[0u64] = k
+    p.props.section = e.d.add_section(doc.Section { heads, ..sect })
+    let made = e.with_slide(move p, move s)
+    e.put(at, 1u64, [move made])
+}
+
+/// Which place of a layout something in another layout's goes to.
+priv fn plain_kind(t: str) -> str { match t { "ctrTitle" => "title", "subTitle" | "obj" | "" => "body", _ => t.clone() } }
+
+/// The placeholders of a paragraph: their place among its spans, object and kind.
+fn Editor.holders(e: Editor, p: doc.Para) -> Vec<(u64, u32, str)> {
+    let out: Vec<(u64, u32, str)> = []
+    for i in 0..p.spans.len() {
+        let o = e.d.formats[p.spans[i].format.to_u64()].object
+        if o == 0u32 { continue }
+        let g: view doc.Origin = e.d.origins[e.d.objects[o.to_u64()].origin.to_u64()]
+        if !g.holder.is_empty() { out.push((i, o, plain_kind(g.holder))) }
+    }
+    out
+}
+
+/// Whether a box has nothing in it.
+pub fn Editor.is_bare(e: Editor, o: u32) -> bool {
+    let k = e.d.drawings[e.d.objects[o.to_u64()].drawing.to_u64()].story
+    if k == 0u32 || e.d.objects[o.to_u64()].media != 0u32 { return false }
+    let p: view Vec<doc.Para> = if k == e.active { e.d.paras } else { e.d.stories[k.to_u64()].paras }
+    p.len() == 1u64 && p[0u64].text.is_empty() && p[0u64].cell == 0u32
+}
+
+/// Gives a slide another layout: what stood in its places goes to the new ones and looks as they do.
+fn Editor.lay_out(mut e: Editor, at: u64, n: u64) -> Result<str, str> {
+    let p = e.d.paras[at].clone()
+    let s = another(e.d.slides[e.slide_info(at)])
+    let was = e.pattern_named(s.layout)
+    s.layout = e.d.patterns[n].layout.clone()
+    s.ground = 0u32
+    let model = e.own_shapes(e.d.patterns[n].para.clone())
+    let (have, want) = (e.holders(p), e.holders(model))
+    let old: Vec<(u64, u32, str)> = if was is .Some(w) { e.holders(e.d.patterns[w].para) } else { [] }
+    let taken: Vec<u64> = []
+    let text = ""
+    let spans: Vec<doc.Span> = []
+    let from: u64 = 0u64
+    for i in 0..p.spans.len() {
+        let end = p.spans[i].end.to_u64()
+        let piece = p.text[from..end].clone()
+        from = end
+        let format = p.spans[i].format
+        let mine: Option<(u64, u32, str)> = .None
+        for h in have { if h.0 == i { mine = .Some((h.0, h.1, h.2.clone())) } }
+        if mine is .Some(h) {
+            let to: Option<u64> = .None
+            for k in 0..want.len() { if to is .None && want[k].2 == h.2 && !taken.contains(k) { to = .Some(k) } }
+            if to is .Some(k) {
+                taken.push(k)
+                let o = copy(e.d.objects[h.1.to_u64()])
+                let x: view doc.Object = e.d.objects[want[k].1.to_u64()]
+                let (place, w, hh, g) = (x.place, x.w, x.h, x.drawing)
+                o.place = place
+                o.w = w
+                o.h = hh
+                let model_story = e.d.drawings[g.to_u64()].story
+                if o.drawing != 0u32 && e.d.drawings[o.drawing.to_u64()].story != 0u32 && model_story != 0u32 {
+                    let d = e.d.drawings[o.drawing.to_u64()].clone()
+                    d.anchor = e.d.drawings[g.to_u64()].anchor
+                    let before: Option<doc.Para> = .None
+                    for q in old { if q.2 == h.2 && before is .None { let y = e.d.drawings[e.d.objects[q.1.to_u64()].drawing.to_u64()].story; if y != 0u32 { before = .Some(e.d.stories[y.to_u64()].paras[0u64].clone()) } } }
+                    let like = e.d.stories[model_story.to_u64()].paras[0u64].clone()
+                    let paras = e.relook(e.d.stories[d.story.to_u64()].paras.clone(), before, like)
+                    d.story = e.add_box(move paras, d.line_room(w, hh))
+                    o.drawing = e.d.add_drawing(move d)
+                }
+                o.raw = docx.object_xml(e.d, o, 10000u64 + e.d.objects.len())
+                e.d.objects.push(move o)
+                let c = e.d.formats[format.to_u64()]
+                format = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32(), ..c })
+            } else if e.is_bare(h.1) { continue }
+        }
+        text.push(piece)
+        if !piece.is_empty() { spans.push(doc.Span { end: text.len().to_u32(), format }) }
+    }
+    for k in 0..want.len() { if !taken.contains(k) { text.push("\u{fffc}"); spans.push(doc.Span { end: text.len().to_u32(), format: model.spans[want[k].0].format }) } }
+    if spans.is_empty() { spans.push(doc.Span { end: 0u32, format: 0u32 }) }
+    p.text = move text
+    p.spans = move spans
+    p.props.section = e.d.patterns[n].section
+    let made = e.with_slide(move p, move s)
+    e.put(at, 1u64, [move made])
+    e.to_slide(at)
+    done()
+}
+
+/// Paragraphs that looked as one place shows them made to look as another does. What was set by hand stays.
+priv fn Editor.relook(mut e: Editor, move paras: Vec<doc.Para>, was: Option<doc.Para>, like: doc.Para) -> Vec<doc.Para> {
+    let to = e.d.formats[like.spans[like.spans.len() - 1u64].format.to_u64()]
+    let from = if was is .Some(w) { e.d.formats[w.spans[w.spans.len() - 1u64].format.to_u64()] } else { to }
+    for p in mut paras {
+        if was is .Some(w) {
+            let (x, y) = (w.props, like.props)
+            if p.props.num == x.num && p.props.level == x.level { p.props.num = y.num; p.props.level = y.level; if p.props.left == x.left { p.props.left = y.left }; if p.props.first == x.first { p.props.first = y.first } }
+            if p.props.align == x.align { p.props.align = y.align }
+            if p.props.before == x.before { p.props.before = y.before }
+            if p.props.after == x.after { p.props.after = y.after }
+            if p.props.line == x.line { p.props.line = y.line; p.props.rule = y.rule }
+        }
+        for s in mut p.spans {
+            let c = e.d.formats[s.format.to_u64()]
+            if c.size == from.size { c.size = to.size }
+            if c.color == from.color { c.color = to.color }
+            if c.font == from.font { c.font = to.font }
+            if c.bold == from.bold { c.bold = to.bold }
+            s.format = e.d.intern(c)
+        }
+        p.rev = e.d.stamp()
+    }
+    paras
+}
+
+/// Where something put on a slide goes: the middle, over the rest.
+fn Editor.slide_place(mut e: Editor, w: f32, h: f32) -> u32 {
+    let s = e.d.sections[0u64]
+    for i in 0..e.d.paras.len() { if i == e.caret.para { s = e.d.section_at(i) } }
+    let n: i32 = 0i32
+    // Each new one a little further, so that they don't cover each other.
+    for x in e.d.paras[e.caret.para].spans { if e.d.formats[x.format.to_u64()].object != 0u32 { n += 1i32 } }
+    let step = n % 6i32 * 240i32
+    e.d.add_place(doc.Place { wrap: .Front, across: .Page, down: .Page, x: (s.width - (w * 20.0).to_i32()) / 2i32 + step, y: (s.height - (h * 20.0).to_i32()) / 2i32 + step, z: e.top_z() })
+}
+
+/// A table on a slide: a box as wide as most of it, holding one.
+fn Editor.slide_table(mut e: Editor, rows: u64, cols: u64) -> Result<str, str> {
+    e.leave_box()
+    if e.has_selection() { let (_, z) = e.range(); e.set_caret(z, false) }
+    let s = e.d.section_at(e.caret.para)
+    let w = s.width.to_f32() / 20.0 * 0.8
+    let g = doc.Drawing.new(.Shape, "rect")
+    g.fill = 0u32
+    g.line = 0u32
+    g.inset = [0.0, 0.0, 0.0, 0.0]
+    g.story = e.add_box([new_para("", 0u32, 0u32)], w)
+    let story = g.story
+    let o = doc.Object.plain(.Inline, "", "Shape")
+    o.w = w
+    o.h = rows.to_f64().to_f32() * 29.0
+    o.place = e.slide_place(w, o.h)
+    o.name = "Table ${e.d.objects.len()}"
+    o.drawing = e.d.add_drawing(move g)
+    e.add_object(move o)
+    e.open_story(story)
+    let made = e.d.new_table(0u64, std.num.clamp(rows, 1u64, 75u64), std.num.clamp(cols, 1u64, 63u64), (w * 20.0).to_i32())
+    e.did(move made)
+    // The line before the table goes, and the one after it takes no room.
+    let end = e.d.table_range(1u64).1
+    e.put(0u64, 1u64, [])
+    let tail = new_para("", 0u32, e.d.intern(doc.CharProps { size: 2u32 }))
+    tail.props.before = 0i32
+    tail.props.after = 0i32
+    tail.props.line = 20i32
+    tail.props.rule = .Exact
+    if end - 1u64 < e.d.paras.len() && e.d.paras[end - 1u64].cell == 0u32 { e.put(end - 1u64, 1u64, [move tail]) } else { e.put(e.d.paras.len(), 0u64, [move tail]) }
+    e.join_steps(4u64)
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    done()
+}

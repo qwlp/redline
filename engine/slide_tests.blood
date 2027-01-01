@@ -1,0 +1,151 @@
+namespace engine
+
+fn with_font(move d: doc.Document) -> Editor {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    Editor.new(move d, move book, layout.Faces.new())
+}
+
+fn deck() -> Editor { with_font(pptx.blank() catch { _ => doc.Document.blank() }) }
+
+fn back(mut e: Editor) -> Editor {
+    e.open_story(0u32)
+    let b = pptx.write(mut e.d) catch { _ => return deck() }
+    with_font(pptx.read(move b) catch { _ => doc.Document.blank() })
+}
+
+fn does(mut e: Editor, line: str, name: str = "", value: str = "") -> bool { e.run(line, if name.is_empty() { Args.none() } else { Args.none().with(name, value) }) is .Ok(_) }
+
+/// All the words on a slide, one box after another.
+fn slide_says(e: Editor, n: u64) -> str {
+    let out = ""
+    for s in e.d.paras[n].spans { let o = e.d.formats[s.format.to_u64()].object; if o != 0u32 { for k in e.d.boxes_in(o) { for p in e.d.stories[k.to_u64()].paras { if !p.text.is_empty() { out.push("${p.text}|") } } } } }
+    out
+}
+
+test "typing on a slide fills its first empty place, then the next" {
+    let e = deck()
+    e.insert("Title")
+    e.leave_box()
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    e.insert("Under it")
+    e.open_story(0u32)
+    assert slide_says(e, 0u64) == "Title|Under it|" && e.d.paras[0u64].text == "\u{fffc}\u{fffc}"
+    e = back(mut e)
+    assert slide_says(e, 0u64) == "Title|Under it|"
+}
+
+test "slides are made, copied, moved and deleted, and undo brings them back" {
+    let e = deck()
+    e.insert("One")
+    assert does(mut e, "slide.new") && e.slide_here() == 1u64 && e.slide_count() == 2u64
+    e.insert("Two")
+    assert does(mut e, "slide.duplicate") && e.slide_count() == 3u64
+    // A copy has words of its own.
+    e.to_slide(2u64)
+    let _ = e.select_all()
+    assert does(mut e, "format.bold")
+    assert does(mut e, "slide.moveUp") && e.slide_here() == 1u64
+    assert does(mut e, "slide.move", "to", "3")
+    assert does(mut e, "slide.goTo", "number", "1") && does(mut e, "slide.delete")
+    assert e.slide_count() == 2u64 && slide_says(e, 0u64) == "Two|"
+    e.undo_once()
+    assert e.slide_count() == 3u64 && slide_says(e, 0u64) == "One|"
+    e = back(mut e)
+    assert e.slide_count() == 3u64 && slide_says(e, 0u64) == "One|" && slide_says(e, 1u64) == "Two|" && slide_says(e, 2u64) == "Two|"
+    assert does(mut e, "slide.first") && does(mut e, "slide.delete") && does(mut e, "slide.delete") && !does(mut e, "slide.delete")
+}
+
+test "what a slide has besides its shapes is kept in the file" {
+    let e = deck()
+    assert does(mut e, "slide.notes", "text", "Say hello\nand <wave>") && does(mut e, "slide.hide") && does(mut e, "slide.background", "color", "FFE0B0")
+    assert e.run("slide.transition", Args.none().with("kind", "push").with("after", "3")) is .Ok(_)
+    e = back(mut e)
+    let s: view doc.Slide = e.d.slides[e.slide_info(0u64)]
+    assert s.notes == "Say hello\nand <wave>" && s.hidden && s.enters == "push" && s.stays == 3.0
+    let head = e.d.section_at(0u64).heads[0u64].to_u64()
+    assert head != 0u64 && e.d.stories[head].paras[0u64].text.contains("\u{fffc}")
+    // And once more, over what is there now.
+    assert does(mut e, "slide.notes", "text", "Short") && does(mut e, "slide.hide")
+    e = back(mut e)
+    let s: view doc.Slide = e.d.slides[e.slide_info(0u64)]
+    assert s.notes == "Short" && !s.hidden
+}
+
+test "another layout takes the words along and looks as it does" {
+    let e = deck()
+    e.insert("Title")
+    assert does(mut e, "slide.layout", "layout", "Two Content") && slide_says(e, 0u64) == "Title|"
+    assert e.d.paras[0u64].text.len() == 9u64
+    let k = e.d.boxes_in(e.d.formats[e.d.paras[0u64].spans[0u64].format.to_u64()].object)[0u64].to_u64()
+    let p = e.d.stories[k].paras[0u64].clone()
+    assert e.d.resolve_text(p.spans[0u64].format, p).size == 88u32
+    e = back(mut e)
+    assert slide_says(e, 0u64) == "Title|" && e.d.slides[1u64].layout.ends_with("slideLayout4.xml")
+}
+
+test "keys meant for text never break slides apart" {
+    let e = deck()
+    assert does(mut e, "slide.new")
+    e.to_slide(1u64)
+    e.erase(false, false)
+    e.new_paragraph()
+    e.select_all()
+    assert e.range().0.para == e.range().1.para
+    e.erase(true, false)
+    assert e.slide_count() == 2u64
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, false)
+    e.set_caret(doc.Pos { para: 1u64, at: 0u64 }, true)
+    e.erase(true, false)
+    assert e.slide_count() == 2u64
+    e.travel(.Down, false)
+    e.travel(.Down, false)
+    assert e.slide_here() == 1u64
+}
+
+test "shapes, boxes and tables made on a slide come back from the file" {
+    let e = deck()
+    assert does(mut e, "slide.new", "layout", "Blank")
+    assert e.run("insert.shape", Args.none().with("kind", "ellipse").with("text", "Round").with("fill", "FF0000")) is .Ok(_)
+    assert does(mut e, "insert.textBox", "text", "Words")
+    assert e.run("insert.table", Args.none().with("rows", "2").with("columns", "3")) is .Ok(_)
+    e.insert("Cell")
+    e = back(mut e)
+    assert slide_says(e, 1u64) == "Round|Words|Cell|"
+    let o: view doc.Object = e.d.objects[e.d.formats[e.d.paras[1u64].spans[0u64].format.to_u64()].object.to_u64()]
+    let g: view doc.Drawing = e.d.drawings[o.drawing.to_u64()]
+    assert g.preset == "ellipse" && g.fill == (doc.COLOR_SET | 0xff0000u32)
+    // Changing a cell of it, once read, changes only that.
+    let k = e.d.boxes_in(e.d.formats[e.d.paras[1u64].spans[2u64].format.to_u64()].object)[0u64]
+    e.open_story(k)
+    e.insert("My ")
+    e = back(mut e)
+    assert slide_says(e, 1u64) == "Round|Words|My Cell|"
+}
+
+test "arrows push a chosen shape, and its place is saved" {
+    let e = deck()
+    assert does(mut e, "slide.new", "layout", "Blank") && does(mut e, "insert.shape")
+    let at: fn(Editor) -> doc.Place = { e => e.d.places[e.d.objects[e.d.formats[e.d.paras[1u64].spans[0u64].format.to_u64()].object.to_u64()].place.to_u64()] }
+    let was = at(e)
+    e.travel(.Right, false)
+    e.travel(.Down, false)
+    assert at(e).x == was.x + 120i32 && at(e).y == was.y + 120i32 && e.chosen_object() is .Some(_)
+    let now = at(e)
+    e = back(mut e)
+    assert at(e).x == now.x && at(e).y == now.y
+}
+
+test "pasted words make a box, and a copied shape lands beside itself" {
+    let e = deck()
+    assert does(mut e, "slide.new", "layout", "Blank")
+    e.paste("first\nsecond", true)
+    e.open_story(0u32)
+    assert slide_says(e, 1u64) == "first|second|"
+    e.select_all()
+    let t = e.selected_text()
+    e.clip = Clip { text: t.clone(), paras: e.copied() }
+    e.paste(t, false)
+    e.open_story(0u32)
+    assert slide_says(e, 1u64) == "first|second|first|second|" && e.slide_count() == 2u64
+}

@@ -1,6 +1,6 @@
 # Redline
 
-A word processor for Linux on Wayland, written in [Blood](https://github.com/anomalyco/blood). It opens and saves Word files.
+An office suite for Linux on Wayland, written in [Blood](https://github.com/anomalyco/blood): documents, spreadsheets and presentations in the tabs of one window. It opens and saves Word, Excel and PowerPoint files.
 
 **This is an early alpha.** Keep copies of documents that matter.
 
@@ -8,6 +8,9 @@ A word processor for Linux on Wayland, written in [Blood](https://github.com/ano
 
 ## What it does
 
+- Documents, spreadsheets and presentations side by side in tabs, with the same keys, ribbon and search
+- Spreadsheets: `.xlsx` and `.csv`, 409 functions, charts, tables, filters, rules and lists
+- Presentations: `.pptx`, layouts, shapes, tables, charts, notes and a full-screen show. What you don't change is saved exactly as it was
 - Opens and saves `.docx`, and opens `.doc`. Also works with OpenDocument, RTF, Markdown, HTML and LaTeX, and exports PDF
 - Keeps earlier versions on a timeline, and takes back one paragraph or all of them
 - Full Emacs keys with chords, if you want them (Settings > Shortcuts)
@@ -34,6 +37,7 @@ It runs on Ubuntu 22.04, Debian 12, Fedora and anything newer (glibc 2.35), on x
 ## Without a window
 
     redline convert report.docx report.pdf
+    redline convert talk.pptx talk.pdf
 
 ## Build
 

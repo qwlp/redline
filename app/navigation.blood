@@ -51,18 +51,20 @@ pub fn nav_pane(s: State, mut v: ui.View<Msg>, clear: ui.Insets) {
     let room = v.open_row("nav room", ui.Box { w: .Fixed { pt: NAV }, h: .Fill })
     let pane = v.open_col("nav", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: side })
     let top = v.open_stack("top", ui.Box.fixed(INSIDE, 26.0))
-    words(mut v, "Navigation", 2.0, 0.0, INSIDE - 34.0, 26.0, 15.0, s.ink(), FIRM, .Left)
+    words(mut v, if s.kind() == 2u32 { "Slides" } else { "Navigation" }, 2.0, 0.0, INSIDE - 34.0, 26.0, 15.0, s.ink(), FIRM, .Left)
     s.icon_button(mut v, "close", s.icon("=close"), INSIDE - 26.0, 0.0, 26.0, false, "Close navigation pane", .Do { id: "view.navigationPane" })
     v.end(move top)
     let field = v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.ink()), bg: .Some(s.well()), pad: ui.Insets.xy(9.0, 7.0), radius: 7.0, border_w: 1.0, border: .Some(s.hair()) })
     v.row("find", ui.Box.fixed(INSIDE, 32.0)) { mut v =>
-        v.text_field("query", "Search this document", s.panes.search, .{ style: field }, { move e => .NavSearch { edit: move e } })
+        v.text_field("query", if s.kind() == 2u32 { "Search the slides" } else { "Search this document" }, s.panes.search, .{ style: field }, { move e => .NavSearch { edit: move e } })
     }
     let tabs = v.open_row("tabs", ui.Box { gap: 2.0, ..ui.Box.fixed(INSIDE, 28.0) })
+    let deck = s.kind() == 2u32
     for tab in [NavSection.Headings, .Pages, .Results] {
-        let label = match tab { .Headings => "Headings", .Pages => "Pages", .Results => "Results" }
+        if deck && tab is .Pages { continue }
+        let label = match tab { .Headings => if deck { "Slides" } else { "Headings" }, .Pages => "Pages", .Results => "Results" }
         let width = match tab { .Headings => 80.0f32, .Pages => 60.0f32, .Results => INSIDE - 144.0 }
-        let on = tab == s.panes.section
+        let on = tab == s.panes.section || (deck && tab is .Headings && s.panes.section is .Pages)
         let st = s.press_style(mut v, on, 6.0)
         let g = v.open_stack(label, ui.Box { style: st, ..ui.Box.fixed(width, 28.0) })
         words(mut v, label, 0.0, 0.0, width, 28.0, 12.5, if on { s.accent() } else { s.quiet() }, if on { FIRM } else { THIN }, .Center)
@@ -74,6 +76,7 @@ pub fn nav_pane(s: State, mut v: ui.View<Msg>, clear: ui.Insets) {
     let small = v.style(ui.Style { font: ui.Font.sized(12.0, THIN), color: .Some(s.quiet()), pad: ui.Insets.xy(4.0, 3.0) })
     let page = s.page_under(s.view_h * 0.5)
     match s.panes.section {
+        .Headings | .Pages if deck => reel(s, mut v, INSIDE, s.reel_tall())
         .Headings => {
             let all = s.headings()
             if all.is_empty() {

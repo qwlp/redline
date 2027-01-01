@@ -1,0 +1,200 @@
+/// The text of a slide's shapes. What a paragraph looks like comes from the presentation, the master, the
+/// layout, the shape and the paragraph itself, each changing what the one before it said.
+namespace pptx
+
+/// How text at one depth looks. Sizes in points, distances in twips.
+pub struct Look {
+    pub size: f64 = 18.0
+    pub bold: bool = false
+    pub italic: bool = false
+    pub under: bool = false
+    pub strike: bool = false
+    pub caps: bool = false
+    pub raise: i32 = 0i32
+    pub color: str = "000000"
+    pub font: str = ""
+    pub other: str = ""
+    pub side: str = "l"
+    pub rtl: bool = false
+    pub left: i32 = 0i32
+    pub first: i32 = 0i32
+    /// Room before, after and for each line: points, or a share of the letters' size when the second is true.
+    pub before: (f64, bool)
+    pub after: (f64, bool)
+    pub line: (f64, bool)
+    /// Nothing, `c` and a sign, or `a` and a way of counting.
+    pub bullet: str = ""
+    pub bullet_color: str = ""
+    pub bullet_font: str = ""
+}
+
+pub fn Look.new() -> Look { Look { before: (0.0, false), after: (0.0, false), line: (1.0, true) } }
+
+fn whole(t: str) -> i64 { std.num.clamp(real(t), -1.0e11, 1.0e11).to_i64() }
+
+/// A length of the file in twips.
+fn twips(t: str) -> i32 { std.num.clamp(real(t) / 635.0, -31680.0, 31680.0).to_i32() }
+
+fn yes(t: str) -> bool { t == "1" || t == "true" || t == "on" }
+
+fn Palette.face(p: Palette, t: str) -> str { if t.starts_with("+mj") { "${p.major}" } else if t.starts_with("+mn") { "${p.minor}" } else { "$t" } }
+
+fn Palette.face_in(p: Palette, raw: str) -> str { let t = docx.head_attr(raw, "typeface"); p.face(t) }
+
+/// The first solid color in some markup; runs of colors have been made plain before.
+fn first_color(raw: str) -> str { docx.head_attr(docx.part_of(raw, "a:srgbClr"), "val") }
+
+fn Look.take_run(mut l: Look, raw: str, p: Palette) {
+    if raw.is_empty() { return }
+    let get: fn(str, str) -> str = { raw, n => docx.head_attr(raw, n) }
+    let v = get(raw, "sz")
+    if !v.is_empty() { l.size = std.num.clamp(real(v) / 100.0, 1.0, 1638.0) }
+    v = get(raw, "b"); if !v.is_empty() { l.bold = yes(v) }
+    v = get(raw, "i"); if !v.is_empty() { l.italic = yes(v) }
+    v = get(raw, "u"); if !v.is_empty() { l.under = v != "none" }
+    v = get(raw, "strike"); if !v.is_empty() { l.strike = v != "noStrike" }
+    v = get(raw, "cap"); if !v.is_empty() { l.caps = v == "all" }
+    v = get(raw, "baseline"); if !v.is_empty() { l.raise = whole(v).to_i32() }
+    for k in kids(raw) { match k.0 {
+        "solidFill" => { let c = first_color(k.1); if !c.is_empty() { l.color = c } }
+        "latin" => { let f = p.face_in(k.1); if !f.is_empty() { l.font = f } }
+        "cs" => { let f = p.face_in(k.1); if !f.is_empty() { l.other = f } }
+        _ => {}
+    } }
+}
+
+/// Room given as points or as a share.
+fn room(raw: str) -> Option<(f64, bool)> {
+    for k in kids(raw) { if k.0 == "spcPct" { let v = docx.head_attr(k.1, "val"); return .Some(((if v.ends_with("%") { real(v.replace("%", "")) * 1000.0 } else { real(v) }) / 100000.0, true)) } else if k.0 == "spcPts" { return .Some((real(docx.head_attr(k.1, "val")) / 100.0, false)) } }
+    .None
+}
+
+fn Look.take_para(mut l: Look, raw: str, p: Palette) {
+    if raw.is_empty() { return }
+    let v = docx.head_attr(raw, "marL"); if !v.is_empty() { l.left = twips(v) }
+    v = docx.head_attr(raw, "indent"); if !v.is_empty() { l.first = twips(v) }
+    v = docx.head_attr(raw, "algn"); if !v.is_empty() { l.side = v }
+    v = docx.head_attr(raw, "rtl"); if !v.is_empty() { l.rtl = yes(v) }
+    for k in kids(raw) { match k.0 {
+        "lnSpc" => if room(k.1) is .Some(r) { l.line = r }
+        "spcBef" => if room(k.1) is .Some(r) { l.before = r }
+        "spcAft" => if room(k.1) is .Some(r) { l.after = r }
+        "buNone" => l.bullet = ""
+        "buChar" => l.bullet = "c${docx.head_attr(k.1, "char")}"
+        "buAutoNum" => l.bullet = "a${docx.head_attr(k.1, "type")}"
+        "buBlip" => l.bullet = "c•"
+        "buClr" => l.bullet_color = first_color(k.1)
+        "buClrTx" => l.bullet_color = ""
+        "buFont" => l.bullet_font = docx.head_attr(k.1, "typeface")
+        "defRPr" => l.take_run(k.1, p)
+        _ => {}
+    } }
+}
+
+/// What text looks like at each depth under these lists, the last one having the last word.
+pub fn levels(lists: Vec<str>, base: Look, p: Palette) -> Vec<Look> {
+    let out: Vec<Look> = []
+    for n in 1..10u32 {
+        let l = base.clone()
+        for t in lists { l.take_para(docx.part_of(t, "a:defPPr"), p); l.take_para(docx.part_of(t, "a:lvl${n}pPr"), p) }
+        out.push(move l)
+    }
+    out
+}
+
+/// A bullet of a font made of signs, as letters any font has.
+fn sign_for(t: str, font: str) -> str {
+    if font.starts_with("Wingdings") { return match t { "§" => "▪", "Ø" => "➢", "ü" => "✓", "q" => "❑", "v" => "❖", "l" => "●", "n" => "■", "à" | "è" => "→", "u" => "◆", _ => "•" } }
+    if font == "Symbol" { return "•" }
+    if t.is_empty() { "•" } else { t.clone() }
+}
+
+/// The lists the slides' paragraphs are in, as Word keeps them.
+pub struct Lists { pub known: Map<str, u32>, pub made: u32 = 0u32, pub bases: str = "", pub nums: str = "" }
+
+fn level_xml(i: u64, l: Look) -> str {
+    let (kind, text) = if l.bullet.starts_with("a") {
+        let t = l.bullet[1u64..l.bullet.len()]
+        let kind = if t.starts_with("alphaLc") { "lowerLetter" } else if t.starts_with("alphaUc") { "upperLetter" } else if t.starts_with("romanLc") { "lowerRoman" } else if t.starts_with("romanUc") { "upperRoman" } else { "decimal" }
+        (kind, if t.ends_with("ParenBoth") { "(%${i + 1u64})" } else if t.ends_with("ParenR") { "%${i + 1u64})" } else if t.ends_with("Plain") { "%${i + 1u64}" } else { "%${i + 1u64}." })
+    } else { ("bullet", if l.bullet.is_empty() { "•" } else { sign_for(l.bullet[1u64..l.bullet.len()].clone(), l.bullet_font) }) }
+    "<w:lvl w:ilvl=\"$i\"><w:start w:val=\"1\"/><w:numFmt w:val=\"$kind\"/><w:lvlText w:val=\"${docx.esc(text)}\"/><w:pPr><w:ind w:left=\"${l.left}\" ${if l.first < 0i32 { "w:hanging=\"${0i32 - l.first}\"" } else { "w:firstLine=\"${l.first}\"" }}/></w:pPr>${if l.bullet_color.is_empty() { "" } else { "<w:rPr><w:color w:val=\"${l.bullet_color}\"/></w:rPr>" }}</w:lvl>"
+}
+
+/// The number of the list with these looks. Counted ones start again in every shape.
+fn Lists.list(mut s: Lists, all: Vec<Look>, shape: u64) -> u32 {
+    let t = ""
+    let counts = false
+    for i in 0..all.len() { t.push(level_xml(i, all[i])); if all[i].bullet.starts_with("a") { counts = true } }
+    let key = if counts { "$shape|$t" } else { t.clone() }
+    if s.known.lookup(key) is .Some(n) { return n }
+    s.made += 1u32
+    s.bases.push("<w:abstractNum w:abstractNumId=\"${s.made}\"><w:multiLevelType w:val=\"hybridMultilevel\"/>$t</w:abstractNum>")
+    s.nums.push("<w:num w:numId=\"${s.made}\"><w:abstractNumId w:val=\"${s.made}\"/></w:num>")
+    s.known.insert(key, s.made)
+    s.made
+}
+
+fn run_look(l: Look, k: f64) -> str {
+    let f = if l.font.is_empty() { "" } else { let o = if l.other.is_empty() { l.font.clone() } else { l.other.clone() }; "<w:rFonts w:ascii=\"${docx.esc(l.font)}\" w:hAnsi=\"${docx.esc(l.font)}\" w:cs=\"${docx.esc(o)}\"/>" }
+    let size = std.num.max((l.size * k * 2.0 + 0.5).to_i64(), 2i64)
+    "<w:rPr>$f${if l.bold { "<w:b/><w:bCs/>" } else { "" }}${if l.italic { "<w:i/><w:iCs/>" } else { "" }}${if l.caps { "<w:caps/>" } else { "" }}${if l.strike { "<w:strike/>" } else { "" }}<w:color w:val=\"${l.color}\"/><w:sz w:val=\"$size\"/><w:szCs w:val=\"$size\"/>${if l.under { "<w:u w:val=\"single\"/>" } else { "" }}${if l.raise > 0i32 { "<w:vertAlign w:val=\"superscript\"/>" } else if l.raise < 0i32 { "<w:vertAlign w:val=\"subscript\"/>" } else { "" }}</w:rPr>"
+}
+
+/// A shape's paragraphs as Word writes them. `k` and `less` are what the text was shrunk by to fit.
+pub fn Deck.paras(mut d: Deck, body: str, all: Vec<Look>, k: f64, less: f64) -> str {
+    let out = ""
+    d.shapes += 1u64
+    let shape = d.shapes
+    let first_para = true
+    for q in kids(body) {
+        if q.0 != "p" { continue }
+        let own = kid(q.1, "pPr")
+        let n = std.num.clamp(whole(docx.head_attr(own, "lvl")), 0i64, 8i64).to_u64()
+        let l = all[n].clone()
+        l.take_para(own, d.palette)
+        let runs = ""
+        // The sign takes the look of the first letters, and so does an empty line of its last.
+        let mark: Option<str> = .None
+        let empty = true
+        for r in kids(q.1) { match r.0 {
+            "r" | "fld" => {
+                let c = l.clone()
+                let look = kid(r.1, "rPr")
+                c.take_run(look, d.palette)
+                let link = docx.head_attr(kid(look, "hlinkClick"), "r:id")
+                let to = if link.is_empty() { "" } else { d.relate(link) }
+                if !to.is_empty() { c.under = true; if kid(look, "solidFill").is_empty() { c.color = hex6(d.palette.slots.lookup("hlink") ?? 0x0563c1u32) } }
+                let rpr = run_look(c, k)
+                if mark is .None { mark = .Some(rpr.clone()) }
+                empty = false
+                let t = docx.spaced(kid(r.1, "t"))
+                let run = ""
+                let first = true
+                for line in t.split("\u{b}") { if !first { run.push("<w:r>$rpr<w:br/></w:r>") }; first = false; run.push("<w:r>$rpr<w:t xml:space=\"preserve\">${docx.esc(line)}</w:t></w:r>") }
+                if r.0 == "fld" && docx.head_attr(r.1, "type") == "slidenum" { run = "<w:fldSimple w:instr=\" PAGE \">$run</w:fldSimple>" }
+                runs.push(if to.is_empty() { move run } else { "<w:hyperlink r:id=\"$to\">$run</w:hyperlink>" })
+            }
+            "br" => { let c = l.clone(); c.take_run(kid(r.1, "rPr"), d.palette); empty = false; runs.push("<w:r>${run_look(c, k)}<w:br/></w:r>") }
+            _ => {}
+        } }
+        let end = l.clone()
+        end.take_run(kid(q.1, "endParaRPr"), d.palette)
+        // Nothing stands above the first line, whatever room it asks for.
+        if first_para { l.before = (0.0, false); first_para = false }
+        let size = l.size * k
+        let gap: fn((f64, bool), f64) -> i64 = { r, size => (if r.1 { r.0 * size * 24.0 } else { r.0 * 20.0 }).to_i64() }
+        let line = if l.line.1 { "w:line=\"${(std.num.clamp(l.line.0 - less, 0.1, 10.0) * 240.0).to_i64()}\" w:lineRule=\"auto\"" } else { "w:line=\"${(l.line.0 * 20.0).to_i64()}\" w:lineRule=\"exact\"" }
+        let num = ""
+        if !l.bullet.is_empty() {
+            let these: Vec<Look> = []
+            for i in 0..all.len() { these.push(if i == n { l.clone() } else { all[i].clone() }) }
+            num = "<w:numPr><w:ilvl w:val=\"$n\"/><w:numId w:val=\"${d.lists.list(these, shape)}\"/></w:numPr>"
+        }
+        let side = match l.side { "ctr" => "center", "r" => "right", "just" | "dist" => "both", _ => "left" }
+        if empty { runs = "<w:r>${run_look(end, k)}<w:t></w:t></w:r>" }
+        let rpr = if empty { run_look(end, k) } else { mark ?? run_look(l, k) }
+        out.push("<w:p><w:pPr>$num<w:spacing w:before=\"${gap(l.before, size)}\" w:after=\"${gap(l.after, size)}\" $line/><w:ind w:left=\"${l.left}\" ${if l.first < 0i32 { "w:hanging=\"${0i32 - l.first}\"" } else { "w:firstLine=\"${l.first}\"" }}/>${if l.rtl { "<w:bidi/>" } else { "" }}<w:jc w:val=\"$side\"/>$rpr</w:pPr>$runs</w:p>")
+    }
+    if out.is_empty() { "<w:p/>" } else { out }
+}

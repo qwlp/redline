@@ -136,21 +136,21 @@ pub fn workbook(c: doc.Chart) -> Vec<u8> fails { Error } {
 
 priv fn cell_text(at: str, t: str) -> str { "<c r=\"$at\" t=\"inlineStr\"><is><t xml:space=\"preserve\">${esc(t)}</t></is></c>" }
 
-/// The parts of charts made here.
-pub fn Package.charts(mut p: Package, d: doc.Document) fails { Error } {
+/// The parts of charts made here. `root` is the folder the document itself is in.
+pub fn Package.charts(mut p: Package, d: doc.Document, root: str) fails { Error } {
     for i in 1..d.charts.len() {
         if !d.charts[i].fresh { continue }
         let used = false
         for o in d.objects { if o.chart.to_u64() == i { used = true } }
         if !used { continue }
-        let part = "word/charts/redline$i.xml"
-        let book = "word/embeddings/redline$i.xlsx"
+        let part = "$root/charts/redline$i.xml"
+        let book = "$root/embeddings/redline$i.xlsx"
         p.put(part, std.bytes.of_str(chart_part(d.charts[i], d.theme_now)))?
         p.declare(part, "application/vnd.openxmlformats-officedocument.drawingml.chart+xml")?
         let sheet = workbook(d.charts[i])?
         p.put(book, sheet.view_of())?
         p.declare(book, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")?
-        p.put("word/charts/_rels/redline$i.xml.rels", std.bytes.of_str("$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$REL/package\" Target=\"../embeddings/redline$i.xlsx\"/></Relationships>"))?
+        p.put("$root/charts/_rels/redline$i.xml.rels", std.bytes.of_str("$HEAD<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$REL/package\" Target=\"../embeddings/redline$i.xlsx\"/></Relationships>"))?
     }
 }
 

@@ -57,6 +57,7 @@ pub fn State.measure(mut s: State, w: f32, h: f32) {
     s.measure_beside(room, if s.cells.on { tall + TYPE_BAR + SHEET_BAR } else { tall })
     s.cells.w = s.view_w
     s.cells.h = s.view_h
+    s.fit_slides()
     let mode = s.mode()
     if !(mode is .Print) { let (a, b) = s.room_for(mode); s.e.set_mode(mode, a, b) }
 }

@@ -25,13 +25,16 @@ priv fn why(e: docx.Error) -> str { match e { .NotADocument { why } => why.clone
 /// Opens `path`; a missing file is a new document that will be saved there.
 pub const NEEDS_WORD: str = "This file has a password. Type it in and open the file again"
 
+/// A presentation with one empty slide.
+pub fn blank_deck() -> Result<doc.Document, str> { let d = pptx.blank() catch { e => return .Err(why(e)) }; .Ok(move d) }
+
 /// Opens a file. One with a password also opens with the word in REDLINE_PASSWORD, for use without a window.
 pub fn open_file(path: str) -> Result<doc.Document, str> needs { std.sys.Fs, std.sys.Env } { open_with(path, std.sys.Env.var("REDLINE_PASSWORD") ?? "") }
 
 pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { std.sys.Fs } {
     if path.is_empty() { return .Ok(doc.Document.blank()) }
     let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => return .Err("Can't look at $path") }
-    if !there { return .Ok(doc.Document.blank()) }
+    if !there { return if kind_of(path) == "pptx" { blank_deck() } else { .Ok(doc.Document.blank()) } }
     let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("Can't read $path") }
     match kind_of(path) {
         "txt" => return .Ok(formats.read_text(bytes.view_of()))
@@ -44,6 +47,7 @@ pub fn open_with(path: str, password: str) -> Result<doc.Document, str> needs { 
         "mht" => return .Ok(formats.read_archive(bytes.view_of()))
         "tex" => { let x = beside(path, formats.tex_sources(bytes.view_of())); return .Ok(formats.read_tex_with(bytes.view_of(), x)) }
         "rtf" => return .Ok(formats.read_rtf(bytes.view_of()))
+        "pptx" => return match try pptx.read(move bytes) { .Ok(d) => .Ok(move d), .Err(e) => .Err("Can't open $path: ${why(e)}") }
         "odt" => return match formats.read_odt(bytes.view_of()) { .Ok(d) => .Ok(move d), .Err(m) => .Err("Can't open $path: $m") }
         _ => {}
     }
@@ -158,7 +162,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
     if move sheet is .Some(c) { s.take_book(move c) }
     s.e.path = move path
     if !adopted.is_empty() {
-        s.e.path = if adopted == "a new document" || adopted == "a new spreadsheet" { "" } else { adopted.clone() }
+        s.e.path = if adopted.starts_with("a new ") { "" } else { adopted.clone() }
         s.e.changed = true
         // Only once it has a copy of its own does the other window's go.
         put_by(mut s.e, mut s.cells, s.no)
@@ -260,7 +264,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
         if every > 0u64 && now > s.prefs.busy + 2000000000u64 {
             let done = worth(s.e, s.cells)
             let due = now > s.prefs.put_by + every * 60000000000u64
-            if due && s.e.changed && done != s.prefs.mark && s.e.active == 0u32 { put_by(mut s.e, mut s.cells, s.no); s.prefs.put_by = now; s.prefs.mark = done }
+            if due && s.e.changed && done != s.prefs.mark && (s.e.active == 0u32 || s.e.d.is_deck()) { put_by(mut s.e, mut s.cells, s.no); s.prefs.put_by = now; s.prefs.mark = done }
             // Those behind other tabs are put by soon after they were left.
             if waits_too { for i in 0..s.others.len() { if s.others[i].e.changed && worth(s.others[i].e, s.others[i].cells) != s.others[i].mark {
                 let no = s.others[i].no
@@ -355,6 +359,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
             for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, t) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             if s.e.faces.spare.len() > n { s.e.relayout(); r.invalidate(ui.app.MAIN) }
         }
+        if s.run_show(now) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
         if s.arriving() > 0.0 { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
         if s.move_desk(now) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
         let redraw = s.beside_due()
@@ -433,8 +438,8 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
                 s.status = open_web(w.1)
             } else if w.0 == "sheet.picture" {
                 s.status = match s.put_on_cells(w.1) { .Ok(m) => m, .Err(m) => m }
-            } else if w.0 == "file.open" || w.0 == "file.new" || w.0 == "file.copy" || w.0 == "file.newSheet" {
-                let plain = if w.0 == "file.new" || w.0 == "file.newSheet" { default_file() } else { w.1.clone() }
+            } else if w.0 == "file.open" || w.0 == "file.new" || w.0 == "file.copy" || w.0 == "file.newSheet" || w.0 == "file.newSlides" {
+                let plain = if w.0 == "file.new" || w.0 == "file.newSheet" || w.0 == "file.newSlides" { default_file() } else { w.1.clone() }
                 let given = std.mem.replace(mut s.given, engine.Args.none())
                 // A file is open only once.
                 let there = false
@@ -443,7 +448,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
                 let sheet: Option<calc.Calc> = .None
                 let book = w.0 == "file.newSheet" || (w.0 != "file.new" && is_book(w.1))
                 if book { match open_sheet(if w.0 == "file.newSheet" { "" } else { w.1.clone() }) { .Ok(c) => sheet = .Some(move c), .Err(m) => { s.status = m; r.invalidate(ui.app.MAIN); continue } } }
-                let got: Result<doc.Document, str> = if sheet is .Some(c) { .Ok(carrier(c.b)) } else { open_with(plain, given.text("password")) }
+                let got: Result<doc.Document, str> = if sheet is .Some(c) { .Ok(carrier(c.b)) } else if w.0 == "file.newSlides" { blank_deck() } else { open_with(plain, given.text("password")) }
                 match move got {
                     .Err(m) => {
                         if m == NEEDS_WORD || m == box.WRONG { s.asks = plain.clone(); s.orders.push("open command=file.open") }
@@ -451,7 +456,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
                     }
                     .Ok(d) => {
                         // The one being edited stays open, unless there is nothing in it.
-                        if s.untouched() && w.0 != "file.new" && w.0 != "file.newSheet" { let_go(s.no) } else { s.shelve() }
+                        if s.untouched() && !w.0.starts_with("file.new") { let_go(s.no) } else { s.shelve() }
                         s.row.since = now
                         // Fonts already loaded stay; the new document's join them.
                         let (book, _) = (std.mem.replace(mut s.e.book, font.Book.new()), std.mem.replace(mut s.e.faces, layout.Faces.new()))
@@ -476,6 +481,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>)
                         s.files = Map.new()
                         s.drawable = []
                         s.scroll = 0.0
+                        s.reel = Reel {}
                         fonts = s.e.d.fonts.len()
                         // Work fetched back is this window's to keep from now on, so it isn't offered again.
                         if w.0 == "file.copy" && w.1.starts_with(state_dir("unsaved/")) {
@@ -586,6 +592,7 @@ priv fn trim_plates(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) needs 
     let previous = std.mem.replace(mut s.lasts, Map.new())
     s.keep_layer_plates(old, previous, view_ink(s))
     if s.beside.on { s.keep_layer_plates(old, previous, s.beside.ink) }
+    for ink in s.small_pages() { s.keep_layer_plates(old, previous, ink) }
     let _ = r.with_window(ui.app.MAIN) { mut w => for k in old.keys_view() {
         if s.plates.lookup(k) is .None && old.lookup(k) is .Some(id) { if !id.is_none() { w.release_image(id) } }
     } }

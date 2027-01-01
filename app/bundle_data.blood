@@ -21,15 +21,15 @@ pub const ICON: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 5
 pub const ENTRY: str = "[Desktop Entry]
 Type=Application
 Name=Redline
-GenericName=Word Processor
-Comment=Write and design documents; open and save Word files
+GenericName=Office Suite
+Comment=Documents, spreadsheets and presentations; opens and saves Word, Excel and PowerPoint files
 Exec=redline %F
 TryExec=redline
 Icon=redline
 Terminal=false
 StartupWMClass=redline
-Categories=Office;WordProcessor;
-Keywords=word;processor;document;docx;writer;text;letter;report;
+Categories=Office;WordProcessor;Spreadsheet;Presentation;
+Keywords=word;processor;document;docx;writer;text;letter;report;spreadsheet;xlsx;csv;presentation;slides;pptx;
 "
 
 /// The licenses of everything inside the program.

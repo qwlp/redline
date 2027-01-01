@@ -1,0 +1,64 @@
+namespace pptx
+
+fn reread(mut d: doc.Document) -> doc.Document { let b = write(mut d) catch { _ => return doc.Document.blank() }; read(move b) catch { _ => doc.Document.blank() } }
+
+fn fresh() -> doc.Document { blank() catch { _ => doc.Document.blank() } }
+
+fn box_of(d: doc.Document, slide: u64, n: u64) -> u64 {
+    let k: u64 = 0u64
+    for s in d.paras[slide].spans { let o = d.formats[s.format.to_u64()].object; if o != 0u32 { if k == n { return d.drawings[d.objects[o.to_u64()].drawing.to_u64()].story.to_u64() }; k += 1u64 } }
+    0u64
+}
+
+test "a new presentation has one title slide and the usual layouts" {
+    let d = fresh()
+    assert d.is_deck() && d.paras.len() == 1u64 && d.patterns.len() == 7u64
+    assert d.patterns[0u64].name == "Title Slide" && d.patterns[1u64].kind == "obj"
+    assert box_of(d, 0u64, 0u64) != 0u64 && box_of(d, 0u64, 1u64) != 0u64
+    let s = d.section_at(0u64)
+    assert s.width == 19200i32 && s.height == 10800i32
+}
+
+test "what nobody changed is written as it was, to the letter" {
+    let d = fresh()
+    d.slides[1u64].changed = true
+    let first = write(mut d)?
+    let e = read(first.clone())?
+    let again = write(mut e)?
+    let (a, b) = (docx.Package { z: zip.Archive.from_bytes(first.view_of())? }, docx.Package { z: zip.Archive.from_bytes(again.view_of())? })
+    for n in ["ppt/slides/slide1.xml", "ppt/presentation.xml", "[Content_Types].xml", "ppt/slideMasters/slideMaster1.xml"] { assert !a.text(n).is_empty() && a.text(n) == b.text(n) }
+}
+
+test "words typed in a place are saved and keep following the layout" {
+    let d = fresh()
+    let k = box_of(d, 0u64, 0u64)
+    let p = d.stories[k].paras[0u64].clone()
+    p.text = "A & B"
+    for s in mut p.spans { s.end = 5u32 }
+    p.rev = d.stamp()
+    d.stories[k].paras = [move p]
+    let b = write(mut d)?
+    let t = docx.Package { z: zip.Archive.from_bytes(b.view_of())? }.text("ppt/slides/slide1.xml")
+    assert t.contains("<a:t>A &amp; B</a:t>")
+    // Nothing is said that the layout says already.
+    assert !t.contains(" sz=") && !t.contains("algn=") && !t.contains("<a:latin")
+    let e = read(move b)?
+    assert e.stories[box_of(e, 0u64, 0u64)].paras[0u64].text == "A & B"
+}
+
+test "colors of a theme are found, lightened and darkened" {
+    let p = read_palette("<a:theme xmlns:a=\"x\"><a:themeElements><a:clrScheme name=\"q\"><a:dk1><a:sysClr val=\"windowText\" lastClr=\"000000\"/></a:dk1><a:accent1><a:srgbClr val=\"4472C4\"/></a:accent1></a:clrScheme></a:themeElements></a:theme>", "<p:clrMap tx1=\"dk1\"/>")
+    assert p.named("tx1", 0xffffffu32) == "000000" && p.named("accent1", 0u32) == "4472C4"
+    assert p.flat("<a:solidFill><a:schemeClr val=\"accent1\"/></a:solidFill>") == "<a:solidFill><a:srgbClr val=\"4472C4\"/></a:solidFill>"
+    // As PowerPoint shows its lighter and darker kinds of the first accent.
+    let (light, _) = p.color("<a:schemeClr val=\"accent1\"><a:lumMod val=\"40000\"/><a:lumOff val=\"60000\"/></a:schemeClr>") ?? (0u32, 0.0)
+    assert hex6(light) == "B4C7E7"
+    let (pale, _) = p.color("<a:schemeClr val=\"tx1\"><a:tint val=\"75000\"/></a:schemeClr>") ?? (0u32, 0.0)
+    assert hex6(pale) == "898989"
+}
+
+test "damaged presentations are refused, not crashed on" {
+    let b = blank_file()?
+    for n in [0u64, 10u64, b.len() / 2u64, b.len() - 30u64] { assert (try read(b[0u64..n].to_vec())) is .Err(_) }
+    assert !is_deck(std.bytes.of_str("PK nonsense")) && is_deck(b)
+}

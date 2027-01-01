@@ -264,7 +264,7 @@ pub fn emacs_way(k: str) -> bool { k.starts_with("C-") || k.starts_with("M-") ||
 /// Takes up the keys, or puts them away. Commands show the ones they have.
 pub fn State.adopt_keys(mut s: State) {
     s.emacs.on = s.prefs.get("keys") == "emacs"
-    let usual = commands_for(s.cells.on)
+    let usual = commands_for(s.kind())
     for i in 0..std.num.min(usual.len(), s.commands.len()) { s.commands[i].key = usual[i].key.clone() }
     s.emacs.map = Map.new()
     s.emacs.names = Map.new()

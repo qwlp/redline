@@ -200,6 +200,7 @@ priv fn Editor.after_change(mut e: Editor, p: doc.Patch) {
 }
 
 pub fn Editor.insert(mut e: Editor, text: str) {
+    if e.on_page() && !e.into_shape() { return }
     if e.locked("text.insert") is .Some(_) || e.held_shut() is .Some(_) { return }
     if e.d.drawings.len() > 1u64 { e.step_past_nested() }
     if e.scattered() { e.at_each(if text == " " { 0u32 } else { 1u32 }) { mut t => t.insert(text) }; return }
@@ -232,6 +233,7 @@ pub fn Editor.insert(mut e: Editor, text: str) {
 }
 
 pub fn Editor.erase(mut e: Editor, forward: bool, word: bool) {
+    if e.on_page() { let (a, b) = e.range(); if a == b || a.para != b.para { return } }
     if e.locked("text.delete") is .Some(_) || e.held_shut() is .Some(_) || e.holds_fast() { return }
     if e.scattered() { e.at_each(2u32) { mut t => t.erase(forward, word) }; return }
     if e.drop_block() { return }
@@ -294,6 +296,7 @@ pub fn Editor.set_caret(mut e: Editor, to: doc.Pos, extend: bool) {
 }
 
 pub fn Editor.travel(mut e: Editor, m: Move, shift: bool) {
+    if e.on_page() { e.step_page(m, shift); return }
     if e.scattered() { e.at_each(0u32) { mut t => t.travel(m, shift) }; return }
     e.seal()
     let extend = shift || e.extending || e.block_mode
@@ -437,6 +440,7 @@ pub fn Editor.click(mut e: Editor, page: u64, x: f32, y: f32, extend: bool, clic
 }
 
 pub fn Editor.select_all(mut e: Editor) {
+    if e.on_page() { let p = e.caret.para; e.anchor = doc.Pos { para: p, at: 0u64 }; e.caret = doc.Pos { para: p, at: e.d.paras[p].text.len() }; return }
     let last = e.d.paras.len() - 1u64
     e.anchor = doc.Pos { para: 0u64, at: 0u64 }
     e.caret = doc.Pos { para: last, at: e.d.paras[last].text.len() }

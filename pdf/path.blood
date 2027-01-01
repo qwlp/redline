@@ -21,7 +21,9 @@ pub const NO_INK: u32 = 0xffffffffu32
 /// A drawing in a box, its points measured from the box's corner in the same units.
 pub struct Art { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub paths: Vec<Path>
     /// Tells the same shape at another size; 0 if it has no name.
-    pub tag: u64 = 0u64 }
+    pub tag: u64 = 0u64
+    /// How much larger it is shown than it is.
+    pub shown: f32 = 1.0 }
 
 pub fn Path.new(fill: u32, stroke: u32, width: f32) -> Path { Path { pieces: [], closed: true, fill, stroke, width, alpha: 1.0 } }
 

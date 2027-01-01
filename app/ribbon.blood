@@ -5,6 +5,9 @@ namespace app
 priv const OWN: str = "
 file.new|File|File|New document||
 file.newSheet|File|File|New spreadsheet||
+file.newSlides|File|File|New presentation||
+slide.show|Slides|Start|Show from the start|F5|
+slide.showHere|Slides|Start|Show from here|Shift+F5|
 file.open|File|File|Open|Ctrl+O|path:File:t:;password:Password, if it has one:t:
 file.save|File|File|Save|Ctrl+S|
 file.saveAs|File|File|Save as|F12|path:File:t:
@@ -235,8 +238,11 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
         return
     }
     if m is .Do { .. } | .Tab { .. } | .Wheel { .. } | .Text { .. } | .Down { .. } | .Menu { .. } | .Run { .. } { s.bar.drop = ""; s.bar.tip = false }
+    let showing = s.show is .Some(_)
     handle(mut s, move m, mut cmds, host)
+    if s.show is .Some(_) { if !showing { cmds.focus(ui.key("show")) } } else if showing { cmds.focus(pages_id()) }
     s.settle_cells()
+    s.follow_reel()
     s.check_lift()
     if !m_quiet(s) {
         // A form's own field had the input method; it is given back once the form is gone.
@@ -290,6 +296,8 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
     if s.cells.on && s.cells_first(m, host, mut cmds) { return }
     match move m {
         .Book { .. } | .Write { .. } => {}
+        .Reel { what, y } => { s.work_reel(what, y); if what == 0u32 || what == 4u32 { cmds.focus(pages_id()) } }
+        .Show { what } => { s.click_show(what == 2u32, host); cmds.focus(pages_id()) }
         .Ready => {
             cmds.focus(pages_id())
             // The File page goes on listing them.
@@ -356,6 +364,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Drag { x, y, .. } if !(s.hand.tool is .Text) => s.hand_move(x, y)
         .Up { .. } if !(s.hand.tool is .Text) => { s.pressed = false; match s.hand_up() { .Err(m) => s.status = move m, .Ok(m) => if !m.is_empty() { s.status = move m } } }
         .Down { x, y, clicks, shift, block, low, follow } => {
+            s.reel.on = false
             if !s.touch.menu.is_empty() { s.touch.menu = []; cmds.focus(pages_id()); return }
             s.use_pane(low)
             if clicks == 1u32 && !shift && !block && !follow { if s.line_under(s.pieces(), x, y) is .Some(p) { s.grid.pull = .Some(p); s.pressed = true; return } }
@@ -706,7 +715,7 @@ pub fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) n
     for c in s.commands {
         if reading { break }
         // Underline's styles are extra; plain use shouldn't stop to ask.
-        if c.id != id || c.fields.is_empty() || id == "format.underline" || id == "format.changeCase" { continue }
+        if c.id != id || c.fields.is_empty() || id == "format.underline" || id == "format.changeCase" || id == "slide.new" { continue }
         let f = Form { command: c.clone(), values: [], error: "" }
         for x in c.fields {
             let t = ui.TextField { value: s.now(id, x) }
@@ -719,6 +728,7 @@ pub fn start_command(mut s: State, id: str, host: u64, mut cmds: ui.Cmds<Msg>) n
             if !f.hints.is_empty() { let t = ui.TextField { value: f.hints[0u64].clone() }; t.select_all(); f.values[0u64] = move t }
         }
         if id == "developer.chooseItem" { if s.e.control_here() is .Some(k) { for i in k.items { f.hints.push(i.0.clone()) } } }
+        if id == "slide.layout" { for p in s.e.d.patterns { f.hints.push(p.name.clone()) } }
         let first = f.command.fields[0u64].kind == "t" || f.command.fields[0u64].kind == "n" || f.command.fields[0u64].kind == "k"
         s.form = move f
         s.asking = true
@@ -739,6 +749,10 @@ pub fn State.now(s: State, id: str, x: engine.Field) -> str {
     let g = s.e.d.section_at(if s.e.active == 0u32 { s.e.caret.para } else { 0u64 })
     match (id.clone(), x.name.clone()) {
         ("format.font", _) => if c.font == 0u32 { "" } else { s.e.d.fonts[c.font.to_u64()].clone() }
+        ("slide.notes", "text") => s.e.d.slides[s.e.slide_info(s.e.slide_here())].notes.clone()
+        ("slide.transition", "kind") => { let t = s.e.d.slides[s.e.slide_info(s.e.slide_here())].enters.clone(); if t.is_empty() { "none" } else { t } }
+        ("slide.transition", "after") => "${s.e.d.slides[s.e.slide_info(s.e.slide_here())].stays}"
+        ("slide.goTo", _) => "${s.e.slide_here() + 1u64}"
         ("format.size", _) => "${c.size.to_f64() / 2.0}"
         ("layout.margins", "top") => pts(g.top), ("layout.margins", "bottom") => pts(g.bottom), ("layout.margins", "left") => pts(g.left), ("layout.margins", "right") => pts(g.right)
         ("layout.pageSetup", "header") => pts(g.header), ("layout.pageSetup", "footer") => pts(g.footer), ("layout.pageSetup", "gutter") => pts(g.gutter)
@@ -804,6 +818,9 @@ pub fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result
             s.given = engine.Args.none()
             s.want = .Some(("file.new", ""))
         }
+        "file.newSlides" => { s.given = engine.Args.none(); s.want = .Some(("file.newSlides", "")) }
+        "slide.show" => return s.start_show(true, host)
+        "slide.showHere" => return s.start_show(false, host)
         "file.newSheet" => { s.given = engine.Args.none(); s.want = .Some(("file.newSheet", "")) }
         "edit.copy" | "edit.cut" => {
             if !s.e.has_selection() { return .Err("Select something first") }
@@ -882,6 +899,7 @@ priv fn choose(mut s: State, ix: u64, host: u64, mut cmds: ui.Cmds<Msg>) needs {
 
 /// Puts typed text in, unless it is for a chord.
 pub fn State.type_in(mut s: State, text: str, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    if s.show is .Some(_) { if !text.is_empty() && text != " " && s.show_letter(std.text.scalar_at(text, 0u64)) { s.end_show(host) } else if text == " " { s.click_show(false, host) }; return }
     if s.emacs_text(text, host, mut cmds) { s.after_answer(host); return }
     if s.cells.on { s.touch.composing = ""; s.cells_text(text); return }
     if s.mode() is .Read { s.status = "Reading. Esc goes back to editing"; return }
@@ -904,6 +922,12 @@ pub fn clip_text(host: u64) -> str needs { ui.WindowHost } {
 }
 
 pub fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: ui.Cmds<Msg>) -> bool needs { ui.WindowHost } {
+    if s.show is .Some(_) { s.show_key(key, host); return true }
+    if s.reel.on && s.kind() == 2u32 && !mods.ctrl && !mods.cmd && !mods.opt && s.e.on_page() && !s.e.has_selection() {
+        // The strip of slides is what was last pressed.
+        if key is .Delete | .Backspace { s.status = match s.e.run("slide.delete", engine.Args.none()) { .Ok(m) => m, .Err(m) => m }; return true }
+        if key is .Enter { s.status = match s.e.run("slide.new", engine.Args.none()) { .Ok(m) => m, .Err(m) => m }; return true }
+    }
     if (s.emacs.on || s.emacs.swap is .Some(_)) && s.emacs_key(key, mods, host, mut cmds) { s.after_answer(host); return true }
     let shift = mods.shift
     let word = mods.cmd || mods.ctrl
@@ -962,6 +986,7 @@ pub fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: u
             .Escape if s.e.scattered() => s.e.gather()
             .Escape if s.e.block_mode => { s.e.block_mode = false; let c = s.e.caret; s.e.set_caret(c, false); s.status = "" }
             .Escape if s.e.extending => { s.e.extending = false; s.status = "" }
+            .Escape if s.e.on_page() && s.e.has_selection() => { let (a, _) = s.e.range(); s.e.set_caret(a, false) }
             .Escape if s.e.active != 0u32 => if s.e.d.stories[s.e.active.to_u64()].kind is .Box { s.e.leave_box() } else { s.e.open_story(0u32) }
             _ => done = false
         }

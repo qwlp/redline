@@ -6,16 +6,16 @@ pub fn kind_of(path: str) -> str {
     let s = stem(path)
     if s.len() >= path.len() { return "" }
     let e = path[s.len() + 1u64..path.len()].lower()
-    match e { "text" | "log" | "csv" => "txt", "markdown" => "md", "htm" | "xhtml" => "html", "docm" | "dotx" | "dotm" => "docx", "ott" | "fodt" => "odt", "mhtml" => "mht", "latex" => "tex", "dot" => "doc", _ => e }
+    match e { "text" | "log" | "csv" => "txt", "markdown" => "md", "htm" | "xhtml" => "html", "docm" | "dotx" | "dotm" => "docx", "pptm" | "potx" | "potm" | "ppsx" | "ppsm" => "pptx", "ott" | "fodt" => "odt", "mhtml" => "mht", "latex" => "tex", "dot" => "doc", _ => e }
 }
 
 /// What a format can't hold, said whenever something is saved in it.
-pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "tex" => " Pictures are saved as files beside it. Headers, comments, shapes, charts, columns and tracked changes are left out, and endnotes become footnotes.", "odt" => " Charts, diagrams, unusual shapes and picture effects are left out, sections that ask for an even or odd page start on the next one, and tracked paragraph ends are saved as accepted.", "rtf" => " Shapes, charts and equations' layout aren't kept in this format.", "html" => " This format doesn't keep headers, footers, comments, shapes or charts.", _ => " Pictures are saved as files beside it. Headers, footers, comments and shapes are left out, endnotes become footnotes, and tables inside tables become lines of text." } }
+pub fn left_out(path: str) -> str { match kind_of(path) { "docx" | "pptx" | "" => "", "txt" => " Plain text keeps no formatting or pictures.", "tex" => " Pictures are saved as files beside it. Headers, comments, shapes, charts, columns and tracked changes are left out, and endnotes become footnotes.", "odt" => " Charts, diagrams, unusual shapes and picture effects are left out, sections that ask for an even or odd page start on the next one, and tracked paragraph ends are saved as accepted.", "rtf" => " Shapes, charts and equations' layout aren't kept in this format.", "html" => " This format doesn't keep headers, footers, comments, shapes or charts.", _ => " Pictures are saved as files beside it. Headers, footers, comments and shapes are left out, endnotes become footnotes, and tables inside tables become lines of text." } }
 
 /// Saves in the format the name asks for. Returns what went wrong.
 pub fn save_as(mut e: engine.Editor, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
     let kind = kind_of(path)
-    if kind == "docx" || kind.is_empty() { return save_file(mut e.d, path) }
+    if (kind == "docx" || kind.is_empty()) && !e.d.is_deck() { return save_file(mut e.d, path) }
     // The main text is what is written, wherever the caret is.
     let (story, anchor, caret) = (e.active, e.anchor, e.caret)
     e.open_story(0u32)
@@ -43,7 +43,14 @@ priv fn save_pictures(d: doc.Document, pictures: Vec<(u32, str)>, path: str) -> 
 priv fn save_other(mut e: engine.Editor, path: str, kind: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
     let labels: Vec<str> = []
     for l in e.l.lines { labels.push(l.label.clone()) }
+    if e.d.is_deck() && !(kind == "pptx" || kind == "pdf" || kind == "txt" || kind == "html" || kind == "md") { return .Some("A presentation can be saved as .pptx or .pdf, not as .$kind") }
     let text = match kind {
+        "pptx" => {
+            if !e.d.is_deck() { return .Some("A document can't be saved as a presentation. Save it as .docx") }
+            let plain = pptx.write(mut e.d) catch { x => return .Some(why(x)) }
+            std.sys.Fs.write_atomic(path, plain.view_of()) catch { std.sys.IoError { .. } => return .Some("$path can't be written") }
+            return .None
+        }
         "doc" => return .Some("Older Word files (.doc) can be opened but not saved. Save it as .docx")
         "odt" => {
             let again = docx.read(docx.write(mut e.d) catch { x => return .Some(why(x)) }) catch { x => return .Some(why(x)) }

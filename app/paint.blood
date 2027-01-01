@@ -73,7 +73,7 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>, mut chosen: Option<paper.Spot>
     spots = ink.spots.clone()
     s.retouch_ink(mut ink, chosen)
     ink.at = .Body
-    if !s.e.has_selection() && s.e.active == 0u32 {
+    if !s.e.has_selection() && s.e.active == 0u32 && !s.e.on_page() {
         let all: Vec<paper.Shape> = []
         s.quill_ink(mut all)
         for q in all { ink.shape(q) }
@@ -176,7 +176,7 @@ fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) {
 priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64, second: bool = false) {
     for i in 0..l.arts.len() {
         let a: view paper.Art = l.arts[i]
-        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + i, a.x, a.y, a.w, a.h, id) }
+        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + i, a.x, a.y, a.w * a.shown, a.h * a.shown, id) }
     }
     for i in 0..l.pics.len() {
         let p = l.pics[i]
@@ -199,7 +199,7 @@ priv fn State.image_of(s: State, p: paper.Pic, second: bool) -> Option<ui.ImageI
 priv fn show_late(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
     for i in 0..l.late.len() {
         let a: view paper.Art = l.late[i]
-        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + 8000u64 + i, a.x, a.y, a.w, a.h, id) }
+        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + 8000u64 + i, a.x, a.y, a.w * a.shown, a.h * a.shown, id) }
     }
 }
 
@@ -258,7 +258,7 @@ pub fn paint_sheet(s: State, mut v: paper.Ink, n: u64) {
     let k = s.k()
     let t = s.sheet(n)
     let editing = s.e.active != 0u32
-    let b = Brush { k, number: t.number, pages: s.page_count(), numbers: t.geo.numbers, faint: editing, page: n, whole: t.geo.turn != 0u32 && !s.mode().seamless(), turn: if s.mode().seamless() { 0u32 } else { t.geo.turn }, review: s.e.d.review is .All && s.e.d.revs.len() > 1u64 }
+    let b = Brush { k, number: t.number, pages: s.page_count(), numbers: t.geo.numbers, faint: editing && !s.e.d.is_deck(), page: n, whole: v.plain || t.geo.turn != 0u32 && !s.mode().seamless(), turn: if s.mode().seamless() { 0u32 } else { t.geo.turn }, review: s.e.d.review is .All && s.e.d.revs.len() > 1u64 }
     let ox = t.x + t.geo.left * k
     let oy = t.y + t.top * k
     v.at = .Sheet
@@ -269,8 +269,8 @@ pub fn paint_sheet(s: State, mut v: paper.Ink, n: u64) {
     if sec.count_by > 0i32 && s.mode() is .Print { paint_counts(s, mut v, n, t, sec, k) }
     if editing { paint_page(s, mut v, s.e.aside.paras, s.e.aside.l, n, ox, oy, false, b) } else { paint_page(s, mut v, s.e.d.paras, s.e.l, n, ox, oy, true, b) }
     if t.geo.rule && b.turn == 0u32 { for c in 1..t.geo.columns { v.shape(paper.Shape { x: ox + (c.to_f32() * (t.geo.width + t.geo.gap) - t.geo.gap / 2.0) * k, y: oy, w: 0.75 * k, h: t.height * k, fill: 0u32 }) } }
-    for foot in [false, true] { paint_story(s, mut v, s.head_story(n, foot), n, ox, s.head_top(n, foot), Brush { faint: s.window, turn: 0u32, whole: false, ..b }) }
-    let b = Brush { turn: 0u32, whole: false, ..b }
+    for foot in [false, true] { paint_story(s, mut v, s.head_story(n, foot), n, ox, s.head_top(n, foot), Brush { faint: s.window && !s.e.d.is_deck(), turn: 0u32, whole: v.plain, ..b }) }
+    let b = Brush { turn: 0u32, whole: v.plain, ..b }
     if t.geo.turn != 0u32 && !s.mode().seamless() {
         let ids = if s.e.active == 0u32 { s.e.l.pages[n].notes.clone() } else { s.e.aside.l.pages[n].notes.clone() }
         let ends = if s.e.active == 0u32 { s.e.l.pages[n].ends.clone() } else { s.e.aside.l.pages[n].ends.clone() }
@@ -409,7 +409,7 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
                 }
                 if live { if s.leads.lookup(para) is .Some(to) { v.hot.push(paper.Hot { object: 0u32, para: to, x: ox + ln.x * k, y: top, w: ln.width * k, h: ln.height * k }) } }
             }
-            if li == 0u32 && !q.label.is_empty() { paint_label(s, mut v, paras[para], q, ox, top + ln.base * k, b) }
+            if li == 0u32 && !q.label.is_empty() && !(paras[para].text.is_empty() && s.e.d.is_deck()) { paint_label(s, mut v, paras[para], q, ox, top + ln.base * k, b) }
             if live && s.window && s.e.spell.on && !b.far {
                 for m in s.e.marked(para) {
                     if m.1 <= ln.from || m.0 >= ln.to || m.1.to_u64() > paras[para].text.len() || (para == s.e.caret.para && !s.e.has_selection() && (m.1.to_u64() == s.e.caret.at || layout.khmer_fresh(paras[para].text, m.1.to_u64(), s.e.caret.at))) { continue }

@@ -158,7 +158,7 @@ pub fn keep_version(path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } 
 /// Puts unsaved work by, so that a crash or a lost window loses little.
 pub fn put_by(mut e: engine.Editor, mut c: Cells, no: u32) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
     let me = own_name(no)
-    let from = if c.on { "a new spreadsheet" } else { "a new document" }
+    let from = if c.on { "a new spreadsheet" } else if e.d.is_deck() { "a new presentation" } else { "a new document" }
     if c.on {
         let bytes = xlsx.write(mut c.e.c.b) catch { _ => return }
         if put(state_dir("unsaved/$me.xlsx"), bytes.view_of()) { let _ = put(state_dir("unsaved/$me.from"), std.bytes.of_str(if e.path.is_empty() { from } else { e.path.clone() })) }
@@ -167,12 +167,13 @@ pub fn put_by(mut e: engine.Editor, mut c: Cells, no: u32) needs { std.sys.Fs, s
     let story = e.active
     let (anchor, caret) = (e.anchor, e.caret)
     e.open_story(0u32)
-    let plain = docx.write(mut e.d) catch { _ => [] }
+    let deck = e.d.is_deck()
+    let plain: Vec<u8> = if deck { pptx.write(mut e.d) catch { _ => [] } } else { docx.write(mut e.d) catch { _ => [] } }
     if story != 0u32 { e.open_story(story); e.anchor = anchor; e.caret = caret }
     // A copy of a document with a password has it too.
     let bytes = sealed(e.d, move plain)
     if bytes.is_empty() { return }
-    if put(state_dir("unsaved/$me.docx"), bytes.view_of()) { let _ = put(state_dir("unsaved/$me.from"), std.bytes.of_str(if e.path.is_empty() { from } else { e.path.clone() })) }
+    if put(state_dir(if deck { "unsaved/$me.pptx" } else { "unsaved/$me.docx" }), bytes.view_of()) { let _ = put(state_dir("unsaved/$me.from"), std.bytes.of_str(if e.path.is_empty() { from } else { e.path.clone() })) }
 }
 
 /// Forgets this run's own copy, once the work is saved.
@@ -182,7 +183,7 @@ pub fn let_go(no: u32) needs { std.sys.Fs, std.sys.Env, std.sys.Process } { drop
 pub fn own_name(no: u32) -> str needs { std.sys.Process } { if no == 0u32 { "${std.sys.Process.pid()}" } else { "${std.sys.Process.pid()}-$no" } }
 
 pub fn drop_copy(n: str) needs { std.sys.Fs, std.sys.Env } {
-    for end in ["docx", "xlsx", "from"] {
+    for end in ["docx", "xlsx", "pptx", "from"] {
         let f = state_dir("unsaved/$n.$end")
         if std.sys.Fs.exists(f) catch { std.sys.IoError { .. } => false } { std.sys.Fs.remove(f) catch { std.sys.IoError { .. } => {} } }
     }
@@ -191,13 +192,16 @@ pub fn drop_copy(n: str) needs { std.sys.Fs, std.sys.Env } {
 pub fn has_copy(n: str) -> bool needs { std.sys.Fs, std.sys.Env } { std.sys.Fs.exists(copy_path(n)) catch { std.sys.IoError { .. } => false } }
 
 /// Where a copy is, by what it is a copy of.
-pub fn copy_path(n: str) -> str needs { std.sys.Fs, std.sys.Env } { let t = state_dir("unsaved/$n.xlsx"); if std.sys.Fs.exists(t) catch { std.sys.IoError { .. } => false } { t } else { state_dir("unsaved/$n.docx") } }
+pub fn copy_path(n: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    for end in ["xlsx", "pptx"] { let t = state_dir("unsaved/$n.$end"); if std.sys.Fs.exists(t) catch { std.sys.IoError { .. } => false } { return t } }
+    state_dir("unsaved/$n.docx")
+}
 
 /// Copies left by runs that are over.
 pub fn left_behind() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
     let out: Vec<str> = []
     let all = listed(state_dir("unsaved"), ".docx")
-    for n in listed(state_dir("unsaved"), ".xlsx") { all.push(n.clone()) }
+    for end in [".xlsx", ".pptx"] { for n in listed(state_dir("unsaved"), end) { all.push(n.clone()) } }
     for n in all { if !(std.sys.Fs.exists("/proc/${n.split("-")[0u64]}") catch { std.sys.IoError { .. } => false }) { out.push(n.clone()) } }
     out
 }

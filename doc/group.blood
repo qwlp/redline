@@ -5,9 +5,10 @@ namespace doc
 pub struct Member { pub object: u32, pub x: f32, pub y: f32 }
 
 /// The boxes of text an object holds: its own, or its members'.
-pub fn Document.boxes_in(d: Document, o: u32) -> Vec<u32> {
+pub fn Document.boxes_in(d: Document, o: u32) -> Vec<u32> { d.boxes_of(d.objects[o.to_u64()]) }
+
+pub fn Document.boxes_of(d: Document, x: Object) -> Vec<u32> {
     let out: Vec<u32> = []
-    let x: view Object = d.objects[o.to_u64()]
     let k = d.drawings[x.drawing.to_u64()].story
     if k != 0u32 { out.push(k) }
     if x.group != 0u32 { for m in d.groups[x.group.to_u64()] { let j = d.drawings[d.objects[m.object.to_u64()].drawing.to_u64()].story; if j != 0u32 { out.push(j) } } }

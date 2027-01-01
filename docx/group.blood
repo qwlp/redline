@@ -71,4 +71,4 @@ pub fn group_graphic(d: doc.Document, g: Vec<doc.Member>, w: f32, h: f32, n: u64
 }
 
 /// The first place `old` stands gets `new` instead.
-priv fn once(t: str, old: str, new: str) -> str { let k = (try t.find(old)).ok() ?? return t.clone(); "${t[0u64..k]}$new${t[k + old.len()..t.len()]}" }
+pub fn once(t: str, old: str, new: str) -> str { let k = (try t.find(old)).ok() ?? return t.clone(); "${t[0u64..k]}$new${t[k + old.len()..t.len()]}" }

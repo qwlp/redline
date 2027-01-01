@@ -1,0 +1,151 @@
+/// A presentation's colors: names looked up in the theme, and the changes made to them.
+namespace pptx
+
+/// The theme's colors and fonts, by the names a slide uses for them.
+pub struct Palette { pub slots: Map<str, u32>, pub names: Map<str, str>, pub major: str, pub minor: str, pub lines: Vec<i64> }
+
+fn hex_of(t: str) -> Option<u32> {
+    if t.len() != 6u64 { return .None }
+    let out: u32 = 0u32
+    for i in 0..6u64 {
+        let b = t.byte(i)
+        let v = if b >= 48u8 && b <= 57u8 { b - 48u8 } else if b >= 65u8 && b <= 70u8 { b - 55u8 } else if b >= 97u8 && b <= 102u8 { b - 87u8 } else { return .None }
+        out = out << 4u32 | v.to_u32()
+    }
+    .Some(out)
+}
+
+pub fn read_palette(theme: str, map: str) -> Palette {
+    let p = Palette { slots: Map.new(), names: Map.new(), major: "", minor: "", lines: [] }
+    for k in kids(docx.part_of(theme, "a:clrScheme")) {
+        let v = docx.head_attr(docx.part_of(k.1, "a:srgbClr"), "val")
+        if v.is_empty() { v = docx.head_attr(docx.part_of(k.1, "a:sysClr"), "lastClr") }
+        if hex_of(v) is .Some(c) { p.slots.insert(k.0.clone(), c) }
+    }
+    for n in [("bg1", "lt1"), ("tx1", "dk1"), ("bg2", "lt2"), ("tx2", "dk2")] { let to = docx.head_attr(map, n.0); p.names.insert(n.0.clone(), if to.is_empty() { n.1.clone() } else { to }) }
+    for k in kids(docx.part_of(theme, "a:lnStyleLst")) { p.lines.push(whole(docx.head_attr(k.1, "w"))) }
+    p.major = docx.head_attr(docx.part_of(docx.part_of(theme, "a:majorFont"), "a:latin"), "typeface")
+    p.minor = docx.head_attr(docx.part_of(docx.part_of(theme, "a:minorFont"), "a:latin"), "typeface")
+    p
+}
+
+/// Hue, saturation and lightness, each from 0 to 1.
+fn to_hsl(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let (hi, lo) = (std.num.max(std.num.max(r, g), b), std.num.min(std.num.min(r, g), b))
+    let l = (hi + lo) / 2.0
+    let d = hi - lo
+    if d < 0.00001 { return (0.0, 0.0, l) }
+    let s = if l > 0.5 { d / (2.0 - hi - lo) } else { d / (hi + lo) }
+    let h = if hi == r { (g - b) / d + (if g < b { 6.0 } else { 0.0 }) } else if hi == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 }
+    (h / 6.0, s, l)
+}
+
+fn from_hsl(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
+    if s <= 0.0 { return (l, l, l) }
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s }
+    let p = 2.0 * l - q
+    (side_of(p, q, h + 1.0 / 3.0), side_of(p, q, h), side_of(p, q, h - 1.0 / 3.0))
+}
+
+fn side_of(p: f64, q: f64, t: f64) -> f64 {
+    let t = if t < 0.0 { t + 1.0 } else if t > 1.0 { t - 1.0 } else { t }
+    if t < 1.0 / 6.0 { p + (q - p) * 6.0 * t } else if t < 0.5 { q } else if t < 2.0 / 3.0 { p + (q - p) * (2.0 / 3.0 - t) * 6.0 } else { p }
+}
+
+fn light(v: f64) -> f64 { let v = std.num.clamp(v, 0.0, 1.0); if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) } }
+
+fn dim(v: f64) -> f64 { let v = std.num.clamp(v, 0.0, 1.0); if v <= 0.0031308 { v * 12.92 } else { 1.055 * std.f64.pow(v, 1.0 / 2.4) - 0.055 } }
+
+fn real(t: str) -> f64 { std.num.parse_f64(t) catch { std.Malformed { .. } => 0.0 } }
+
+/// A color element with everything done to it, and how solid it is.
+pub fn Palette.color(p: Palette, raw: str) -> Option<(u32, f64)> {
+    let v = docx.head_attr(raw, "val")
+    let base: u32 = if raw.starts_with("<a:srgbClr") { hex_of(v) ?? return .None } else if raw.starts_with("<a:sysClr") { hex_of(docx.head_attr(raw, "lastClr")) ?? (if v == "window" { 0xffffffu32 } else { 0u32 }) } else if raw.starts_with("<a:prstClr") { match v { "white" => 0xffffffu32, "red" => 0xff0000u32, "green" => 0x008000u32, "blue" => 0x0000ffu32, "yellow" => 0xffff00u32, "gray" | "grey" => 0x808080u32, "orange" => 0xffa500u32, _ => 0u32 } } else if raw.starts_with("<a:scrgbClr") {
+        let c: u32 = 0u32
+        for n in ["r", "g", "b"] { c = c << 8u32 | std.num.clamp(std.f64.sqrt(std.num.clamp(real(docx.head_attr(raw, n)) / 100000.0, 0.0, 1.0)) * 255.0, 0.0, 255.0).to_u32() }
+        c
+    } else {
+        if v == "phClr" { return .None }
+        let name = p.names.lookup(v) ?? v.clone()
+        p.slots.lookup(name) ?? 0u32
+    }
+    let (r, g, b) = ((base >> 16u32 & 255u32).to_f64() / 255.0, (base >> 8u32 & 255u32).to_f64() / 255.0, (base & 255u32).to_f64() / 255.0)
+    let solid: f64 = 1.0
+    for m in kids(raw) {
+        let k = real(docx.head_attr(m.1, "val")) / 100000.0
+        match m.0 {
+            "lumMod" | "lumOff" | "satMod" | "satOff" | "lum" | "sat" => {
+                let (h, s, l) = to_hsl(r, g, b)
+                match m.0 { "lumMod" => l *= k, "lumOff" => l += k, "satMod" => s *= k, "satOff" => s += k, "lum" => l = k, _ => s = k }
+                let c = from_hsl(h, std.num.clamp(s, 0.0, 1.0), std.num.clamp(l, 0.0, 1.0))
+                r = c.0; g = c.1; b = c.2
+            }
+            // These two mix light, not the numbers that stand for it.
+            "shade" => { r = dim(light(r) * k); g = dim(light(g) * k); b = dim(light(b) * k) }
+            "tint" => { r = dim(1.0 - (1.0 - light(r)) * k); g = dim(1.0 - (1.0 - light(g)) * k); b = dim(1.0 - (1.0 - light(b)) * k) }
+            "alpha" => solid = std.num.clamp(k, 0.0, 1.0)
+            _ => {}
+        }
+    }
+    let out: u32 = 0u32
+    for c in [r, g, b] { out = out << 8u32 | std.num.clamp(c * 255.0 + 0.5, 0.0, 255.0).to_u32() }
+    .Some((out, solid))
+}
+
+fn plain_color(c: u32, solid: f64) -> str { if solid < 0.999 { "<a:srgbClr val=\"${hex6(c)}\"><a:alpha val=\"${(solid * 100000.0).to_i64()}\"/></a:srgbClr>" } else { "<a:srgbClr val=\"${hex6(c)}\"/>" } }
+
+/// Where the element that starts at a place ends.
+fn end_of(t: str, at: u64) -> u64 {
+    let i = at + 1u64
+    while i < t.len() && t.byte(i) != 62u8 && t.byte(i) != 32u8 && t.byte(i) != 47u8 { i += 1u64 }
+    let name = t[at + 1u64..i].clone()
+    while i < t.len() && t.byte(i) != 62u8 { i += 1u64 }
+    if i >= t.len() { return t.len() }
+    if t.byte(i - 1u64) == 47u8 { return i + 1u64 }
+    let close = "</$name>"
+    i + ((try t[i..t.len()].find(close)).ok() ?? return t.len()) + close.len()
+}
+
+/// Markup with every color written out, and runs of colors as the one between them.
+pub fn Palette.flat(p: Palette, t: str) -> str {
+    let out = ""
+    let (from, at): (u64, u64) = (0u64, 0u64)
+    while at + 4u64 < t.len() {
+        if t.byte(at) != 60u8 || t.byte(at + 1u64) != 97u8 || t.byte(at + 2u64) != 58u8 { at += 1u64; continue }
+        let rest = t[at..std.num.min(at + 14u64, t.len())]
+        let color = rest.starts_with("<a:schemeClr") || rest.starts_with("<a:sysClr") || rest.starts_with("<a:srgbClr") || rest.starts_with("<a:scrgbClr") || rest.starts_with("<a:prstClr")
+        if color {
+            let end = end_of(t, at)
+            if p.color(t[at..end].clone()) is .Some(c) { out.push(t[from..at]); out.push(plain_color(c.0, c.1)); from = end }
+            at = end
+        } else if rest.starts_with("<a:gradFill") {
+            let end = end_of(t, at)
+            if p.middle(t[at..end].clone()) is .Some(c) { out.push(t[from..at]); out.push("<a:solidFill>${plain_color(c.0, c.1)}</a:solidFill>"); from = end }
+            at = end
+        } else { at += 3u64 }
+    }
+    out.push(t[from..t.len()])
+    out
+}
+
+/// The color halfway through a run of them.
+fn Palette.middle(p: Palette, raw: str) -> Option<(u32, f64)> {
+    let (r, g, b, a, n): (f64, f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0, 0.0)
+    for s in kids(docx.part_of(raw, "a:gsLst")) {
+        for k in kids(s.1) { if p.color(k.1) is .Some(c) { r += (c.0 >> 16u32 & 255u32).to_f64(); g += (c.0 >> 8u32 & 255u32).to_f64(); b += (c.0 & 255u32).to_f64(); a += c.1; n += 1.0 } }
+    }
+    if n == 0.0 { return .None }
+    .Some((((r / n).to_u32() << 16u32) | ((g / n).to_u32() << 8u32) | (b / n).to_u32(), a / n))
+}
+
+fn kids(raw: str) -> Vec<(str, str)> { if raw.is_empty() { [] } else { (try docx.children(raw)).ok() ?? [] } }
+
+/// The first child with a name, by its plain name.
+fn kid(raw: str, name: str) -> str { for k in kids(raw) { if k.0 == name { return k.1.clone() } }; "" }
+
+/// One of the theme's colors by the name slides use, as letters.
+fn Palette.named(p: Palette, name: str, usual: u32) -> str { let c = p.slots.lookup(p.names.lookup(name) ?? name.clone()) ?? usual; hex6(c) }
+
+/// A color in the six letters files use.
+fn hex6(c: u32) -> str { docx.hex(doc.COLOR_SET | c) }

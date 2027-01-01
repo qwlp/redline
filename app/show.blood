@@ -1,0 +1,300 @@
+/// Presentations in the window: the strip of small slides beside the big one, and the show itself.
+namespace app
+
+/// What kind of file is in front: 0 a document, 1 a spreadsheet, 2 a presentation.
+pub fn State.kind(s: State) -> u32 { if s.cells.on { 1u32 } else if s.e.d.is_deck() { 2u32 } else { 0u32 } }
+
+/// The show: which slide is up, which one it took the place of and when, and a number being typed.
+pub struct Showing { pub at: u64, pub was: Option<u64> = Option.None, pub since: u64 = 0u64, pub back: bool = false, pub done: bool = false, pub dark: bool = false, pub number: u64 = 0u64
+    /// The window and the page as they were before.
+    pub filled: bool = false, pub zoom: f32 = 1.0, pub scroll: f32 = 0.0 }
+
+/// A slide being dragged along the strip, and whether the strip is what keys go to.
+pub struct Reel { pub on: bool = false, pub scroll: f32 = 0.0, pub held: Option<u64> = Option.None, pub over: u64 = 0u64, pub seen: u64 = 0u64
+    /// The size at which slides were last made to fit, which goes on until another is chosen; 0 wants it.
+    pub fits: f32 = 0.0 }
+
+priv const SMALL: f32 = 176.0
+priv const BETWEEN: f32 = 14.0
+
+priv fn State.small_size(s: State) -> (f32, f32) { let t = s.sheet(0u64); (SMALL, std.f32.round(SMALL * t.h / std.num.max(t.w, 1.0))) }
+
+/// One page drawn by itself with its corner at 0, in a box so many points wide.
+priv fn State.page_ink(s: State, n: u64, wide: f32, x: f32) -> paper.Ink {
+    let ink = paper.Ink.new()
+    ink.plain = true
+    let t = s.sheet(n)
+    ink.at = .Sheet
+    ink.shape(paper.Shape { x: t.x, y: t.y, w: t.w, h: t.h, fill: 0xffffffu32 })
+    paint_sheet(s, mut ink, n)
+    let k = wide / std.num.max(t.w, 1.0)
+    ink.fit(k, x - t.x * k, 0.0 - t.y * k)
+    ink
+}
+
+fn show_all(s: State, mut v: ui.View<Msg>, ink: paper.Ink) {
+    show_ops(s, mut v, ink, ink.sheet)
+    for i in 0..ink.behind.len() { show_layer(s, mut v, ink, ink.behind[i], i + 1u64) }
+    show_layer(s, mut v, ink, ink.body, 0u64)
+    for i in 0..ink.front.len() { show_layer(s, mut v, ink, ink.front[i], 1000u64 + i) }
+}
+
+/// How tall the strip is: the pane without its title, search field and tabs.
+pub fn State.reel_tall(s: State) -> f32 { std.num.max(s.view_h - 134.0, 60.0) }
+
+/// The slides whose small pictures are in view.
+priv fn State.reel_range(s: State) -> (u64, u64) {
+    let step = s.small_size().1 + BETWEEN
+    let first = std.num.max(s.reel.scroll / step, 0.0).to_u64()
+    (first, std.num.min(first + (s.reel_tall() / step).to_u64() + 2u64, s.page_count()))
+}
+
+/// Pages drawn somewhere besides the big view, whose shapes and pictures are needed too.
+pub fn State.small_pages(s: State) -> Vec<paper.Ink> {
+    let out: Vec<paper.Ink> = []
+    if s.kind() != 2u32 { return out }
+    if s.show is .Some(w) { if w.at < s.page_count() { out.push(s.page_ink(w.at, s.view_w, 0.0)) }; if w.at + 1u64 < s.page_count() { out.push(s.page_ink(w.at + 1u64, s.view_w, 0.0)) }; return out }
+    if s.nav_width() == 0.0 || s.panes.section is .Results { return out }
+    let (a, b) = s.reel_range()
+    for i in a..b { out.push(s.page_ink(i, SMALL, 0.0)) }
+    out
+}
+
+pub fn State.reel_most(s: State) -> f32 { std.num.max(s.page_count().to_f64().to_f32() * (s.small_size().1 + BETWEEN) + BETWEEN - s.reel_tall(), 0.0) }
+
+/// The strip of slides.
+pub fn reel(s: State, mut v: ui.View<Msg>, room: f32, tall: f32) {
+    let (w, h) = s.small_size()
+    let step = h + BETWEEN
+    let (first, last) = s.reel_range()
+    let here = s.e.slide_here()
+    let clip = v.style(ui.Style { clip_children: true })
+    let g = v.open_stack("reel", ui.Box { style: clip, ..ui.Box.fixed(room, tall) })
+    let left = room - w - 4.0
+    for i in first..last {
+        let top = i.to_f64().to_f32() * step + BETWEEN / 2.0 - s.reel.scroll
+        let on = i == here
+        let off = s.e.d.slides[s.e.slide_info(i)].hidden
+        words(mut v, "${i + 1u64}", 0.0, top, left - 8.0, 20.0, 12.0, if on { s.accent() } else { s.quiet() }, if on { FIRM } else { THIN }, .Right)
+        if off { words(mut v, "hidden", 0.0, top + 17.0, left - 6.0, 16.0, 9.0, s.quiet(), THIN, .Right) }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left - 3.0, top - 3.0, w + 6.0, h + 6.0), fill: rgb(0xffffffu32).with_alpha(0.0), radius: 5.0, border_w: if on { 2.5 } else { 1.0 }, border_color: if on { s.accent() } else { s.hair() } })
+    }
+    for i in first..last {
+        let top = i.to_f64().to_f32() * step + BETWEEN / 2.0 - s.reel.scroll
+        // Placed by its lower right corner, as pictures are, so that one partly above is cut off.
+        if top + h <= 0.0 { continue }
+        let hold = v.open_row_at("slot", i, ui.Box { align: .End, justify: .End, ..ui.Box.fixed(left + w, top + h) })
+        let page = v.style(ui.Style { clip_children: true, opacity: if s.e.d.slides[s.e.slide_info(i)].hidden { 0.45 } else { 1.0 } })
+        let p = v.open_stack("page", ui.Box { style: page, ..ui.Box.fixed(w, h) })
+        show_all(s, mut v, s.page_ink(i, w, 0.0))
+        v.end(move p)
+        v.end(move hold)
+    }
+    if s.reel.held is .Some(from) {
+        if s.reel.over != from {
+            let at = (if s.reel.over > from { s.reel.over + 1u64 } else { s.reel.over }).to_f64().to_f32() * step - s.reel.scroll
+            let top = v.open_stack("drop", ui.Box.fixed(room, tall))
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left - 3.0, at - 1.5, w + 6.0, 3.0), fill: s.accent(), radius: 1.5, border_w: 0.0, border_color: s.accent() })
+            v.end(move top)
+        }
+    }
+    v.end(move g)
+    let held = s.reel.held is .Some(_)
+    v.on_input() { move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(.Reel { what: 0u32, y: e.y })
+        .Down { button: .Right, .. } => .Send(.Reel { what: 4u32, y: e.y })
+        .Move => if held { .Send(.Reel { what: 1u32, y: e.y }) } else { .Pass }
+        .Up { button: .Left } => .Send(.Reel { what: 2u32, y: e.y })
+        .Wheel { dy, .. } => .Send(.Reel { what: 3u32, y: dy })
+        _ => .Pass
+    } }
+}
+
+pub fn State.work_reel(mut s: State, what: u32, y: f32) {
+    let step = s.small_size().1 + BETWEEN
+    let n = std.num.min(std.num.max((y + s.reel.scroll) / step, 0.0).to_u64(), s.page_count() - 1u64)
+    match what {
+        0u32 | 4u32 => { s.reel.on = true; s.to_page(n); if what == 0u32 { s.reel.held = .Some(n); s.reel.over = n } }
+        1u32 => s.reel.over = n
+        2u32 => if s.reel.held is .Some(from) { s.reel.held = .None; if n != from { let r = s.e.run("slide.move", engine.Args.none().with("to", "${n + 1u64}")); s.status = match r { .Ok(m) => m, .Err(m) => m }; s.to_page(n) } }
+        _ => s.reel.scroll = std.num.clamp(s.reel.scroll - y, 0.0, s.reel_most())
+    }
+}
+
+/// Keeps the slide at hand in the strip, once it changed.
+pub fn State.follow_reel(mut s: State) {
+    if s.kind() != 2u32 { return }
+    let here = s.e.slide_here()
+    s.reel.scroll = std.num.clamp(s.reel.scroll, 0.0, s.reel_most())
+    if here == s.reel.seen { return }
+    s.reel.seen = here
+    let step = s.small_size().1 + BETWEEN
+    let top = here.to_f64().to_f32() * step
+    if top < s.reel.scroll { s.reel.scroll = top } else if top + step > s.reel.scroll + s.reel_tall() { s.reel.scroll = top + step - s.reel_tall() }
+    s.reel.scroll = std.num.clamp(s.reel.scroll, 0.0, s.reel_most())
+}
+
+/// Brings a slide before the eyes with nothing on it chosen.
+pub fn State.to_page(mut s: State, n: u64) {
+    s.e.to_slide(n)
+    s.show_slide()
+}
+
+/// Rolls to the slide the caret is on, if all of it isn't in view.
+pub fn State.show_slide(mut s: State) {
+    let n = std.num.min(s.e.slide_here(), s.page_count() - 1u64)
+    let t = s.sheet(n)
+    let end = std.num.clamp(s.scroll + s.glide, 0.0, s.max_scroll()) - s.scroll
+    let y = t.y - end
+    // A slide larger than the window moves only once none of it is seen.
+    if y >= 0.0 && y + t.h <= s.view_h || t.h > s.view_h && y < s.view_h && y + t.h > 0.0 { return }
+    s.roll_to(end + y - std.num.max((s.view_h - t.h) / 2.0, GAP))
+}
+
+/// A page small enough to be seen whole.
+pub fn State.whole_slide(mut s: State) {
+    let (w, h) = s.largest()
+    s.zoom = std.num.clamp(std.num.min((s.view_w - GAP * 2.0) / (w * s.inch()), (s.view_h - GAP * 2.0) / (h * s.inch())), SMALLEST, LARGEST)
+    s.turn = .None
+    s.pan = 0.0
+}
+
+/// Keeps slides as large as the window lets them be, while nobody asked for another size.
+pub fn State.fit_slides(mut s: State) {
+    if s.kind() != 2u32 || s.show is .Some(_) || s.turn is .Some(_) || (s.reel.fits != 0.0 && s.zoom != s.reel.fits) { return }
+    let was = s.zoom
+    s.whole_slide()
+    let first = s.reel.fits == 0.0
+    s.reel.fits = s.zoom
+    if was != s.zoom || first { s.hold(); s.scroll = std.num.clamp(s.sheet(std.num.min(s.e.slide_here(), s.page_count() - 1u64)).y + s.scroll - GAP, 0.0, s.max_scroll()) }
+}
+
+/// The next slide the show has from a place on, going either way.
+priv fn State.shown(s: State, from: i64, back: bool) -> Option<u64> {
+    let n = from
+    while n >= 0i64 && n < s.e.slide_count().to_i64() {
+        if !s.e.d.slides[s.e.slide_info(n.to_u64())].hidden { return .Some(n.to_u64()) }
+        n += if back { -1i64 } else { 1i64 }
+    }
+    .None
+}
+
+pub fn State.start_show(mut s: State, first: bool, host: u64) -> Result<str, str> needs { ui.WindowHost } {
+    if s.kind() != 2u32 { return .Err("This works on slides. Make or open a presentation first") }
+    let at = s.shown(if first { 0i64 } else { s.e.slide_here().to_i64() }, false) ?? return .Err("Every slide is hidden")
+    s.e.open_story(0u32)
+    let n = s.e.caret.para
+    s.e.to_slide(n)
+    s.hold()
+    s.show = .Some(Showing { at, since: s.glided, filled: ui.WindowHost.toggle_fullscreen(host) != 0u64, zoom: s.zoom, scroll: s.scroll })
+    .Ok("")
+}
+
+/// Ends the show at the slide it came to.
+pub fn State.end_show(mut s: State, host: u64) needs { ui.WindowHost } {
+    let Some(w) = std.mem.replace(mut s.show, Option<Showing>.None) else { return }
+    if w.filled { let _ = ui.WindowHost.toggle_fullscreen(host) }
+    s.zoom = w.zoom
+    s.to_page(w.at)
+}
+
+/// Goes on, back, or to a slide by its number. True if the show is over.
+priv fn State.step_show(mut s: State, by: i64, to: Option<u64>) -> bool {
+    let Some(w) = s.show else { return true }
+    let (at, done, was_dark) = (w.at, w.done, w.dark)
+    let next = if to is .Some(n) { s.shown(n.to_i64(), false) } else { s.shown(at.to_i64() + by, by < 0i64) }
+    if was_dark { s.show = .Some(Showing { dark: false, number: 0u64, was: .None, ..s.show_now() }); return false }
+    if done { if by < 0i64 { s.show = .Some(Showing { done: false, was: .None, ..s.show_now() }); return false }; return true }
+    if next is .Some(n) { s.show = .Some(Showing { at: n, was: if n == at { .None } else { .Some(at) }, since: s.glided, back: by < 0i64, number: 0u64, ..s.show_now() }) } else if by > 0i64 { s.show = .Some(Showing { done: true, was: .None, since: s.glided, ..s.show_now() }) }
+    false
+}
+
+priv fn State.show_now(s: State) -> Showing { if s.show is .Some(w) { Showing { at: w.at, was: w.was, since: w.since, back: w.back, done: w.done, dark: w.dark, number: w.number, filled: w.filled, zoom: w.zoom, scroll: w.scroll } } else { Showing { at: 0u64 } } }
+
+/// Keys while the show runs: everything is taken, and what means nothing does nothing.
+pub fn State.show_key(mut s: State, key: ui.KeyIn, host: u64) needs { ui.WindowHost } {
+    let over = match key {
+        .Escape => true
+        .Right | .Down | .PageDown | .Space => s.step_show(1i64, .None)
+        .Enter => { let n = s.show_now().number; if n > 0u64 { s.step_show(1i64, .Some(std.num.min(n, s.e.slide_count()) - 1u64)) } else { s.step_show(1i64, .None) } }
+        .Left | .Up | .PageUp | .Backspace => s.step_show(-1i64, .None)
+        .Home => s.step_show(1i64, .Some(0u64))
+        .End => s.step_show(-1i64, .Some(s.e.slide_count() - 1u64))
+        .Char { ch } => s.show_letter(ch)
+        _ => false
+    }
+    if over { s.end_show(host) }
+}
+
+pub fn State.show_letter(mut s: State, ch: u32) -> bool {
+    match ch {
+        32u32 | 110u32 | 78u32 => return s.step_show(1i64, .None)
+        112u32 | 80u32 => return s.step_show(-1i64, .None)
+        98u32 | 66u32 | 46u32 => { let w = s.show_now(); s.show = .Some(Showing { dark: !w.dark, ..w }) }
+        x if x >= 48u32 && x <= 57u32 => { let w = s.show_now(); s.show = .Some(Showing { number: std.num.min(w.number * 10u64 + (x - 48u32).to_u64(), 99999u64), ..w }) }
+        _ => {}
+    }
+    false
+}
+
+pub fn State.click_show(mut s: State, back: bool, host: u64) needs { ui.WindowHost } { if s.step_show(if back { -1i64 } else { 1i64 }, .None) { s.end_show(host) } }
+
+/// How far the slide that comes in has come, from 0 to 1.
+priv fn State.show_part(s: State, w: Showing) -> f32 {
+    if w.was is .None { return 1.0 }
+    let x: view doc.Slide = s.e.d.slides[s.e.slide_info(w.at)]
+    if x.enters.is_empty() || x.enters == "cut" || w.back || s.still { return 1.0 }
+    std.num.clamp((s.glided - std.num.min(s.glided, w.since)).to_f64().to_f32() / 1.0e9 / std.num.max(x.takes, 0.05), 0.0, 1.0)
+}
+
+/// Whether the show needs another frame, and goes on by itself when a slide has stood long enough.
+pub fn State.run_show(mut s: State, now: u64) -> bool {
+    let Some(w) = s.show else { return false }
+    s.glided = std.num.max(now, s.glided)
+    let moving = s.show_part(w) < 1.0
+    let (done, dark, at, since) = (w.done, w.dark, w.at, w.since)
+    if done || dark { return false }
+    let x: view doc.Slide = s.e.d.slides[s.e.slide_info(at)]
+    let stays = x.stays
+    if stays > 0.0 && now > since && (now - since).to_f64() / 1.0e9 > stays.to_f64() { let _ = s.step_show(1i64, .None); return true }
+    moving || stays > 0.0
+}
+
+pub fn show_view(s: State, mut v: ui.View<Msg>, w: Showing) {
+    let (room, tall) = (v.width(), v.height())
+    let g = v.open_stack("show", ui.Box.fill())
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, room, tall), fill: rgb(0u32), radius: 0.0, border_w: 0.0, border_color: rgb(0u32) })
+    if w.done { words(mut v, "The show is over. Click to go back", 0.0, tall / 2.0 - 14.0, room, 28.0, 16.0, rgb(0xb8b8b8u32), THIN, .Center) } else if !w.dark {
+        let t = s.sheet(w.at)
+        let k = std.num.min(room / t.w, tall / t.h)
+        let (pw, ph) = (std.f32.floor(t.w * k), std.f32.floor(t.h * k))
+        let u = s.show_part(w)
+        // Slowing down as it arrives.
+        let u = 1.0 - (1.0 - u) * (1.0 - u)
+        let way = s.e.d.slides[s.e.slide_info(w.at)].enters.clone()
+        let (left, top) = (std.f32.floor((room - pw) / 2.0), std.f32.floor((tall - ph) / 2.0))
+        let frame = v.style(ui.Style { clip_children: true })
+        let hold = v.open_row("hold", ui.Box { align: .End, justify: .End, ..ui.Box.fixed(left + pw, top + ph) })
+        let stage = v.open_stack("stage", ui.Box { style: frame, ..ui.Box.fixed(pw, ph) })
+        if u < 1.0 { if w.was is .Some(old) { one_page(s, mut v, 1u64, old, pw, ph, if way == "push" { 0.0 - u * pw } else { 0.0 }, pw, 1.0) } }
+        let (x, wide, clear) = match way { "push" | "cover" => (pw * (1.0 - u), pw, 1.0f32), "wipe" => (0.0f32, pw * u, 1.0f32), _ => (0.0f32, pw, u) }
+        one_page(s, mut v, 2u64, w.at, pw, ph, x, wide, clear)
+        v.end(move stage)
+        v.end(move hold)
+    }
+    v.end(move g)
+    v.on_input() { move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(.Show { what: 1u32 })
+        .Down { button: .Right, .. } => .Send(.Show { what: 2u32 })
+        .Key { key, .. } => .Send(.Key { key, mods: e.mods })
+        .Text { text } => .Send(.Text { text: text.clone() })
+        _ => .Pass
+    } }
+}
+
+priv fn one_page(s: State, mut v: ui.View<Msg>, key: u64, n: u64, w: f32, h: f32, x: f32, wide: f32, clear: f32) {
+    let st = v.style(ui.Style { clip_children: true, opacity: clear })
+    let g = v.open_stack_at("slide", key, ui.Box { style: st, ..ui.Box.fixed(std.num.max(wide, 0.0), h) })
+    show_all(s, mut v, s.page_ink(n, w, x))
+    v.end(move g)
+}

@@ -107,6 +107,37 @@ View|Show|9|sheet.freeze! sheet.freezeRow sheet.freezeColumn sheet.unfreeze shee
 View|Zoom|7|view.zoom100! view.zoomIn view.zoomOut|View/Zoom
 View|Window|5|view.darkMode! view.focus view.fullScreenView|View/Window"
 
+/// The same for presentations. What is chosen on a slide has the tabs it has in a document.
+priv const DECK_PLAN: str = "Home|Slides|8|slide.new! slide.layout slide.duplicate slide.delete|Slides/Slides
+Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.formatPainter|Home/Clipboard Home/Undo
+Home|Font|9||Home/Font
+Home|Paragraph|7||Home/Paragraph
+Home|Editing|2|edit.find! edit.replace select.all select.objects|Home/Editing
+Insert|Slide|8|slide.new!|
+Insert|Table|9|insert.table!|Insert/Tables
+Insert|Pictures|8|insert.picture! insert.shape! insert.chart! insert.onlinePicture insert.icon insert.smartArt|Insert/Illustrations
+Insert|Text|7|insert.textBox! insert.wordArt insert.dateTime|
+Insert|Links|4|insert.link!|
+Insert|Symbols|5|insert.symbol!|
+Slides|Slides|9|slide.new! slide.layout! slide.duplicate slide.delete slide.hide|Slides/Slides
+Slides|Order|7|slide.moveUp slide.moveDown slide.move|
+Slides|Look|8|slide.background! slide.transition!|Slides/Look
+Show|Start|9|slide.show! slide.showHere!|
+Show|Slides|7|slide.notes! slide.transition! slide.hide|Slides/Show
+Draw|Tools|8|draw.select! draw.pen! draw.pencil! draw.highlighter! draw.eraser! draw.lasso! draw.addPen|Draw/Tools
+Draw|Turn into|5|draw.inkToShape draw.inkToMath|Draw/Turn_into
+Review|Check|6|review.spelling! review.wordCount review.thesaurus review.language|Review/Proofing
+Review|More|4|review.readAloud|Review/Speech
+View|Show|8|slide.show! view.navigationPane! view.gridlines|
+View|Zoom|7|view.onePage! view.zoom100! view.pageWidth! view.zoomIn view.zoomOut|View/Zoom
+View|Window|5|view.darkMode! view.focus view.fullScreenView|View/Window"
+
+pub fn deck_plan() -> str {
+    let out = DECK_PLAN.clone()
+    for l in PLAN.split("\n") { for t in ["Table|", "Picture|", "Shape|", "Chart|", "Diagram|"] { if l.starts_with(t) { out.push("\n$l") } } }
+    out
+}
+
 pub struct Group { pub tab: str, pub name: str, pub rank: u32
     /// Commands shown, and whether each is large.
     pub tools: Vec<(u64, bool)>

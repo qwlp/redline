@@ -63,7 +63,7 @@ pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
 }
 
 /// The icon of what a tab holds.
-fn State.sort_icon(s: State, no: u32) -> str { if s.is_sheet(no) { "file.newSheet" } else { "=document" } }
+fn State.sort_icon(s: State, no: u32) -> str { if s.is_sheet(no) { "file.newSheet" } else if s.is_slides(no) { "file.newSlides" } else { "=document" } }
 
 /// The row's own color, lifted a little toward the text's.
 priv fn State.raised(s: State, part: f32) -> ui.Color { s.film(s.skin.ink, part) }

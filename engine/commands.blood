@@ -167,6 +167,22 @@ smartArt.demote|Insert|Diagram|Lower item||item:Number (blank for the last):n:
 smartArt.colors|Insert|Diagram|Diagram colors||colors:Colors:c=one color/many colors/outlines:many colors
 smartArt.reset|Insert|Diagram|Reset diagram||
 insert.symbol|Insert|Text|Symbol||text:Symbol:t:©
+slide.new|Slides|Slides|New slide|Ctrl+M|layout:Layout:t:
+slide.duplicate|Slides|Slides|Duplicate slide|Ctrl+Shift+D|
+slide.delete|Slides|Slides|Delete slide||
+slide.layout|Slides|Slides|Layout||layout:Layout:t:
+slide.moveUp|Slides|Slides|Move slide up|Ctrl+Shift+Up|
+slide.moveDown|Slides|Slides|Move slide down|Ctrl+Shift+Down|
+slide.move|Slides|Slides|Move slide to||to:Place in the order:n:1
+slide.hide|Slides|Show|Hide slide||
+slide.next|Slides|Show|Next slide||
+slide.previous|Slides|Show|Previous slide||
+slide.first|Slides|Show|First slide||
+slide.last|Slides|Show|Last slide||
+slide.goTo|Slides|Show|Go to slide||number:Slide:n:1
+slide.background|Slides|Look|Background||color:Color:k:FFFFFF;all:On every slide:b:no
+slide.transition|Slides|Look|Transition||kind:Comes in with:c=none/fade/push/wipe/split/cover/cut/dissolve:fade;seconds:Takes seconds:n:0.7;after:Next comes by itself after (0 = on a click):n:0;all:On every slide:b:no
+slide.notes|Slides|Show|Notes||text:What to say:t:
 layout.margins|Layout|Page setup|Margins||top:Top:n:72;bottom:Bottom:n:72;left:Left:n:72;right:Right:n:72
 layout.orientation|Layout|Page setup|Orientation||
 layout.size|Layout|Page setup|Paper size||name:Paper:c=Letter/A4/Legal/A3/A5/B5/Executive/Tabloid:A4

@@ -1,0 +1,206 @@
+/// Keys and pasting while a slide itself is at hand, not the text of something on it.
+namespace engine
+
+/// Whether keys go to a slide as a whole.
+pub fn Editor.on_page(e: Editor) -> bool { e.active == 0u32 && e.d.is_deck() }
+
+/// The object chosen on a slide, if it is one alone.
+fn Editor.held_shape(e: Editor) -> Option<(doc.Pos, u32)> { if !e.has_selection() { return .None }; let (a, b) = e.range(); if a.para != b.para || b.at != a.at + 3u64 { return .None }; e.object_here() }
+
+/// Opens the text of a shape at its end, giving it some if it has none. False for what can't have any.
+pub fn Editor.type_in(mut e: Editor, at: doc.Pos, ix: u32) -> bool {
+    let o = copy(e.d.objects[ix.to_u64()])
+    let g = o.drawing.to_u64()
+    if g == 0u64 || o.media != 0u32 { return false }
+    let story = e.d.drawings[g].story
+    if story == 0u32 {
+        if !(e.d.drawings[g].kind is .Shape) || e.d.drawings[g].preset == "line" || e.d.drawings[g].preset.contains("onnector") { return false }
+        let d = e.d.drawings[g].clone()
+        // White on a dark shape, and black on a light one.
+        let c = d.fill
+        let bright = (c >> 16u32 & 255u32) * 3u32 + (c >> 8u32 & 255u32) * 6u32 + (c & 255u32)
+        let color = if c & doc.COLOR_SET != 0u32 && bright < 1500u32 { 0xffffffu32 } else { 0u32 }
+        let p = new_para("", 0u32, e.d.intern(doc.CharProps { color: doc.COLOR_SET | color }))
+        p.props.align = .Center
+        d.anchor = 1u32
+        d.story = e.add_box([move p], d.line_room(o.w, o.h))
+        story = d.story
+        o.drawing = e.d.add_drawing(move d)
+        e.change_object(at, move o)
+    }
+    e.open_story(story)
+    let last = e.d.paras.len() - 1u64
+    e.set_caret(doc.Pos { para: last, at: e.d.paras[last].text.len() }, false)
+    true
+}
+
+/// Turns typing on a slide to where it belongs: the chosen shape, or the first place still empty.
+pub fn Editor.into_shape(mut e: Editor) -> bool {
+    if e.held_shape() is .Some(h) { return e.type_in(h.0, h.1) }
+    if e.has_selection() { return false }
+    let n = e.caret.para
+    let (at, found): (u64, Option<(u64, u32)>) = (0u64, .None)
+    for s in e.d.paras[n].spans {
+        let o = e.d.formats[s.format.to_u64()].object
+        if found is .None && o != 0u32 && e.d.origins[e.d.objects[o.to_u64()].origin.to_u64()].holder != "" && e.is_bare(o) { found = .Some((at, o)) }
+        at = s.end.to_u64()
+    }
+    let f = found ?? return false
+    e.type_in(doc.Pos { para: n, at: f.0 }, f.1)
+}
+
+/// Arrows push a chosen shape about, and otherwise turn to another slide.
+fn Editor.step_page(mut e: Editor, m: Move, far: bool) {
+    let n = e.caret.para
+    let (a, b) = e.range()
+    if e.has_selection() && a.para == b.para && m is .Left | .Right | .Up | .Down | .WordLeft | .WordRight {
+        let by: i32 = if far || m is .WordLeft | .WordRight { 20i32 } else { 120i32 }
+        let (x, y) = match m { .Left | .WordLeft => (0i32 - by, 0i32), .Right | .WordRight => (by, 0i32), .Up => (0i32, 0i32 - by), _ => (0i32, by) }
+        e.shift_shapes(x, y)
+        return
+    }
+    match m {
+        .Left | .Up | .PageUp | .WordLeft => e.to_slide(if n == 0u64 { 0u64 } else { n - 1u64 })
+        .Right | .Down | .PageDown | .WordRight => e.to_slide(n + 1u64)
+        .DocStart | .LineStart => e.to_slide(0u64)
+        .DocEnd | .LineEnd => e.to_slide(e.d.paras.len() - 1u64)
+    }
+}
+
+/// Moves everything chosen on the slide, in twips.
+fn Editor.shift_shapes(mut e: Editor, x: i32, y: i32) {
+    let (a, b) = e.range()
+    let p = e.d.paras[a.para].clone()
+    let from: u64 = 0u64
+    for s in mut p.spans {
+        let c = e.d.formats[s.format.to_u64()]
+        let inside = from >= a.at && s.end.to_u64() <= b.at
+        from = s.end.to_u64()
+        if !inside || c.object == 0u32 || e.d.objects[c.object.to_u64()].place == 0u32 { continue }
+        let o = copy(e.d.objects[c.object.to_u64()])
+        let w = e.d.places[o.place.to_u64()]
+        w.x += x
+        w.y += y
+        o.place = e.d.add_place(w)
+        e.d.objects.push(move o)
+        s.format = e.d.intern(doc.CharProps { object: (e.d.objects.len() - 1u64).to_u32(), ..c })
+    }
+    let (anchor, caret) = (e.anchor, e.caret)
+    e.put(a.para, 1u64, [move p])
+    e.anchor = anchor
+    e.caret = caret
+}
+
+/// Puts copied things on a slide: shapes where they stood, tables in boxes, and words in a box of text.
+pub fn Editor.put_on_page(mut e: Editor, paras: Vec<doc.Para>) {
+    if e.has_selection() { let (_, z) = e.range(); e.set_caret(z, false) }
+    let made = e.d.copy_paras(paras)
+    e.own_text(mut made)
+    let steps: u64 = 0u64
+    let words: Vec<doc.Para> = []
+    let i: u64 = 0u64
+    while i < made.len() {
+        if made[i].cell != 0u32 {
+            let t = e.d.cells[made[i].cell.to_u64()].table
+            let rows: Vec<doc.Para> = []
+            while i < made.len() && made[i].cell != 0u32 && e.d.cells[made[i].cell.to_u64()].table == t { rows.push(made[i].clone()); i += 1u64 }
+            e.table_box(move rows, t)
+            steps += 1u64
+            continue
+        }
+        let p = made[i].clone()
+        i += 1u64
+        let rest = p.cut(0u64, 0u64)
+        rest.spans.clear()
+        let from: u64 = 0u64
+        for s in p.spans {
+            let end = s.end.to_u64()
+            let o = e.d.formats[s.format.to_u64()].object
+            if o != 0u32 && e.d.objects[o.to_u64()].kind is .Inline && e.d.objects[o.to_u64()].sum == 0u32 {
+                let x = copy(e.d.objects[o.to_u64()])
+                let w = e.d.places[x.place.to_u64()]
+                if x.place != 0u32 && w.across is .Page && w.down is .Page {
+                    // One that lands on its double is put a little aside.
+                    let same = false
+                    for q in e.d.paras[e.caret.para].spans { let y = e.d.formats[q.format.to_u64()].object; if y != 0u32 { let z = e.d.places[e.d.objects[y.to_u64()].place.to_u64()]; if z.x == w.x && z.y == w.y { same = true } } }
+                    if same { w.x += 240i32; w.y += 240i32 }
+                    w.z = e.top_z()
+                    w.wrap = .Front
+                    x.place = e.d.add_place(w)
+                } else { x.place = e.slide_place(x.w, x.h) }
+                e.add_object(move x)
+                steps += 1u64
+                let (_, z) = e.range()
+                e.set_caret(z, false)
+            } else if end > from { doc.join(mut rest, p.cut(from, end)) }
+            from = end
+        }
+        if rest.spans.is_empty() { rest.spans.push(doc.Span { end: 0u32, format: 0u32 }) }
+        rest.props.section = 0u32
+        if !rest.text.is_empty() || p.text.is_empty() { words.push(move rest) }
+    }
+    while !words.is_empty() && words[words.len() - 1u64].text.is_empty() { let _ = (try words.pop()).ok() }
+    if !words.is_empty() { e.words_box(move words); steps += 1u64 }
+    if steps > 1u64 { e.join_steps(steps) }
+    // What was put in last is chosen, to be moved.
+    if steps > 0u64 && !e.has_selection() && e.active == 0u32 && e.caret.at >= 3u64 { e.anchor = doc.Pos { para: e.caret.para, at: e.caret.at - 3u64 } }
+}
+
+priv fn Editor.boxed(mut e: Editor, move paras: Vec<doc.Para>, w: f32, h: f32, pad: f32, name: str) {
+    let g = doc.Drawing.new(.Shape, "rect")
+    g.fill = 0u32
+    g.line = 0u32
+    if pad == 0.0 { g.inset = [0.0, 0.0, 0.0, 0.0] }
+    g.story = e.add_box(move paras, g.line_room(w, h))
+    let story = g.story.to_u64()
+    let o = doc.Object.plain(.Inline, "", "Shape")
+    o.w = w
+    let deep = if story < e.story_l.len() { depth(e.story_l[story]) + pad * 2.0 } else { h }
+    o.h = std.num.max(deep, h)
+    o.place = e.slide_place(w, o.h)
+    o.name = "$name ${e.d.objects.len()}"
+    o.drawing = e.d.add_drawing(move g)
+    e.add_object(move o)
+    let (_, z) = e.range()
+    e.set_caret(z, false)
+}
+
+priv fn Editor.words_box(mut e: Editor, move paras: Vec<doc.Para>) {
+    let s = e.d.section_at(e.caret.para)
+    let most: u64 = 0u64
+    for p in paras { most = std.num.max(most, p.text.len()) }
+    let w = std.num.clamp(most.to_f64().to_f32() * 9.0 + 20.0, 120.0, s.width.to_f32() / 20.0 * 0.7)
+    e.boxed(move paras, w, 30.0, 3.6, "Text box")
+}
+
+priv fn Editor.table_box(mut e: Editor, move rows: Vec<doc.Para>, t: u32) {
+    let wide: i32 = 0i32
+    for g in e.d.tables[t.to_u64()].grid { wide += g }
+    let tail = new_para("", 0u32, e.d.intern(doc.CharProps { size: 2u32 }))
+    tail.props.before = 0i32
+    tail.props.after = 0i32
+    tail.props.line = 20i32
+    tail.props.rule = .Exact
+    rows.push(move tail)
+    e.boxed(move rows, std.num.max(wide.to_f32() / 20.0, 36.0), 20.0, 0.0, "Table")
+}
+
+/// Whether a command changes the look of text, which on a slide is that of whatever is chosen.
+fn is_look(id: str) -> bool { id.starts_with("format.") || id.starts_with("para.") || id == "styles.apply" }
+
+/// Gives a change of look to all the text of the shapes chosen.
+fn Editor.look_of_shapes(mut e: Editor, id: str, a: Args) -> Result<str, str> {
+    let (from, to) = e.range()
+    if from == to || from.para != to.para { return .Err("Choose a shape, or click in its text") }
+    let boxes: Vec<u32> = []
+    let at: u64 = 0u64
+    for s in e.d.paras[from.para].spans { let end = s.end.to_u64(); let o = e.d.formats[s.format.to_u64()].object; if at >= from.at && end <= to.at && o != 0u32 { for k in e.d.boxes_in(o) { boxes.push(k) } }; at = end }
+    if boxes.is_empty() { return .Err("There is no text in this") }
+    let (anchor, caret, n) = (e.anchor, e.caret, e.undo.len())
+    let r: Result<str, str> = .Ok("")
+    for k in boxes { e.open_story(k); e.select_all(); r = e.run_as_is(id, a); e.open_story(0u32) }
+    if e.undo.len() > n { e.join_steps(e.undo.len() - n) }
+    e.anchor = anchor
+    e.caret = caret
+    r
+}

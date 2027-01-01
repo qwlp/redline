@@ -250,7 +250,7 @@ priv fn is_on(id: str, c: doc.CharProps, p: doc.ParaProps, s: State) -> bool {
     }
 }
 
-priv const USUAL: str = " Formulas Data Home Insert Layout Design References Review View Draw Mailings "
+priv const USUAL: str = " Slides Show Formulas Data Home Insert Layout Design References Review View Draw Mailings "
 
 /// Leaves a tab that has gone, and goes to the header's own when one is opened.
 pub fn State.keep_tab(mut s: State) -> bool {
@@ -265,7 +265,7 @@ pub fn State.keep_tab(mut s: State) -> bool {
 
 pub fn State.tabs(s: State) -> Vec<str> {
     if s.cells.on { return ["Home", "Insert", "Layout", "Formulas", "Data", "View"] }
-    let tabs: Vec<str> = ["Home", "Insert", "Layout", "Design", "References", "Review", "View", "Draw", "Mailings"]
+    let tabs: Vec<str> = if s.kind() == 2u32 { ["Home", "Insert", "Slides", "Show", "Draw", "Review", "View"] } else { ["Home", "Insert", "Layout", "Design", "References", "Review", "View", "Draw", "Mailings"] }
     let kind = s.e.d.stories[s.e.active.to_u64()].kind
     if s.e.active != 0u32 && kind is .Box { tabs.push("Shape") }
     if s.e.active != 0u32 && kind is .Header | .Footer { tabs.push("Header & footer") }

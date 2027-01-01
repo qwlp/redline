@@ -46,7 +46,9 @@ pub struct Ink { pub spots: Vec<Spot>, pub hot: Vec<Hot>, pub sheet: Layer, pub 
     /// Faces whose outlines were needed but aren't loaded.
     pub wants: Vec<u32> 
     /// The name the next shape gets, if not 0.
-    pub tag: u64}
+    pub tag: u64
+    /// Without what only helps while editing.
+    pub plain: bool = false}
 
 @derive(Copy, Eq, Show)
 pub enum Depth { Sheet, Behind, Body, Front }
@@ -111,6 +113,24 @@ pub fn Ink.each(i: Ink, f: (Layer) -> ()) {
 pub fn Ink.layer(i: Ink, n: u64) -> view Layer from { i } {
     let b = i.behind.len()
     if n == 0u64 { i.sheet } else if n <= b { i.behind[n - 1u64] } else if n == b + 1u64 { i.body } else { i.front[n - b - 2u64] }
+}
+
+/// Makes all of it larger or smaller and moves it. Drawings keep their points and are shown at the other size.
+pub fn Ink.fit(mut i: Ink, k: f32, dx: f32, dy: f32) {
+    i.spots.clear()
+    fit_layer(mut i.sheet, k, dx, dy)
+    fit_layer(mut i.body, k, dx, dy)
+    for l in mut i.behind { fit_layer(mut l, k, dx, dy) }
+    for l in mut i.front { fit_layer(mut l, k, dx, dy) }
+}
+
+priv fn fit_layer(mut l: Layer, k: f32, dx: f32, dy: f32) {
+    for a in mut l.arts { a.x = a.x * k + dx; a.y = a.y * k + dy; a.shown *= k }
+    for a in mut l.late { a.x = a.x * k + dx; a.y = a.y * k + dy; a.shown *= k }
+    for p in mut l.pics { p.x = p.x * k + dx; p.y = p.y * k + dy; p.w *= k; p.h *= k }
+    let ops: Vec<Op> = []
+    for o in move std.mem.take(mut l.ops) { ops.push(match move o { .Shape(r) => .Shape(Shape { x: r.x * k + dx, y: r.y * k + dy, w: r.w * k, h: r.h * k, radius: r.radius * k, border_w: r.border_w * k, ..r }), .Run(r) => .Run(Run { x: r.x * k + dx, base: r.base * k + dy, w: r.w * k, size: r.size * k, ..r }) }) }
+    l.ops = move ops
 }
 
 /// Moves all of it up by `by`.

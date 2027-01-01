@@ -33,7 +33,7 @@ pub fn Editor.leave_box(mut e: Editor) {
 }
 
 /// A copy of an object to change. Text is not copied: both share it until one is given its own.
-pub fn copy(o: doc.Object) -> doc.Object { doc.Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: o.media, story: o.story, w: o.w, h: o.h, place: o.place, drawing: o.drawing, finish: o.finish, alt: o.alt.clone(), name: o.name.clone(), sum: o.sum, chart: o.chart, diagram: o.diagram, group: o.group, locked: o.locked, bare: o.bare } }
+pub fn copy(o: doc.Object) -> doc.Object { doc.Object { kind: o.kind, raw: o.raw.clone(), label: o.label.clone(), code: o.code.clone(), media: o.media, story: o.story, w: o.w, h: o.h, place: o.place, drawing: o.drawing, finish: o.finish, alt: o.alt.clone(), name: o.name.clone(), sum: o.sum, chart: o.chart, diagram: o.diagram, group: o.group, locked: o.locked, bare: o.bare, origin: o.origin } }
 
 /// Puts a changed object where the old one was and keeps it chosen.
 pub fn Editor.change_object(mut e: Editor, at: doc.Pos, move o: doc.Object) {
@@ -131,6 +131,7 @@ fn Editor.new_shape(mut e: Editor, id: str, a: Args) -> Result<str, str> {
     if g.fill == doc.COLOR_AUTO { g.fill = 0u32 }
     if g.line == doc.COLOR_AUTO { g.line = 0u32 }
     if g.preset == "line" { g.fill = 0u32; g.width = 1.5; g.arrows = if kind == "line with arrow" { 1u32 } else { 0u32 } }
+    if e.d.is_deck() && id == "insert.textBox" && !a.has("fill") && !a.has("line") { g.fill = 0u32; g.line = 0u32 }
     let text = a.text("text")
     if letters {
         if text.trim().is_empty() { return .Err("Type the text to show") }

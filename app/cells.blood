@@ -978,20 +978,40 @@ fn let_go_text(c: u32) -> bool { c == 67u32 || c == 88u32 }
 priv const SHARED: str = " edit.formatPainter tools.search tools.customizeKeyboard tools.customizeRibbon file.new file.open file.save file.saveAs file.close file.exportPdf file.print file.info file.options file.recover view.zoomIn view.zoomOut view.zoom100 view.zoom view.darkMode view.darkPage view.sharpText view.focus view.fullScreenView view.newWindow view.nextTab view.previousTab view.moveToWindow view.switchWindows view.toggleRibbon view.dropTab file.newSheet file.newSlides file.share file.exportPng view.sideBySide view.syncScroll "
 
 /// The window's commands while a kind of work is in front.
-pub fn commands_for(sheet: bool) -> Vec<engine.Command> {
+pub fn commands_for(kind: u32) -> Vec<engine.Command> {
     let all = all_commands()
-    if !sheet { return all }
+    if kind != 1u32 {
+        let out: Vec<engine.Command> = []
+        let taken: Vec<str> = []
+        if kind == 2u32 { for c in all { if c.id.starts_with("slide.") && !c.key.is_empty() { taken.push(c.key.clone()) } } }
+        for c in all {
+            let own = c.id.starts_with("slide.")
+            if own && kind == 0u32 || kind == 2u32 && for_documents(c.id) { continue }
+            let q = c.clone()
+            // On slides their own keys come first.
+            if !own && taken.contains(q.key) { q.key = "" }
+            out.push(move q)
+        }
+        return out
+    }
     let out = calc.commands()
     for c in all { if SHARED.contains(" ${c.id} ") { out.push(c.clone()) } }
     out
 }
 
+/// What has no meaning on slides.
+priv fn for_documents(id: str) -> bool {
+    for x in ["references.", "mailings.", "layout.", "design.", "fields.", "outline.", "developer.", "hf.", "styles."] { if id.starts_with(x) { return true } }
+    " insert.pageBreak insert.blankPage insert.coverPage insert.bookmark insert.crossReference insert.editHeader insert.editFooter insert.pageNumber insert.dropCap insert.signatureLine insert.quickParts insert.field insert.docProperty insert.canvas insert.removeHeader insert.removeFooter insert.closeHeader review.newComment review.previousComment review.nextComment review.deleteComment review.reply review.resolveComment review.commentsPane review.trackChanges review.markup review.changes review.trackingOptions review.accept review.reject review.previousChange review.nextChange review.acceptAll review.rejectAll review.compare review.combine view.webLayout view.outline view.draft view.immersive view.readMode view.readColumnWidth view.readPageColor view.typewriter view.multiplePages view.ruler table.style table.look table.repeatHeader table.splitTable arrange.wrap file.exportDocx ".contains(" $id ")
+}
+
 /// Has the ribbon, the keys and the palette follow the kind of work in front.
 pub fn State.settle_kind(mut s: State) {
-    if s.kind_set == s.cells.on { return }
-    s.kind_set = s.cells.on
-    s.commands = commands_for(s.cells.on)
-    s.bar.plan = plan_of(s.commands, if s.cells.on { SHEET_PLAN } else { PLAN })
+    if s.kind_set == s.kind() { return }
+    s.kind_set = s.kind()
+    if s.kind() == 2u32 { s.panes.nav = true; s.panes.nav_open = 1.0 }
+    s.commands = commands_for(s.kind())
+    s.bar.plan = plan_of(s.commands, match s.kind() { 1u32 => SHEET_PLAN, 2u32 => deck_plan(), _ => PLAN })
     s.bar.drop = ""
     s.tab = "Home"
     s.adopt_keys()

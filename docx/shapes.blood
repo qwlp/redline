@@ -404,7 +404,7 @@ pub fn object_xml(d: doc.Document, o: doc.Object, n: u64) -> str {
     if shape { "<w:r><mc:AlternateContent xmlns:mc=\"$MC\"><mc:Choice xmlns:wps=\"$WPS\" Requires=\"${if group { "wpg" } else { "wps" }}\"${if group { " xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\"" } else { "" }}><w:drawing>$frame</w:drawing></mc:Choice></mc:AlternateContent></w:r>" } else { "<w:r><w:drawing>$frame</w:drawing></w:r>" }
 }
 
-priv fn shape_graphic(a: doc.Drawing, w: f32, h: f32, n: u64) -> str {
+pub fn shape_graphic(a: doc.Drawing, w: f32, h: f32, n: u64) -> str {
     let geom = if a.strokes.is_empty() { "<a:prstGeom prst=\"${if a.kind is .Letters { "rect" } else { a.preset.clone() }}\"><a:avLst/></a:prstGeom>" } else {
         let pts = ""
         for s in a.strokes {

@@ -14,6 +14,33 @@ pub fn paint_float(s: State, mut v: paper.Ink, f: layout.Float, top: f32, b: Bru
     v.at = was
 }
 
+/// What an empty place on a slide is for, in its own letters but pale, in a dashed frame. Only while editing.
+priv fn paint_prompt(s: State, mut v: paper.Ink, o: doc.Object, g: doc.Drawing, x: f32, y: f32, w: f32, h: f32, b: Brush) {
+    let holder = s.e.d.origins[o.origin.to_u64()].holder.clone()
+    if holder.is_empty() || b.far { return }
+    let words = match holder { "title" | "ctrTitle" => "Click to add a title", "subTitle" => "Click to add a subtitle", "pic" => "Insert a picture here, or click to add text", _ => "Click to add text" }
+    let p: view doc.Para = s.e.d.stories[g.story.to_u64()].paras[0u64]
+    let c = s.e.d.resolve_text(p.spans[p.spans.len() - 1u64].format, p)
+    let q = s.e.d.resolve_para(p.props)
+    let size = c.size.to_f32() / 2.0 * b.k
+    let face = s.e.faces.slot(c)
+    let wide = layout.text_width(s.e.book, s.e.faces, face, size, words)
+    let (l, r) = (x + g.inset[0u64] * b.k, x + w - g.inset[2u64] * b.k)
+    if wide > r - l { size *= std.num.max((r - l) / wide, 0.3); wide = std.num.min(wide, r - l) }
+    let at = match q.align { .Center => (l + r - wide) / 2.0, .Right => r - wide, _ => l }
+    let base = match g.anchor { 1u32 => y + h / 2.0 + size * 0.33, 2u32 => y + h - g.inset[3u64] * b.k - size * 0.25, _ => y + g.inset[1u64] * b.k + size * 0.95 }
+    write_any(s, mut v, face, words, size, at, base, 0x9a9a9au32)
+    let d = doc.Drawing.new(.Shape, "rect")
+    d.fill = 0u32
+    d.line = doc.COLOR_SET | 0xb5b5b5u32
+    d.width = 0.75
+    d.dash = 2u32
+    let a = art_of(s, d, w, h, b.k)
+    a.x += x
+    a.y += y
+    if !a.paths.is_empty() { v.art(move a) }
+}
+
 /// Draws an object's picture or drawing in a box in window points.
 pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32, h: f32, b: Brush) {
     let o: view doc.Object = s.e.d.objects[ix.to_u64()]
@@ -38,6 +65,7 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
             let up = layout.turn_out(g.text_turn, 0.0, part.0)
             let at = (at.0 - up.0, at.1 - up.1)
             paint_box(s, mut v, story, part, x + at.0 * k, y + at.1 * k, Brush { whole: b.whole || g.text_turn != 0u32, ..b })
+            if s.window && !v.plain && o.origin != 0u32 && story != s.e.active && s.e.d.is_deck() && s.e.is_bare(ix) { paint_prompt(s, mut v, o, g, x, y, w, h, b) }
             if g.text_turn != 0u32 { finish_turn(s, mut v, m, g.text_turn, x + at.0 * k, y + at.1 * k) }
         }
         return

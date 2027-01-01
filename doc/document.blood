@@ -89,10 +89,12 @@ pub struct Object {
     /// A field that isn't updated, and one shown as its rule.
     pub locked: bool
     pub bare: bool
+    /// On a slide, what it was in the file, in `Document.origins`.
+    pub origin: u32
 }
 
 pub fn Object.plain(kind: ObjectKind, move raw: str, label: str) -> Object {
-    Object { kind, raw: move raw, label: label.clone(), code: "", media: 0u32, story: 0u32, w: 90.0, h: 0.0, place: 0u32, drawing: 0u32, finish: 0u32, alt: "", name: "", sum: 0u32, chart: 0u32, diagram: 0u32, group: 0u32, locked: false, bare: false }
+    Object { kind, raw: move raw, label: label.clone(), code: "", media: 0u32, story: 0u32, w: 90.0, h: 0.0, place: 0u32, drawing: 0u32, finish: 0u32, alt: "", name: "", sum: 0u32, chart: 0u32, diagram: 0u32, group: 0u32, locked: false, bare: false, origin: 0u32 }
 }
 
 /// An image file: a part of the package, or bytes added here.
@@ -198,6 +200,11 @@ pub struct Document {
     pub modern: bool
     /// Both spaces between two paragraphs count, not just the larger.
     pub sum_gaps: bool
+    /// The slides of a presentation and where their shapes came from; index 0 of both is unused.
+    pub slides: Vec<Slide>
+    pub origins: Vec<Origin>
+    /// The ways a new slide can start.
+    pub patterns: Vec<Pattern>
     /// The file this came from, so saving keeps every part we do not rewrite.
     pub source: Vec<u8>
     /// The main part's root tag, verbatim.
@@ -228,6 +235,7 @@ pub fn Document.new() -> Document {
         cells: [Cell { table: 0u32, row: 0u32, col: 0u32, span: 1u32, merge: .None, props: TableProps {}, fill: 0u32, anchor: 0.0, raw: "", hidden: "", resized: false }]
         tables: [Table { rows: [], grid: [], props: TABLE_BASE, style: 0u32, raw: "" }]
         modern: true, sum_gaps: false
+        slides: [Slide {}], origins: [Origin.new("", "")], patterns: []
         source: [], root: ""
         next_rev: 1u64
     }

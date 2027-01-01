@@ -1,0 +1,499 @@
+/// Saving a presentation. What wasn't changed is kept as it was in the file, to the letter; a changed shape
+/// keeps whatever of its markup the change doesn't touch.
+namespace pptx
+
+priv const REL: str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+priv const SLIDE: str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml"
+priv const NOTES: str = "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"
+const TYPES: str = "[Content_Types].xml"
+
+fn emu(points: f32) -> i64 { (points * 12700.0).to_i64() }
+
+/// The first place `old` stands gets `new` instead, if there is anything to find.
+fn swap(t: str, old: str, new: str) -> str { if old.is_empty() { t.clone() } else { docx.once(t, old, new) } }
+
+/// Puts something in as the first thing inside an element.
+fn put_first(t: str, inside: str) -> str {
+    let i: u64 = 0u64
+    while i < t.len() && t.byte(i) != 62u8 { i += 1u64 }
+    if i == 0u64 || i >= t.len() { return t.clone() }
+    if t.byte(i - 1u64) == 47u8 {
+        let n: u64 = 1u64
+        while n < i && t.byte(n) != 32u8 && t.byte(n) != 47u8 { n += 1u64 }
+        return "${t[0u64..i - 1u64]}>$inside</${t[1u64..n]}>${t[i + 1u64..t.len()]}"
+    }
+    "${t[0u64..i + 1u64]}$inside${t[i + 1u64..t.len()]}"
+}
+
+/// An attribute of the first tag, set or taken away.
+fn with_attr(t: str, name: str, v: str) -> str {
+    let end = (try t.find(">")).ok() ?? return t.clone()
+    let head = t[0u64..end].clone()
+    let old = docx.head_attr(head, name)
+    let had = " $name=\"$old\""
+    if head.contains(had) { head = head.replace(had, "").clone() }
+    if !v.is_empty() { let n: u64 = 1u64; while n < head.len() && head.byte(n) != 32u8 && head.byte(n) != 47u8 && head.byte(n) != 10u8 { n += 1u64 }; head = "${head[0u64..n]} $name=\"$v\"${head[n..head.len()]}" }
+    "$head${t[end..t.len()]}"
+}
+
+/// Where an object stands on its slide, in the file's measure.
+fn stands(d: doc.Document, o: doc.Object, size: (i64, i64)) -> (i64, i64) {
+    let (w, h) = (emu(o.w), emu(o.h))
+    if o.place == 0u32 { return ((size.0 - w) / 2i64, (size.1 - h) / 2i64) }
+    let p = d.places[o.place.to_u64()]
+    let one: fn(doc.Snap, i32, i64, i64) -> i64 = { s, at, all, own => match s { .None => at.to_i64() * 635i64, .Start => 0i64, .Middle => (all - own) / 2i64, .End => all - own } }
+    (one(p.snap_x, p.x, size.0, w), one(p.snap_y, p.y, size.1, h))
+}
+
+/// Makes ids of another part's relations this part's own.
+fn Deck.carry(mut s: Deck, raw: str, from: str, to: str) -> str fails { docx.Error } {
+    if from == to { return raw.clone() }
+    let rels = docx.part_of(s.p.text(docx.rels_path(from)), "Relationships")
+    let targets = rels_of(s.p, from)
+    let out = raw.clone()
+    for k in kids(rels) {
+        let id = attr(k.1, "Id")
+        let held = false
+        for n in ["embed", "id", "link", "pict", "dm", "lo", "qs", "cs"] { if out.contains(" r:$n=\"$id\"") { held = true } }
+        if !held { continue }
+        let target = targets.lookup(id) ?? ""
+        let now = if target.is_empty() { "" } else { s.p.relate_as(to, attr(k.1, "Type"), target, attr(k.1, "TargetMode") == "External")? }
+        // A mark keeps an id that was just given from being taken for another old one.
+        for n in ["embed", "id", "link", "pict", "dm", "lo", "qs", "cs"] { out = out.replace(" r:$n=\"$id\"", " r:$n=\"\u{1}$now\"").clone() }
+    }
+    out.replace("\u{1}", "").clone()
+}
+
+/// The part of a picture, put in the file if it isn't there.
+fn Deck.media(mut s: Deck, d: doc.Document, n: u64) -> str fails { docx.Error } {
+    let part = d.media[n].part.clone()
+    if d.media[n].bytes.is_empty() || part.starts_with("ppt/") { return part }
+    let to = "ppt/media/${docx.leaf(part)}"
+    if s.p.z.find(to) is .None {
+        s.p.put(to, d.media[n].bytes.view_of())?
+        let ext = docx.suffix(to)
+        s.p.declare(to, "image/${if ext == "jpg" { "jpeg" } else { ext }}")?
+    }
+    to
+}
+
+/// Markup Word would hold, with its pictures related to a slide and its names a slide's.
+fn Deck.turned(mut s: Deck, d: doc.Document, t: str, part: str) -> str fails { docx.Error } {
+    let out = t.replace("<pic:", "<p:").replace("</pic:", "</p:").replace("<wps:", "<p:").replace("</wps:", "</p:").clone()
+    while (try out.find("\"wc-media-")).ok() is .Some(a) {
+        let b = a + 10u64
+        while b < out.len() && out.byte(b) != 34u8 { b += 1u64 }
+        let n = whole(out[a + 10u64..b].clone()).to_u64()
+        let to = s.media(d, n)?
+        let id = s.p.relate(part, "image", to, false)?
+        out = "${out[0u64..a + 1u64]}$id${out[b..out.len()]}"
+    }
+    out
+}
+
+fn named(o: doc.Object, n: u64, usual: str) -> str { "<p:cNvPr id=\"$n\" name=\"${docx.esc(if o.name.is_empty() { "$usual $n" } else { o.name.clone() })}\"${if o.alt.is_empty() { "" } else { " descr=\"${docx.esc(o.alt)}\"" }}/>" }
+
+/// A box's paragraphs. Those nobody touched since reading are `old`'s, by their numbers in `revs`.
+fn Deck.words(mut s: Deck, d: doc.Document, paras: Vec<doc.Para>, w: Ways, old: Map<u64, str>) -> str fails { docx.Error } {
+    let out = ""
+    for i in 0..paras.len() { if old.lookup(paras[i].rev) is .Some(t) { out.push(t) } else { out.push(s.para_xml(d, paras[i], w, i == 0u64)?) } }
+    if out.is_empty() { "<a:p/>" } else { out }
+}
+
+/// The paragraphs of some markup by the numbers they had when it was read.
+fn kept_paras(body: str, revs: Vec<u64>, from: u64) -> (Map<u64, str>, u64) {
+    let out: Map<u64, str> = Map.new()
+    let all: Vec<str> = []
+    for k in kids(body) { if k.0 == "p" { all.push(k.1.clone()) } }
+    if from + all.len() <= revs.len() { for i in 0..all.len() { out.insert(revs[from + i], all[i].clone()) } }
+    (out, std.num.max(all.len(), 1u64))
+}
+
+/// A body's settings as the box has them now.
+fn settings(a: doc.Drawing) -> str {
+    let i = a.inset
+    "<a:bodyPr wrap=\"square\"${match a.text_turn { 1u32 => " vert=\"vert\"", 3u32 => " vert=\"vert270\"", _ => "" }} lIns=\"${emu(i[0u64])}\" tIns=\"${emu(i[1u64])}\" rIns=\"${emu(i[2u64])}\" bIns=\"${emu(i[3u64])}\" anchor=\"${match a.anchor { 1u32 => "ctr", 2u32 => "b", _ => "t" }}\"/>"
+}
+
+fn is_text_box(a: doc.Drawing) -> bool { a.story != 0u32 && a.preset == "rect" && a.fill == 0u32 }
+
+/// A shape made here, whole.
+fn Deck.made(mut s: Deck, d: doc.Document, o: doc.Object, at: (i64, i64), n: u64, part: str, deep: bool) -> str fails { docx.Error } {
+    let place: fn(str, (i64, i64)) -> str = { t, at => docx.once(t, "<a:off x=\"0\" y=\"0\"/>", "<a:off x=\"${at.0}\" y=\"${at.1}\"/>") }
+    if o.media != 0u32 {
+        let t = s.turned(d, docx.part_of(docx.picture_graphic(d, o, n), "pic:pic"), part)?
+        return "<p:pic><p:nvPicPr>${named(o, n, "Picture")}<p:cNvPicPr/><p:nvPr/></p:nvPicPr>${kid(t, "blipFill")}${place(kid(t, "spPr"), at)}</p:pic>"
+    }
+    if o.chart != 0u32 {
+        if deep { return "" }
+        let id = s.p.relate(part, "chart", "ppt/charts/redline${o.chart}.xml", false)?
+        return "<p:graphicFrame><p:nvGraphicFramePr>${named(o, n, "Chart")}<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"${at.0}\" y=\"${at.1}\"/><a:ext cx=\"${emu(o.w)}\" cy=\"${emu(o.h)}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" r:id=\"$id\"/></a:graphicData></a:graphic></p:graphicFrame>"
+    }
+    if o.group != 0u32 {
+        let inside = ""
+        let i: u64 = 1u64
+        for m in d.groups[o.group.to_u64()] { inside.push(s.made(d, d.objects[m.object.to_u64()], (emu(m.x), emu(m.y)), n * 1000u64 + i, part, true)?); i += 1u64 }
+        let (w, h) = (emu(o.w), emu(o.h))
+        return "<p:grpSp><p:nvGrpSpPr>${named(o, n, "Group")}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"${at.0}\" y=\"${at.1}\"/><a:ext cx=\"$w\" cy=\"$h\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"$w\" cy=\"$h\"/></a:xfrm></p:grpSpPr>$inside</p:grpSp>"
+    }
+    if o.drawing == 0u32 { return "" }
+    let a: view doc.Drawing = d.drawings[o.drawing.to_u64()]
+    if a.story != 0u32 && holds_table(d, a.story) {
+        let t = s.table_xml(d, a.story, "", doc.Origin.new("", ""), part)?
+        return "<p:graphicFrame><p:nvGraphicFramePr>${named(o, n, "Table")}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"${at.0}\" y=\"${at.1}\"/><a:ext cx=\"${emu(o.w)}\" cy=\"${emu(o.h)}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\">$t</a:graphicData></a:graphic></p:graphicFrame>"
+    }
+    let t = s.turned(d, docx.part_of(docx.shape_graphic(a, o.w, o.h, n), "wps:wsp"), part)?
+    let form = place(kid(t, "spPr"), at)
+    let body = ""
+    if a.kind is .Letters {
+        let size = std.num.clamp(emu(o.h) / 127i64, 100i64, 400000i64)
+        body = "<p:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"ctr\"><a:prstTxWarp prst=\"${a.preset}\"><a:avLst/></a:prstTxWarp></a:bodyPr><a:p><a:r><a:rPr lang=\"en-US\" sz=\"$size\"${if a.bold { " b=\"1\"" } else { "" }}${if a.italic { " i=\"1\"" } else { "" }}><a:solidFill><a:srgbClr val=\"${docx.hex(a.fill)}\"/></a:solidFill><a:latin typeface=\"${docx.esc(a.font)}\"/></a:rPr><a:t>${docx.esc(a.text)}</a:t></a:r></a:p></p:txBody>"
+    } else if a.story != 0u32 {
+        let all = s.looks("<p:sp/>", .None)
+        body = "<p:txBody>${settings(a)}<a:lstStyle/>${s.words(d, d.stories[a.story.to_u64()].paras, Ways { part: part.clone(), all: move all, k: 1.0, less: 0.0 }, Map.new())?}</p:txBody>"
+    }
+    "<p:sp><p:nvSpPr>${named(o, n, if is_text_box(a) { "TextBox" } else { "Shape" })}<p:cNvSpPr${if is_text_box(a) { " txBox=\"1\"" } else { "" }}/><p:nvPr/></p:nvSpPr>$form$body</p:sp>"
+}
+
+/// Whether a box is there for a table.
+pub fn holds_table(d: doc.Document, story: u32) -> bool { let p: view Vec<doc.Para> = d.stories[story.to_u64()].paras; !p.is_empty() && p[0u64].cell != 0u32 && (p.len() < 2u64 || p[p.len() - 1u64].text.is_empty()) }
+
+/// A table as slides have it. What the file had of it is used wherever it still holds.
+fn Deck.table_xml(mut s: Deck, d: doc.Document, story: u32, old: str, g: doc.Origin, part: str) -> str fails { docx.Error } {
+    let paras: view Vec<doc.Para> = d.stories[story.to_u64()].paras
+    let t: view doc.Table = d.tables[d.cells[paras[0u64].cell.to_u64()].table.to_u64()]
+    let about = kid(old, "tblPr")
+    let (head, plain) = (yes(attr(about, "firstRow")), plain_table(about))
+    // The cells the file had, by the numbers they have here, and which of their paragraphs come first.
+    let had: Map<u32, (str, u64)> = Map.new()
+    let cells: Vec<str> = []
+    for r in kids(old) { if r.0 == "tr" { for c in kids(r.1) { if c.0 == "tc" && !yes(attr(c.1, "hMerge")) && !yes(attr(c.1, "vMerge")) { cells.push(c.1.clone()) } } } }
+    if cells.len() == g.cells.len() {
+        let at: u64 = 0u64
+        for i in 0..cells.len() { had.insert(g.cells[i], (cells[i].clone(), at)); let n: u64 = 0u64; for k in kids(kid(cells[i], "txBody")) { if k.0 == "p" { n += 1u64 } }; at += std.num.max(n, 1u64) }
+    }
+    let out = "<a:tbl>${if about.is_empty() { "<a:tblPr/>" } else { about }}<a:tblGrid>"
+    for w in t.grid { out.push("<a:gridCol w=\"${w.to_i64() * 635i64}\"/>") }
+    out.push("</a:tblGrid>")
+    for r in 0..t.rows.len() {
+        out.push("<a:tr h=\"${std.num.max(t.rows[r].height, 300i32).to_i64() * 635i64}\">")
+        for id in t.rows[r].cells {
+            let c: view doc.Cell = d.cells[id.to_u64()]
+            let span = if c.span > 1u32 { " gridSpan=\"${c.span}\"" } else { "" }
+            if c.merge is .Continue { out.push("<a:tc$span vMerge=\"1\"><a:txBody><a:bodyPr/><a:lstStyle/><a:p/></a:txBody><a:tcPr/></a:tc>") } else {
+                let down: u64 = 1u64
+                if c.merge is .Start { for q in r + 1u64..t.rows.len() { let more = false; for k in t.rows[q].cells { let x: view doc.Cell = d.cells[k.to_u64()]; if x.col == c.col && x.merge is .Continue { more = true } }; if !more { break }; down += 1u64 } }
+                let own = had.lookup(id) ?? ("", 0u64)
+                let body = kid(own.0, "txBody")
+                let (words, _) = kept_paras(body, g.revs, own.1)
+                let inside: Vec<doc.Para> = []
+                for p in paras { if p.cell == id { inside.push(p.clone()) } }
+                let all = s.cell_looks(r == 0u64 && head, plain, s.palette.flat(body))
+                let text = s.words(d, inside, Ways { part: part.clone(), all: move all, k: 1.0, less: 0.0 }, words)?
+                let about = if own.0.is_empty() { cell_settings(t, c, r) } else { let x = kid(own.0, "tcPr"); if x.is_empty() { "<a:tcPr/>" } else { x } }
+                out.push("<a:tc$span${if down > 1u64 { " rowSpan=\"$down\"" } else { "" }}><a:txBody><a:bodyPr/><a:lstStyle/>$text</a:txBody>$about</a:tc>")
+            }
+            for _ in 1..std.num.max(c.span, 1u32) { out.push("<a:tc hMerge=\"1\"${if c.merge is .Continue { " vMerge=\"1\"" } else { "" }}><a:txBody><a:bodyPr/><a:lstStyle/><a:p/></a:txBody><a:tcPr/></a:tc>") }
+        }
+        out.push("</a:tr>")
+    }
+    out.push("</a:tbl>")
+    out
+}
+
+/// A cell's edges, room and color, said in full.
+fn cell_settings(t: doc.Table, c: doc.Cell, row: u64) -> str {
+    let p = t.props
+    let last = row + 1u64 == t.rows.len()
+    let side: fn(str, doc.Border) -> str = { n, b => if b.size > 0i32 { "<a:$n w=\"${b.size.to_i64() * 12700i64 / 8i64}\"><a:solidFill><a:srgbClr val=\"${if b.color & doc.COLOR_SET == 0u32 { "000000" } else { docx.hex(b.color) }}\"/></a:solidFill></a:$n>" } else { "<a:$n><a:noFill/></a:$n>" } }
+    let pick: fn(i32, i32) -> i64 = { a, b => let v = if a == doc.UNSET { b } else { a }; (if v == doc.UNSET { 0i32 } else { v }).to_i64() * 635i64 }
+    let (left, right) = (c.props.left.over(if c.col == 0u32 { p.left } else { p.down }), c.props.right.over(if (c.col + c.span).to_u64() >= t.grid.len() { p.right } else { p.down }))
+    let (top, bottom) = (c.props.top.over(if row == 0u64 { p.top } else { p.across }), c.props.bottom.over(if last { p.bottom } else { p.across }))
+    let anchor = if c.anchor > 0.7 { " anchor=\"b\"" } else if c.anchor > 0.2 { " anchor=\"ctr\"" } else { "" }
+    "<a:tcPr marL=\"${pick(c.props.pad_left, p.pad_left)}\" marR=\"${pick(c.props.pad_right, p.pad_right)}\" marT=\"${pick(c.props.pad_top, p.pad_top)}\" marB=\"${pick(c.props.pad_bottom, p.pad_bottom)}\"$anchor>${side("lnL", left)}${side("lnR", right)}${side("lnT", top)}${side("lnB", bottom)}${if c.fill & doc.COLOR_SET == 0u32 { "<a:noFill/>" } else { "<a:solidFill><a:srgbClr val=\"${docx.hex(c.fill)}\"/></a:solidFill>" }}</a:tcPr>"
+}
+
+/// The texts of a shape or a group's shapes, put in place one after another.
+fn Deck.retell(mut s: Deck, d: doc.Document, raw: str, boxes: Vec<u32>, mut next: (u64, u64), g: doc.Origin, part: str) -> str fails { docx.Error } {
+    let out = raw.clone()
+    for k in kids(raw) { if k.0 == "sp" || k.0 == "grpSp" { let now = s.retell(d, k.1, boxes, mut next, g, part)?; out = swap(out, k.1, now) } }
+    let body = kid(raw, "txBody")
+    if body.is_empty() || next.0 >= boxes.len() { return out }
+    let paras: view Vec<doc.Para> = d.stories[boxes[next.0].to_u64()].paras
+    let (old, n) = kept_paras(body, g.revs, next.1)
+    let (k, less) = shrunk(body)
+    let flat = s.palette.flat(raw)
+    let all = s.looks(flat, holder_of(raw))
+    let text = s.words(d, paras, Ways { part: part.clone(), all: move all, k, less }, old)?
+    next = (next.0 + 1u64, next.1 + n)
+    let about = ""
+    for e in kids(body) { if e.0 != "p" { about.push(e.1) } }
+    swap(out, body, "<p:txBody>$about$text</p:txBody>")
+}
+
+/// A shape from the file with what changed about it changed.
+fn Deck.mended(mut s: Deck, d: doc.Document, o: doc.Object, g: doc.Origin, n: u64, part: str) -> str fails { docx.Error } {
+    let marks = d.text_mark_of(o)
+    let same = o.place == g.place && o.w == g.w && o.h == g.h && o.media == g.media && o.finish == g.finish && o.drawing == g.drawing && o.group == g.group && o.chart == g.chart && marks == g.mark
+    if same { return if g.whole.is_empty() { g.raw.clone() } else { g.whole.clone() } }
+    let at = stands(d, o, s.size)
+    let a: view doc.Drawing = d.drawings[o.drawing.to_u64()]
+    let b: view doc.Drawing = d.drawings[g.drawing.to_u64()]
+    let (f, e) = (d.finishes[o.finish.to_u64()], d.finishes[g.finish.to_u64()])
+    // Another set of shapes or numbers than it had is written anew.
+    if o.group != g.group || o.chart != g.chart || (o.media == 0u32) != (g.media == 0u32) { return s.made(d, o, at, n, part, false)? }
+    let turned = a.turn != b.turn || a.flip_h != b.flip_h || a.flip_v != b.flip_v || f.turn != e.turn || f.flip_h != e.flip_h || f.flip_v != e.flip_v
+    let moved = o.place != g.place || o.w != g.w || o.h != g.h || turned
+    let out = g.raw.clone()
+    if out.starts_with("<p:graphicFrame") {
+        if moved { out = swap(out, kid(out, "xfrm"), "<p:xfrm><a:off x=\"${at.0}\" y=\"${at.1}\"/><a:ext cx=\"${emu(o.w)}\" cy=\"${emu(o.h)}\"/></p:xfrm>") }
+        let old = docx.part_of(out, "a:tbl")
+        if !old.is_empty() && a.story != 0u32 && marks != g.mark { if !holds_table(d, a.story) { return s.made(d, o, at, n, part, false)? }; out = swap(out, old, s.table_xml(d, a.story, old, g, part)?) }
+        return out
+    }
+    if out.starts_with("<p:grpSp") {
+        if moved {
+            let form = kid(kid(out, "grpSpPr"), "xfrm")
+            let now = swap(swap(form, kid(form, "off"), "<a:off x=\"${at.0}\" y=\"${at.1}\"/>"), kid(form, "ext"), "<a:ext cx=\"${emu(o.w)}\" cy=\"${emu(o.h)}\"/>")
+            out = swap(out, form, now)
+        }
+        if marks != g.mark { let next: (u64, u64) = (0u64, 0u64); out = s.retell(d, out, d.boxes_of(o), mut next, g, part)? }
+        return out
+    }
+    // Its look: each thing that differs comes from what it is now, and the rest stays.
+    let fresh = s.turned(d, if o.media != 0u32 { docx.part_of(docx.picture_graphic(d, o, n), "pic:pic") } else { docx.part_of(docx.shape_graphic(a, o.w, o.h, n), "wps:wsp") }, part)?
+    let now = docx.once(kid(fresh, "spPr"), "<a:off x=\"0\" y=\"0\"/>", "<a:off x=\"${at.0}\" y=\"${at.1}\"/>")
+    let old = kid(out, "spPr")
+    let look = ""
+    let pick: fn(str, str, bool, [str]) -> str = { old, now, fresh, names => for k in kids(if fresh { now } else { old }) { for n in names { if k.0 == n { return k.1.clone() } } }; "" }
+    look.push(pick(old, now, moved, ["xfrm"]))
+    look.push(pick(old, now, a.preset != b.preset || f.edge != e.edge || a.strokes.len() != b.strokes.len(), ["prstGeom", "custGeom"]))
+    look.push(pick(old, now, a.fill != b.fill || a.alpha != b.alpha, ["noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"]))
+    let lined = a.line != b.line || a.width != b.width || a.dash != b.dash || a.arrows != b.arrows || f.line != e.line || f.width != e.width
+    let edge = pick(old, now, lined, ["ln"])
+    look.push(if lined && edge.is_empty() { "<a:ln><a:noFill/></a:ln>" } else { edge })
+    let shade = a.shadow != b.shadow || f.shadow != e.shadow
+    let cast = pick(old, now, shade, ["effectLst", "effectDag"])
+    look.push(if shade && cast.is_empty() { "<a:effectLst/>" } else { cast })
+    for k in kids(old) { if k.0 == "scene3d" || k.0 == "sp3d" || k.0 == "extLst" { look.push(k.1) } }
+    let head = with_attr("<p:spPr>", "bwMode", attr(old, "bwMode"))
+    if !old.is_empty() { out = swap(out, old, "$head$look</p:spPr>") }
+    if o.media != 0u32 {
+        if o.media != g.media || f.crop != e.crop || f.bright != e.bright || f.contrast != e.contrast || f.tint != e.tint || f.clear != e.clear { out = swap(out, kid(out, "blipFill"), kid(fresh, "blipFill")) }
+        return out
+    }
+    let body = kid(out, "txBody")
+    if a.story == 0u32 { return out }
+    if body.is_empty() {
+        let all = s.looks(s.palette.flat(out), holder_of(out))
+        let text = s.words(d, d.stories[a.story.to_u64()].paras, Ways { part: part.clone(), all: move all, k: 1.0, less: 0.0 }, Map.new())?
+        let cut = (try out.find("</p:sp>")).ok() ?? return out
+        return "${out[0u64..cut]}<p:txBody>${settings(a)}<a:lstStyle/>$text</p:txBody>${out[cut..out.len()]}"
+    }
+    if a.inset != b.inset || a.anchor != b.anchor || a.text_turn != b.text_turn {
+        let about = kid(body, "bodyPr")
+        let want = settings(a)
+        let fixed = about.clone()
+        for n in ["lIns", "tIns", "rIns", "bIns", "anchor", "vert"] { fixed = with_attr(fixed, n, attr(want, n)) }
+        out = swap(out, about, fixed)
+    }
+    if marks != g.mark { let next: (u64, u64) = (0u64, 0u64); out = s.retell(d, out, d.boxes_of(o), mut next, g, part)? }
+    out
+}
+
+/// A free part name such as `ppt/slides/slide7.xml`.
+fn free_part(p: docx.Package, head: str) -> str { let n: u64 = 1u64; while p.z.find("$head$n.xml") is .Some(_) { n += 1u64 }; "$head$n.xml" }
+
+/// Takes a part out of the file, with its relations and its type.
+fn Deck.drop(mut s: Deck, part: str) fails { docx.Error } {
+    let _ = s.p.z.remove(part)
+    let _ = s.p.z.remove(docx.rels_path(part))
+    let t = s.p.text(TYPES)
+    for k in kids(docx.part_of(t, "Types")) { if attr(k.1, "PartName") == "/$part" { s.p.put(TYPES, std.bytes.of_str(swap(t, k.1, "")))? } }
+}
+
+/// The words said with a slide, in a page of their own.
+fn Deck.note(mut s: Deck, part: str, words: str) fails { docx.Error } {
+    let text = ""
+    for l in words.split("\n") { text.push(if l.is_empty() { "<a:p/>" } else { "<a:p><a:r><a:rPr lang=\"en-US\"/><a:t>${docx.esc(l)}</a:t></a:r></a:p>" }) }
+    let to = related(s.p, part, "notesSlide")
+    if !to.is_empty() {
+        let t = s.p.text(to)
+        for e in kids(docx.part_of(t, "p:spTree")) { if holder_of(e.1) is .Some(h) { if h.0 == "body" {
+            let body = kid(e.1, "txBody")
+            let about = ""
+            for k in kids(body) { if k.0 != "p" { about.push(k.1) } }
+            s.p.put(to, std.bytes.of_str(swap(t, e.1, swap(e.1, body, "<p:txBody>$about$text</p:txBody>"))))?
+            return
+        } } }
+    }
+    if words.is_empty() { return }
+    let master = related(s.p, PRES, "notesMaster")
+    if master.is_empty() {
+        master = "ppt/notesMasters/notesMaster1.xml"
+        s.p.put(master, std.bytes.of_str(NOTES_MASTER))?
+        s.p.declare(master, "application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml")?
+        let theme = free_part(s.p, "ppt/theme/theme")
+        let look = s.p.text(related(s.p, related(s.p, PRES, "slideMaster"), "theme"))
+        s.p.put(theme, std.bytes.of_str(look))?
+        s.p.declare(theme, "application/vnd.openxmlformats-officedocument.theme+xml")?
+        let _ = s.p.relate(master, "theme", theme, false)?
+        let id = s.p.relate(PRES, "notesMaster", master, false)?
+        let t = s.p.text(PRES)
+        s.p.put(PRES, std.bytes.of_str(docx.once(t, "</p:sldMasterIdLst>", "</p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id=\"$id\"/></p:notesMasterIdLst>")))?
+    }
+    let page = free_part(s.p, "ppt/notesSlides/notesSlide")
+    s.p.put(page, std.bytes.of_str(bare_slide("<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Slide Image\"/><p:cNvSpPr><a:spLocks noGrp=\"1\" noRot=\"1\" noChangeAspect=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"sldImg\"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Notes\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>$text</p:txBody></p:sp>").replace("<p:sld ", "<p:notes ").replace("</p:sld>", "</p:notes>")))?
+    s.p.declare(page, NOTES)?
+    let _ = s.p.relate(page, "notesMaster", master, false)?
+    let _ = s.p.relate(page, "slide", part, false)?
+    let _ = s.p.relate(part, "notesSlide", page, false)?
+}
+
+/// The same way of coming in as markup.
+fn entrance_xml(x: doc.Slide) -> str {
+    if x.enters.is_empty() && x.stays == 0.0 { return "" }
+    let ms = (x.takes * 1000.0).to_i64()
+    "<p:transition spd=\"${if ms > 1200i64 { "slow" } else if ms < 600i64 { "fast" } else { "med" }}\"${if x.stays > 0.0 { " advTm=\"${(x.stays * 1000.0).to_i64()}\"" } else { "" }}>${if x.enters.is_empty() { "" } else { "<p:${x.enters}/>" }}</p:transition>"
+}
+
+/// One slide's part.
+fn Deck.slide(mut s: Deck, d: doc.Document, p: doc.Para, x: doc.Slide, part: str) fails { docx.Error } {
+    let old = s.p.text(part)
+    let _ = s.enter(old, x.layout)
+    let tree = docx.part_of(old, "p:spTree")
+    // What the file has that isn't shown here, such as a film, stays.
+    let (head, rest) = ("", "")
+    let base = if x.part.is_empty() { x.model.clone() } else { x.part.clone() }
+    for k in kids(tree) {
+        if k.0 == "nvGrpSpPr" || k.0 == "grpSpPr" { head.push(k.1); continue }
+        let known = false
+        for g in d.origins { if g.part == base && !known && (g.raw == k.1 || g.whole == k.1) { known = true } }
+        if !known && k.0 != "extLst" { rest.push(k.1) }
+    }
+    if head.is_empty() { head = FRAME.clone() }
+    let all: Vec<(i32, u32)> = []
+    for q in p.spans { let o = d.formats[q.format.to_u64()].object; if o != 0u32 && d.objects[o.to_u64()].kind is .Inline { let y: view doc.Object = d.objects[o.to_u64()]; let l = d.places[y.place.to_u64()]; all.push((if l.wrap is .Behind { l.z - 1000000000i32 } else { l.z }, o)) } }
+    all.sort_by({ a, b => a.0.cmp(b.0) })
+    let used: Map<str, bool> = Map.new()
+    let most: u64 = 1u64
+    for a in all { let id = whole(attr(docx.part_of(d.origins[d.objects[a.1.to_u64()].origin.to_u64()].raw, "p:cNvPr"), "id")).to_u64(); if id > most && id < 1000000000u64 { most = id } }
+    let out = ""
+    for a in all {
+        let o: view doc.Object = d.objects[a.1.to_u64()]
+        most += 1u64
+        let g: view doc.Origin = d.origins[o.origin.to_u64()]
+        let one = if o.origin == 0u32 || g.raw.is_empty() { s.made(d, o, stands(d, o, s.size), most, part, false)? } else {
+            let t = s.mended(d, o, g, most, part)?
+            if !g.part.is_empty() && g.part != base { s.carry(t, g.part, part)? } else { t }
+        }
+        // A copy on the same slide needs a number of its own.
+        let about = docx.part_of(one, "p:cNvPr")
+        let id = attr(about, "id")
+        if used.lookup(id) is .Some(_) { one = swap(one, about, with_attr(about, "id", "$most")); id = "$most" }
+        used.insert(id, true)
+        out.push(one)
+    }
+    let now = swap(old, tree, "<p:spTree>$head$out$rest</p:spTree>")
+    let was: doc.Slide = doc.Slide { part: "", hidden: attr(docx.part_of(old, "p:sld"), "show") == "0" }
+    if was.hidden != x.hidden { let root = docx.part_of(now, "p:sld"); now = swap(now, root, with_attr(root, "show", if x.hidden { "0" } else { "" })) }
+    if x.ground != 0u32 {
+        let fill = "<p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"${docx.hex(x.ground)}\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>"
+        let bg = docx.part_of(now, "p:bg")
+        if bg.is_empty() { let c = docx.part_of(now, "p:cSld"); now = swap(now, c, put_first(c, fill)) } else { now = swap(now, bg, fill) }
+    }
+    let (enters, _, stays) = entrance(old)
+    if enters != x.enters || !near(stays.to_f64(), x.stays.to_f64(), 0.01) {
+        let t = docx.part_of(now, "p:transition")
+        let whole_of = t.clone()
+        for k in kids(docx.part_of(now, "p:sld")) { if k.0 == "AlternateContent" && k.1.contains("<p:transition") { whole_of = k.1.clone() } }
+        let fresh = entrance_xml(x)
+        if t.is_empty() { let after = docx.part_of(now, "p:clrMapOvr"); now = if after.is_empty() { swap(now, "</p:cSld>", "</p:cSld>$fresh") } else { swap(now, after, "$after$fresh") } } else { now = swap(now, whole_of, fresh) }
+    }
+    // Movements of a shape that is gone would be about nothing.
+    let timing = docx.part_of(now, "p:timing")
+    let from: u64 = 0u64
+    while !timing.is_empty() && (try timing[from..timing.len()].find(" spid=\"")).ok() is .Some(q) {
+        let a = from + q + 7u64
+        let b = a
+        while b < timing.len() && timing.byte(b) != 34u8 { b += 1u64 }
+        if !now.contains(" id=\"${timing[a..b]}\"") { now = swap(now, timing, ""); timing = "" } else { from = b }
+    }
+    s.p.put(part, std.bytes.of_str(now))?
+}
+
+/// The file's bytes. The body must be the document's open text.
+pub fn write(mut d: doc.Document) -> Vec<u8> fails { docx.Error } {
+    let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => fail .NotADocument { why: "the original file could not be reread" } }
+    let p = docx.Package { z: move z }
+    let main = p.text(PRES)
+    let paper = docx.part_of(main, "p:sldSz")
+    let s = Deck.over(move p, (whole(attr(paper, "cx")), whole(attr(paper, "cy"))))
+    s.p.charts(d, "ppt")?
+    let rels = rels_of(s.p, PRES)
+    let old: Vec<(str, str)> = []
+    let ids: u64 = 255u64
+    for k in kids(docx.part_of(main, "p:sldIdLst")) { let n = whole(attr(k.1, "id")).to_u64(); ids = std.num.max(ids, n); old.push((rels.lookup(attr(k.1, "r:id")) ?? "", k.1.clone())) }
+    let (list, kept): (str, Vec<str>) = ("", [])
+    for i in 0..d.paras.len() {
+        let n = d.slide_at(i).to_u64()
+        let x: view doc.Slide = d.slides[n]
+        let part = x.part.clone()
+        // The same slide twice in the document is a copy the second time.
+        if part.is_empty() || kept.contains(part) {
+            let model = if part.is_empty() { x.model.clone() } else { part }
+            part = free_part(s.p, "ppt/slides/slide")
+            let raw = if model.is_empty() { bare_slide("") } else { s.p.text(model) }
+            s.p.put(part, std.bytes.of_str(raw))?
+            s.p.declare(part, SLIDE)?
+            for k in kids(docx.part_of(s.p.text(docx.rels_path(model)), "Relationships")) {
+                let kind = attr(k.1, "Type")
+                if model.is_empty() || kind.ends_with("/notesSlide") || kind.ends_with("/comments") || kind.ends_with("/slideLayout") { continue }
+                // Ids are kept, for the markup names them.
+                let t = s.p.text(docx.rels_path(part))
+                let line = swap(k.1, "Target=\"${attr(k.1, "Target")}\"", "Target=\"${if attr(k.1, "TargetMode") == "External" { attr(k.1, "Target") } else { docx.esc("/${rels_of(s.p, model).lookup(attr(k.1, "Id")) ?? ""}") }}\"")
+                s.p.put(docx.rels_path(part), std.bytes.of_str(if t.is_empty() { rels_xml(line) } else { swap(t, "</Relationships>", "$line</Relationships>") }))?
+            }
+            let _ = s.p.relate(part, "slideLayout", x.layout, false)?
+            let fresh = doc.Slide { part: "", layout: x.layout.clone(), hidden: x.hidden, enters: x.enters.clone(), takes: x.takes, stays: x.stays, ground: x.ground, model: model.clone() }
+            s.slide(d, d.paras[i], fresh, part)?
+            s.note(part, x.notes)?
+        } else if x.changed || d.slide_mark(d.paras[i]) != x.mark {
+            let before = related(s.p, part, "slideLayout")
+            if before != x.layout { let t = s.p.text(docx.rels_path(part)); for k in kids(docx.part_of(t, "Relationships")) { if attr(k.1, "Type").ends_with("/slideLayout") { s.p.put(docx.rels_path(part), std.bytes.of_str(swap(t, k.1, with_attr(k.1, "Target", "/${x.layout}"))))? } } }
+            s.slide(d, d.paras[i], x, part)?
+            if notes_of(s.p, part) != x.notes { s.note(part, x.notes)? }
+        }
+        let line = ""
+        for o in old { if o.0 == part { line = o.1.clone() } }
+        if line.is_empty() { ids += 1u64; line = "<p:sldId id=\"$ids\" r:id=\"${s.p.relate(PRES, "slide", part, false)?}\"/>" }
+        list.push(line)
+        kept.push(part)
+    }
+    let before = ""
+    for o in old { before.push(o.1) }
+    if list != before {
+        let t = s.p.text(PRES)
+        let was = docx.part_of(t, "p:sldIdLst")
+        t = if was.is_empty() { swap(t, "<p:sldSz", "<p:sldIdLst>$list</p:sldIdLst><p:sldSz") } else { swap(t, was, "<p:sldIdLst>$list</p:sldIdLst>") }
+        // Named parts of the presentation list slides too, and would name ones that are gone.
+        for k in kids(docx.part_of(t, "p:extLst")) { if k.1.contains("sectionLst") { t = swap(t, k.1, "") } }
+        t = swap(t, docx.part_of(t, "p:custShowLst"), "")
+        s.p.put(PRES, std.bytes.of_str(t))?
+        for o in old { if !o.0.is_empty() && !kept.contains(o.0) { s.forget(o.0, kept)? } }
+    }
+    s.p.z.to_bytes()
+}
+
+/// Takes a slide out, with its notes. Links to it lead to the slide they are on instead.
+fn Deck.forget(mut s: Deck, part: str, kept: Vec<str>) fails { docx.Error } {
+    let notes = related(s.p, part, "notesSlide")
+    if !notes.is_empty() { s.drop(notes)? }
+    s.drop(part)?
+    for from in kept { let t = s.p.text(docx.rels_path(from)); let to = rels_of(s.p, from); for k in kids(docx.part_of(t, "Relationships")) { if (to.lookup(attr(k.1, "Id")) ?? "") == part { t = swap(t, k.1, with_attr(k.1, "Target", "/$from")); s.p.put(docx.rels_path(from), std.bytes.of_str(t))? } } }
+    let t = s.p.text(docx.rels_path(PRES))
+    let to = rels_of(s.p, PRES)
+    for k in kids(docx.part_of(t, "Relationships")) { if (to.lookup(attr(k.1, "Id")) ?? "") == part { s.p.put(docx.rels_path(PRES), std.bytes.of_str(swap(t, k.1, "")))? } }
+}
+
+const NOTES_MASTER: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<p:notesMaster xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Slide Image\"/><p:cNvSpPr><a:spLocks noGrp=\"1\" noRot=\"1\" noChangeAspect=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"sldImg\" idx=\"2\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"685800\" y=\"1143000\"/><a:ext cx=\"5486400\" cy=\"3086100\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/><a:ln w=\"12700\"><a:solidFill><a:prstClr val=\"black\"/></a:solidFill></a:ln></p:spPr></p:sp><p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Notes\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"body\" sz=\"quarter\" idx=\"3\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"685800\" y=\"4400550\"/><a:ext cx=\"5486400\" cy=\"3600450\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>Notes</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/></p:notesMaster>"

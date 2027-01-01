@@ -1,0 +1,94 @@
+/// A new presentation: the file it starts as, with one look and the usual layouts.
+namespace pptx
+
+priv const SPACE: str = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\""
+priv const OFFICE: str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+priv const KIND: str = "application/vnd.openxmlformats-officedocument.presentationml"
+
+/// A place for text: kind, number, name, where it is, and its own settings of body and lists.
+priv fn holder(n: u64, kind: str, idx: str, name: str, at: [i64; 4], body: str, list: str, text: str) -> str {
+    let form = if at[2u64] == 0i64 { "" } else { "<a:xfrm><a:off x=\"${at[0u64]}\" y=\"${at[1u64]}\"/><a:ext cx=\"${at[2u64]}\" cy=\"${at[3u64]}\"/></a:xfrm>" }
+    "<p:sp><p:nvSpPr><p:cNvPr id=\"$n\" name=\"$name\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph${if kind.is_empty() { "" } else { " type=\"$kind\"" }}${if idx.is_empty() { "" } else { " idx=\"$idx\"" }}/></p:nvPr></p:nvSpPr><p:spPr>$form</p:spPr><p:txBody><a:bodyPr$body<a:normAutofit/></a:bodyPr><a:lstStyle>$list</a:lstStyle>$text</p:txBody></p:sp>"
+}
+
+priv const NONE: [i64; 4] = [0i64, 0i64, 0i64, 0i64]
+
+priv fn words(t: str) -> str { "<a:p><a:r><a:rPr lang=\"en-US\"/><a:t>$t</a:t></a:r></a:p>" }
+
+/// The date, the footer and the number, which every layout keeps a place for.
+priv fn feet(n: u64, first: bool) -> str {
+    let y: i64 = 6356350i64
+    let small: fn(str) -> str = { side => "<a:lvl1pPr algn=\"$side\"><a:defRPr sz=\"1200\"><a:solidFill><a:schemeClr val=\"tx1\"><a:tint val=\"75000\"/></a:schemeClr></a:solidFill></a:defRPr></a:lvl1pPr>" }
+    let at: fn(bool, i64, i64) -> [i64; 4] = { first, x, w => if first { [x, 6356350i64, w, 365125i64] } else { [0i64, 0i64, 0i64, 0i64] } }
+    let _ = y
+    "${holder(n, "dt", if first { "2" } else { "10" }, "Date", at(first, 838200i64, 2743200i64), if first { " anchor=\"ctr\">" } else { ">" }, if first { small("l") } else { "" }, "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>")}${holder(n + 1u64, "ftr", if first { "3" } else { "11" }, "Footer", at(first, 4038600i64, 4114800i64), if first { " anchor=\"ctr\">" } else { ">" }, if first { small("ctr") } else { "" }, "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>")}${holder(n + 2u64, "sldNum", if first { "4" } else { "12" }, "Slide Number", at(first, 8610600i64, 2743200i64), if first { " anchor=\"ctr\">" } else { ">" }, if first { small("r") } else { "" }, "<a:p><a:fld id=\"{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}\" type=\"slidenum\"><a:rPr lang=\"en-US\"/><a:t>‹#›</a:t></a:fld><a:endParaRPr lang=\"en-US\"/></a:p>")}"
+}
+
+priv fn layouts() -> Vec<(str, str, str)> {
+    let title = holder(2u64, "title", "", "Title", NONE, ">", "", words("Click to edit the title"))
+    let plain: fn(u64, str, str, [i64; 4]) -> str = { n, idx, name, at => holder(n, "", idx, name, at, ">", "", words("Click to edit the text")) }
+    let small = "<a:lvl1pPr marL=\"0\" indent=\"0\"><a:buNone/><a:defRPr sz=\"2400\"><a:solidFill><a:schemeClr val=\"tx1\"><a:tint val=\"75000\"/></a:schemeClr></a:solidFill></a:defRPr></a:lvl1pPr>"
+    let bold = "<a:lvl1pPr marL=\"0\" indent=\"0\"><a:buNone/><a:defRPr sz=\"2400\" b=\"1\"/></a:lvl1pPr>"
+    let middle = "<a:lvl1pPr marL=\"0\" indent=\"0\" algn=\"ctr\"><a:buNone/><a:defRPr sz=\"2400\"/></a:lvl1pPr>"
+    [
+        ("title", "Title Slide", "${holder(2u64, "ctrTitle", "", "Title", [1524000i64, 1122363i64, 9144000i64, 2387600i64], " anchor=\"b\">", "<a:lvl1pPr algn=\"ctr\"><a:defRPr sz=\"6000\"/></a:lvl1pPr>", words("Click to edit the title"))}${holder(3u64, "subTitle", "1", "Subtitle", [1524000i64, 3602038i64, 9144000i64, 1655762i64], ">", middle, words("Click to edit the subtitle"))}")
+        ("obj", "Title and Content", "$title${plain(3u64, "1", "Content", NONE)}")
+        ("secHead", "Section Header", "${holder(2u64, "title", "", "Title", [831850i64, 1709738i64, 10515600i64, 2852737i64], " anchor=\"b\">", "<a:lvl1pPr><a:defRPr sz=\"6000\"/></a:lvl1pPr>", words("Click to edit the title"))}${holder(3u64, "body", "1", "Text", [831850i64, 4589463i64, 10515600i64, 1500187i64], ">", small, words("Click to edit the text"))}")
+        ("twoObj", "Two Content", "$title${plain(3u64, "1", "Content Left", [838200i64, 1825625i64, 5181600i64, 4351338i64])}${plain(4u64, "2", "Content Right", [6172200i64, 1825625i64, 5181600i64, 4351338i64])}")
+        ("twoTxTwoObj", "Comparison", "${holder(2u64, "title", "", "Title", [839788i64, 365125i64, 10515600i64, 1325563i64], ">", "", words("Click to edit the title"))}${holder(3u64, "body", "1", "Text Left", [839788i64, 1681163i64, 5157787i64, 823912i64], " anchor=\"b\">", bold, words("Click to edit the text"))}${plain(4u64, "2", "Content Left", [839788i64, 2505075i64, 5157787i64, 3684588i64])}${holder(5u64, "body", "3", "Text Right", [6172200i64, 1681163i64, 5183188i64, 823912i64], " anchor=\"b\">", bold, words("Click to edit the text"))}${plain(6u64, "4", "Content Right", [6172200i64, 2505075i64, 5183188i64, 3684588i64])}")
+        ("titleOnly", "Title Only", title)
+        ("blank", "Blank", "")
+    ]
+}
+
+priv fn levels_xml(sizes: [i64]) -> str {
+    let out = ""
+    for i in 0..9u64 { out.push("<a:lvl${i + 1u64}pPr marL=\"${228600i64 + i.to_i64() * 457200i64}\" indent=\"-228600\" algn=\"l\" defTabSz=\"914400\" rtl=\"0\" eaLnBrk=\"1\" latinLnBrk=\"0\" hangingPunct=\"1\"><a:lnSpc><a:spcPct val=\"90000\"/></a:lnSpc><a:spcBef><a:spcPts val=\"${if i == 0u64 { "1000" } else { "500" }}\"/></a:spcBef><a:buFont typeface=\"Arial\"/><a:buChar char=\"•\"/><a:defRPr sz=\"${sizes[std.num.min(i, sizes.len() - 1u64)]}\" kern=\"1200\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill><a:latin typeface=\"+mn-lt\"/><a:ea typeface=\"+mn-ea\"/><a:cs typeface=\"+mn-cs\"/></a:defRPr></a:lvl${i + 1u64}pPr>") }
+    out
+}
+
+priv fn theme() -> str {
+    let c = ""
+    for k in [("dk2", "44546A"), ("lt2", "E7E6E6"), ("accent1", "4472C4"), ("accent2", "ED7D31"), ("accent3", "A5A5A5"), ("accent4", "FFC000"), ("accent5", "5B9BD5"), ("accent6", "70AD47"), ("hlink", "0563C1"), ("folHlink", "954F72")] { c.push("<a:${k.0}><a:srgbClr val=\"${k.1}\"/></a:${k.0}>") }
+    let fill = "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>"
+    let line: fn(str) -> str = { w => "<a:ln w=\"$w\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:prstDash val=\"solid\"/><a:miter lim=\"800000\"/></a:ln>" }
+    let none = "<a:effectStyle><a:effectLst/></a:effectStyle>"
+    "${docx.HEAD}<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"Office\"><a:themeElements><a:clrScheme name=\"Office\"><a:dk1><a:sysClr val=\"windowText\" lastClr=\"000000\"/></a:dk1><a:lt1><a:sysClr val=\"window\" lastClr=\"FFFFFF\"/></a:lt1>$c</a:clrScheme><a:fontScheme name=\"Office\"><a:majorFont><a:latin typeface=\"Calibri Light\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme><a:fmtScheme name=\"Office\"><a:fillStyleLst>$fill$fill$fill</a:fillStyleLst><a:lnStyleLst>${line("6350")}${line("12700")}${line("19050")}</a:lnStyleLst><a:effectStyleLst>$none$none$none</a:effectStyleLst><a:bgFillStyleLst>$fill$fill$fill</a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>"
+}
+
+priv fn rel(n: u64, kind: str, to: str) -> str { "<Relationship Id=\"rId$n\" Type=\"$OFFICE/$kind\" Target=\"$to\"/>" }
+
+/// The bytes of a presentation with no slides yet.
+pub fn blank_file() -> Vec<u8> fails { docx.Error } {
+    let p = docx.Package { z: zip.Archive.new() }
+    let all = layouts()
+    let types = "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/ppt/presentation.xml\" ContentType=\"$KIND.presentation.main+xml\"/><Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"$KIND.slideMaster+xml\"/><Override PartName=\"/ppt/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>"
+    let (ids, rels) = ("", "")
+    for i in 0..all.len() {
+        let n = i + 1u64
+        types.push("<Override PartName=\"/ppt/slideLayouts/slideLayout$n.xml\" ContentType=\"$KIND.slideLayout+xml\"/>")
+        ids.push("<p:sldLayoutId id=\"${2147483649u64 + i}\" r:id=\"rId$n\"/>")
+        rels.push(rel(n, "slideLayout", "../slideLayouts/slideLayout$n.xml"))
+        p.put("ppt/slideLayouts/slideLayout$n.xml", std.bytes.of_str("${docx.HEAD}<p:sldLayout $SPACE type=\"${all[i].0}\" preserve=\"1\"><p:cSld name=\"${all[i].1}\"><p:spTree>$FRAME${all[i].2}${feet(20u64, false)}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"))?
+        p.put("ppt/slideLayouts/_rels/slideLayout$n.xml.rels", std.bytes.of_str(rels_xml(rel(1u64, "slideMaster", "../slideMasters/slideMaster1.xml"))))?
+    }
+    p.put(TYPES, std.bytes.of_str("${docx.HEAD}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">$types</Types>"))?
+    p.put("_rels/.rels", std.bytes.of_str(rels_xml(rel(1u64, "officeDocument", "ppt/presentation.xml"))))?
+    p.put("ppt/theme/theme1.xml", std.bytes.of_str(theme()))?
+    let title = holder(2u64, "title", "", "Title", [838200i64, 365125i64, 10515600i64, 1325563i64], " vert=\"horz\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" rtlCol=\"0\" anchor=\"ctr\">", "", words("Click to edit the title"))
+    let body = holder(3u64, "body", "1", "Text", [838200i64, 1825625i64, 10515600i64, 4351338i64], " vert=\"horz\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" rtlCol=\"0\">", "", words("Click to edit the text"))
+    let styles = "<p:txStyles><p:titleStyle><a:lvl1pPr algn=\"l\" defTabSz=\"914400\" rtl=\"0\" eaLnBrk=\"1\" latinLnBrk=\"0\" hangingPunct=\"1\"><a:lnSpc><a:spcPct val=\"90000\"/></a:lnSpc><a:spcBef><a:spcPct val=\"0\"/></a:spcBef><a:buNone/><a:defRPr sz=\"4400\" kern=\"1200\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill><a:latin typeface=\"+mj-lt\"/><a:ea typeface=\"+mj-ea\"/><a:cs typeface=\"+mj-cs\"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>${levels_xml([2800i64, 2400i64, 2000i64, 1800i64])}</p:bodyStyle><p:otherStyle>${other()}</p:otherStyle></p:txStyles>"
+    p.put("ppt/slideMasters/slideMaster1.xml", std.bytes.of_str("${docx.HEAD}<p:sldMaster $SPACE><p:cSld><p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg><p:spTree>$FRAME$title$body${feet(4u64, true)}</p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:sldLayoutIdLst>$ids</p:sldLayoutIdLst>$styles</p:sldMaster>"))?
+    p.put("ppt/slideMasters/_rels/slideMaster1.xml.rels", std.bytes.of_str(rels_xml("$rels${rel(all.len() + 1u64, "theme", "../theme/theme1.xml")}")))?
+    p.put(PRES, std.bytes.of_str("${docx.HEAD}<p:presentation $SPACE saveSubsetFonts=\"1\"><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst><p:sldSz cx=\"12192000\" cy=\"6858000\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/><p:defaultTextStyle>${other()}</p:defaultTextStyle></p:presentation>"))?
+    p.put(docx.rels_path(PRES), std.bytes.of_str(rels_xml("${rel(1u64, "slideMaster", "slideMasters/slideMaster1.xml")}${rel(2u64, "theme", "theme/theme1.xml")}")))?
+    p.z.to_bytes()
+}
+
+priv fn other() -> str {
+    let out = ""
+    for i in 0..9u64 { out.push("<a:lvl${i + 1u64}pPr marL=\"${i.to_i64() * 457200i64}\" algn=\"l\" defTabSz=\"914400\" rtl=\"0\" eaLnBrk=\"1\" latinLnBrk=\"0\" hangingPunct=\"1\"><a:defRPr sz=\"1800\" kern=\"1200\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill><a:latin typeface=\"+mn-lt\"/><a:ea typeface=\"+mn-ea\"/><a:cs typeface=\"+mn-cs\"/></a:defRPr></a:lvl${i + 1u64}pPr>") }
+    out
+}
+
+pub fn blank() -> doc.Document fails { docx.Error } { read(blank_file()?)? }

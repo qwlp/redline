@@ -129,6 +129,11 @@ pub fn new_para(text: str, style: u32, format: u32) -> doc.Para {
 
 /// Puts an object at the caret, in place of any selection.
 pub fn Editor.insert_object(mut e: Editor, move o: doc.Object, base: doc.CharProps) {
+    if e.d.is_deck() && o.kind is .Inline && o.sum == 0u32 {
+        // On a slide things stand on the page, never in a box's text.
+        e.leave_box()
+        if e.active == 0u32 && !(e.d.places[o.place.to_u64()].across is .Page) { o.place = e.slide_place(o.w, o.h); o.raw = docx.object_xml(e.d, o, 10000u64 + e.d.objects.len()) }
+    }
     e.d.objects.push(move o)
     let object = (e.d.objects.len() - 1u64).to_u32()
     let c = e.fresh(doc.CharProps { object, ..base })

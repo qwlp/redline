@@ -9,7 +9,7 @@ pub struct Line { pub label: str, pub key: str = "", pub icon: u32 = 0u32, pub i
     /// Asks for all the command's settings.
     pub form: bool = false }
 
-priv const DROPS: str = " format.font format.size para.lineSpacing layout.margins layout.columns insert.table insert.shape para.borders table.borders shape.fill shape.outline picture.border wordArt.textFill wordArt.textOutline insert.dropCap table.style format.underline "
+priv const DROPS: str = " slide.layout format.font format.size para.lineSpacing layout.margins layout.columns insert.table insert.shape para.borders table.borders shape.fill shape.outline picture.border wordArt.textFill wordArt.textOutline insert.dropCap table.style format.underline "
 
 priv const LINE_H: f32 = 31.0
 /// Lines in view at once.
@@ -58,7 +58,7 @@ priv fn State.group_open(s: State) -> Option<(u32, str)> {
 
 pub fn State.lines(s: State) -> Vec<Line> {
     let out: Vec<Line> = []
-    if s.bar.drop == "new" { for x in [("file.new", "Document", "=document"), ("file.newSheet", "Spreadsheet", "file.newSheet")] { out.push(Line { label: x.1.clone(), id: x.0.clone(), icon: s.icon(x.2) }) }; return out }
+    if s.bar.drop == "new" { for x in [("file.new", "Document", "=document"), ("file.newSheet", "Spreadsheet", "file.newSheet"), ("file.newSlides", "Presentation", "file.newSlides")] { out.push(Line { label: x.1.clone(), id: x.0.clone(), icon: s.icon(x.2) }) }; return out }
     if s.group_open() is .Some(g) {
         for i in s.hidden_in(g.1, g.0) { let c: view engine.Command = s.commands[i]; { out.push(Line { label: c.label.clone(), key: c.key.clone(), icon: s.icon(c.id), id: c.id.clone() }) } }
         return out
@@ -89,6 +89,10 @@ pub fn State.lines(s: State) -> Vec<Line> {
         }
         "layout.columns" => { let now = s.in_force(id); for n in ["1", "2", "3", "4"] { let q = looks_of(id, n); out.push(Line { label: q.label.clone(), art: q.art.clone(), id: id.clone(), set: [("count", n.clone())], on: n == now }) }; rest = true }
         "insert.table" => rest = true
+        "slide.layout" => {
+            let now = s.e.d.slides[s.e.slide_info(s.e.slide_here())].layout.clone()
+            for p in s.e.d.patterns { out.push(Line { label: p.name.clone(), id: id.clone(), set: [("layout", p.layout.clone())], on: p.layout == now }) }
+        }
         _ => {
             let f: view engine.Field = c.fields[0u64]
             if f.kind == "k" { out.push(Line { label: if id == "format.color" { "Automatic" } else { "No color" }, id: id.clone(), set: [(f.name.clone(), "none")] }); rest = true } else {

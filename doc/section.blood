@@ -65,6 +65,8 @@ pub struct Section {
     /// Markup as read, in `Document.kept`, and whether a field above has changed since.
     pub kept: u32 = 0u32
     pub changed: bool = false
+    /// In `Document.slides`, for a presentation.
+    pub slide: u32 = 0u32
 }
 
 @derive(Copy, Eq, Show)

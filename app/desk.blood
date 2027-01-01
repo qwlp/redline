@@ -86,8 +86,10 @@ pub fn title_of(e: engine.Editor) -> str {
 /// The same for any tab, whatever it holds.
 pub fn State.title_at(s: State, no: u32) -> str {
     let t = title_of(s.editor_of(no))
-    if s.is_sheet(no) { t.replace("New document", "New spreadsheet").clone() } else { t }
+    if s.is_sheet(no) { t.replace("New document", "New spreadsheet").clone() } else if s.is_slides(no) { t.replace("New document", "New presentation").clone() } else { t }
 }
+
+pub fn State.is_slides(s: State, no: u32) -> bool { if s.at_no(no) is .Some(i) { s.others[i].e.d.is_deck() } else { no == s.no && s.e.d.is_deck() } }
 
 pub fn State.is_sheet(s: State, no: u32) -> bool { if s.at_no(no) is .Some(i) { s.others[i].cells.on } else { no == s.no && s.cells.on } }
 

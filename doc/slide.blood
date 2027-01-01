@@ -1,0 +1,95 @@
+/// Presentations: a document whose every section is one slide, with its shapes standing at places on the page.
+namespace doc
+
+/// What a slide has besides its shapes. Changing one makes a new one, so Undo finds the old.
+pub struct Slide {
+    /// Its part in the file, or nothing for a new one, and the layout it follows.
+    pub part: str = ""
+    pub layout: str = ""
+    pub hidden: bool = false
+    pub notes: str = ""
+    /// How it comes in, such as `fade`, how long that takes in seconds, and after how long the next one comes; 0 waits.
+    pub enters: str = ""
+    pub takes: f32 = 0.7
+    pub stays: f32 = 0.0
+    /// Its own background, or 0 for the layout's.
+    pub ground: u32 = 0u32
+    /// Differs from what is in the file.
+    pub changed: bool = false
+    /// What its shapes were when it was read.
+    pub mark: u64 = 0u64
+    /// The slide this one was made from as a copy, whose pictures and links it names.
+    pub model: str = ""
+}
+
+/// One of the ways a new slide can start: a layout, with the empty places it has.
+pub struct Pattern { pub layout: str, pub name: str, pub kind: str, pub section: u32, pub para: Para }
+
+/// Where a shape came from: its markup and how it was, so that what wasn't changed is kept as it is.
+pub struct Origin {
+    pub part: str = ""
+    pub raw: str = ""
+    /// What it is for, such as `title` or `body`, or nothing, and its number in the layout.
+    pub holder: str = ""
+    pub slot: str = ""
+    pub place: u32 = 0u32
+    pub drawing: u32 = 0u32
+    pub finish: u32 = 0u32
+    pub media: u32 = 0u32
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub group: u32 = 0u32
+    pub chart: u32 = 0u32
+    pub mark: u64 = 0u64
+    /// The paragraphs its texts had, in order, and a table's cells.
+    pub revs: Vec<u64>
+    pub cells: Vec<u32>
+    /// The whole element when it says the same in several ways, of which `raw` is the one shown.
+    pub whole: str = ""
+}
+
+pub fn Origin.new(part: str, raw: str) -> Origin { Origin { part: part.clone(), raw: raw.clone(), revs: [], cells: [] } }
+
+pub fn Document.is_deck(d: Document) -> bool { d.slides.len() > 1u64 }
+
+/// Which paragraph of the body each slide is, in order.
+pub fn Document.slide_at(d: Document, para: u64) -> u32 { d.sections[d.paras[para].props.section.to_u64()].slide }
+
+/// What the texts of an object are now: differs once any of it changed.
+pub fn Document.text_mark(d: Document, o: u32) -> u64 { d.text_mark_of(d.objects[o.to_u64()]) }
+
+pub fn Document.text_mark_of(d: Document, o: Object) -> u64 {
+    let m: u64 = 7u64
+    for k in d.boxes_of(o) { for p in d.stories[k.to_u64()].paras { m = (m ^ p.rev).wrapping_mul(1099511628211u64) } }
+    m
+}
+
+/// What a slide's shapes are now.
+pub fn Document.slide_mark(d: Document, p: Para) -> u64 {
+    let m: u64 = 11u64
+    for s in p.spans {
+        let o = d.formats[s.format.to_u64()].object
+        if o != 0u32 { m = (m ^ o.to_u64()).wrapping_mul(1099511628211u64) ^ d.text_mark(o) }
+    }
+    m
+}
+
+/// Remembers how an object is now as what its origin says.
+pub fn Document.settle(mut d: Document, o: u32, g: u64) {
+    let m = d.text_mark(o)
+    let (revs, cells): (Vec<u64>, Vec<u32>) = ([], [])
+    for k in d.boxes_in(o) { for p in d.stories[k.to_u64()].paras { revs.push(p.rev); if p.cell != 0u32 && (cells.is_empty() || cells[cells.len() - 1u64] != p.cell) { cells.push(p.cell) } } }
+    let x: view Object = d.objects[o.to_u64()]
+    let (place, drawing, finish, media, w, h, group, chart) = (x.place, x.drawing, x.finish, x.media, x.w, x.h, x.group, x.chart)
+    d.origins[g].place = place
+    d.origins[g].drawing = drawing
+    d.origins[g].finish = finish
+    d.origins[g].media = media
+    d.origins[g].w = w
+    d.origins[g].h = h
+    d.origins[g].group = group
+    d.origins[g].chart = chart
+    d.origins[g].mark = m
+    d.origins[g].revs = move revs
+    d.origins[g].cells = move cells
+}
