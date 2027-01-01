@@ -2,10 +2,13 @@
 /// groups of large and small buttons.
 namespace app
 
-pub const TOP: f32 = 39.0
-pub const TABS: f32 = 31.0
-/// From the window's edge to what stands on the bar.
+pub const TOP: f32 = 52.0
+pub const TABS: f32 = 40.0
+/// From the window's edge to the card the commands stand on, and to the first of them.
+pub const CARD_X: f32 = 7.0
 pub const INSET: f32 = 16.0
+/// Room at the card's end for the button that hides the commands.
+pub const FOLD: f32 = 26.0
 /// Where the commands are, down from the tabs, and how tall their buttons are.
 pub const INTO: f32 = 5.0
 pub const TOOL: f32 = 28.0
@@ -18,6 +21,7 @@ pub struct Bar {
     pub inside: bool = false
     /// Icons by command: the small one and the large one.
     pub art: Map<str, (u32, u32)>
+    pub tints: Map<u32, str>
     /// Only the tabs show, not their commands.
     pub thin: bool = false
     /// When its button was last pressed: twice at once changes between the slim bar and the big one.
@@ -46,7 +50,8 @@ pub struct Bar {
 
 /// Home's groups by how much room there is: all of it, what is used often, and what can't be missed.
 /// `|` leaves a small gap.
-priv const ROWS: [(str, [str; 3]); 4] = [
+priv const ROWS: [(str, [str; 3]); 5] = [
+    ("Undo", ["edit.undo edit.redo", "edit.undo edit.redo", "edit.undo edit.redo"])
     ("Alignment", ["sheet.alignTop sheet.alignMiddle sheet.alignBottom | para.alignLeft para.alignCenter para.alignRight | para.outdent para.indent | sheet.wrap sheet.merge sheet.turn", "para.alignLeft para.alignCenter para.alignRight | sheet.wrap sheet.merge", "para.alignLeft para.alignCenter para.alignRight"])
     ("Number", ["sheet.format | sheet.currency sheet.percent sheet.comma | sheet.fewerDecimals sheet.moreDecimals", "sheet.format | sheet.percent sheet.fewerDecimals sheet.moreDecimals", "sheet.format"])
     ("Font", ["format.font format.size format.growFont format.shrinkFont | format.bold format.italic format.underline format.strikethrough format.subscript format.superscript | format.textEffects format.highlight sheet.fill format.color sheet.borders | format.changeCase format.clear", "format.font format.size format.growFont format.shrinkFont | format.bold format.italic format.underline format.strikethrough | format.highlight format.color format.clear", "format.font format.size | format.bold format.italic format.underline | format.highlight format.color"])
@@ -73,7 +78,7 @@ fn short(id: str, label: str) -> str {
         "review.deleteComment" => "Delete", "review.commentsPane" => "Show all", "review.newComment" => "New comment", "review.changes" => "List changes", "fields.next" => "Next field"
         "references.updateToc" => "Update", "references.updateIndex" => "Update", "references.addText" => "Add heading", "references.removeToc" => "Remove", "references.nextFootnote" => "Next note"
         "view.navigationPane" => "Navigation", "view.zoom100" => "100%", "view.multiplePages" => "Several pages", "view.darkMode" => "Dark mode", "view.focus" => "Focus", "view.typewriter" => "Typewriter", "view.switchWindows" => "Switch", "table.look" => "Parts"
-        "edit.formatPainter" => "Copy look", "table.insertRowAbove" => "Row above", "table.insertRowBelow" => "Row below", "insert.onlinePicture" => "From the web", "insert.screenshot" => "Screen"
+        "review.editor" => "Editor", "select.all" => "Select all", "edit.formatPainter" => "Copy look", "table.insertRowAbove" => "Row above", "table.insertRowBelow" => "Row below", "insert.onlinePicture" => "From the web", "insert.screenshot" => "Screen"
         "insert.icon" => "Icon", "insert.wordArt" => "Lettering", "references.updateFigures" => "Update figures", "references.updateAuthorities" => "Update", "review.trackingOptions" => "Your name"
         "sheet.recalculate" => "Update", "sheet.deleteNote" => "Delete note", "sheet.totals" => "Sum", "sheet.function" => "Function", "sheet.highlight" => "Highlight", "sheet.table" => "Table", "sheet.name" => "Name cells", "sheet.sortUp" => "A to Z", "sheet.sortDown" => "Z to A", "sheet.freeze" => "Freeze", "sheet.limit" => "Validation", "sheet.split" => "Split text", "sheet.clearFilter" => "Show all", "sheet.new" => "New", "sheet.rename" => "Rename", "sheet.duplicate" => "Copy", "sheet.delete" => "Delete", "sheet.moveLeft" => "Left", "sheet.moveRight" => "Right", "sheet.deleteFigure" => "Delete"
         "insert.closeHeader" => "Close", "layout.differentFirstPage" => "Other first page", "layout.orientation" => "Orientation", "picture.removeBackground" => "Clear background", "references.toc" => "Contents"
@@ -167,16 +172,17 @@ pub fn State.parts(s: State, mut v: ui.View<Msg>, room: f32) -> Vec<Part> {
     let from: Vec<u64> = []
     let sum: f32 = 0.0
     let tall = s.tall()
-    let tile = if tall { TALL_TILE } else { TILE }
+    // Smaller samples of styles leave a smaller window room for commands.
+    let tile = if tall { if room > 1400.0 { TALL_TILE } else { 112.0 } } else { TILE }
     // The big bar has the arrow under a group.
-    let arrow = if tall { 4.0 } else { ARROW_W }
+    let arrow = if tall { TILE_ARROW + 6.0 } else { ARROW_W }
     let read = s.mode() is .Read
     let outline = s.mode() is .Outline
     for i in 0..s.bar.plan.len() {
         let g: view Group = s.bar.plan[i]
         if g.tab != s.tab || (g.tab == "View" && ((g.name == "Reading" && !read) || (g.name == "Outline" && !outline))) { continue }
         let step: u32 = if g.rank == 0u32 { 3u32 } else { 0u32 }
-        let p = if g.name == "Styles" { Part { name: g.name.clone(), x: 0.0, w: 2.0 * tile + arrow, tools: [], more: true } } else { s.fit_part(mut v, g, step) }
+        let p = if g.name == "Styles" { Part { name: g.name.clone(), x: 0.0, w: (if tall { 3.0 } else { 2.0 }) * tile + arrow, tools: [], more: true } } else { s.fit_part(mut v, g, step) }
         sum += p.w + GAPS
         out.push(move p)
         tight.push(step)
@@ -186,14 +192,18 @@ pub fn State.parts(s: State, mut v: ui.View<Msg>, room: f32) -> Vec<Part> {
     // Small buttons lose their names first. Then the least important groups fold into one button, the
     // others put their small buttons into their lists, and at last whatever still can folds.
     for step in [(9u32, 1u32), (4u32, 3u32), (9u32, 2u32), (9u32, 3u32)] {
-        if tall && step.1 == 1u32 { continue }
+        // In the big bar only the two rows of icons move closer together.
+        if tall && step.1 == 1u32 { for i in 0..out.len() { if sum > room && tight[i] == 0u32 && s.tall_rows(s.bar.plan[from[i]]) is .Some(_) { let p = s.fit_part(mut v, s.bar.plan[from[i]], 1u32); tight[i] = 1u32; sum += p.w - out[i].w; out[i] = move p } }; continue }
+        if tall && step.0 == 4u32 { for i in 0..out.len() { if out[i].name == "Styles" && sum > room { out[i].w -= tile; sum -= tile } } }
         // One style is enough before a group goes that is used all the time.
         if step.0 == 9u32 && step.1 == 3u32 && sum > room { for i in 0..out.len() { if out[i].name == "Styles" { out[i].w -= tile; sum -= tile } } }
         for rank in 1..step.0 + 1u32 {
             for k in 0..out.len() {
                 let i = out.len() - 1u64 - k
                 let g: view Group = s.bar.plan[from[i]]
-                if sum <= room || g.rank != rank || tight[i] >= step.1 || g.name == "Styles" || (step.1 == 3u32 && out[i].tools.len() == 1u64 && !out[i].more) { continue }
+                if sum <= room || g.rank != rank || tight[i] >= step.1 || g.name == "Styles" || (step.1 == 3u32 && out[i].tools.len() == 1u64 && !out[i].more && !(tall && g.rank == 1u32)) { continue }
+                // What is least needed has another place, and goes.
+                if tall && g.rank == 1u32 { sum -= out[i].w + GAPS; out[i] = Part { name: g.name.clone(), x: 0.0, w: 0.0 - GAPS, tools: [], more: false }; tight[i] = 3u32; continue }
                 let p = s.fit_part(mut v, g, step.1)
                 if p.w < out[i].w || step.1 < 3u32 { tight[i] = step.1; sum += p.w - out[i].w; out[i] = move p }
             }
@@ -205,22 +215,28 @@ pub fn State.parts(s: State, mut v: ui.View<Msg>, room: f32) -> Vec<Part> {
         if out[i].name == "Styles" {
             // The looks of paragraphs take whatever room is left. The one in use is always there.
             let all = s.ready_styles()
-            let n = std.num.clamp((out[i].w - arrow + room - sum) / tile, 1.0, 9.0).to_u64()
+            let n = std.num.clamp((out[i].w - arrow + room - sum) / tile, 1.0, if tall { 6.0 } else { 9.0 }).to_u64()
             let n = std.num.max(std.num.min(n, all.len()), 1u64)
             let now = s.e.d.para_style(s.e.d.paras[s.e.caret.para].props).to_u64()
             for k in n..all.len() { if all[k] == now { all[n - 1u64] = now; break } }
-            out[i].w = n.to_f32() * tile - 4.0 + (if tall { 0.0 } else { ARROW_W })
-            for k in 0..std.num.min(n, all.len()) { out[i].tools.push(Knob { ix: all[k], look: .Style, x: k.to_f32() * tile, y: if tall { 4.0 } else { 0.0 }, w: tile - 4.0, h: if tall { DEEP - 8.0 } else { TOOL } }) }
+            out[i].w = n.to_f32() * tile - (if tall { 0.0 } else { 4.0 }) + (if tall { TILE_ARROW } else { ARROW_W })
+            for k in 0..std.num.min(n, all.len()) { out[i].tools.push(Knob { ix: all[k], look: .Style, x: k.to_f32() * tile + (if tall { 5.0 } else { 0.0 }), y: if tall { TILE_TOP + 5.0 } else { 0.0 }, w: tile - (if tall { 8.0 } else { 4.0 }), h: if tall { TILE_H - 10.0 } else { TOOL } }) }
         }
         x += out[i].w + GAPS
     }
     out
 }
 
-pub const BAR: f32 = 110.0
-pub fn State.bar_height(s: State) -> f32 { if s.bar.thin { TOP + TABS + 3.0 } else if s.tall() { TOP + TABS + INTO + DEEP + 23.0 } else { BAR } }
+/// How tall the card of commands is.
+fn State.card_high(s: State) -> f32 { if s.tall() { 109.0 } else { 38.0 } }
 
-priv const GAPS: f32 = 13.0
+/// How much of a window so wide the commands have.
+pub fn bar_room(room: f32) -> f32 { room - INSET * 2.0 - FOLD }
+
+pub const BAR: f32 = 137.0
+pub fn State.bar_height(s: State) -> f32 { if s.bar.thin { TOP + TABS } else { TOP + TABS + s.card_high() + 7.0 } }
+
+pub const GAPS: f32 = 17.0
 priv const TILE: f32 = 90.0
 
 /// Paragraph styles worth a tile: those in use by name, usual ones first.
@@ -263,6 +279,13 @@ pub fn State.keep_tab(mut s: State) -> bool {
     s.tab != was
 }
 
+/// Whether there is anything to take back or do again.
+fn State.can(s: State, id: str) -> bool {
+    let ahead = id == "edit.redo"
+    if id != "edit.undo" && !ahead || s.swapped is .Some(_) { return true }
+    if s.cells.on { if ahead { s.cells.e.c.can_redo() is .Some(_) } else { s.cells.e.c.can_undo() is .Some(_) } } else if ahead { !s.e.redo.is_empty() } else { !s.e.undo.is_empty() }
+}
+
 pub fn State.tabs(s: State) -> Vec<str> {
     if s.cells.on { return ["Home", "Insert", "Layout", "Formulas", "Data", "View"] }
     let tabs: Vec<str> = if s.kind() == 2u32 { ["Home", "Insert", "Slides", "Show", "Draw", "Review", "View"] } else { ["Home", "Insert", "Layout", "Design", "References", "Review", "View", "Draw", "Mailings"] }
@@ -283,7 +306,6 @@ pub fn ribbon(s: State, mut v: ui.View<Msg>, tall: f32) {
     let sheet = v.style(s.sheet_look())
     let g = v.open_stack("glass", ui.Box { w: .Fill, h: .Fill })
     let b = v.open_stack("b", ui.Box { style: sheet, ..ui.Box.fill() })
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, tall - 1.0, room, 1.0), fill: s.hair() })
     v.end(move b)
     v.end(move g)
     let above = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -298,19 +320,28 @@ pub fn ribbon(s: State, mut v: ui.View<Msg>, tall: f32) {
         corner_row(s, mut v, room)
         v.end(move g)
         if tall > TOP + TABS + 12.0 {
+            let both = v.open_stack("commands", ui.Box { h: .Fill })
+            // A white card that seems to lie just above the window.
+            let paper = v.style(ui.Style { radius: 7.0, bg: .Some(s.surface()), shadow_blur: 5.0, shadow_dy: 1.0, shadow_alpha: if s.dark { 0.3 } else { 0.16 } })
+            let under = at(mut v, "paper", CARD_X, 0.0)
+            let sheet = v.open_stack("b", ui.Box { style: paper, ..ui.Box.fixed(room - CARD_X * 2.0, s.card_high()) })
+            v.end(move sheet)
+            v.end(move under)
+            s.icon_button(mut v, "=fold", s.icon("=down"), room - CARD_X - 32.0, s.card_high() - (if s.tall() { 31.0 } else { 32.0 }), 26.0, false, "Hide the commands (Ctrl+F1)", Msg.Thin)
             let card = v.style(ui.Style { clip_children: true })
-            let g = v.open_stack("holder", ui.Box { h: .Fill, pad: ui.Insets { left: INSET, top: 0.0, right: INSET, bottom: 1.0 } })
+            let g = v.open_stack("holder", ui.Box { h: .Fill, pad: ui.Insets { left: INSET - 8.0, top: 0.0, right: CARD_X + FOLD, bottom: 1.0 } })
             let b = v.open_stack("card", ui.Box { h: .Fill, style: card })
             let c = s.e.shared_look(3000u64)
             let p = s.e.d.resolve_at(s.e.caret.para)
             // Another tab's commands fade in and rise a little.
             let fresh = v.style(ui.Style { fade_enter: true, enter_dy: 7.0 })
-            let own = v.open_stack("of ${s.tab}", ui.Box { w: .Fill, h: .Fill, style: fresh })
-            let all = s.parts(mut v, room - INSET * 2.0)
+            let own = v.open_stack("of ${s.tab}", ui.Box { w: .Fill, h: .Fill, style: fresh, pad: ui.Insets { left: 8.0 } })
+            let all = s.parts(mut v, bar_room(room))
             for i in 0..all.len() { one_part(s, mut v, all[i], c, p, i + 1u64 == all.len()) }
             v.end(move own)
             v.end(move b)
             v.end(move g)
+            v.end(move both)
         }
     }
     v.end(move whole)
@@ -326,7 +357,7 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
     if ny >= BELOW {
         let from = views_from(room)
         for i in 0..VIEWS.len() { let a = from + i.to_f32() * 28.0; if nx >= a && nx < a + 26.0 { say = VIEWS[i].1.clone(); x = a; y = v.height() - FOOT - 31.0 } }
-    } else if ny >= 5.0 && ny < 36.0 {
+    } else if ny >= TAB_Y && ny < TAB_Y + 31.0 {
         if nx >= NAV_X && nx < NAV_X + NAV_SIZE { say = s.nav_hint(); x = NAV_X; y = TOP }
         let (from, each) = s.tab_room(room)
         for i in 0..s.row.order.len() {
@@ -341,10 +372,10 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
         if nx >= a && nx < a + 28.0 { say = "New"; x = a; y = TOP }
     } else if ny >= TOP && ny < TOP + TABS {
         let used = s.row_end(mut v)
-        for c in s.corners(room, used) { if nx >= c.x && nx < c.x + 26.0 { say = c.say.clone(); key = c.key.clone(); x = c.x; y = TOP + TABS + 2.0 } }
+        for c in s.corners(mut v, room, used) { if nx >= c.x && nx < c.x + c.w { say = c.say.clone(); key = c.key.clone(); x = c.x; y = TOP + TABS + 2.0 } }
     } else if ny > TOP + TABS && !s.bar.thin {
         let b = TOP + TABS + INTO
-        for p in s.parts(mut v, room - INSET * 2.0) {
+        for p in s.parts(mut v, bar_room(room)) {
             let rest = p.x + INSET + p.w - ARROW_W
             if !s.tall() && ny >= b && ny < b + TOOL && p.more && nx >= rest && nx < rest + ARROW_W { say = "More for ${p.name.lower()}"; x = rest; y = b + TOOL + 6.0 }
             for t in p.tools {
@@ -372,44 +403,43 @@ pub fn tip_box(s: State, mut v: ui.View<Msg>) {
     v.end(move g)
 }
 
+/// Room on each side of a tab's name.
+pub const TAB_PAD: f32 = 12.5
+pub const TAB_TEXT: f32 = 14.0
+
 priv fn tab_row(s: State, mut v: ui.View<Msg>) {
-    let x: f32 = INSET
-    // Before the buttons, as nothing painted after them shows. The mark behind the open tab slides to it.
-    let first = wide(mut v, "File", 13.0) + 28.0
-    let (from, across) = (x + first, 0.0f32)
-    let k = x + first
-    for t in s.tabs() { let w = wide(mut v, t, 13.0) + 20.0; if t == s.tab { from = k; across = w }; k += w + 2.0 }
+    let x: f32 = FIRST_TAB
+    // Before the buttons, as nothing painted after them shows. The line under the open tab slides to it.
+    let (from, across) = (x, 0.0f32)
+    let k = x + s.tab_wide(mut v, "File")
+    for t in s.tabs() { let w = s.tab_wide(mut v, t); if t == s.tab { from = k + TAB_PAD; across = w - TAB_PAD * 2.0 }; k += w }
     let ux = v.spring("line x", from, motion.SNAP)
     let uw = v.spring("line w", across, motion.SNAP)
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ux, 1.0, uw, 26.0), fill: s.tint(), radius: 9.0 })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ux, 31.0, uw, 2.4), fill: s.accent(), radius: 1.2 })
     // File opens a page of its own.
-    let w = wide(mut v, "File", 13.0) + 22.0
-    let st = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(s.skin.fill)), hover_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.16))), pressed_bg: .Some(rgb(blend(s.skin.fill, 0x000000u32, 0.3))) })
-    let g = at(mut v, "File", x, 1.0)
-    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
-    words(mut v, "File", 0.0, 0.0, w, 26.0, 13.0, rgb(s.skin.on_fill), FIRM, .Center)
-    v.end(move b)
-    v.on_click(.Page { part: "Home" })
-    v.describe(0u8, "File")
-    v.end(move g)
-    x += w + 6.0
-    for t in s.tabs() {
-        let on = t == s.tab
-        let own = !USUAL.contains(" $t ")
-        let w = wide(mut v, t, 13.0) + 20.0
-        let st = v.style(ui.Style { radius: 9.0, hover_bg: if on { .None } else { .Some(s.over()) }, pressed_bg: .Some(s.press()) })
-        let g = at(mut v, t, x, 1.0)
+    let all = s.tabs()
+    all.insert(0u64, "File") catch { _ => {} }
+    for t in all {
+        let (on, file) = (t == s.tab, t == "File")
+        let own = !file && !USUAL.contains(" $t ")
+        let w = s.tab_wide(mut v, t)
+        let st = v.style(ui.Style { radius: 4.0, hover_bg: if on { .None } else { .Some(s.over()) }, pressed_bg: .Some(s.press()) })
+        let g = at(mut v, t, x, 5.0)
         let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
-        words(mut v, t, 0.0, 0.0, w, 26.0, 13.0, if on || own { s.accent() } else { s.ink() }, if on { STRONG } else { THIN }, .Center)
+        words(mut v, t, 0.0, 0.0, w, 26.0, TAB_TEXT, if own { s.accent() } else if on { s.ink() } else { s.film(s.skin.ink, 0.86) }, if on { STRONG } else { THIN }, .Center)
         v.end(move b)
-        v.on_click(.Tab { name: t.clone() })
+        v.on_click(if file { Msg.Page { part: "Home" } } else { Msg.Tab { name: t.clone() } })
         v.describe(if on { 1u8 } else { 0u8 }, t)
         v.end(move g)
-        x += w + 2.0
+        x += w
     }
 }
 
+/// Open or not, a tab is as wide, so that none moves when another is chosen.
+pub fn State.tab_wide(s: State, mut v: ui.View<Msg>, t: str) -> f32 { std.f32.round(v.measure_text(t, ui.Font.sized(TAB_TEXT, STRONG))) + TAB_PAD * 2.0 }
+
 priv fn one_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: doc.ParaProps, last: bool) {
+    if p.w < 0.0 { return }
     if s.tall() { tall_part(s, mut v, p, c, q, last); return }
     let g = at(mut v, p.name, p.x, INTO)
     let b = v.open_stack("tools", ui.Box.fixed(p.w + GAPS, TOOL))
@@ -437,32 +467,32 @@ fn one_tool(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, c: doc.CharProps, q
     let drops = whole || s.drops(t.ix)
     let what = if whole { p.key() } else { "do:${x.id}" }
     let on = (!whole && is_on(x.id, c, q, s)) || (drops && s.bar.drop == what)
-    let ink = if on { s.accent() } else { s.ink() }
-    let st = if t.look is .Box { v.style(ui.Style { radius: 8.0, bg: .Some(s.well()), border_w: 1.0, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()) }) } else { s.press_style(mut v, on, 8.0) }
+    let ink = if s.can(x.id) || whole { s.ink() } else { s.film(s.skin.ink, 0.38) }
+    let st = if t.look is .Box { v.style(ui.Style { radius: 4.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(if on { s.accent() } else { s.film(s.skin.ink, 0.2) }), hover_bg: .Some(rgb(s.skin.over)) }) } else { s.ribbon_style(mut v, on) }
     let g = at(mut v, if whole { "whole" } else { x.id }, t.x, t.y)
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(t.w, t.h) })
     match t.look {
         .Line | .Whole if t.h > 40.0 => tall_face(s, mut v, p, t, ink, drops)
         .Line | .Whole => {
             s.glyph(mut v, s.icon(x.id), 6.0, (t.h - 18.0) / 2.0, 18.0, ink)
-            words(mut v, if whole { p.name.clone() } else { short(x.id, x.label) }, 29.0, 0.0, t.w - 30.0, t.h, 12.0, ink, THIN, .Left)
+            words(mut v, if whole { p.name.clone() } else { short(x.id, x.label) }, 29.0, 0.0, t.w - 30.0, t.h, if s.tall() { 12.5 } else { 12.0 }, ink, THIN, .Left)
             if drops { s.glyph(mut v, s.icon("=down"), t.w - 17.0, (t.h - 12.0) / 2.0, 12.0, s.quiet()) }
         }
         .Box => {
             let label = if s.cells.on { s.cells_now(x.id, x.fields[0u64]) ?? "" } else if x.id == "format.font" { if c.font == 0u32 { "Font" } else { s.e.d.fonts[c.font.to_u64()].clone() } } else if c.size % 2u32 == 0u32 { "${c.size / 2u32}" } else { "${c.size / 2u32}.5" }
-            words(mut v, label, 8.0, 0.0, t.w - 28.0, t.h, 12.5, s.ink(), THIN, .Left)
-            s.glyph(mut v, s.icon("=down"), t.w - 17.0, 8.0, 12.0, s.quiet())
+            words(mut v, label, 5.0, 0.0, t.w - 24.0, t.h, 13.0, s.ink(), THIN, .Left)
+            s.glyph(mut v, s.icon("=down"), t.w - 18.0, (t.h - 11.0) / 2.0, 11.0, s.ink())
         }
         _ => {
             let side = std.num.min(t.h - 2.0, 20.0)
             let left = if drops { 5.0 } else { (t.w - side) / 2.0 }
             if x.id == "format.color" || x.id == "format.highlight" || x.id == "para.shading" || x.id == "sheet.fill" {
                 // The strip under the icon is the color it gave last.
-                let color = s.bar.colors.lookup(x.id) ?? (if x.id == "format.highlight" || x.id == "sheet.fill" { 0xffe600u32 } else if x.id == "format.color" { 0xd0021bu32 } else { 0xb9c4d0u32 })
+                let color = s.bar.colors.lookup(x.id) ?? (if x.id == "format.highlight" || x.id == "sheet.fill" { 0xffe600u32 } else if x.id == "format.color" { 0xff0000u32 } else { 0xc9d5eeu32 })
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left + 1.5, t.h - 6.5, side - 3.0, 3.5), fill: rgb(color), radius: 1.0 })
-                s.glyph(mut v, s.icon(if x.id == "format.color" { "para.normal" } else { x.id }), left + 1.5, 2.0, side - 3.0, ink)
+                if x.id == "format.color" { words(mut v, "A", left, 0.0, side, t.h - 6.0, 15.0, ink, THIN, .Center) } else { s.glyph(mut v, s.icon(x.id), left + 1.5, 1.0, side - 3.0, ink) }
             } else { s.glyph(mut v, s.icon(x.id), left, (t.h - side) / 2.0, side, ink) }
-            if drops { s.glyph(mut v, s.icon("=down"), t.w - 13.0, (t.h - 10.0) / 2.0, 10.0, s.quiet()) }
+            if drops { s.glyph(mut v, s.icon("=down"), t.w - 13.0, (t.h - 10.0) / 2.0, 10.0, s.ink()) }
         }
     }
     v.end(move b)

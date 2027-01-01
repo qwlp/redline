@@ -5,11 +5,14 @@ namespace app
 /// also takes in. A button with ! is large; the others stand in columns of three, so what belongs
 /// together shares a column. In a window that is too narrow, groups of low rank fold into one
 /// button first; rank 0 is always folded.
-pub const PLAN: str = "Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.formatPainter|Home/Clipboard Home/Undo
+pub const PLAN: str = "Home|Undo|10|edit.undo edit.redo|
+Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.formatPainter|Home/Clipboard
 Home|Font|8||Home/Font
 Home|Paragraph|7||Home/Paragraph
 Home|Styles|9||Home/Styles
-Home|Editing|2|edit.find! edit.jump! edit.replace edit.goto select.all|Home/Editing
+Home|Editing|2|edit.find edit.replace select.all|Home/Editing
+Home|Voice|1|review.readAloud!|
+Home|Proofing|1|review.editor!|
 Insert|Pages|3|insert.pageBreak! insert.blankPage insert.coverPage|Insert/Pages
 Insert|Table|9|insert.table!|Insert/Tables
 Insert|Pictures|8|insert.picture! insert.shape! insert.chart! insert.onlinePicture insert.icon insert.smartArt|Insert/Illustrations
@@ -82,7 +85,8 @@ Header & footer|Insert|6|insert.pageNumber! insert.picture! insert.dateTime inse
 Header & footer|Place|5|hf.position insert.removeHeader insert.removeFooter|"
 
 /// The same for spreadsheets.
-pub const SHEET_PLAN: str = "Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.formatPainter|Home/Clipboard
+pub const SHEET_PLAN: str = "Home|Undo|10|edit.undo edit.redo|
+Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.formatPainter|Home/Clipboard
 Home|Font|9||Home/Font
 Home|Alignment|8||Home/Alignment
 Home|Number|8||Home/Number
@@ -109,11 +113,12 @@ View|Versions|6|file.timeline!|
 View|Window|5|view.darkMode! view.focus view.fullScreenView|View/Window"
 
 /// The same for presentations. What is chosen on a slide has the tabs it has in a document.
-priv const DECK_PLAN: str = "Home|Slides|8|slide.new! slide.layout slide.duplicate slide.delete|Slides/Slides
-Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.formatPainter|Home/Clipboard Home/Undo
+priv const DECK_PLAN: str = "Home|Undo|10|edit.undo edit.redo|
+Home|Slides|8|slide.new! slide.layout slide.duplicate slide.delete|Slides/Slides
+Home|Clipboard|6|edit.paste! edit.cut edit.copy edit.formatPainter|Home/Clipboard
 Home|Font|9||Home/Font
 Home|Paragraph|7||Home/Paragraph
-Home|Editing|2|edit.find! edit.replace select.all select.objects|Home/Editing
+Home|Editing|2|edit.find edit.replace select.all|Home/Editing
 Insert|Slide|8|slide.new!|
 Insert|Table|9|insert.table!|Insert/Tables
 Insert|Pictures|8|insert.picture! insert.shape! insert.chart! insert.onlinePicture insert.icon insert.smartArt|Insert/Illustrations

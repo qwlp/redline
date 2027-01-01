@@ -499,7 +499,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             let now = s.prefs.busy
             if now - std.num.min(s.bar.folded, now) < 400000000u64 {
                 // The second press of two: the other bar, and it shows.
-                s.wishes.push(("bar", if s.tall() { "" } else { "big" }))
+                s.wishes.push(("bar", if s.tall() { "slim" } else { "" }))
                 s.bar.thin = false
                 s.bar.folded = 0u64
             } else { s.bar.thin = !s.bar.thin; s.bar.folded = now }
@@ -601,6 +601,13 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
 priv fn take_line(mut s: State, ix: u64, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
     let all = s.lines()
     if ix >= all.len() || all[ix].id.is_empty() { return }
+    if s.bar.drop == "mode" {
+        s.bar.drop = ""
+        if (s.mode() is .Read) != (ix == 2u64) { start_command(mut s, "view.readMode", host, mut cmds) }
+        if ix < 2u64 && s.e.d.track != (ix == 1u64) { start_command(mut s, "review.trackChanges", host, mut cmds) }
+        cmds.focus(pages_id())
+        return
+    }
     let x: view Line = all[ix]
     if x.set.is_empty() {
         let id = x.id.clone()

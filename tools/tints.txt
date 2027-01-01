@@ -1,0 +1,110 @@
+# The parts of an icon that have a color: icon and size, color, and the numbers of its closed lines in
+# the order the file has them. A number with + is filled in under the lines instead, and d: is a shape of its own. A second line
+# for an icon is a second color, painted first; none leaves the parts out. app/look.blood has the
+# shades. Our own icons have a color for the soft part, unless it is the usual one.
+font_increase_20 blue 0
+font_decrease_20 blue 0
+text_subscript_20 blue 1
+text_superscript_20 blue 0
+text_bullet_list_ltr_20 blue 0 5 4
+text_number_list_ltr_20 blue 0 1 3
+text_bullet_list_tree_20 blue 0 5 4
+task_list_ltr_20 blue 0 4 5
+task_list_ltr_24 blue 0 4 5
+text_indent_decrease_ltr_20 blue 1
+text_indent_increase_ltr_20 blue 3
+text_paragraph_direction_right_20 blue 2
+text_paragraph_direction_left_20 blue 2
+text_line_spacing_20 blue 0 4
+paint_bucket_24 blue +2
+text_effects_20 blue +2
+text_effects_24 blue +2
+mic_20 blue +1
+mic_28 blue +1
+speaker_2_20 blue 2 3
+speaker_2_28 blue 2 3
+image_20 blue +4
+image_28 blue +2
+shapes_20 blue 1 2
+shapes_28 blue +2
+document_add_20 blue 2 3
+document_add_28 blue 2 3
+folder_open_20 yellow +1 +2
+folder_open_28 yellow +1 +2
+document_page_break_24 blue 0 1 2 3 4
+document_one_page_sparkle_28 blue 3 4
+data_bar_vertical_28 blue +3 +4 +5
+data_bar_vertical_24 blue +3 +4 +5
+data_bar_horizontal_24 blue +3 +4 +5
+link_28 blue 2
+comment_add_28 blue 0 1
+comment_add_20 blue 0 1
+document_header_28 blue +2
+document_footer_24 blue +0
+document_page_number_24 blue +2
+textbox_28 blue +2 +3 +4
+math_formula_32 blue 1
+data_pie_32 blue +1
+table_edit_28 blue 7
+flowchart_32 blue +1 +2 +3
+organization_28 blue +1 +2 +3
+cube_28 blue +2
+eraser_24 purple +1
+pen_28 blue +1
+edit_28 orange +1
+ink_stroke_24 blue 0
+orientation_24 blue 6
+text_wrap_24 blue 1
+document_endnote_24 blue 2 3 4 5
+text_quote_28 blue 0 1 2 3
+library_28 blue +3 +5 +7
+image_alt_text_24 blue 0 1 2
+tag_28 yellow +1
+arrow_sync_24 blue 0
+mail_28 blue +1
+document_search_32 blue 2 3
+checkmark_starburst_28 blue +2
+wand_28 yellow +4 +5
+translate_28 blue 0 1 2
+note_edit_24 blue 2
+history_28 blue 1
+lock_closed_28 yellow +1
+window_28 blue +2
+design_ideas_28 orange +1 +2
+checkbox_checked_24 blue +2
+table_insert_row_28 blue +3 +4 +5
+table_insert_column_28 blue +3 +4 +5
+table_cells_merge_28 blue +4
+table_freeze_column_and_row_28 blue +2 +3 +4 +5
+resize_28 blue +3
+weather_sunny_28 yellow +1
+sparkle_28 blue 2 3
+text_sort_ascending_24 blue 0
+text_sort_descending_24 blue 3
+arrow_sort_28 blue 1
+note_28 yellow +1
+add_square_28 blue +2
+add_circle_28 blue +2
+slide_layout_24 blue +2 +3
+play_28 blue +1
+play_circle_28 blue +1
+cloud_checkmark_20 green 1 2
+clipboard_paste_28 orange 0 3
+clipboard_paste_28 cream d:M4.5,5H20V9H14Q11.5,9,11.5,11.5V24.5H6Q4.5,24.5,4.5,23Z
+clipboard_paste_20 orange 0 1
+clipboard_paste_20 cream d:M4,4H14V6.5H10.5Q9,6.5,9,8V17H5Q4,17,4,16Z
+paint_brush_20 amber +2
+paint_brush_28 amber +1
+text_clear_formatting_20 purple 3 5
+text_clear_formatting_20 none 4
+highlight_20 yellow +2
+highlight_24 yellow +2
+text_replace_20 blue 0 1 4
+text_replace_20 purple 2 3
+edit_line_horizontal_3_28 blue 0 1 2 3 4 5
+edit_line_horizontal_3_20 blue 0 1 2 3 4 5
+*cut blue
+*outdent blue
+*indent blue
+*special blue
+*logo red

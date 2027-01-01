@@ -50,4 +50,4 @@ It builds Redline and installs it for you only, in `~/.local`. Run `blood test` 
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). `kit/ui` is Blood's window toolkit (MIT), the icons are from [Phosphor](https://phosphoricons.com) (MIT), and the Khmer word list comes from Unicode ([its licence](assets/khmer-words-license.txt)). The English one is from [SCOWL](https://wordlist.aspell.net) ([its licence](assets/english-words-license.txt)). `redline licenses` prints them all.
+MIT, see [LICENSE](LICENSE). `kit/ui` is Blood's window toolkit (MIT), the icons are Microsoft's [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) and a few from [Phosphor](https://phosphoricons.com) (both MIT), and the Khmer word list comes from Unicode ([its licence](assets/khmer-words-license.txt)). The English one is from [SCOWL](https://wordlist.aspell.net) ([its licence](assets/english-words-license.txt)). `redline licenses` prints them all.

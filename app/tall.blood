@@ -2,20 +2,35 @@
 namespace app
 
 /// Height of a group's buttons, above its name.
-pub const DEEP: f32 = 70.0
-priv const THIRD: f32 = 23.0
-pub const TALL_TILE: f32 = 92.0
+pub const DEEP: f32 = 81.0
+priv const THIRD: f32 = 28.0
+/// How much of the bar lies between two paragraph styles, and the box around them.
+pub const TALL_TILE: f32 = 139.0
+pub const TILE_TOP: f32 = 7.0
+pub const TILE_H: f32 = 67.0
+pub const TILE_ARROW: f32 = 27.0
 
 /// Home's groups as two rows of icons; `|` leaves a small gap.
-priv const TALL_ROWS: [(str, str, str); 4] = [
+priv const TALL_ROWS: [(str, str, str); 5] = [
+    ("Undo", "edit.undo", "edit.redo")
     ("Alignment", "sheet.alignTop sheet.alignMiddle sheet.alignBottom | para.outdent para.indent | sheet.wrap", "para.alignLeft para.alignCenter para.alignRight | sheet.merge sheet.turn")
     ("Number", "sheet.format | sheet.customFormat", "sheet.currency sheet.percent sheet.comma | sheet.fewerDecimals sheet.moreDecimals")
-    ("Font", "format.font format.size format.growFont format.shrinkFont | format.changeCase format.clear", "format.bold format.italic format.underline format.strikethrough format.subscript format.superscript | format.textEffects format.highlight sheet.fill format.color sheet.borders")
-    ("Paragraph", "para.bullets para.numbering para.multilevel | para.outdent para.indent | para.sort view.marks", "para.alignLeft para.alignCenter para.alignRight para.justify | para.lineSpacing para.shading para.borders")
+    ("Font", "format.font format.size | format.growFont format.shrinkFont format.clear", "format.bold format.italic format.underline format.strikethrough format.subscript format.superscript format.changeCase format.highlight sheet.fill format.color sheet.borders")
+    ("Paragraph", "para.bullets para.numbering para.multilevel para.todo para.outdent para.indent para.ltr para.rtl view.marks", "para.alignLeft para.alignCenter para.alignRight para.justify para.lineSpacing para.indents para.borders para.shading")
 ]
 
 /// Whether the bar is the big one.
-pub fn State.tall(s: State) -> bool { s.prefs.get("bar") == "big" }
+pub fn State.tall(s: State) -> bool { s.prefs.get("bar") != "slim" }
+
+/// How wide the button of a command is in the two rows. Those with a list have its arrow beside them, some further off.
+priv fn State.tall_wide(s: State, i: u64, tight: bool) -> f32 {
+    let id: view str = s.commands[i].id
+    match id {
+        "format.font" => if tight { 118.0 } else { 139.0 }, "format.size" => if tight { 54.0 } else { 62.0 }
+        "para.bullets" | "para.numbering" | "format.highlight" | "para.borders" | "para.shading" if !tight && s.drops(i) => 52.0
+        _ => if s.drops(i) { 38.0 } else { 28.0 }
+    }
+}
 
 fn State.tall_rows(s: State, g: Group) -> Option<(str, str)> {
     if g.tab == "Home" { for r in TALL_ROWS { if r.0 == g.name { return .Some((r.1.clone(), r.2.clone())) } } }
@@ -37,7 +52,7 @@ priv fn halves(t: str) -> (str, str) {
 fn State.fit_tall(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
     let name = g.name.clone()
     let p = Part { name: name.clone(), x: 0.0, w: 0.0, tools: [], more: false, level }
-    let title = wide(mut v, name, 11.0) + 30.0
+    let title = wide(mut v, name, 11.0) + (if s.hidden_in(name, level).is_empty() { 4.0 } else { 30.0 })
     if level >= 3u32 {
         let shown = s.shown_in(g)
         let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" | "Alignment" => "para.alignLeft", "Number" => "sheet.format", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64].0 })
@@ -51,12 +66,12 @@ fn State.fit_tall(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
         for t in [r.0.clone(), r.1.clone()] {
             let x: f32 = 0.0
             for id in t.split(" ") {
-                if id == "|" { x += 7.0; continue }
+                if id == "|" { x += 3.0; continue }
                 let i = s.find_command(id) ?? continue
                 let field = id == "format.font" || id == "format.size"
-                let w: f32 = if id == "format.font" { 138.0 } else if id == "format.size" { 58.0 } else if s.drops(i) { 38.0 } else { 28.0 }
-                p.tools.push(Knob { ix: i, look: if field { .Box } else { .Bare }, x, y: 3.0 + line * 34.0, w })
-                x += w + 2.0
+                let w = s.tall_wide(i, level > 0u32)
+                p.tools.push(Knob { ix: i, look: if field { .Box } else { .Bare }, x, y: 10.0 + line * 31.0, w, h: 26.0 })
+                x += w + (if id == "format.font" { -1.0 } else { 2.0 })
             }
             p.w = std.num.max(p.w, x - 2.0)
             line += 1.0
@@ -69,7 +84,13 @@ fn State.fit_tall(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
         let c: view engine.Command = s.commands[t.0]
         let label = short(c.id, c.label)
         let drops = s.drops(t.0)
-        if t.1 && (match s.bar.art.lookup(c.id) { .Some(a) => a.1 != 0u32, .None => false }) {
+        if name == "Clipboard" && !t.1 {
+            // Everyone knows these three.
+            p.tools.push(Knob { ix: t.0, look: .Bare, x, y: y * THIRD, w: 28.0, h: 26.0 })
+            col = std.num.max(col, 28.0)
+            y += 1.0
+            if y >= 3.0 { x += col + 2.0; y = 0.0; col = 0.0 }
+        } else if t.1 && (match s.bar.art.lookup(c.id) { .Some(a) => a.1 != 0u32, .None => false }) {
             if y > 0.0 { x += col + 2.0; y = 0.0; col = 0.0 }
             let (a, b) = halves(label)
             let w = std.num.max(std.num.max(wide(mut v, a, 12.0), wide(mut v, b, 12.0) + (if drops && !b.is_empty() { 16.0 } else { 0.0 })) + 14.0, 50.0)
@@ -77,7 +98,7 @@ fn State.fit_tall(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
             x += w + 2.0
         } else {
             let w = wide(mut v, label, 12.0) + (if drops { 51.0 } else { 38.0 })
-            p.tools.push(Knob { ix: t.0, look: .Line, x, y: y * THIRD + 0.5, w, h: THIRD - 1.0 })
+            p.tools.push(Knob { ix: t.0, look: .Line, x, y: y * THIRD, w, h: 26.0 })
             col = std.num.max(col, w)
             y += 1.0
             if y >= 3.0 { x += col + 2.0; y = 0.0; col = 0.0 }
@@ -90,18 +111,32 @@ fn State.fit_tall(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
 
 fn tall_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: doc.ParaProps, last: bool) {
     let g = at(mut v, p.name, p.x, INTO)
-    let b = v.open_stack("tools", ui.Box.fixed(p.w + 13.0, DEEP + 16.0))
-    if !last { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w + 6.0, 3.0, 1.0, DEEP + 8.0), fill: s.hair() }) }
-    if !p.more && p.level < 3u32 { words(mut v, p.name, 0.0, DEEP + 0.5, p.w, 15.0, 11.0, s.quiet(), THIN, .Center) }
+    let b = v.open_stack("tools", ui.Box.fixed(p.w + GAPS, DEEP + 20.0))
+    if !last { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w + 8.0, -1.0, 1.0, DEEP + 19.0), fill: s.film(s.skin.ink, 0.24) }) }
+    // The name is under the buttons, and in the corner what opens everything else the group has.
+    words(mut v, p.name, -6.0, DEEP + 1.5, p.w + 12.0 - (if p.more && p.w < 70.0 { 12.0 } else { 0.0 }), 16.0, 11.0, s.quiet(), THIN, .Center)
+    if p.name == "Styles" {
+        let look = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(s.film(s.skin.ink, 0.18)) })
+        let f = at(mut v, "frame", 0.0, TILE_TOP)
+        let k = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(p.w, TILE_H) })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w - TILE_ARROW, 1.0, 1.0, TILE_H - 2.0), fill: s.film(s.skin.ink, 0.18) })
+        v.end(move k)
+        v.end(move f)
+        let st = s.plain_button(mut v)
+        let h = at(mut v, "all", p.w - TILE_ARROW + 1.0, TILE_TOP + 1.0)
+        let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(TILE_ARROW - 2.0, TILE_H - 2.0) })
+        s.glyph(mut v, s.icon("=down"), (TILE_ARROW - 14.0) / 2.0, (TILE_H - 14.0) / 2.0, 12.0, s.ink())
+        v.end(move k)
+        v.on_click(.Drop { what: p.key() })
+        v.describe(0u8, "More styles")
+        v.end(move h)
+    }
     for t in p.tools { one_tool(s, mut v, p, t, c, q) }
-    if p.more {
-        // The name opens everything else the group has.
-        let st = s.press_style(mut v, s.bar.drop == p.key(), 6.0)
-        let w = wide(mut v, p.name, 11.0)
-        let h = at(mut v, "more", (p.w - w - 24.0) / 2.0, DEEP + 0.5)
-        let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w + 24.0, 15.0) })
-        words(mut v, p.name, 5.0, 0.0, w + 4.0, 15.0, 11.0, s.quiet(), THIN, .Left)
-        s.glyph(mut v, s.icon("=down"), w + 9.0, 2.0, 11.0, s.quiet())
+    if p.more && p.level < 3u32 {
+        let st = s.plain_button(mut v)
+        let h = at(mut v, "more", p.w - 15.0, DEEP + 0.5)
+        let k = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(18.0, 17.0) })
+        s.glyph(mut v, s.icon("=launch"), 3.0, 2.5, 12.0, s.quiet())
         v.end(move k)
         v.on_click(.Drop { what: p.key() })
         v.describe(0u8, "More for ${p.name.lower()}")
@@ -114,28 +149,38 @@ fn tall_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: doc.Pa
 /// What is on a large button: its icon with the name below.
 fn tall_face(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, ink: ui.Color, drops: bool) {
     let x: view engine.Command = s.commands[t.ix]
-    s.glyph(mut v, s.icon_large(x.id), (t.w - 26.0) / 2.0, 5.0, 26.0, ink)
-    let (a, d) = halves(if t.look is .Whole { p.name.clone() } else { short(x.id, x.label) })
-    words(mut v, a, 0.0, 34.0, t.w, 16.0, 12.0, ink, THIN, .Center)
-    if d.is_empty() { if drops { s.glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 52.0, 12.0, s.quiet()) }; return }
-    words(mut v, d, 0.0, 49.0, if drops { t.w - 14.0 } else { t.w }, 16.0, 12.0, ink, THIN, .Center)
-    if drops { let w = wide(mut v, d, 12.0); s.glyph(mut v, s.icon("=down"), (t.w - 14.0 + w) / 2.0 + 2.0, 52.0, 12.0, s.quiet()) }
+    s.glyph(mut v, s.icon_large(x.id), (t.w - 26.0) / 2.0, 7.0, 26.0, ink)
+    // A folded group has its name below it already.
+    if t.look is .Whole { s.glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 48.0, 12.0, s.quiet()); return }
+    let (a, d) = halves(short(x.id, x.label))
+    words(mut v, a, 0.0, 45.0, t.w, 17.0, 12.5, ink, THIN, .Center)
+    if d.is_empty() { if drops { s.glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 65.0, 12.0, s.quiet()) }; return }
+    words(mut v, d, 0.0, 61.0, if drops { t.w - 14.0 } else { t.w }, 17.0, 12.5, ink, THIN, .Center)
+    if drops { let w = wide(mut v, d, 12.5); s.glyph(mut v, s.icon("=down"), (t.w - 14.0 + w) / 2.0 + 2.0, 64.0, 12.0, s.quiet()) }
 }
 
 /// A paragraph style with a sample of how it looks.
 fn tall_style(s: State, mut v: ui.View<Msg>, t: Knob) {
     let y: view doc.Style = s.e.d.styles[t.ix]
     let on = s.e.d.para_style(s.e.d.paras[s.e.caret.para].props) == t.ix.to_u32()
-    let st = v.style(ui.Style { radius: 10.0, bg: .Some(if on { s.tint() } else { s.card() }), border_w: if on { 1.5 } else { 1.0 }, border: .Some(if on { s.accent() } else { s.hair() }), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
+    let st = v.style(ui.Style { radius: 4.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.film(s.skin.ink, if on { 0.62 } else { 0.18 })), hover_bg: .Some(rgb(s.skin.over)), pressed_bg: .Some(rgb(s.skin.press)) })
     let g = v.open_stack_at("style", t.ix, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: t.x, top: t.y } })
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(t.w, t.h) })
+    // Its name written the way it looks, with its font and size below.
     let c = s.e.d.resolve_chars(0u32, doc.ParaProps { style: t.ix.to_u32(), ..doc.ParaProps {} })
-    let size = std.num.clamp(c.size.to_f32() / 2.0 * 1.05, 11.0, 21.0)
     let ink = if c.color & doc.COLOR_SET != 0u32 { rgb(readable(c.color & 0xffffffu32, s.skin.surface, 5.5)) } else { s.ink() }
-    words(mut v, "AaBbCc", 8.0, 3.0, t.w - 10.0, 34.0, size, ink, (SLOT_BASE + s.e.faces.slot(c)).to_u8(), .Left)
-    words(mut v, first_large(y.name), 8.0, t.h - 20.0, t.w - 12.0, 16.0, 11.0, s.quiet(), THIN, .Left)
+    let face = (SLOT_BASE + s.e.faces.slot(c)).to_u8()
+    let name = first_large(y.name)
+    let size = std.num.clamp(c.size.to_f32() / 2.0 * 1.35, 15.0, 23.0)
+    let size = std.num.clamp(size * (t.w - 12.0) / std.num.max(v.measure_text(name, ui.Font.sized(size, face)), 1.0), 10.5, size)
+    words(mut v, name, 3.0, 5.0, t.w - 6.0, 30.0, size, ink, face, .Center)
+    let font = if c.font == 0u32 { "" } else { "${s.e.d.fonts[c.font.to_u64()]}, " }
+    words(mut v, shortened(mut v, "$font${c.size / 2u32}${if c.size % 2u32 == 1u32 { ".5" } else { "" }}", 11.0, t.w - 8.0), 3.0, 34.0, t.w - 6.0, 16.0, 11.0, s.ink(), THIN, .Center)
     v.end(move b)
     v.on_click(.Run { id: "styles.apply", name: "name", value: y.name.clone() })
     v.describe(if on { 1u8 } else { 0u8 }, "Style ${y.name}")
     v.end(move g)
 }
+
+/// A button without a rim, in the corner of a group.
+fn State.plain_button(s: State, mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { radius: 4.0, hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) }) }

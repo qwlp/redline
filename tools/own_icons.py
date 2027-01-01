@@ -1,4 +1,4 @@
-"""Icons a word processor needs that Phosphor doesn't have, drawn for this project on the same grid
+"""Icons a word processor needs that the icon sets don't have, drawn for this project on the same grid
 of 256 with the same line: 16 wide, or 12 for the large ones. Each gives its lines and the soft
 shape behind them, as SVG paths."""
 import math
@@ -34,7 +34,43 @@ class Pen:
         m = (x1 + x2) / 2; k = (low - top) * .64; f = .64 * (m - x1)
         return self.path((x1, low), (m, top), (x2, low)).line(m - f, top + k, m + f, top + k)
 
+def logo(p):
+    """The app's own mark, as in assets/redline.svg: a drop with a W cut out of it."""
+    w = Pen(24).path((80, 131), (104, 205), (128, 148), (152, 205), (176, 131))
+    p.b.append('M128 7C111 46 39 106 39 163C39 212 78 249 128 249S217 212 217 163C217 106 145 46 128 7Z')
+    p.d.extend(w.d)
+    return p
+
+def thick(p, w): p.w = w; return p
+
+def ring(p, x, y, r):
+    k = p.w / 2
+    p.d.append(p.round(x - r - k, y - r - k, 2 * (r + k), 2 * (r + k), r + k) + p.round(x - r + k, y - r + k, 2 * (r - k), 2 * (r - k), r - k, 0))
+    return p
+
+def colored(p, *points):
+    """Lines in the color of the icon."""
+    p.b.extend(Pen(p.w + 2).path(*points).d)
+    return p
+
+def cut(p):
+    p.path((76, 30), (160, 172)).path((180, 30), (96, 172))
+    q = ring(ring(Pen(p.w + 1), 78, 196, 28), 178, 196, 28)
+    p.b.extend(q.d)
+    return p
+
 I = {
+    'launch': lambda p: p.path((56, 168), (56, 56), (168, 56)).line(112, 112, 200, 200).path((200, 128), (200, 200), (128, 200)),
+    'logo': logo,
+    'down': lambda p: thick(p, 22).path((60, 98), (128, 166), (196, 98)),
+    'cut': cut,
+    'struck': lambda p: ring(ring(p, 82, 160, 32), 174, 160, 32).line(114, 126, 114, 194).line(142, 70, 142, 194).line(26, 138, 230, 138),
+    'borders': lambda p: [p.box(38, 38, 180, 180, 22)] + [p.dot(*q, 7) for k in range(72, 200, 28) for q in {(k, 128), (128, k)}],
+    'outdent': lambda p: colored(p.lines((28, 136, 68), (28, 108, 128), (28, 136, 188)), (228, 84), (176, 128), (228, 172)),
+    'indent': lambda p: colored(p.lines((120, 228, 68), (148, 228, 128), (120, 228, 188)), (28, 84), (80, 128), (28, 172)),
+    'copy': lambda p: p.box(88, 28, 124, 156, 18).path((56, 60), (48, 72), (48, 212), (60, 226), (168, 226)),
+    'special': lambda p: colored(p.lines((60, 228, 60), (124, 228, 128), (124, 228, 196)), (28, 108), (72, 152), (28, 196)),
+    'pilcrow': lambda p: p.path(*[(108 - 46 * math.sin(math.pi * i / 12), 90 - 46 * math.cos(math.pi * i / 12)) for i in range(13)], (136, 136)).path((136, 212), (136, 44)).path((172, 212), (172, 44)).line(108, 44, 196, 44),
     'line-spacing': lambda p: p.line(56, 48, 56, 208).tip(56, 48, 'u').tip(56, 208, 'd').lines((120, 224, 64), (120, 224, 128), (120, 224, 192)),
     'space-before': lambda p: p.line(128, 32, 128, 88).tip(128, 88, 'd').lines((40, 216, 128), (40, 216, 168), (40, 168, 208)),
     'space-after': lambda p: p.line(128, 224, 128, 168).tip(128, 168, 'u').lines((40, 216, 48), (40, 216, 88), (40, 168, 128)),

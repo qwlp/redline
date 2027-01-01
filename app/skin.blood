@@ -17,7 +17,8 @@ pub struct Skin {
 }
 
 /// Name, whether it is dark, the bars, the text and the accent.
-pub const THEMES: [(str, bool, u32, u32, u32); 12] = [
+pub const THEMES: [(str, bool, u32, u32, u32); 14] = [
+    ("Office", false, 0xf5f5f5u32, 0x242424u32, 0x185abdu32), ("Office dark", true, 0x1f1f1fu32, 0xececf0u32, 0x3f86e8u32)
     ("Redline", false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32), ("Paper", false, 0xf3ecdfu32, 0x3a3128u32, 0x9a4a1fu32), ("Meadow", false, 0xecf2eau32, 0x22302au32, 0x24703fu32)
     ("Harbor", false, 0xeaf0f6u32, 0x1f2a37u32, 0x1c5ea6u32), ("Lilac", false, 0xf1edf7u32, 0x2c2438u32, 0x6a3da3u32), ("High contrast", false, 0xffffffu32, 0x000000u32, 0x0000b8u32)
     ("Redline dark", true, 0x1d1c1fu32, 0xe9e7ecu32, 0xe0435au32), ("Midnight", true, 0x121622u32, 0xdfe5f2u32, 0x6f9dffu32), ("Forest", true, 0x141c18u32, 0xdfe8e2u32, 0x5cc489u32)
@@ -100,12 +101,12 @@ pub fn read_desktop(t: str) -> Option<Skin> {
 /// The theme the settings ask for.
 pub fn State.wanted_skin(s: State) -> Skin {
     let name = s.prefs.get("theme")
-    let usual = if s.prefs.get("dark") == "yes" { "Redline dark" } else { "Redline" }
+    let usual = if s.prefs.get("dark") == "yes" { "Office dark" } else { "Office" }
     let accent = hex_of(s.prefs.get("accent"))
     if name == "desktop" && s.desktop is .Some(k) { return if accent is .Some(a) { skin_of(k.dark, k.chrome, k.ink, a) } else { k } }
     for t in THEMES { if t.0 == name { return skin_of(t.1, t.2, t.3, accent ?? t.4) } }
     for t in THEMES { if t.0 == usual { return skin_of(t.1, t.2, t.3, accent ?? t.4) } }
-    skin_of(false, 0xf3f2f4u32, 0x26252au32, 0xb0122bu32)
+    skin_of(false, 0xf5f5f5u32, 0x242424u32, 0x185abdu32)
 }
 
 /// Turns to the theme asked for, at once or over a moment.
@@ -132,9 +133,9 @@ pub fn State.fade_skin(mut s: State, now: u64) {
 
 /// A theme's opposite: the last light one used from a dark one, and the other way round.
 pub fn State.flip_theme(mut s: State) {
-    let now = if s.prefs.get("theme").is_empty() { if s.dark { "Redline dark" } else { "Redline" } } else { s.prefs.get("theme") }
+    let now = if s.prefs.get("theme").is_empty() { if s.dark { "Office dark" } else { "Office" } } else { s.prefs.get("theme") }
     let other = s.prefs.get(if s.dark { "light theme" } else { "dark theme" })
-    if other.is_empty() { other = if s.dark { "Redline" } else { "Redline dark" } }
+    if other.is_empty() { other = if s.dark { "Office" } else { "Office dark" } }
     s.wishes.push((if s.dark { "dark theme" } else { "light theme" }, now))
     s.wishes.push(("theme", other))
 }

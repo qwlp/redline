@@ -8,3 +8,4 @@
 *.obj
 /redline
 /build/
+__pycache__/

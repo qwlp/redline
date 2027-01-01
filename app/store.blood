@@ -261,7 +261,7 @@ pub fn store_command(mut p: Prefs, mut e: engine.Editor, id: str, a: engine.Args
             if a.has("name") { p.set("author", a.text("name").trim()) }
             if a.has("spelling") { p.set("spelling", yes_no(a.yes("spelling"))) }
             if a.has("autosave") { p.set("autosave", "${std.num.clamp(a.int("autosave", 2i32), 0i32, 120i32)}") }
-            if a.has("dark") { p.set("theme", if a.yes("dark") { "Redline dark" } else { "Redline" }); p.set("dark", "") }
+            if a.has("dark") { p.set("theme", if a.yes("dark") { "Office dark" } else { "Office" }); p.set("dark", "") }
             if a.has("ruler") { p.set("ruler", if a.yes("ruler") { "yes" } else { "" }) }
             p.apply(mut e)
             said("Options kept")

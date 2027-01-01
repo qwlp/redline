@@ -143,7 +143,7 @@ priv fn sample(mut v: ui.View<Msg>, k: Skin, w: f32, h: f32) {
 }
 
 priv fn looks(s: State, mut v: ui.View<Msg>, across: f32) {
-    let chosen = if s.prefs.get("theme").is_empty() { if s.dark { "Redline dark" } else { "Redline" } } else { s.prefs.get("theme") }
+    let chosen = if s.prefs.get("theme").is_empty() { if s.dark { "Office dark" } else { "Office" } } else { s.prefs.get("theme") }
     let each: f32 = 158.0
     let n = std.num.max((across / (each + 12.0)).to_u64(), 1u64)
     for dark in [false, true] {
@@ -172,7 +172,7 @@ priv fn looks(s: State, mut v: ui.View<Msg>, across: f32) {
     title(s, mut v, "Details")
     card(s, mut v, "size", "Size of the window's parts", "Buttons, lists and panels, not the pages") { mut v => choice(s, mut v, "size", s.prefs.get("size"), [("Small", "small"), ("Usual", ""), ("Large", "large"), ("Largest", "huge")]) }
     card(s, mut v, "edges", "Edges of letters", "If Sharp shows colors, try the other way") { mut v => choice(s, mut v, "edges", s.prefs.get("edges"), [("Smooth", ""), ("Sharp", "rgb"), ("Sharp, other way", "bgr")]) }
-    card(s, mut v, "bar", "Commands at the top", "One slim row, or larger buttons with their names") { mut v => choice(s, mut v, "bar", s.prefs.get("bar"), [("Slim", ""), ("Big", "big")]) }
+    card(s, mut v, "bar", "Commands at the top", "One slim row, or larger buttons with their names") { mut v => choice(s, mut v, "bar", if s.tall() { "" } else { "slim" }, [("Big", ""), ("Slim", "slim")]) }
     card(s, mut v, "glass", "Glass", "A hint of the page shows through the bars and panels") { mut v => toggle(s, mut v, "Glass", s.prefs.get("glass") != "no", "glass", "", "no") }
     card(s, mut v, "accent", "Accent color", "Buttons and what is on") { mut v =>
         let now = s.prefs.get("accent")

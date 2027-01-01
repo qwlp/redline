@@ -59,6 +59,11 @@ priv fn State.group_open(s: State) -> Option<(u32, str)> {
 pub fn State.lines(s: State) -> Vec<Line> {
     let out: Vec<Line> = []
     if s.bar.drop == "new" { for x in [("file.new", "Document", "=document"), ("file.newSheet", "Spreadsheet", "file.newSheet"), ("file.newSlides", "Presentation", "file.newSlides")] { out.push(Line { label: x.1.clone(), id: x.0.clone(), icon: s.icon(x.2) }) }; return out }
+    if s.bar.drop == "mode" {
+        let now = s.way().0
+        for x in [("Editing", "Change anything"), ("Reviewing", "Suggest changes"), ("Viewing", "Only read")] { out.push(Line { label: x.0.clone(), key: x.1.clone(), id: "mode", on: x.0 == now }) }
+        return out
+    }
     if s.group_open() is .Some(g) {
         for i in s.hidden_in(g.1, g.0) { let c: view engine.Command = s.commands[i]; { out.push(Line { label: c.label.clone(), key: c.key.clone(), icon: s.icon(c.id), id: c.id.clone() }) } }
         return out
@@ -109,10 +114,11 @@ pub fn State.lines(s: State) -> Vec<Line> {
 
 /// Where the open list's button is, from the left edge of the window.
 priv fn State.drop_from(s: State, mut v: ui.View<Msg>, room: f32) -> (f32, f32) {
-    if s.bar.drop == "new" { return (s.row.end.x + 3.0, TOP - 3.0) }
+    if s.bar.drop == "new" { return (s.row.end.x + 3.0, TOP - 8.0) }
+    if s.bar.drop == "mode" { let used = s.row_end(mut v); for c in s.corners(mut v, room, used) { if c.id == "mode" { return (c.x, TOP + 32.0) } } }
     if s.bar.thin { return (16.0, TOP + TABS) }
-    for p in s.parts(mut v, room - INSET * 2.0) {
-        if s.bar.drop == p.key() && s.tall() { return (p.x + INSET + 1.0, TOP + TABS + INTO + DEEP + 17.0) }
+    for p in s.parts(mut v, bar_room(room)) {
+        if s.bar.drop == p.key() && s.tall() { return (p.x + INSET + 1.0, TOP + TABS + INTO + DEEP + 20.0) }
         if s.bar.drop == p.key() { return (p.x + INSET + (if p.level >= 3u32 { 1.0 } else { p.w - ARROW_W }), TOP + TABS + INTO + TOOL + 2.0) }
         for t in p.tools { if !(t.look is .Style | .Whole) && s.bar.drop == "do:${s.commands[t.ix].id}" { return (p.x + t.x + INSET + 1.0, TOP + TABS + INTO + t.y + t.h + 2.0) } }
     }
@@ -143,7 +149,7 @@ pub fn drop_box(s: State, mut v: ui.View<Msg>) {
     let shut = v.style(ui.Style { overlay: true, blocks_input: false })
     let g = v.open_stack("drop", ui.Box.fill())
     // Below the bar only: its buttons do what they always do while a list is open.
-    let below = at(mut v, "below", 0.0, if s.bar.drop == "new" { TOP } else { s.bar_height() })
+    let below = at(mut v, "below", 0.0, if s.bar.drop == "new" { TOP } else if s.bar.drop == "mode" { TOP + TABS } else { s.bar_height() })
     v.rect("away", ui.Box { style: shut, ..ui.Box.fill() })
     v.on_click(.Drop { what: "" })
     v.decorative()
