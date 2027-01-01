@@ -94,3 +94,24 @@ test "ends of lines inside the words of a slide are lines there too" {
     let e = read(q.z.to_bytes())?
     assert e.stories[box_of(e, 0u64, 0u64)].paras[0u64].text == "one\u{b}two\u{b}\u{b}three"
 }
+
+test "a shape's run of colors is read, kept and written to a document" {
+    let d = fresh()
+    let b = write(mut d)?
+    let p = docx.Package { z: zip.Archive.from_bytes(b.view_of())? }
+    let sp = "<p:sp><p:nvSpPr><p:cNvPr id=\"77\" name=\"G\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"100\" y=\"100\"/><a:ext cx=\"1270000\" cy=\"1270000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:gradFill><a:gsLst><a:gs pos=\"100000\"><a:srgbClr val=\"0000FF\"/></a:gs><a:gs pos=\"0\"><a:srgbClr val=\"FF0000\"/></a:gs></a:gsLst><a:lin ang=\"5400000\" scaled=\"0\"/></a:gradFill></p:spPr></p:sp></p:spTree>"
+    p.put("ppt/slides/slide1.xml", std.bytes.of_str(p.text("ppt/slides/slide1.xml").replace("</p:spTree>", sp)))?
+    let e = read(p.z.to_bytes())?
+    let found = false
+    for a in e.drawings {
+        let Some(g) = a.blended() else { continue }
+        found = true
+        assert g.stops.len() == 2u64 && g.stops[0u64].1 == (doc.COLOR_SET | 0xff0000u32) && g.angle == 90.0 && !g.round && a.fill == (doc.COLOR_SET | 0x7f007fu32)
+        let x = docx.shape_graphic(a, 100.0, 100.0, 5u64)
+        assert x.contains("<a:gs pos=\"100000\"><a:srgbClr val=\"0000FF\">") && x.contains("<a:lin ang=\"5400000\"")
+        let plain = a.clone()
+        plain.fill = doc.COLOR_SET | 0x00ff00u32
+        assert plain.blended() is .None && docx.shape_graphic(plain, 100.0, 100.0, 5u64).contains("<a:solidFill>")
+    }
+    assert found
+}

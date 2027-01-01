@@ -61,6 +61,12 @@ pub fn Document.add_finish(mut d: Document, f: Finish) -> u32 {
     (d.finishes.len() - 1u64).to_u32()
 }
 
+/// Colors that run into one another: where each stands from 0 to 1, the color and how solid it is.
+/// `angle` is clockwise from rightwards; `round` ones go outwards from `center`, a share of the box.
+pub struct Blend { pub stops: Vec<(f32, u32, f32)>, pub angle: f32, pub round: bool, pub center: (f32, f32)
+    /// The one color given for all of them. Once the shape has another, this is over.
+    pub of: u32 }
+
 pub struct Drawing {
     pub kind: DrawKind
     /// The outline's name in the file format, such as `ellipse`.
@@ -90,6 +96,9 @@ pub struct Drawing {
     /// Arrowheads on a line: 1 at its end, 2 at both.
     pub arrows: u32
     pub shadow: bool
+    /// Where the shadow falls in points, how soft its edge is, and how dark it is.
+    pub cast: [f32; 4] = [2.1, 2.1, 4.0, 0.4]
+    pub blend: Option<Blend> = .None
     /// Freehand lines, in points from the box's corner.
     pub strokes: Vec<Vec<(f32, f32)>>
     /// Put behind the text of every page by the watermark command.
@@ -102,6 +111,9 @@ pub struct Drawing {
     pub chain: u32 = 0u32
     pub seq: u32 = 0u32
 }
+
+/// The colors it is filled with, if they are several.
+pub fn Drawing.blended(a: Drawing) -> Option<Blend> { if a.blend is .Some(g) { if g.of == a.fill && a.fill != 0u32 { return .Some(g.clone()) } }; .None }
 
 /// How long the lines of its text may be in a box of this size.
 pub fn Drawing.line_room(a: Drawing, w: f32, h: f32) -> f32 {

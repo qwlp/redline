@@ -159,6 +159,7 @@ pub fn art_of(s: State, a: doc.Drawing, w: f32, h: f32, k: f32) -> paper.Art {
     if p.pieces.is_empty() { return out }
     p.alpha = a.alpha
     p.fill = ink_of(a.fill)
+    if a.blended() is .Some(g) { p.blend = .Some(spread(g, w, h)) }
     p.stroke = ink_of(a.line)
     p.width = a.width * k
     let extra: Vec<paper.Path> = []
@@ -172,18 +173,37 @@ pub fn art_of(s: State, a: doc.Drawing, w: f32, h: f32, k: f32) -> paper.Art {
         extra.push(move d)
     }
     if a.shadow {
-        let d = p.clone()
-        for q in mut d.pieces { for t in mut q { t.x += 2.5 * k; t.y += 2.5 * k } }
-        d.alpha = 0.3
-        if d.fill != paper.NO_INK { d.fill = 0u32 }
-        if d.stroke != paper.NO_INK { d.stroke = 0u32 }
-        out.paths.push(move d)
+        // A soft edge is a few of them over one another, each a little narrower.
+        let layers: u32 = if a.cast[2u64] * k < 1.0 { 1u32 } else { 5u32 }
+        for i in 0..layers {
+            let d = p.clone()
+            d.shift(a.cast[0u64] * k, a.cast[1u64] * k)
+            d.blend = .None
+            d.alpha = 1.0 - std.f32.pow(1.0 - std.num.clamp(a.cast[3u64], 0.02, 0.95), 1.0 / layers.to_f32())
+            let soft = a.cast[2u64] * k * (layers - 1u32 - i).to_f32() / layers.to_f32()
+            if d.fill != paper.NO_INK { d.fill = 0u32 }
+            if d.stroke != paper.NO_INK || soft > 0.0 { d.stroke = 0u32; d.width = (if p.stroke != paper.NO_INK { p.width } else { 0.0 }) + soft }
+            out.paths.push(move d)
+        }
     }
     out.paths.push(move p)
     for q in move extra { out.paths.push(move q) }
     if a.turn != 0.0 || a.flip_h || a.flip_v { for q in mut out.paths { q.turn(w / 2.0, h / 2.0, a.turn, a.flip_h, a.flip_v) } }
     out.trim()
     out
+}
+
+/// Several colors over a box of some size: from one side to the other, or from a place in it outwards.
+priv fn spread(g: doc.Blend, w: f32, h: f32) -> paper.Blend {
+    let stops: Vec<(f32, u32, f32)> = []
+    for s in g.stops { stops.push((s.0, s.1 & 0xffffffu32, s.2)) }
+    if g.round {
+        let (x, y) = (g.center.0 * w, g.center.1 * h)
+        return paper.Blend { stops: move stops, a: paper.Pt { x, y }, b: paper.Pt { x: if x * 2.0 > w { 0.0 } else { w }, y: if y * 2.0 > h { 0.0 } else { h } }, round: true }
+    }
+    let (c, s) = (std.f32.cos(g.angle * 0.01745329252), std.f32.sin(g.angle * 0.01745329252))
+    let half = (std.f32.abs(w * c) + std.f32.abs(h * s)) / 2.0
+    paper.Blend { stops: move stops, a: paper.Pt { x: w / 2.0 - c * half, y: h / 2.0 - s * half }, b: paper.Pt { x: w / 2.0 + c * half, y: h / 2.0 + s * half }, round: false }
 }
 
 /// Freehand lines, or a custom outline.

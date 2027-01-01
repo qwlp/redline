@@ -14,6 +14,8 @@ pub struct Path {
     pub width: f32
     /// 0 clear to 1 solid.
     pub alpha: f32
+    /// Colors that run into one another, in place of `fill`.
+    pub blend: Option<Blend> = .None
 }
 
 pub const NO_INK: u32 = 0xffffffffu32
@@ -73,6 +75,17 @@ pub fn Path.turn(mut p: Path, cx: f32, cy: f32, degrees: f32, flip_h: bool, flip
         t.x = cx + x * c - y * s
         t.y = cy + x * s + y * c
     } }
+    if p.blend is .Some(g) {
+        let n = g.clone()
+        for i in 0..2u64 {
+            let t = if i == 0u64 { n.a } else { n.b }
+            let x = if flip_h { cx - t.x } else { t.x - cx }
+            let y = if flip_v { cy - t.y } else { t.y - cy }
+            let m = Pt { x: cx + x * c - y * s, y: cy + x * s + y * c }
+            if i == 0u64 { n.a = m } else { n.b = m }
+        }
+        p.blend = .Some(move n)
+    }
 }
 
 /// Cuts the pieces into dashes; `on` and `off` are lengths.
@@ -111,7 +124,7 @@ pub fn Path.dash(mut p: Path, on: f32, off: f32) {
 pub fn raster(a: Art, scale: f32, w: u64, h: u64) -> Vec<u8> {
     let out = Vec.filled(w * h * 4u64, 0u8)
     for p in a.paths {
-        if p.closed && p.fill != NO_INK { fill(mut out, w, h, p.pieces, scale, p.fill, p.alpha) }
+        if p.closed && p.fill != NO_INK { fill_path(mut out, w, h, p, scale) }
         if p.stroke != NO_INK && p.width > 0.0 { let q = outline(p, scale); fill(mut out, w, h, q, 1.0, p.stroke, p.alpha) }
     }
     out
@@ -254,6 +267,11 @@ pub fn Art.key(a: Art, scale: f32) -> u64 {
     for p in a.paths {
         k = stir(k, p.fill.to_u64() * 7u64 + p.stroke.to_u64())
         k = stir(k, bits(p.width) + bits(p.alpha))
+        if p.blend is .Some(g) {
+            k = stir(k, if g.round { 3u64 } else { 2u64 })
+            for v in [g.a.x, g.a.y, g.b.x, g.b.y] { k = stir(k, bits(v)) }
+            for z in g.stops { k = stir(k, z.1.to_u64()); k = stir(k, bits(z.0) * 7u64 + bits(z.2)) }
+        }
         for q in p.pieces { k = stir(k, q.len()); for t in q { k = stir(k, bits(t.x)); k = stir(k, bits(t.y)) } }
     }
     k
@@ -288,7 +306,7 @@ pub fn Art.trim(mut a: Art) {
     // Whole units, so the pixels land where the window's do.
     x0 = std.f32.floor(x0)
     y0 = std.f32.floor(y0)
-    for p in mut a.paths { for q in mut p.pieces { for t in mut q { t.x -= x0; t.y -= y0 } } }
+    for p in mut a.paths { p.shift(0.0 - x0, 0.0 - y0) }
     a.x += x0
     a.y += y0
     a.w = std.f32.ceil(x1 - x0)

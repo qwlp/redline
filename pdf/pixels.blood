@@ -65,8 +65,8 @@ pub fn Leaf.pixels(l: Leaf, w: u64, h: u64, photos: Map<u64, Photo>, letters: (R
 priv fn fill_art(mut out: Vec<u8>, w: u64, h: u64, l: Leaf, a: Art, k: f32) {
     for p in a.paths {
         let moved = p.clone()
-        for q in mut moved.pieces { for t in mut q { t.x += a.x - l.left; t.y += a.y - l.top } }
-        if moved.closed && moved.fill != NO_INK { fill(mut out, w, h, moved.pieces, k, moved.fill, moved.alpha) }
+        moved.shift(a.x - l.left, a.y - l.top)
+        if moved.closed && moved.fill != NO_INK { fill_path(mut out, w, h, moved, k) }
         if moved.stroke != NO_INK && moved.width > 0.0 { let q = outline(moved, k); fill(mut out, w, h, q, 1.0, moved.stroke, moved.alpha) }
     }
 }

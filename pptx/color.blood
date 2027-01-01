@@ -2,7 +2,9 @@
 namespace pptx
 
 /// The theme's colors and fonts, by the names a slide uses for them.
-pub struct Palette { pub slots: Map<str, u32>, pub names: Map<str, str>, pub major: str, pub minor: str, pub lines: Vec<i64> }
+pub struct Palette { pub slots: Map<str, u32>, pub names: Map<str, str>, pub major: str, pub minor: str, pub lines: Vec<i64>
+    /// What shapes are filled with and the shadows they cast, by number, and the same for backgrounds.
+    pub fills: Vec<str> = [], pub casts: Vec<str> = [], pub grounds: Vec<str> = [] }
 
 fn hex_of(t: str) -> Option<u32> {
     if t.len() != 6u64 { return .None }
@@ -24,6 +26,9 @@ pub fn read_palette(theme: str, map: str) -> Palette {
     }
     for n in [("bg1", "lt1"), ("tx1", "dk1"), ("bg2", "lt2"), ("tx2", "dk2")] { let to = docx.head_attr(map, n.0); p.names.insert(n.0.clone(), if to.is_empty() { n.1.clone() } else { to }) }
     for k in kids(docx.part_of(theme, "a:lnStyleLst")) { p.lines.push(whole(docx.head_attr(k.1, "w"))) }
+    for k in kids(docx.part_of(theme, "a:fillStyleLst")) { p.fills.push(k.1.clone()) }
+    for k in kids(docx.part_of(theme, "a:bgFillStyleLst")) { p.grounds.push(k.1.clone()) }
+    for k in kids(docx.part_of(theme, "a:effectStyleLst")) { p.casts.push(kid(k.1, "effectLst")) }
     p.major = docx.head_attr(docx.part_of(docx.part_of(theme, "a:majorFont"), "a:latin"), "typeface")
     p.minor = docx.head_attr(docx.part_of(docx.part_of(theme, "a:minorFont"), "a:latin"), "typeface")
     p
@@ -120,7 +125,7 @@ pub fn Palette.flat(p: Palette, t: str) -> str {
             let end = end_of(t, at)
             if p.color(t[at..end].clone()) is .Some(c) { out.push(t[from..at]); out.push(plain_color(c.0, c.1)); from = end }
             at = end
-        } else if rest.starts_with("<a:gradFill") {
+        } else if rest.starts_with("<a:gradFill") && !of_shape(t, at) {
             let end = end_of(t, at)
             if p.middle(t[at..end].clone()) is .Some(c) { out.push(t[from..at]); out.push("<a:solidFill>${plain_color(c.0, c.1)}</a:solidFill>"); from = end }
             at = end
@@ -128,6 +133,27 @@ pub fn Palette.flat(p: Palette, t: str) -> str {
     }
     out.push(t[from..t.len()])
     out
+}
+
+/// Whether the fill that starts at a place is a whole shape's or page's, and not that of letters or a line.
+fn of_shape(t: str, at: u64) -> bool {
+    let i = at
+    while i > 0u64 && t.byte(i - 1u64) != 60u8 { i -= 1u64 }
+    if i == 0u64 { return at == 0u64 }
+    let was = t[i..at]
+    for n in ["/a:prstGeom", "/a:custGeom", "a:prstGeom", "/a:xfrm", "p:spPr", "p:bgPr", "dsp:spPr"] { if was.starts_with(n) { return true } }
+    false
+}
+
+/// One of the theme's fills in a shape's own color, if it is of several colors.
+fn Palette.themed(p: Palette, all: Vec<str>, n: i64, ref: str) -> str {
+    if n < 1i64 || n.to_u64() > all.len() { return "" }
+    let raw = all[n.to_u64() - 1u64].clone()
+    if !raw.starts_with("<a:gradFill") { return "" }
+    let Some(c) = ({ let out: Option<(u32, f64)> = .None; for k in kids(ref) { if out is .None { out = p.color(k.1) } }; out }) else { return "" }
+    let q = p.clone()
+    q.slots.insert("own", c.0)
+    q.flat(raw.replace("val=\"phClr\"", "val=\"own\""))
 }
 
 /// The color halfway through a run of them.

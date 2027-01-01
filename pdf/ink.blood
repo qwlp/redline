@@ -187,7 +187,15 @@ priv fn turned(turn: u32, px: f32, py: f32, x: f32, y: f32, w: f32, h: f32) -> (
 
 priv fn turn_art(mut a: Art, turn: u32, px: f32, py: f32) {
     let q = turned(turn, px, py, a.x, a.y, a.w, a.h)
-    for p in mut a.paths { for z in mut p.pieces { for t in mut z { let r = spin(turn, a.x + t.x - px, a.y + t.y - py); t.x = r.0 + px - q.0; t.y = r.1 + py - q.1 } } }
+    for p in mut a.paths { for z in mut p.pieces { for t in mut z { let r = spin(turn, a.x + t.x - px, a.y + t.y - py); t.x = r.0 + px - q.0; t.y = r.1 + py - q.1 } }
+        if p.blend is .Some(g) {
+            let n = g.clone()
+            let (r, z) = (spin(turn, a.x + n.a.x - px, a.y + n.a.y - py), spin(turn, a.x + n.b.x - px, a.y + n.b.y - py))
+            n.a = Pt { x: r.0 + px - q.0, y: r.1 + py - q.1 }
+            n.b = Pt { x: z.0 + px - q.0, y: z.1 + py - q.1 }
+            p.blend = .Some(move n)
+        }
+    }
     a.x = q.0; a.y = q.1; a.w = q.2; a.h = q.3
 }
 

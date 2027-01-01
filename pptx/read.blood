@@ -164,7 +164,8 @@ fn Deck.shape(mut d: Deck, flat: str) -> Option<(str, Spot)> {
     let geom = trait_of(looks, ["prstGeom", "custGeom"])
     if geom.is_empty() { geom = "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>" }
     geom = geom.replace("\"straightConnector1\"", "\"line\"").clone()
-    let fill = trait_of(looks, ["noFill", "solidFill", "pattFill", "blipFill", "grpFill"])
+    let fill = trait_of(looks, ["noFill", "solidFill", "gradFill", "pattFill", "blipFill", "grpFill"])
+    if fill.is_empty() && !style.is_empty() { let f = kid(style, "fillRef"); fill = d.palette.themed(d.palette.fills, whole(attr(f, "idx")), f) }
     let ln = d.outline(trait_of(looks, ["ln"]), style)
     let body = kid(flat, "txBody")
     let has_text = !body.is_empty()
@@ -177,6 +178,10 @@ fn Deck.shape(mut d: Deck, flat: str) -> Option<(str, Spot)> {
     }
     if fill.starts_with("<a:blipFill") { fill = "" }
     let effect = trait_of(looks, ["effectLst"])
+    if effect.is_empty() && !style.is_empty() {
+        let n = whole(attr(kid(style, "effectRef"), "idx"))
+        if n > 0i64 && n.to_u64() <= d.palette.casts.len() { let t = d.palette.flat(d.palette.casts[n.to_u64() - 1u64]); if t.contains("<a:outerShdw") { effect = t } }
+    }
     let text = ""
     let insets = ""
     if has_text {
@@ -383,9 +388,11 @@ fn Deck.ground(mut d: Deck, raw: str) -> str {
     let at = Spot { w: d.size.0, h: d.size.1 }
     let pic = kid(own, "blipFill")
     if !pic.is_empty() { let t = d.relinked(pic.replace("a:blipFill", "pic:blipFill").clone()); return d.anchored("Background", "picture", "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"Background\"/><pic:cNvPicPr/></pic:nvPicPr>$t<pic:spPr>${form_xml(at)}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>", at, "") }
+    let many = kid(own, "gradFill")
+    if many.is_empty() && own.is_empty() { let f = kid(flat, "bgRef"); many = d.palette.themed(d.palette.grounds, whole(attr(f, "idx")) - 1000i64, f) }
     let c = first_color(if own.is_empty() { kid(flat, "bgRef") } else { own })
     if c.is_empty() { return "" }
-    d.anchored("Background", "shape", "<wps:wsp><wps:cNvPr id=\"1\" name=\"Background\"/><wps:cNvSpPr/><wps:spPr>${form_xml(at)}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"$c\"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp>", at, "")
+    d.anchored("Background", "shape", "<wps:wsp><wps:cNvPr id=\"1\" name=\"Background\"/><wps:cNvSpPr/><wps:spPr>${form_xml(at)}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>${if many.is_empty() { "<a:solidFill><a:srgbClr val=\"$c\"/></a:solidFill>" } else { many }}<a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp>", at, "")
 }
 
 fn root(tag: str, inside: str) -> str { "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:$tag xmlns:w=\"$W\" xmlns:r=\"$R\" xmlns:wp=\"$WP\" xmlns:a=\"$A\" xmlns:wps=\"$WPS\" xmlns:wpg=\"$WPG\" xmlns:pic=\"$PIC\">$inside</w:$tag>" }

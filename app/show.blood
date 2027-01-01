@@ -281,7 +281,12 @@ pub fn show_view(s: State, mut v: ui.View<Msg>, w: Showing) {
         let stage = v.open_stack("stage", ui.Box { style: frame, ..ui.Box.fixed(pw, ph) })
         if u < 1.0 { if w.was is .Some(old) { one_page(s, mut v, 1u64, old, pw, ph, if way == "push" { 0.0 - u * pw } else { 0.0 }, pw, 1.0) } }
         let (x, wide, clear) = match way { "push" | "cover" => (pw * (1.0 - u), pw, 1.0f32), "wipe" => (0.0f32, pw * u, 1.0f32), _ => (0.0f32, pw, u) }
-        one_page(s, mut v, 2u64, w.at, pw, ph, x, wide, clear)
+        if way == "split" && u < 1.0 {
+            // Opens from the middle to both sides.
+            let door = v.open_row("door", ui.Box { justify: .Center, ..ui.Box.fixed(pw, ph) })
+            one_page(s, mut v, 2u64, w.at, pw, ph, 0.0 - pw * (1.0 - u) / 2.0, pw * u, 1.0)
+            v.end(move door)
+        } else { one_page(s, mut v, 2u64, w.at, pw, ph, x, wide, clear) }
         v.end(move stage)
         v.end(move hold)
     }

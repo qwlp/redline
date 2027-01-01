@@ -236,6 +236,19 @@ priv fn draw_art(mut c: std.bytes.Bytes, a: Art, left: f32, top: f32, mut clear:
             if !clear.contains(n) { clear.push(n) }
             c.push_str("q /G$n gs\n")
         }
+        if fill && p.blend is .Some(g) {
+            c.push_str("q\n")
+            for q in p.pieces { for i in 0..q.len() { c.push_str("${num(q[i].x)} ${num(q[i].y)} ${if i == 0u64 { "m" } else { "l" }}\n") }; c.push_str("h\n") }
+            c.push_str("W n\n")
+            for b in g.bands(96u32) {
+                c.push_str("${tint(b.0)} rg\n")
+                for i in 0..b.1.len() { c.push_str("${num(b.1[i].x)} ${num(b.1[i].y)} ${if i == 0u64 { "m" } else { "l" }}\n") }
+                c.push_str("h f\n")
+            }
+            c.push_str("Q\n")
+            fill = false
+            if !line { if p.alpha < 0.995 { c.push_str("Q\n") }; continue }
+        }
         if fill { c.push_str("${tint(p.fill)} rg\n") }
         if line { c.push_str("${tint(p.stroke)} RG ${num(p.width)} w\n") }
         for q in p.pieces {

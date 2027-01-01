@@ -80,6 +80,26 @@ pub fn text_in(raw: str) -> str {
 priv fn channel(c: f64) -> u32 { std.num.clamp(c + 0.5, 0.0, 255.0).to_u32() }
 
 /// The color in a fill, and how solid it is; 0 when there is none.
+pub fn Reader.blend_in(r: Reader, raw: str) -> Option<(doc.Blend, f32)> fails { Error } {
+    let stops: Vec<(f32, u32, f32)> = []
+    for s in children(part_of(raw, "a:gsLst"))? {
+        let (c, solid) = r.paint_in(s.1)?
+        if c & doc.COLOR_SET != 0u32 && stops.len() < 64u64 { stops.push((std.num.clamp(own_int(s.1, "pos").to_f32() / 100000.0, 0.0, 1.0), c, solid)) }
+    }
+    if stops.len() < 2u64 { return .None }
+    // The file may name them in any order.
+    for i in 1..stops.len() { let k = i; while k > 0u64 && stops[k - 1u64].0 > stops[k].0 { let t = stops[k]; stops[k] = stops[k - 1u64]; stops[k - 1u64] = t; k -= 1u64 } }
+    let (x, y, z, a): (u32, u32, u32, f32) = (0u32, 0u32, 0u32, 0.0)
+    for s in stops { x += s.1 >> 16u32 & 255u32; y += s.1 >> 8u32 & 255u32; z += s.1 & 255u32; a += s.2 }
+    let n = stops.len().to_u32()
+    let of = doc.COLOR_SET | ((x / n) << 16u32) | ((y / n) << 8u32) | (z / n)
+    let path = part_of(raw, "a:path")
+    let box = part_of(path, "a:fillToRect")
+    let mid: fn(i64, i64) -> f32 = { p, q => std.num.clamp((p + 100000i64 - q).to_f32() / 200000.0, 0.0, 1.0) }
+    .Some((doc.Blend { stops: move stops, angle: (own_int(part_of(raw, "a:lin"), "ang") % 21600000i64).to_f32() / 60000.0, round: !path.is_empty(), center: (mid(own_int(box, "l"), own_int(box, "r")), mid(own_int(box, "t"), own_int(box, "b"))), of }, a / n.to_f32()))
+}
+
+/// The color an element with a color in it gives, and how solid it is.
 pub fn Reader.paint_in(r: Reader, raw: str) -> (u32, f32) fails { Error } {
     if raw.is_empty() { return (0u32, 1.0) }
     let kids = children(raw)?
@@ -237,7 +257,7 @@ pub fn Reader.read_shape(mut r: Reader, mut o: doc.Object, shape: str) fails { E
     if !custom.is_empty() { a.preset = "custom"; a.strokes = read_outline(custom, o.w, o.h)? }
     let filled = false
     for e in children(look)? {
-        if e.0 == "solidFill" || e.0 == "gradFill" || e.0 == "pattFill" { let (c, s) = r.paint_in(e.1)?; a.fill = c; a.alpha = s; filled = true }
+        if e.0 == "solidFill" || e.0 == "gradFill" || e.0 == "pattFill" { let (c, s) = r.paint_in(e.1)?; a.fill = c; a.alpha = s; filled = true; if e.0 == "gradFill" { if r.blend_in(e.1)? is .Some(g) { a.fill = g.0.of; a.alpha = g.1; a.blend = .Some(g.0.clone()) } } }
         if e.0 == "noFill" { filled = true }
     }
     if !filled && !style.is_empty() { let f = child(style, "fillRef")?; if head_attr(f, "idx") != "0" { a.fill = r.paint_in(f)?.0 } }
@@ -250,6 +270,11 @@ pub fn Reader.read_shape(mut r: Reader, mut o: doc.Object, shape: str) fails { E
     let (head, tail) = (head_attr(child(ln, "headEnd")?, "type"), head_attr(child(ln, "tailEnd")?, "type"))
     a.arrows = if !tail.is_empty() && tail != "none" { if !head.is_empty() && head != "none" { 2u32 } else { 1u32 } } else { 0u32 }
     a.shadow = look.contains("<a:outerShdw")
+    if a.shadow {
+        let t = part_of(look, "a:outerShdw")
+        let (far, way) = (own_int(t, "dist").to_f32() / 12700.0, own_int(t, "dir").to_f32() / 60000.0 * 0.01745329252)
+        a.cast = [std.num.clamp(far, 0.0, 100.0) * std.f32.cos(way), std.num.clamp(far, 0.0, 100.0) * std.f32.sin(way), std.num.clamp(own_int(t, "blurRad").to_f32() / 12700.0, 0.0, 60.0), r.paint_in(t)?.1]
+    }
     let body = child(shape, "bodyPr")?
     for i in 0..4u64 { let n = ["lIns", "tIns", "rIns", "bIns"][i]; if !head_attr(body, n).is_empty() { a.inset[i] = std.num.clamp(own_int(body, n).to_f32() / 12700.0, 0.0, 400.0) } }
     a.anchor = match head_attr(body, "anchor") { "ctr" => 1u32, "b" => 2u32, _ => 0u32 }
@@ -334,6 +359,16 @@ priv fn fill_xml(c: u32, solid: f32) -> str {
     if c & doc.COLOR_SET == 0u32 { return "<a:noFill/>" }
     let a = if solid < 0.995 { "<a:alpha val=\"${(solid * 100000.0).to_i32()}\"/>" } else { "" }
     "<a:solidFill><a:srgbClr val=\"${hex(c)}\">$a</a:srgbClr></a:solidFill>"
+}
+
+priv fn blend_xml(g: doc.Blend) -> str {
+    let out = "<a:gradFill rotWithShape=\"1\"><a:gsLst>"
+    for s in g.stops { out.push("<a:gs pos=\"${(s.0 * 100000.0 + 0.5).to_i64()}\"><a:srgbClr val=\"${hex(s.1)}\">${if s.2 < 0.995 { "<a:alpha val=\"${(s.2 * 100000.0).to_i64()}\"/>" } else { "" }}</a:srgbClr></a:gs>") }
+    out.push("</a:gsLst>")
+    let (x, y) = ((g.center.0 * 100000.0).to_i64(), (g.center.1 * 100000.0).to_i64())
+    out.push(if g.round { "<a:path path=\"circle\"><a:fillToRect l=\"$x\" t=\"$y\" r=\"${100000i64 - x}\" b=\"${100000i64 - y}\"/></a:path>" } else { "<a:lin ang=\"${(g.angle * 60000.0).to_i64()}\" scaled=\"0\"/>" })
+    out.push("</a:gradFill>")
+    out
 }
 
 priv const SHADOW: str = "<a:effectLst><a:outerShdw blurRad=\"50800\" dist=\"38100\" dir=\"2700000\" algn=\"tl\" rotWithShape=\"0\"><a:srgbClr val=\"000000\"><a:alpha val=\"40000\"/></a:srgbClr></a:outerShdw></a:effectLst>"
@@ -426,7 +461,7 @@ pub fn shape_graphic(a: doc.Drawing, w: f32, h: f32, n: u64) -> str {
     let i = a.inset
     let warp = if letters { "<a:prstTxWarp prst=\"${a.preset}\"><a:avLst/></a:prstTxWarp>" } else { "" }
     let body = "<wps:bodyPr${match a.text_turn { 1u32 => " vert=\"vert\"", 3u32 => " vert=\"vert270\"", _ => "" }} lIns=\"${emu_of(i[0u64])}\" tIns=\"${emu_of(i[1u64])}\" rIns=\"${emu_of(i[2u64])}\" bIns=\"${emu_of(i[3u64])}\" anchor=\"${match a.anchor { 1u32 => "ctr", 2u32 => "b", _ => "t" }}\">$warp</wps:bodyPr>"
-    "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$WPS\"><wps:wsp><wps:cNvPr id=\"$n\" name=\"Shape $n\"/><wps:cNvSpPr${if a.story != 0u32 || a.chain != 0u32 { " txBox=\"1\"" } else { "" }}/><wps:spPr>${form_xml(a.turn, a.flip_h, a.flip_v, w, h)}$geom${if letters { "<a:noFill/>" } else { fill_xml(a.fill, a.alpha) }}$line${if a.shadow { SHADOW } else { "" }}</wps:spPr>$text$body</wps:wsp></a:graphicData></a:graphic>"
+    "<a:graphic xmlns:a=\"$DML\"><a:graphicData uri=\"$WPS\"><wps:wsp><wps:cNvPr id=\"$n\" name=\"Shape $n\"/><wps:cNvSpPr${if a.story != 0u32 || a.chain != 0u32 { " txBox=\"1\"" } else { "" }}/><wps:spPr>${form_xml(a.turn, a.flip_h, a.flip_v, w, h)}$geom${if letters { "<a:noFill/>" } else if a.blended() is .Some(g) { blend_xml(g) } else { fill_xml(a.fill, a.alpha) }}$line${if a.shadow { SHADOW } else { "" }}</wps:spPr>$text$body</wps:wsp></a:graphicData></a:graphic>"
 }
 
 /// Puts a box's text, already markup, in place of what the box's markup has.
