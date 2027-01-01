@@ -1,0 +1,396 @@
+/// Number formats: turns a value and a format code such as `#,##0.00;[Red]-#,##0.00` into text.
+namespace calc
+
+/// A value as a cell shows it. `color` is the format's own (`[Red]`), 0 for none, and `fill` is where
+/// a character is repeated to fill the cell, with that character.
+@derive(Eq, Show)
+pub struct Shown { pub text: str, pub color: u32 = 0u32, pub fill: Option<(u64, str)> = .None, pub wide: bool = false }
+
+@derive(Eq, Show)
+enum Bit { Lit(str), Digit(u8), Point, Comma, Percent, Exp(bool), Slash, At, General, Fill(str), Date { letter: u8, n: u64, long: bool }, Half(str) }
+
+struct Part { bits: Vec<Bit>, color: u32, when: str, limit: f64, dates: bool }
+
+/// The formats offered by name, with what they stand for.
+pub const FORMATS: [(str, str); 11] = [("General", "General"), ("Number", "0.00"), ("Currency", "$$#,##0.00"), ("Accounting", "_($$* #,##0.00_);_($$* (#,##0.00);_($$* \"-\"??_);_(@_)"), ("Short date", "m/d/yyyy"), ("Long date", "dddd, mmmm d, yyyy"), ("Time", "h:mm:ss AM/PM"), ("Percent", "0.00%"), ("Fraction", "# ?/?"), ("Scientific", "0.00E+00"), ("Text", "@")]
+
+priv const MONTH_NAMES: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+priv const DAY_NAMES: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+priv const COLORS: [(str, u32); 8] = [("black", 0x000000u32), ("blue", 0x0000ffu32), ("cyan", 0x00ffffu32), ("green", 0x00ff00u32), ("magenta", 0xff00ffu32), ("red", 0xff0000u32), ("white", 0xffffffu32), ("yellow", 0xffff00u32)]
+
+/// The character starting at a byte, as text.
+fn letter_at(t: str, i: u64) -> str { let b = t.byte(i); let n = if b < 128u8 { 1u64 } else if b < 224u8 { 2u64 } else if b < 240u8 { 3u64 } else { 4u64 }; t[i..std.num.min(i + n, t.len())].clone() }
+
+/// Splits a code at the semicolons that are not quoted, escaped or in brackets.
+fn split_code(code: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (from, i, quoted) = (0u64, 0u64, false)
+    while i < code.len() {
+        let b = code.byte(i)
+        if b == 34u8 { quoted = !quoted } else if !quoted {
+            if b == 92u8 || b == 95u8 || b == 42u8 { i += 1u64 }
+            else if b == 91u8 { while i < code.len() && code.byte(i) != 93u8 { i += 1u64 } }
+            else if b == 59u8 { out.push(code[from..i].clone()); from = i + 1u64 }
+        }
+        i += 1u64
+    }
+    out.push(code[std.num.min(from, code.len())..code.len()].clone())
+    out
+}
+
+fn read_part(t: str) -> Part {
+    let p = Part { bits: [], color: 0u32, when: "", limit: 0.0, dates: false }
+    let low = t.lower()
+    let same_size = low.len() == t.len()
+    let i: u64 = 0u64
+    while i < t.len() {
+        let b = t.byte(i)
+        let c = if same_size { low.byte(i) } else { b }
+        if b == 34u8 {
+            let end = i + 1u64
+            while end < t.len() && t.byte(end) != 34u8 { end += 1u64 }
+            p.bits.push(.Lit(t[i + 1u64..end].clone()))
+            i = end + 1u64
+            continue
+        }
+        if (b == 92u8 || b == 95u8 || b == 42u8) && i + 1u64 < t.len() {
+            let ch = letter_at(t, i + 1u64)
+            i += 1u64 + ch.len()
+            p.bits.push(if b == 92u8 { .Lit(move ch) } else if b == 95u8 { .Lit(" ") } else { .Fill(move ch) })
+            continue
+        }
+        if b == 91u8 {
+            let end = i + 1u64
+            while end < t.len() && t.byte(end) != 93u8 { end += 1u64 }
+            let tag = low[i + 1u64..end].clone()
+            i = end + 1u64
+            if tag == "h" || tag == "hh" || tag == "m" || tag == "mm" || tag == "s" || tag == "ss" { p.bits.push(.Date { letter: tag.byte(0u64), n: tag.len(), long: true }); p.dates = true; continue }
+            if tag.starts_with("$$") { let k = (try tag.find("-")).ok() ?? tag.len(); p.bits.push(.Lit(t[end - tag.len() + 1u64..end - tag.len() + k].clone())); continue }
+            if tag.starts_with("<") || tag.starts_with(">") || tag.starts_with("=") {
+                let k = if tag.starts_with("<=") || tag.starts_with(">=") || tag.starts_with("<>") { 2u64 } else { 1u64 }
+                p.when = tag[0u64..k].clone()
+                p.limit = (try std.num.parse_f64(tag[k..tag.len()].trim())).ok() ?? 0.0
+                continue
+            }
+            for q in COLORS { if q.0 == tag { p.color = 0x01000000u32 | q.1 } }
+            continue
+        }
+        if same_size && low[i..t.len()].starts_with("general") { p.bits.push(.General); i += 7u64; continue }
+        if same_size && low[i..t.len()].starts_with("am/pm") { p.bits.push(.Half("AM/PM")); p.dates = true; i += 5u64; continue }
+        if same_size && low[i..t.len()].starts_with("a/p") { p.bits.push(.Half("A/P")); p.dates = true; i += 3u64; continue }
+        if c == 121u8 || c == 109u8 || c == 100u8 || c == 104u8 || c == 115u8 {
+            let end = i
+            while end < t.len() && low.byte(end) == c { end += 1u64 }
+            p.bits.push(.Date { letter: c, n: end - i, long: false })
+            p.dates = true
+            i = end
+            continue
+        }
+        if c == 101u8 && i + 1u64 < t.len() && (t.byte(i + 1u64) == 43u8 || t.byte(i + 1u64) == 45u8) { p.bits.push(.Exp(t.byte(i + 1u64) == 43u8)); i += 2u64; continue }
+        let ch = letter_at(t, i)
+        i += ch.len()
+        p.bits.push(match b { 48u8 | 35u8 | 63u8 => .Digit(b), 46u8 => .Point, 44u8 => .Comma, 37u8 => .Percent, 47u8 => .Slash, 64u8 => .At, _ => .Lit(move ch) })
+    }
+    // `m` beside hours or seconds means minutes.
+    if p.dates {
+        let last: u8 = 0u8
+        for k in 0..p.bits.len() {
+            let (now, n, long) = if p.bits[k] is .Date { letter, n, long } { (letter, n, long) } else { continue }
+            if now == 109u8 && !long && n <= 2u64 {
+                let next: u8 = 0u8
+                for j in k + 1u64..p.bits.len() { if p.bits[j] is .Date { letter, .. } { if next == 0u8 { next = letter } } }
+                if last == 104u8 || next == 115u8 { p.bits[k] = .Date { letter: 110u8, n, long: false } }
+            }
+            last = now
+        }
+    }
+    p
+}
+
+/// Whether a format code shows dates or times.
+pub fn is_date(code: str) -> bool { if code.is_empty() || code == "General" { return false }; read_part(split_code(code)[0u64]).dates }
+
+/// Rounds halves away from zero, as people do, going by the 15 digits a number shows.
+pub fn round_to(x: f64, places: i64) -> f64 {
+    if x == 0.0 || !std.f64.is_finite(x) { return x }
+    let p = std.num.clamp(places, -308i64, 300i64)
+    let k = std.f64.pow(10.0, std.f64.abs(p.to_f64()))
+    let y = std.f64.abs(if p >= 0i64 { x * k } else { x / k })
+    if y >= 1.0e15 || !std.f64.is_finite(y) { return x }
+    let r = std.f64.floor(y + 0.5 + y * 1.0e-15)
+    let out = if p >= 0i64 { r / k } else { r * k }
+    if x < 0.0 { 0.0 - out } else { out }
+}
+
+fn pad(n: i64, width: u64) -> str { let t = "$n"; while t.len() < width { t = "0$t" }; t }
+
+fn show_date(p: Part, v: f64) -> Option<str> {
+    if v < 0.0 || v >= 2958466.0 { return .None }
+    let places: u64 = 0u64
+    for i in 1..p.bits.len() { if p.bits[i] is .Digit(_) { if places > 0u64 || p.bits[i - 1u64] is .Point { places += 1u64 } } }
+    let places = std.num.min(places, 3u64)
+    let unit = std.f64.pow(10.0, places.to_f64())
+    let day = std.f64.floor(v)
+    let ticks = std.f64.floor((v - day) * 86400.0 * unit + 0.5)
+    if ticks >= 86400.0 * unit { day += 1.0; ticks = 0.0 }
+    let sec = std.f64.floor(ticks / unit).to_i64()
+    let part = ticks.to_i64() - sec * unit.to_i64()
+    let (y, m, d) = date_of(day)
+    let (h, mi, s) = (sec / 3600i64, sec / 60i64 % 60i64, sec % 60i64)
+    let half = false
+    for b in p.bits { if b is .Half(_) { half = true } }
+    let out = ""
+    let after = false
+    for b in p.bits {
+        match b {
+            .Date { letter, n, long } => {
+                let all = day.to_i64() * 86400i64 + sec
+                let hour = if half { if h % 12i64 == 0i64 { 12i64 } else { h % 12i64 } } else { h }
+                out.push(match letter {
+                    121u8 => if n <= 2u64 { pad(rem(y, 100i64), 2u64) } else { "$y" }
+                    109u8 => if long { pad(all / 60i64, n) } else if n <= 2u64 { pad(m, n) } else if n == 3u64 { MONTH_NAMES[m.to_u64() - 1u64][0u64..3u64].clone() } else if n == 5u64 { MONTH_NAMES[m.to_u64() - 1u64][0u64..1u64].clone() } else { MONTH_NAMES[m.to_u64() - 1u64].clone() }
+                    100u8 => if n <= 2u64 { pad(d, n) } else if n == 3u64 { DAY_NAMES[weekday(day).to_u64()][0u64..3u64].clone() } else { DAY_NAMES[weekday(day).to_u64()].clone() }
+                    104u8 => if long { pad(all / 3600i64, n) } else { pad(hour, std.num.min(n, 2u64)) }
+                    110u8 => pad(mi, n)
+                    _ => if long { pad(all, n) } else { pad(s, std.num.min(n, 2u64)) }
+                })
+                after = false
+            }
+            .Half(t) => out.push(if t == "A/P" { if h >= 12i64 { "P" } else { "A" } } else if h >= 12i64 { "PM" } else { "AM" })
+            .Point => { out.push("."); after = true }
+            .Digit(_) => if after { out.push(pad(part, places)); after = false }
+            .Lit(t) => out.push(t)
+            .Slash => out.push("/")
+            .Comma => out.push(",")
+            .Percent => out.push("%")
+            _ => {}
+        }
+    }
+    .Some(out)
+}
+
+/// The nearest fraction with a bottom no bigger than `most`.
+fn nearest(x: f64, most: i64) -> (i64, i64) {
+    let (top, bottom, off) = (std.f64.round(x).to_i64(), 1i64, std.f64.abs(x - std.f64.round(x)))
+    for d in 2..most + 1i64 {
+        if off < 1.0e-12 { break }
+        let n = std.f64.round(x * d.to_f64())
+        let o = std.f64.abs(x - n / d.to_f64())
+        if o < off - 1.0e-13 { top = n.to_i64(); bottom = d; off = o }
+    }
+    (top, bottom)
+}
+
+/// Lays digits into the places a format has for them, from the right.
+fn fill_digits(bits: Vec<Bit>, from: u64, to: u64, digits: str, commas: bool, mut out: Vec<str>) {
+    let places: Vec<u64> = []
+    for i in from..to { if bits[i] is .Digit(_) { places.push(i) } }
+    let n = places.len()
+    let len = digits.len()
+    let begun = false
+    for j in 0..n {
+        let left = n - 1u64 - j
+        let t = ""
+        let first = if j == 0u64 && len > n { len - n } else { 0u64 }
+        // The leftmost place takes all the digits that are left over.
+        for p in 0..first + 1u64 {
+            let down = left + first - p
+            if down < len { t.push(digits[len - 1u64 - down..len - down]); begun = true } else {
+                let kind = if bits[places[j]] is .Digit(k) { k } else { 35u8 }
+                if kind == 48u8 || (begun && kind == 48u8) { t.push("0"); begun = true } else if kind == 63u8 { t.push(" ") }
+            }
+            if commas && down > 0u64 && down % 3u64 == 0u64 && begun { t.push(",") }
+        }
+        out[places[j]] = move t
+    }
+}
+
+fn show_number(p: Part, v: f64) -> str {
+    let n = p.bits.len()
+    let (percent, point, exp, slash) = (0u64, n, n, n)
+    let (first, last) = (n, 0u64)
+    for i in 0..n {
+        match p.bits[i] { .Percent => percent += 1u64, .Point => if point == n && exp == n { point = i }, .Exp(_) => if exp == n { exp = i }, .Slash => if slash == n { slash = i }, .Digit(_) => { if first == n { first = i }; last = i }, _ => {} }
+    }
+    let x = std.f64.abs(v) * std.f64.pow(100.0, percent.to_f64())
+    let whole_end = std.num.min(point, std.num.min(exp, n))
+    // A comma among the digits groups by thousands; after the last one it divides by a thousand.
+    let (commas, scale) = (false, 0u64)
+    let edge: u64 = 0u64
+    for i in 0..whole_end { if p.bits[i] is .Digit(_) { edge = i } }
+    for i in 0..n { if p.bits[i] is .Comma && first < n { if i > first && i < edge { commas = true } else if i > last || (i > edge && i < point) { scale += 1u64 } } }
+    x = x / std.f64.pow(1000.0, scale.to_f64())
+    let out: Vec<str> = Vec.filled(n, "")
+    for i in 0..n { match p.bits[i] { .Lit(t) => out[i] = t.clone(), .Percent => out[i] = "%", .Slash => out[i] = "/", _ => {} } }
+    if slash < n && slash > 0u64 && exp == n && point == n {
+        // A fraction: the digits before the bar are its top, those before a gap the whole part.
+        let top = slash
+        while top > 0u64 && p.bits[top - 1u64] is .Digit(_) { top -= 1u64 }
+        let (fixed, end) = (0i64, slash + 1u64)
+        let width: u64 = 0u64
+        while end < n && (p.bits[end] is .Digit(_) | .Lit(_)) {
+            if p.bits[end] is .Lit(t) { if t.len() == 1u64 && is_digit(t.byte(0u64)) { fixed = fixed * 10i64 + (t.byte(0u64) - 48u8).to_i64(); out[end] = "" } else { break } } else { width += 1u64; if fixed > 0i64 { fixed *= 10i64 } }
+            end += 1u64
+        }
+        let has_whole = first < top
+        let whole = if has_whole { std.f64.floor(x + 1.0e-12) } else { 0.0 }
+        let (a, b) = if fixed > 0i64 { (std.f64.round((x - whole) * fixed.to_f64()).to_i64(), fixed) } else { nearest(x - whole, match width { 0u64 | 1u64 => 9i64, 2u64 => 99i64, _ => 999i64 }) }
+        if has_whole && a == b { whole += 1.0; a = 0i64 }
+        if has_whole { fill_digits(p.bits, 0u64, top, if whole == 0.0 && a != 0i64 { "" } else { "${whole.to_i64()}" }, commas, mut out) }
+        if a == 0i64 && has_whole {
+            for i in top..end { out[i] = " " }
+            if top > 0u64 && p.bits[top - 1u64] is .Lit(_) { out[top - 1u64] = " " }
+        } else {
+            fill_digits(p.bits, top, slash, "$a", false, mut out)
+            if fixed > 0i64 { out[slash] = "/$b" } else { let t = "$b"; for i in slash + 1u64..end { let k = i - slash - 1u64; out[i] = if k < t.len() { t[k..k + 1u64].clone() } else { " " } } }
+        }
+        return joined(out)
+    }
+    let places: u64 = 0u64
+    if point < n { for i in point..exp { if p.bits[i] is .Digit(_) { places += 1u64 } } }
+    if exp < n {
+        let ints: u64 = 0u64
+        for i in 0..whole_end { if p.bits[i] is .Digit(_) { ints += 1u64 } }
+        let ints = std.num.max(ints, 1u64).to_i64()
+        let e = if x == 0.0 { 0i64 } else { let m = magnitude(x).to_i64(); floor_div(m, ints) * ints }
+        if x != 0.0 && ints == 1i64 { e = magnitude(x).to_i64() }
+        let m = round_to(x / std.f64.pow(10.0, e.to_f64()), places.to_i64())
+        if m >= std.f64.pow(10.0, ints.to_f64()) { m = m / std.f64.pow(10.0, ints.to_f64()); e += ints }
+        x = m
+        let plus = if p.bits[exp] is .Exp(y) { y } else { true }
+        fill_digits(p.bits, exp + 1u64, n, "${if e < 0i64 { 0i64 - e } else { e }}", false, mut out)
+        out[exp] = "E${if e < 0i64 { "-" } else if plus { "+" } else { "" }}"
+    }
+    let t = std.text.fmt_f64_fixed(round_to(x, places.to_i64()), std.num.min(places, 30u64))
+    let dot = (try t.find(".")).ok() ?? t.len()
+    let whole = t[0u64..dot].clone()
+    fill_digits(p.bits, 0u64, whole_end, if whole == "0" { "" } else { whole }, commas, mut out)
+    if point < n {
+        out[point] = "."
+        if first >= point && whole != "0" { out[point] = "$whole." }
+        let tail = if dot < t.len() { t[dot + 1u64..t.len()].clone() } else { "" }
+        let keep = tail.len()
+        while keep > 0u64 && tail.byte(keep - 1u64) == 48u8 { keep -= 1u64 }
+        let k: u64 = 0u64
+        for i in point..exp { if p.bits[i] is .Digit(kind) {
+            out[i] = if k >= tail.len() { "" } else if k < keep || kind == 48u8 { tail[k..k + 1u64].clone() } else if kind == 63u8 { " " } else { "" }
+            k += 1u64
+        } }
+    }
+    joined(out)
+}
+
+fn joined(parts: Vec<str>) -> str { let t = ""; for p in parts { t.push(p) }; t }
+
+/// A number in no more than this many characters, dropping decimals first and then going over to
+/// powers of ten; nothing when even that won't fit.
+pub fn general(n: f64, most: u64) -> Option<str> {
+    let t = number_text(n)
+    if t.len() <= most { return .Some(t) }
+    let m = magnitude(n)
+    let sign = if n < 0.0 { 1u64 } else { 0u64 }
+    let whole = sign + std.num.max(m + 1i32, 1i32).to_u64()
+    if whole <= most && m >= -4i32 {
+        let places = if most > whole + 1u64 { most - whole - 1u64 } else { 0u64 }
+        return .Some(trim_zeros(std.text.fmt_f64_fixed(round_to(n, places.to_i64()), places)))
+    }
+    let e = "E${if m < 0i32 { "-" } else { "+" }}${pad(std.num.max(m, 0i32 - m).to_i64(), 2u64)}"
+    if most < sign + 1u64 + e.len() { return .None }
+    let places = if most > sign + 2u64 + e.len() { most - sign - 2u64 - e.len() } else { 0u64 }
+    let k = round_to(n / std.f64.pow(10.0, m.to_f64()), places.to_i64())
+    .Some("${trim_zeros(std.text.fmt_f64_fixed(k, places))}$e")
+}
+
+fn passes(p: Part, v: f64) -> bool { match p.when { "<" => v < p.limit, ">" => v > p.limit, "=" => v == p.limit, "<=" => v <= p.limit, ">=" => v >= p.limit, "<>" => v != p.limit, _ => true } }
+
+fn plain(t: str) -> Shown { Shown { text: t.clone() } }
+
+/// What a cell shows for a value under a format code.
+pub fn show(v: Value, code: str) -> Shown {
+    let n = match v {
+        .Num(n) => n
+        .Empty => return plain("")
+        .Text(t) => {
+            if !code.contains("@") { return plain(t) }
+            let all = split_code(code)
+            let p = read_part(all[all.len() - 1u64])
+            let out = plain("")
+            out.color = p.color
+            for b in p.bits { match b { .At => out.text.push(t), .Lit(x) => out.text.push(x), .Fill(c) => out.fill = .Some((out.text.len(), c.clone())), _ => {} } }
+            return out
+        }
+        .Grid(g) => return if g.cells.is_empty() { plain("") } else { show(g.cells[0u64], code) }
+        _ => return plain(v.words().ok() ?? (if v is .Bad(f) { f.text() } else { "" }))
+    }
+    if code.is_empty() || code == "General" || code == "@" { return plain(number_text(n)) }
+    let all = split_code(code)
+    let parts: Vec<Part> = []
+    for i in 0..std.num.min(all.len(), 3u64) { parts.push(read_part(all[i])) }
+    // Text formats have their say on text only.
+    if all.len() < 4u64 && parts.len() > 1u64 { let k = parts.len() - 1u64; if all[k].contains("@") { let _ = parts.try_pop() } }
+    let tested = false
+    for p in parts { if !p.when.is_empty() { tested = true } }
+    let pick: u64 = 0u64
+    if tested {
+        pick = parts.len()
+        for i in 0..parts.len() { if pick == parts.len() && passes(parts[i], n) && !(parts[i].when.is_empty() && i + 1u64 < parts.len()) { pick = i } }
+        if pick == parts.len() { return Shown { text: "########", wide: true } }
+    } else if n < 0.0 && parts.len() > 1u64 { pick = 1u64 } else if n == 0.0 && parts.len() > 2u64 { pick = 2u64 }
+    let p: view Part = parts[pick]
+    let out = plain("")
+    out.color = p.color
+    if p.dates {
+        out.text = show_date(p, n) ?? return Shown { text: "########", wide: true }
+        return out
+    }
+    // A section of its own for losses says for itself how they look.
+    let minus = n < 0.0 && !(pick == 1u64 && !tested)
+    let (has_general, has_digit, filler, at) = (false, false, "", 0u64)
+    for i in 0..p.bits.len() { match p.bits[i] { .General | .At => has_general = true, .Digit(_) => has_digit = true, .Fill(c) => { filler = c.clone(); at = i }, _ => {} } }
+    if has_general {
+        for b in p.bits { match b { .General | .At => out.text.push(number_text(std.f64.abs(n))), .Lit(t) => out.text.push(t), .Percent => out.text.push("%"), _ => {} } }
+    } else if !filler.is_empty() {
+        // What comes before the filling stays at the left, the rest at the right.
+        let mark = "\u{1}"
+        let bits: Vec<Bit> = []
+        for i in 0..p.bits.len() { bits.push(if i == at { .Lit(mark.clone()) } else { p.bits[i].clone() }) }
+        let t = if has_digit { show_number(Part { bits: move bits, color: 0u32, when: "", limit: 0.0, dates: false }, n) } else { let t = ""; for b in bits { if b is .Lit(x) { t.push(x) } }; t }
+        let k = (try t.find(mark)).ok() ?? 0u64
+        out.fill = .Some((k, filler))
+        out.text = t.replace(mark, "")
+    } else { out.text = show_number(p, n) }
+    if minus {
+        // Nothing left of a small loss: no sign for it.
+        let any = false
+        for i in 0..out.text.len() { let b = out.text.byte(i); if b > 48u8 && b <= 57u8 { any = true } }
+        if any || !has_digit { out.text = "-${out.text}"; if out.fill is .Some(f) { out.fill = .Some((f.0 + 1u64, f.1.clone())) } }
+    }
+    out
+}
+
+/// The same format with one decimal place more or fewer.
+pub fn with_places(code: str, more: bool) -> str {
+    let code = if code.is_empty() || code == "General" { "0" } else { code.clone() }
+    let out: Vec<str> = []
+    for part in split_code(code) {
+        // Find the last digit before the exponent, percent sign or end, and the point.
+        let (point, last) = (part.len(), part.len())
+        let (i, quoted) = (0u64, false)
+        while i < part.len() {
+            let b = part.byte(i)
+            if b == 34u8 { quoted = !quoted } else if !quoted {
+                if b == 92u8 || b == 95u8 || b == 42u8 { i += 2u64; continue }
+                if b == 91u8 { while i < part.len() && part.byte(i) != 93u8 { i += 1u64 } }
+                else if b == 69u8 { break }
+                else if b == 46u8 { point = i } else if b == 48u8 || b == 35u8 || b == 63u8 { last = i }
+            }
+            i += 1u64
+        }
+        if last == part.len() { out.push(part.clone()); continue }
+        let (a, b) = (part[0u64..last + 1u64].clone(), part[last + 1u64..part.len()].clone())
+        if more { out.push("$a${if point < part.len() { "0" } else { ".0" }}$b") } else if point < part.len() && last > point { out.push("${a[0u64..if last == point + 1u64 { point } else { last }]}$b") } else { out.push(part.clone()) }
+    }
+    let t = ""
+    for i in 0..out.len() { if i > 0u64 { t.push(";") }; t.push(out[i]) }
+    t
+}

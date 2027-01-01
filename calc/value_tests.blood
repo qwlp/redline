@@ -1,0 +1,32 @@
+namespace calc
+
+priv fn read(t: str) -> str { let (v, look) = typed(t, 2026i64); let w = match v { .Num(n) => "n ${number_text(n)}", .Text(x) => "t $x", .Bool(b) => "b $b", .Bad(f) => "f ${f.text()}", _ => "-" }; if look.is_empty() { w } else { "$w|$look" } }
+
+test "what is typed becomes the number, date or text it looks like" {
+    for (a, b) in [("12", "n 12"), ("-3.50", "n -3.5"), ("1,234", "n 1234|#,##0"), ("1,23", "t 1,23"), ("$$5", "n 5|$$#,##0"), ("-$$1,200.50", "n -1200.5|$$#,##0.00"), ("12%", "n 0.12|0%"), ("(40)", "n -40"), ("1e3", "n 1000|0.00E+00"), ("2026-01-31", "n 46053|yyyy-mm-dd"), ("1/31/2026", "n 46053|m/d/yyyy"), ("31 Jan 2026", "n 46053|d-mmm-yy"), ("January 31, 2026", "n 46053|d-mmm-yy"), ("6:00", "n 0.25|h:mm"), ("6:00 PM", "n 0.75|h:mm AM/PM"), ("2026-01-31 12:00", "n 46053.5|yyyy-mm-dd h:mm"), ("2/30/2026", "t 2/30/2026"), ("'12", "t 12"), ("true", "b true"), ("#N/A", "f #N/A"), ("hello", "t hello"), ("inf", "t inf"), ("1-2-3-4", "t 1-2-3-4")] {
+        std.r#test.assert_eq(a, read(a), b)
+    }
+}
+
+test "day numbers go both ways, and 1900 keeps its extra day" {
+    let dates: [(i64, i64, i64, f64); 5] = [(1900i64, 1i64, 1i64, 1.0), (1900i64, 2i64, 28i64, 59.0), (1900i64, 3i64, 1i64, 61.0), (1970i64, 1i64, 1i64, 25569.0), (2024i64, 2i64, 29i64, 45351.0)]
+    for (y, m, d, n) in dates {
+        assert day_number(y, m, d) == n
+        assert date_of(n) == (y, m, d)
+    }
+    assert date_of(60.0) == (1900i64, 2i64, 29i64)
+    assert day_number(2026i64, 14i64, 1i64) == day_number(2027i64, 2i64, 1i64)
+    for n in 61..80000i64 { let (y, m, d) = date_of(n.to_f64()); if day_number(y, m, d) != n.to_f64() { assert n == 0i64 } }
+    assert weekday(46053.0) == 6i64
+}
+
+test "numbers show 15 digits" {
+    let shown: [(f64, str); 8] = [(0.1 + 0.2, "0.3"), (1.0 / 3.0, "0.333333333333333"), (1.0e15, "1E+15"), (123456789.5, "123456789.5"), (1.5e-10, "1.5E-10"), (-2.0, "-2"), (1.0e20, "1E+20"), (0.0001, "0.0001")]
+    for (n, t) in shown { std.r#test.assert_eq("number", number_text(n), t) }
+}
+
+test "addresses read and write" {
+    for t in ["A1", "XFD1048576", "B2:C9", "B:D", "3:5", "AA10"] { std.r#test.assert_eq(t, (read_area(t, 0u32) ?? Area.one(0u32, 0u32, 0u32)).text(), t) }
+    for t in ["A0", "XFE1", "A1048577", "ABCD1", "", "A", "1", "A1:", "$$A$$", "A1:B"] { assert read_area(t, 0u32) is .None }
+    assert (read_corner("$$C4") ?? Corner { r: .None, c: .None, fix_r: false, fix_c: false }).text() == "$$C4"
+}

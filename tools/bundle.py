@@ -12,6 +12,8 @@ def quoted(t): return '"' + t.replace('\\', '\\\\').replace('"', '\\"').replace(
 parts = [
     ('Redline', 'LICENSE'),
     ("Blood's window toolkit", 'assets/licences/blood-ui.txt'),
+    ('GridCraft (the spreadsheet follows it)', 'assets/licences/gridcraft-MIT.txt'),
+    ('DeckCraft (the slides follow it)', 'assets/licences/deckcraft-MIT.txt'),
     ('Phosphor icons', 'assets/licences/phosphor-icons.txt'),
     ('wgpu-native (MIT or Apache 2.0)', 'assets/licences/wgpu-native-MIT.txt'),
     ('wgpu-native, Apache 2.0', 'assets/licences/wgpu-native-APACHE.txt'),

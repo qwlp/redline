@@ -1,0 +1,78 @@
+namespace calc
+
+fn sheet_with(cells: Vec<(str, str)>) -> Calc needs { std.test.Asserts } {
+    let c = Calc.new(Book.new(), [], 46053.5)
+    for x in cells { c.say(x.0, x.1) }
+    c
+}
+
+fn Calc.say(mut c: Calc, at: str, t: str) needs { std.test.Asserts } { let a = read_area(at, 0u32) ?? Area.one(0u32, 0u32, 0u32); if c.type_in(0u32, a.r0, a.c0, t) is .Err(m) { std.r#test.assert_eq("$at: $t", m, "") } }
+
+fn Calc.see(c: Calc, at: str) -> str { let a = read_area(at, 0u32) ?? Area.one(0u32, 0u32, 0u32); let v = c.b.sheets[0u64].value(a.r0, a.c0); if v is .Bad(f) { f.text() } else { v.words().ok() ?? "?" } }
+
+/// What a formula gives in F20 of a small sheet.
+fn ask(mut c: Calc, f: str) -> str needs { std.test.Asserts } { c.say("F20", "=$f"); let t = c.see("F20"); c.say("F20", ""); t }
+
+fn sample() -> Calc needs { std.test.Asserts } { sheet_with([("A1", "3"), ("A2", "1"), ("A3", "2"), ("A4", "x"), ("B1", "pear"), ("B2", "Apple"), ("B3", "fig"), ("C1", "10"), ("C2", "20"), ("C3", "30"), ("D1", "2026-01-31"), ("D2", "TRUE"), ("D3", "=1/0")]) }
+
+test "formulas give what Excel gives" {
+    let c = sample()
+    for (f, want) in [
+        ("1+2*3", "7"), ("-2^2", "4"), ("2&3", "23"), ("SUM(A1:A4)", "6"), ("SUM(A1:A3,10)", "16"), ("AVERAGE(A1:A4)", "2"), ("COUNT(A1:A4)", "3"), ("COUNTA(A1:A4)", "4"), ("MAX(C:C)", "30"), ("MEDIAN(A1:A3)", "2"),
+        ("SUM(D1:D3)", "#DIV/0!"), ("IFERROR(D3,\"no\")", "no"), ("IF(A1>2,\"big\",\"small\")", "big"), ("A4+1", "#VALUE!"), ("nope(1)", "#NAME?"), ("nope", "#NAME?"), ("SUMIF(B1:B3,\"*p*\",C1:C3)", "30"), ("SUMIFS(C1:C3,A1:A3,\">1\",B1:B3,\"<>fig\")", "10"), ("COUNTIF(A1:A3,\">=2\")", "2"), ("AVERAGEIF(A1:A3,\"<3\",C1:C3)", "25"),
+        ("VLOOKUP(1,A1:C3,3,FALSE)", "20"), ("VLOOKUP(9,A1:C3,3,FALSE)", "#N/A"), ("INDEX(C1:C3,MATCH(\"APPLE\",B1:B3,0))", "20"), ("XLOOKUP(\"fig\",B1:B3,C1:C3)", "30"), ("XLOOKUP(\"kiwi\",B1:B3,C1:C3,\"none\")", "none"), ("XLOOKUP(2.5,A1:A3,B1:B3,,-1)", "fig"), ("SUM(A1:INDEX(A1:A3,2))", "4"), ("HLOOKUP(\"pear\",B1:C2,2,FALSE)", "Apple"), ("LOOKUP(25,C1:C3,B1:B3)", "Apple"),
+        ("SUMPRODUCT(A1:A3,C1:C3)", "110"), ("SUMPRODUCT((A1:A3>1)*C1:C3)", "40"), ("SUM(SORT(A1:A3))", "6"), ("TEXTJOIN(\",\",TRUE,SORT(B1:B3))", "Apple,fig,pear"), ("TEXTJOIN(\"-\",TRUE,FILTER(B1:B3,A1:A3>1))", "pear-fig"), ("SUM(SEQUENCE(4))", "10"), ("ROWS(UNIQUE({1;1;2}))", "2"), ("SUM(TRANSPOSE(A1:A3)*{1,1,1})", "6"),
+        ("LET(x,5,y,x*2,x+y)", "15"), ("LAMBDA(x,y,x*y)(3,4)", "12"), ("SUM(MAP(A1:A3,LAMBDA(v,v*v)))", "14"), ("REDUCE(0,A1:A3,LAMBDA(a,v,a+v))", "6"),
+        ("LEFT(\"héllo\",2)", "hé"), ("MID(\"hello\",2,3)", "ell"), ("LEN(\"héllo\")", "5"), ("PROPER(\"ann lee\")", "Ann Lee"), ("TRIM(\"  a   b \")", "a b"), ("SUBSTITUTE(\"a-b-c\",\"-\",\"+\",2)", "a-b+c"), ("SEARCH(\"L?o\",\"hello\")", "3"), ("FIND(\"L\",\"hello\")", "#VALUE!"), ("TEXT(0.256,\"0.0%\")", "25.6%"), ("TEXT(D1,\"mmm d\")", "Jan 31"), ("TEXTBEFORE(\"a@b.c\",\"@\")", "a"), ("TEXTAFTER(\"a.b.c\",\".\",-1)", "c"), ("VALUE(\"1,200\")", "1200"), ("CHAR(65)&CODE(\"a\")", "A97"), ("REPT(\"ab\",3)", "ababab"),
+        ("YEAR(D1)", "2026"), ("TEXT(EDATE(D1,1),\"yyyy-mm-dd\")", "2026-02-28"), ("TEXT(EOMONTH(D1,0),\"d\")", "31"), ("DATEDIF(DATE(2020,2,29),D1,\"Y\")", "5"), ("WEEKDAY(D1)", "7"), ("NETWORKDAYS(DATE(2026,1,1),D1)", "22"), ("TEXT(WORKDAY(D1,1),\"yyyy-mm-dd\")", "2026-02-02"), ("ISOWEEKNUM(DATE(2026,1,1))", "1"), ("DAYS(D1,DATE(2026,1,1))", "30"), ("TODAY()", "46053"),
+        ("ROUND(2.675,2)", "2.68"), ("ROUNDUP(-1.21,1)", "-1.3"), ("MOD(-7,3)", "2"), ("INT(-1.5)", "-2"), ("CEILING(7,5)", "10"), ("FLOOR.MATH(-7,5)", "-10"), ("GCD(12,18)", "6"), ("LCM(4,6)", "12"), ("FACT(5)", "120"), ("COMBIN(5,2)", "10"), ("ROMAN(2026)", "MMXXVI"), ("ARABIC(\"MMXXVI\")", "2026"), ("DEC2HEX(255)", "FF"), ("DEC2BIN(-1)", "1111111111"), ("HEX2DEC(\"FFFFFFFFFF\")", "-1"), ("CONVERT(1,\"mi\",\"km\")", "1.609344"), ("CONVERT(212,\"F\",\"C\")", "100"),
+        ("ROUND(PMT(0.05/12,360,200000),2)", "-1073.64"), ("ROUND(NPV(0.1,-100,60,60),4)", "3.7566"), ("ROUND(IRR({-100;60;60}),6)", "0.130662"), ("ROUND(RATE(12,-100,1000),6)", "0.029229"), ("ROUND(FV(0.06/12,10,-200,-500,1),2)", "2581.4"), ("SLN(30000,7500,10)", "2250"),
+        ("ROUND(STDEV(C1:C3),4)", "10"), ("VAR.P(A1:A3)*3", "2"), ("LARGE(C1:C3,2)", "20"), ("PERCENTILE(C1:C3,0.25)", "15"), ("RANK(2,A1:A3)", "2"), ("ROUND(CORREL(A1:A3,C1:C3),4)", "-0.5"), ("ROUND(SLOPE(C1:C3,A1:A3),4)", "-5"), ("ROUND(NORM.S.DIST(1.96,TRUE),6)", "0.975002"), ("ROUND(NORM.S.INV(0.975),6)", "1.959964"), ("ROUND(T.INV.2T(0.05,10),6)", "2.228139"), ("ROUND(CHISQ.DIST.RT(3.84,1),6)", "0.050044"), ("ROUND(F.DIST.RT(4,2,10),6)", "0.052922"), ("ROUND(BINOM.DIST(3,10,0.5,TRUE),6)", "0.171875"), ("ROUND(POISSON.DIST(2,3,TRUE),6)", "0.42319"), ("ROUND(GAMMA(4.5),6)", "11.631728"),
+        ("MDETERM({1,2;3,4})", "-2"), ("SUM(MMULT({1,2;3,4},{1;1}))", "10"), ("ADDRESS(2,3)", "$$C$$2"), ("SUM(OFFSET(A1,1,0,2,1))", "3"), ("SUM(INDIRECT(\"A1:A\"&3))", "6"), ("ROW(B7)", "7"), ("COLUMN()", "6"), ("AND(D2,A1>0)", "TRUE"), ("XOR(TRUE,TRUE)", "FALSE"), ("SWITCH(2,1,\"a\",2,\"b\",\"c\")", "b"), ("CHOOSE(2,\"a\",\"b\")", "b"), ("IFS(FALSE,1,TRUE,2)", "2"), ("ISBLANK(Z1)", "TRUE"), ("SUBTOTAL(9,C1:C3)", "60"), ("AGGREGATE(9,6,C1:D3)", "46113"), ("0.1+0.2=0.3", "TRUE"), ("0.1+0.2-0.3", "0"), ("\"a\"<\"B\"", "TRUE"), ("A1:A3 A2:B2", "1"), ("TYPE(\"a\")", "2"), ("COUNTBLANK(A1:A5)", "1"), ("SUM(TAKE(C1:C3,-2))", "50"), ("SUM(VSTACK(A1:A2,C1))", "14"),
+    ] { std.r#test.assert_eq(f, ask(mut c, f), want) }
+}
+
+test "only what a change reaches is worked out, in the right order" {
+    let c = sheet_with([("A1", "1"), ("A3", "=A2*2"), ("A2", "=A1+1"), ("B1", "=SUM(A1:A20)"), ("C1", "=B1")])
+    assert c.see("C1") == "7"
+    c.say("A1", "5")
+    assert c.see("C1") == "23"
+    c.say("A1", "=A3")
+    std.r#test.assert_eq("round", c.see("A1"), "#CIRC!")
+    c.say("A1", "1")
+    assert c.see("C1") == "7"
+    for i in 2..3000u32 { let _ = c.type_in(0u32, i, 4u32, "=E$i+1") }
+    c.say("E2", "1")
+    assert c.see("E3000") == "2999"
+}
+
+test "lists spill into the cells beside and go again" {
+    let c = sheet_with([("A1", "3"), ("A2", "1"), ("A3", "2"), ("C1", "=SORT(A1:A3)"), ("E1", "=SUM(C1:C3)"), ("E2", "=SUM(C1#)"), ("E3", "=C3")])
+    assert c.see("C1") == "1" && c.see("C2") == "2" && c.see("C3") == "3"
+    assert c.see("E1") == "6" && c.see("E2") == "6" && c.see("E3") == "3"
+    c.say("C2", "in the way")
+    assert c.see("C1") == "#SPILL!" && c.see("C3") == ""
+    c.say("C2", "")
+    assert c.see("C1") == "1" && c.see("C3") == "3"
+    c.say("C1", "9")
+    assert c.see("C2") == "" && c.see("E1") == "9"
+    assert c.undo() is .Some(_)
+    assert c.see("C2") == "2" && c.see("E1") == "6"
+}
+
+test "changes are undone and done again" {
+    let c = sheet_with([("A1", "1"), ("B1", "=A1*10")])
+    c.say("A1", "2")
+    assert c.see("B1") == "20"
+    let _ = c.undo()
+    assert c.see("B1") == "10"
+    let _ = c.undo()
+    assert c.see("B1") == ""
+    let _ = c.redo()
+    let _ = c.redo()
+    assert c.see("B1") == "20"
+    assert c.redo() is .None
+    c.say("A1", "12%")
+    assert c.b.shown(0u32, 0u32, 0u32).text == "12%"
+    assert c.b.source_of(0u32, 0u32, 1u32) == "=A1*10"
+}

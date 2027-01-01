@@ -1,0 +1,842 @@
+/// Functions that take whole blocks of cells: totals, conditions, lookups and lists.
+namespace calc
+
+/// Goes through the numbers in some values as a total does: in cells only numbers count, while
+/// words and TRUE written straight into the formula are turned into numbers.
+fn Work.numbers(mut x: Work, vs: Vec<Value>, from: u64, b: Book) -> Result<Vec<f64>, Fault> {
+    let out: Vec<f64> = []
+    for i in from..vs.len() {
+        match vs[i] {
+            .Area(a) => {
+                let u = in_use(a, b)
+                for r in u.r0..u.r1 + 1u32 { for c in u.c0..u.c1 + 1u32 { match x.read(b, a.sheet, r, c) { .Num(n) => out.push(n), .Bad(f) => return .Err(f), _ => {} } } }
+            }
+            .Grid(g) => for v in g.cells { match v { .Num(n) => out.push(n), .Bad(f) => return .Err(f), _ => {} } }
+            .Empty => out.push(0.0)
+            v => out.push(v.number()?)
+        }
+    }
+    .Ok(move out)
+}
+
+/// Every value given, those of cells in use only.
+fn Work.values(mut x: Work, vs: Vec<Value>, from: u64, b: Book) -> Vec<Value> {
+    let out: Vec<Value> = []
+    for i in from..vs.len() {
+        match vs[i] {
+            .Area(a) => { let u = in_use(a, b); for r in u.r0..u.r1 + 1u32 { for c in u.c0..u.c1 + 1u32 { out.push(x.read(b, a.sheet, r, c)) } } }
+            .Grid(g) => for v in g.cells { out.push(v.clone()) }
+            v => out.push(v.clone())
+        }
+    }
+    out
+}
+
+/// As numbers, but words count as 0 and TRUE as 1.
+fn Work.all_numbers(mut x: Work, vs: Vec<Value>, b: Book) -> Result<Vec<f64>, Fault> {
+    let out: Vec<f64> = []
+    for v in x.values(vs, 0u64, b) { match v { .Num(n) => out.push(n), .Bool(t) => out.push(if t { 1.0 } else { 0.0 }), .Text(_) => out.push(0.0), .Bad(f) => return .Err(f), _ => {} } }
+    .Ok(move out)
+}
+
+fn Work.at(mut x: Work, vs: Vec<Value>, i: u64, b: Book) -> Value { if i < vs.len() { x.plain(vs[i].clone(), b) } else { .Empty } }
+
+fn Work.num_at(mut x: Work, vs: Vec<Value>, i: u64, usual: f64, b: Book) -> Result<f64, Fault> { let v = x.at(vs, i, b); if v is .Empty { .Ok(usual) } else { v.number() } }
+
+fn Work.some_at(mut x: Work, vs: Vec<Value>, i: u64, b: Book) -> Result<Option<i64>, Fault> { if i < vs.len() && !(vs[i] is .Empty) { .Ok(.Some(std.f64.trunc(x.num_at(vs, i, 0.0, b)?).to_i64())) } else { .Ok(.None) } }
+
+/// Adds so that small parts are not lost beside big ones.
+pub fn total(xs: Vec<f64>) -> f64 {
+    let (sum, lost, most): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    for n in xs { let t = sum + n; if std.f64.abs(sum) >= std.f64.abs(n) { lost += (sum - t) + n } else { lost += (n - t) + sum }; sum = t; most = std.f64.max(most, std.f64.abs(n)) }
+    let r = sum + lost
+    if std.f64.is_finite(r) { if std.f64.abs(r) < most * 1.0e-16 { 0.0 } else { r } } else { sum }
+}
+
+fn mean(xs: Vec<f64>) -> f64 { total(xs) / xs.len().to_f64() }
+
+/// The sum of the squares of how far each is from the middle.
+fn spread_of(xs: Vec<f64>) -> f64 { let m = mean(xs); let ds: Vec<f64> = []; for n in xs { ds.push((n - m) * (n - m)) }; total(ds) }
+
+fn sorted(move xs: Vec<f64>) -> Vec<f64> { xs.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }; xs }
+
+/// A condition such as `">=10"`, `"<>x"` or `"ab*"`.
+struct Test { op: Op, v: Value, wild: str }
+
+fn read_test(v: Value) -> Test {
+    let .Text(t) = v else { return Test { op: .Eq, v: if v is .Empty { .Num(0.0) } else { v.clone() }, wild: "" } }
+    let (op, n): (Op, u64) = if t.starts_with("<=") { (.Le, 2u64) } else if t.starts_with(">=") { (.Ge, 2u64) } else if t.starts_with("<>") { (.Ne, 2u64) } else if t.starts_with("<") { (.Lt, 1u64) } else if t.starts_with(">") { (.Gt, 1u64) } else if t.starts_with("=") { (.Eq, 1u64) } else { (.Eq, 0u64) }
+    let rest = t[n..t.len()].clone()
+    if rest.is_empty() { return Test { op, v: if n == 0u64 { .Text("") } else { .Empty }, wild: "" } }
+    let w = typed(rest, 2026i64).0
+    if w is .Text(_) { let low = rest.lower(); return Test { op, v: .Text(rest), wild: if low.contains("*") || low.contains("?") || low.contains("~") { low } else { "" } } }
+    Test { op, v: w, wild: "" }
+}
+
+fn Test.takes(t: Test, v: Value) -> bool {
+    match t.v {
+        .Empty => return match t.op { .Eq => v is .Empty, .Ne => !(v is .Empty), _ => false }
+        .Num(n) => {
+            let m = match v { .Num(m) => m, .Text(s) => if t.op is .Eq | .Ne { if number_in(s) is .Some(q) { q.0 } else { return t.op is .Ne } } else { return false }, _ => return t.op is .Ne }
+            let c = compare_numbers(m, n)
+            return match t.op { .Eq => c is .Equal, .Ne => !(c is .Equal), .Lt => c is .Less, .Gt => c is .Greater, .Le => !(c is .Greater), _ => !(c is .Less) }
+        }
+        .Text(s) => {
+            if s.is_empty() { return (v is .Empty) || (if v is .Text(u) { u.is_empty() } else { false }) }
+            let .Text(u) = v else { return t.op is .Ne }
+            if t.op is .Eq | .Ne { let hit = if t.wild.is_empty() { u.lower() == s.lower() } else { fits(t.wild, u.lower()) }; return hit == (t.op is .Eq) }
+            let c = compare_text(u, s)
+            return match t.op { .Lt => c is .Less, .Gt => c is .Greater, .Le => !(c is .Greater), _ => !(c is .Less) }
+        }
+        .Bool(w) => { let hit = if v is .Bool(u) { u == w } else { false }; return hit == (t.op is .Eq) }
+        .Bad(f) => { let hit = if v is .Bad(g) { f == g } else { false }; return hit == (t.op is .Eq) }
+        _ => false
+    }
+}
+
+/// The values of one block where others alongside it meet their conditions.
+fn Work.picked(mut x: Work, take: Option<Value>, vs: Vec<Value>, from: u64, b: Book) -> Result<Vec<Value>, Fault> {
+    let tests: Vec<Test> = []
+    let areas: Vec<Area> = []
+    let i = from
+    while i + 1u64 < vs.len() {
+        let .Area(a) = vs[i] else { return .Err(.Value) }
+        areas.push(a)
+        tests.push(read_test(x.at(vs, i + 1u64, b)))
+        i += 2u64
+    }
+    if areas.is_empty() { return .Err(.Value) }
+    let (rows, cols) = (0u32, 0u32)
+    for a in areas {
+        if a.rows() != areas[0u64].rows() || a.cols() != areas[0u64].cols() { return .Err(.Value) }
+        let u = in_use(a, b)
+        rows = std.num.max(rows, u.r1 - u.r0 + 1u32)
+        cols = std.num.max(cols, u.c1 - u.c0 + 1u32)
+    }
+    // Empty cells past the sheet's end can count too.
+    if take is .None { for t in tests { if t.takes(.Empty) { rows = std.num.min(areas[0u64].rows(), 200000u64).to_u32(); cols = areas[0u64].cols().to_u32() } } }
+    let corner = match take { .None => areas[0u64], .Some(v) => if v is .Area(a) { a } else { return .Err(.Value) } }
+    let out: Vec<Value> = []
+    for r in 0..rows { for c in 0..cols {
+        let all = true
+        for k in 0..tests.len() { if !tests[k].takes(x.read(b, areas[k].sheet, areas[k].r0 + r, areas[k].c0 + c)) { all = false; break } }
+        if all { out.push(x.read(b, corner.sheet, corner.r0 + r, corner.c0 + c)) }
+    } }
+    .Ok(move out)
+}
+
+fn only_numbers(vs: Vec<Value>) -> Result<Vec<f64>, Fault> { let out: Vec<f64> = []; for v in vs { match v { .Num(n) => out.push(n), .Bad(f) => return .Err(f), _ => {} } }; .Ok(move out) }
+
+/// A total by name over numbers; what SUBTOTAL, databases and pivots use.
+pub fn summary(name: str, ns: Vec<f64>) -> Result<f64, Fault> {
+    let n = ns.len().to_f64()
+    match name {
+        "SUM" => .Ok(total(ns))
+        "COUNT" => .Ok(n)
+        "AVERAGE" => if n == 0.0 { .Err(.Div) } else { .Ok(mean(ns)) }
+        "MAX" => { if n == 0.0 { return .Ok(0.0) }; let m = ns[0u64]; for v in ns { m = std.f64.max(m, v) }; .Ok(m) }
+        "MIN" => { if n == 0.0 { return .Ok(0.0) }; let m = ns[0u64]; for v in ns { m = std.f64.min(m, v) }; .Ok(m) }
+        "PRODUCT" => { if n == 0.0 { return .Ok(0.0) }; let m: f64 = 1.0; for v in ns { m *= v }; .Ok(m) }
+        "VAR" | "VAR.S" | "STDEV" | "STDEV.S" => { if n < 2.0 { return .Err(.Div) }; let v = spread_of(ns) / (n - 1.0); .Ok(if name.starts_with("V") { v } else { std.f64.sqrt(v) }) }
+        "VARP" | "VAR.P" | "STDEVP" | "STDEV.P" => { if n < 1.0 { return .Err(.Div) }; let v = spread_of(ns) / n; .Ok(if name.starts_with("V") { v } else { std.f64.sqrt(v) }) }
+        "MEDIAN" => { if n == 0.0 { return .Err(.Num) }; let s = sorted(ns.clone()); let k = s.len() / 2u64; .Ok(if s.len() % 2u64 == 1u64 { s[k] } else { (s[k - 1u64] + s[k]) / 2.0 }) }
+        _ => .Err(.Value)
+    }
+}
+
+/// The value a part `p` of the way through numbers in order.
+fn percentile(s: Vec<f64>, p: f64, open: bool) -> Result<f64, Fault> {
+    let n = s.len().to_f64()
+    if n == 0.0 || p < 0.0 || p > 1.0 { return .Err(.Num) }
+    let k = if open { p * (n + 1.0) - 1.0 } else { p * (n - 1.0) }
+    if open && (k < 0.0 || k > n - 1.0) { return .Err(.Num) }
+    let i = std.f64.floor(k)
+    let low = s[i.to_u64()]
+    if i + 1.0 >= n { return .Ok(low) }
+    .Ok(low + (k - i) * (s[i.to_u64() + 1u64] - low))
+}
+
+/// Two lists side by side, with the pairs that are both numbers.
+fn Work.pairs(mut x: Work, vs: Vec<Value>, i: u64, j: u64, b: Book) -> Result<(Vec<f64>, Vec<f64>), Fault> {
+    let (p, q) = (x.grid(vs[i], b), x.grid(vs[j], b))
+    if p.cells.len() != q.cells.len() { return .Err(.NA) }
+    let (u, v): (Vec<f64>, Vec<f64>) = ([], [])
+    for k in 0..p.cells.len() {
+        if p.cells[k] is .Bad(f) { return .Err(f) }
+        if q.cells[k] is .Bad(f) { return .Err(f) }
+        if p.cells[k] is .Num(m) { if q.cells[k] is .Num(n) { u.push(m); v.push(n) } }
+    }
+    .Ok((move u, move v))
+}
+
+fn together(p: Vec<f64>, q: Vec<f64>) -> f64 { let (m, n) = (mean(p), mean(q)); let out: Vec<f64> = []; for i in 0..p.len() { out.push((p[i] - m) * (q[i] - n)) }; total(out) }
+
+/// Where a value is in a row or column of values. `mode`: 0 the same, -1 the same or next smaller, 1 the
+/// same or next bigger, 2 a pattern; `back` looks from the end.
+fn seek_value(v: Value, list: Vec<Value>, mode: i64, back: bool) -> Option<u64> {
+    let n = list.len()
+    let wild = if mode == 2i64 { if v is .Text(t) { t.lower() } else { "" } } else { "" }
+    let best: Option<u64> = .None
+    for k in 0..n {
+        let i = if back { n - 1u64 - k } else { k }
+        let c: view Value = list[i]
+        if !wild.is_empty() { if c is .Text(t) { if fits(wild, t.lower()) { return .Some(i) } }; continue }
+        if !(rank(c) == rank(v)) { continue }
+        let o = compare(c, v)
+        if o is .Equal { return .Some(i) }
+        if (mode == -1i64 && o is .Less) || (mode == 1i64 && o is .Greater) {
+            let nearer = if best is .Some(j) { let p = compare(c, list[j]); if mode == -1i64 { p is .Greater } else { p is .Less } } else { true }
+            if nearer { best = .Some(i) }
+        }
+    }
+    best
+}
+
+/// The last place in a list in order that is not past a value.
+fn last_up_to(v: Value, list: Vec<Value>, falling: bool) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..list.len() {
+        if rank(list[i]) != rank(v) { continue }
+        let o = compare(list[i], v)
+        if o is .Equal || (o is .Greater) == falling { best = .Some(i) } else { break }
+    }
+    best
+}
+
+fn row_of(g: Grid, r: u64) -> Vec<Value> { let out: Vec<Value> = []; for c in 0..g.cols { out.push(g.at(r, c)) }; out }
+
+fn col_of(g: Grid, c: u64) -> Vec<Value> { let out: Vec<Value> = []; for r in 0..g.rows { out.push(g.at(r, c)) }; out }
+
+fn line_of(g: Grid) -> Vec<Value> { g.cells.clone() }
+
+fn turned(g: Grid) -> Grid { let out: Vec<Value> = []; for c in 0..g.cols { for r in 0..g.rows { out.push(g.at(r, c)) } }; Grid { rows: g.cols, cols: g.rows, cells: move out } }
+
+fn a_grid(rows: u64, cols: u64, move cells: Vec<Value>) -> Result<Value, Fault> { if rows == 0u64 || cols == 0u64 { .Err(.NA) } else { .Ok(.Grid(Grid { rows, cols, cells: move cells })) } }
+
+/// Rows of a grid by number.
+fn rows_at(g: Grid, at: Vec<u64>) -> Result<Value, Fault> { let out: Vec<Value> = []; for r in at { for c in 0..g.cols { out.push(g.at(r, c)) } }; a_grid(at.len(), g.cols, move out) }
+
+/// The cell, row, column or block an INDEX asks for, still as cells when it came from cells.
+fn Work.index(mut x: Work, v: Value, r: i64, c: i64, b: Book) -> Result<Value, Fault> {
+    if r < 0i64 || c < 0i64 { return .Err(.Value) }
+    let (r, c) = (r.to_u64(), c.to_u64())
+    if v is .Area(a) {
+        if r > a.rows() || c > a.cols() { return .Err(.Ref) }
+        let out = a
+        if r > 0u64 { out.r0 = a.r0 + r.to_u32() - 1u32; out.r1 = out.r0 }
+        if c > 0u64 { out.c0 = a.c0 + c.to_u32() - 1u32; out.c1 = out.c0 }
+        return .Ok(.Area(out))
+    }
+    let g = x.grid(v, b)
+    if r > g.rows || c > g.cols { return .Err(.Ref) }
+    if r > 0u64 && c > 0u64 { return .Ok(g.at(r - 1u64, c - 1u64)) }
+    if r > 0u64 { return a_grid(1u64, g.cols, row_of(g, r - 1u64)) }
+    if c > 0u64 { return a_grid(g.rows, 1u64, col_of(g, c - 1u64)) }
+    .Ok(.Grid(move g))
+}
+
+/// Rate at which payments at some times are worth nothing in all.
+fn return_of(ns: Vec<f64>, ts: Vec<f64>, guess: f64) -> Result<f64, Fault> {
+    let (up, down) = (false, false)
+    for n in ns { if n > 0.0 { up = true }; if n < 0.0 { down = true } }
+    if !up || !down { return .Err(.Num) }
+    let r = guess
+    for _ in 0..100 {
+        let (f, d): (f64, f64) = (0.0, 0.0)
+        for i in 0..ns.len() { let k = std.f64.pow(1.0 + r, ts[i]); f += ns[i] / k; d -= ts[i] * ns[i] / (k * (1.0 + r)) }
+        if d == 0.0 || !std.f64.is_finite(f) { break }
+        let next = r - f / d
+        if next <= -1.0 { next = (r - 1.0) / 2.0 }
+        if std.f64.abs(next - r) < 1.0e-12 { return .Ok(next) }
+        r = next
+    }
+    // Newton went astray: halve the gap between two rates of opposite sign.
+    let (lo, hi): (f64, f64) = (-0.9999, 1.0)
+    while worth(ns, ts, lo) * worth(ns, ts, hi) > 0.0 { hi = hi * 2.0; if hi > 1.0e7 { return .Err(.Num) } }
+    for _ in 0..200 { let m = (lo + hi) / 2.0; if worth(ns, ts, lo) * worth(ns, ts, m) <= 0.0 { hi = m } else { lo = m } }
+    .Ok((lo + hi) / 2.0)
+}
+
+fn worth(ns: Vec<f64>, ts: Vec<f64>, r: f64) -> f64 { let f: f64 = 0.0; for i in 0..ns.len() { f += ns[i] / std.f64.pow(1.0 + r, ts[i]) }; f }
+
+/// Which days of the week are free, Sunday first.
+fn free_days(v: Value) -> Result<[bool; 7], Fault> {
+    let out: [bool; 7] = [true, false, false, false, false, false, true]
+    if v is .Empty { return .Ok(out) }
+    if v is .Text(t) {
+        if t.len() != 7u64 || t == "1111111" { return .Err(.Value) }
+        for i in 0..7u64 { let b = t.byte(i); if b != 48u8 && b != 49u8 { return .Err(.Value) }; out[(i + 1u64) % 7u64] = b == 49u8 }
+        return .Ok(out)
+    }
+    let n = std.f64.trunc(v.number()?).to_i64()
+    for i in 0..7i64 { out[i.to_u64()] = if n >= 1i64 && n <= 7i64 { i == rem(n + 5i64, 7i64) || i == rem(n + 6i64, 7i64) } else if n >= 11i64 && n <= 17i64 { i == n - 11i64 } else { return .Err(.Num) } }
+    .Ok(out)
+}
+
+fn order_of(k: f64) -> Result<bool, Fault> { if k == 1.0 { .Ok(false) } else if k == -1.0 { .Ok(true) } else { .Err(.Value) } }
+
+/// The order of rows by some columns, each with whether it falls. Empty cells go last.
+pub fn sort_order(keys: Vec<(Vec<Value>, bool)>, n: u64) -> Vec<u64> {
+    let at: Vec<u64> = []
+    for i in 0..n { at.push(i) }
+    at.sort_by { p, q =>
+        let o: Ordering = .Equal
+        for k in keys {
+            let (u, v): (view Value, view Value) = (k.0[p], k.0[q])
+            if u is .Empty || v is .Empty { if (u is .Empty) != (v is .Empty) { o = if u is .Empty { .Greater } else { .Less }; break }; continue }
+            let c = compare(u, v)
+            if !(c is .Equal) { o = if k.1 { c.reverse() } else { c }; break }
+        }
+        if o is .Equal { if p < q { .Less } else if p > q { .Greater } else { .Equal } } else { o }
+    }
+    at
+}
+
+/// A value that tells one from another, for finding those that are alike.
+pub fn mark_of(v: Value) -> str { match v { .Num(n) => "n${number_text(n)}", .Text(t) => "t${t.lower()}", .Bool(b) => "b$b", .Bad(f) => "f${f.text()}", _ => "e" } }
+
+fn solve(move m: Vec<f64>, n: u64, move side: Vec<f64>, w: u64) -> (f64, Vec<f64>) {
+    // Gauss's way, with the biggest pivot of each column; gives the determinant as well.
+    let det: f64 = 1.0
+    for i in 0..n {
+        let p = i
+        for r in i..n { if std.f64.abs(m[r * n + i]) > std.f64.abs(m[p * n + i]) { p = r } }
+        if m[p * n + i] == 0.0 { return (0.0, move side) }
+        if p != i { for c in 0..n { let t = m[i * n + c]; m[i * n + c] = m[p * n + c]; m[p * n + c] = t }; for c in 0..w { let t = side[i * w + c]; side[i * w + c] = side[p * w + c]; side[p * w + c] = t }; det = 0.0 - det }
+        let k = m[i * n + i]
+        det *= k
+        for c in 0..n { m[i * n + c] = m[i * n + c] / k }
+        for c in 0..w { side[i * w + c] = side[i * w + c] / k }
+        for r in 0..n { if r != i { let f = m[r * n + i]; if f != 0.0 { for c in 0..n { m[r * n + c] = m[r * n + c] - f * m[i * n + c] }; for c in 0..w { side[r * w + c] = side[r * w + c] - f * side[i * w + c] } } } }
+    }
+    (det, move side)
+}
+
+fn square(g: Grid) -> Result<Vec<f64>, Fault> { if g.rows != g.cols { return .Err(.Value) }; numbers_only(g) }
+
+fn numbers_only(g: Grid) -> Result<Vec<f64>, Fault> { let out: Vec<f64> = []; for v in g.cells { match v { .Num(n) => out.push(n), .Bad(f) => return .Err(f), _ => return .Err(.Value) } }; .Ok(move out) }
+
+pub fn Work.whole(mut x: Work, name: str, a: Vec<Value>, args: Vec<Expr>, b: Book) -> Result<Value, Fault> {
+    match name {
+        "SUM" | "COUNT" | "AVERAGE" | "MAX" | "MIN" | "PRODUCT" | "MEDIAN" | "STDEV" | "STDEV.S" | "STDEVP" | "STDEV.P" | "VAR" | "VAR.S" | "VARP" | "VAR.P" => {
+            if name == "COUNT" {
+                let n: f64 = 0.0
+                for i in 0..a.len() { match a[i] { .Area(_) | .Grid(_) => for v in x.values([a[i].clone()], 0u64, b) { if v is .Num(_) { n += 1.0 } }, v => if v.number() is .Ok(_) { n += 1.0 } } }
+                return good(n)
+            }
+            good(summary(name, x.numbers(a, 0u64, b)?)?)
+        }
+        "COUNTA" => { let n: f64 = 0.0; for v in x.values(a, 0u64, b) { if !(v is .Empty) { n += 1.0 } }; good(n) }
+        "COUNTBLANK" => { let .Area(r) = a[0u64] else { return .Err(.Value) }; let full: f64 = 0.0; for v in x.values(a, 0u64, b) { let blank = v is .Empty || (if v is .Text(t) { t.is_empty() } else { false }); if !blank { full += 1.0 } }; good((r.rows() * r.cols()).to_f64() - full) }
+        "SUMSQ" => { let out: Vec<f64> = []; for n in x.numbers(a, 0u64, b)? { out.push(n * n) }; good(total(out)) }
+        "AVERAGEA" => good(summary("AVERAGE", x.all_numbers(a, b)?)?)
+        "MAXA" => good(summary("MAX", x.all_numbers(a, b)?)?)
+        "MINA" => good(summary("MIN", x.all_numbers(a, b)?)?)
+        "STDEVA" => good(summary("STDEV", x.all_numbers(a, b)?)?)
+        "STDEVPA" => good(summary("STDEVP", x.all_numbers(a, b)?)?)
+        "VARA" => good(summary("VAR", x.all_numbers(a, b)?)?)
+        "VARPA" => good(summary("VARP", x.all_numbers(a, b)?)?)
+        "GEOMEAN" => { let out: Vec<f64> = []; for n in x.numbers(a, 0u64, b)? { if n <= 0.0 { return .Err(.Num) }; out.push(std.f64.ln(n)) }; if out.is_empty() { .Err(.Num) } else { good(std.f64.exp(mean(out))) } }
+        "HARMEAN" => { let out: Vec<f64> = []; for n in x.numbers(a, 0u64, b)? { if n <= 0.0 { return .Err(.Num) }; out.push(1.0 / n) }; if out.is_empty() { .Err(.Num) } else { good(1.0 / mean(out)) } }
+        "AVEDEV" => { let ns = x.numbers(a, 0u64, b)?; if ns.is_empty() { return .Err(.Num) }; let m = mean(ns); let out: Vec<f64> = []; for n in ns { out.push(std.f64.abs(n - m)) }; good(mean(out)) }
+        "DEVSQ" => { let ns = x.numbers(a, 0u64, b)?; if ns.is_empty() { .Err(.Num) } else { good(spread_of(ns)) } }
+        "SKEW" | "SKEW.P" | "KURT" => {
+            let ns = x.numbers(a, 0u64, b)?
+            let n = ns.len().to_f64()
+            if n < (if name == "KURT" { 4.0 } else { 3.0 }) { return .Err(.Div) }
+            let m = mean(ns)
+            let s = std.f64.sqrt(spread_of(ns) / (if name == "SKEW.P" { n } else { n - 1.0 }))
+            if s == 0.0 { return .Err(.Div) }
+            let sum: f64 = 0.0
+            for v in ns { sum += std.f64.pow((v - m) / s, if name == "KURT" { 4.0 } else { 3.0 }) }
+            good(match name { "SKEW" => sum * n / ((n - 1.0) * (n - 2.0)), "SKEW.P" => sum / n, _ => sum * n * (n + 1.0) / ((n - 1.0) * (n - 2.0) * (n - 3.0)) - 3.0 * (n - 1.0) * (n - 1.0) / ((n - 2.0) * (n - 3.0)) })
+        }
+        "MODE" | "MODE.SNGL" | "MODE.MULT" => {
+            let ns = x.numbers(a, 0u64, b)?
+            let seen: Map<str, u64> = Map.new()
+            let most: u64 = 1u64
+            for n in ns { let k = number_text(n); let c = (seen.lookup(k) ?? 0u64) + 1u64; most = std.num.max(most, c); seen.insert(move k, c) }
+            if most < 2u64 { return .Err(.NA) }
+            let out: Vec<Value> = []
+            for n in ns { let k = number_text(n); if seen.lookup(k) == .Some(most) { if name != "MODE.MULT" { return good(n) }; out.push(.Num(n)); seen.insert(move k, 0u64) } }
+            a_grid(out.len(), 1u64, move out)
+        }
+        "LARGE" | "SMALL" => {
+            let s = sorted(x.numbers([a[0u64].clone()], 0u64, b)?)
+            let ks = { let v = x.plain(a[1u64].clone(), b); x.grid(v, b) }
+            let out: Vec<Value> = []
+            for v in ks.cells { let k = std.f64.ceil(v.number()?); out.push(if k < 1.0 || k > s.len().to_f64() { .Bad(.Num) } else { .Num(s[if name == "SMALL" { k.to_u64() - 1u64 } else { s.len() - k.to_u64() }]) }) }
+            if out.len() == 1u64 { return if out[0u64] is .Bad(f) { .Err(f) } else { .Ok(out[0u64].clone()) } }
+            a_grid(ks.rows, ks.cols, move out)
+        }
+        "PERCENTILE" | "PERCENTILE.INC" | "PERCENTILE.EXC" => good(percentile(sorted(x.numbers([a[0u64].clone()], 0u64, b)?), x.num_at(a, 1u64, 0.0, b)?, name == "PERCENTILE.EXC")?)
+        "QUARTILE" | "QUARTILE.INC" | "QUARTILE.EXC" => good(percentile(sorted(x.numbers([a[0u64].clone()], 0u64, b)?), std.f64.trunc(x.num_at(a, 1u64, 0.0, b)?) / 4.0, name == "QUARTILE.EXC")?)
+        "PERCENTRANK" | "PERCENTRANK.INC" | "PERCENTRANK.EXC" => {
+            let s = sorted(x.numbers([a[0u64].clone()], 0u64, b)?)
+            let (v, places) = (x.num_at(a, 1u64, 0.0, b)?, x.num_at(a, 2u64, 3.0, b)?)
+            let n = s.len()
+            if n == 0u64 || v < s[0u64] || v > s[n - 1u64] { return .Err(.NA) }
+            let (below, at): (f64, f64) = (0.0, 0.0)
+            for i in 0..n { if s[i] < v { below += 1.0 } }
+            at = below
+            let i = below.to_u64()
+            if s[i] != v { at = below - 1.0 + (v - s[i - 1u64]) / (s[i] - s[i - 1u64]) }
+            let p = if name == "PERCENTRANK.EXC" { (at + 1.0) / (n.to_f64() + 1.0) } else if n == 1u64 { 1.0 } else { at / (n.to_f64() - 1.0) }
+            let k = std.f64.pow(10.0, places)
+            good(std.f64.floor(p * k + 1.0e-9) / k)
+        }
+        "RANK" | "RANK.EQ" | "RANK.AVG" => {
+            let (v, up) = (x.num_at(a, 0u64, 0.0, b)?, x.num_at(a, 2u64, 0.0, b)? != 0.0)
+            let (before, like): (f64, f64) = (0.0, 0.0)
+            for n in x.numbers([a[1u64].clone()], 0u64, b)? { if n == v { like += 1.0 } else if (n < v) == up { before += 1.0 } }
+            if like == 0.0 { return .Err(.NA) }
+            good(before + 1.0 + (if name == "RANK.AVG" { (like - 1.0) / 2.0 } else { 0.0 }))
+        }
+        "TRIMMEAN" => { let s = sorted(x.numbers([a[0u64].clone()], 0u64, b)?); let p = x.num_at(a, 1u64, 0.0, b)?; if p < 0.0 || p >= 1.0 || s.is_empty() { return .Err(.Num) }; let k = std.f64.floor(s.len().to_f64() * p / 2.0 + 1.0e-12).to_u64(); let out: Vec<f64> = []; for i in k..s.len() - k { out.push(s[i]) }; good(mean(out)) }
+        "FREQUENCY" => { let (ns, tops) = (x.numbers([a[0u64].clone()], 0u64, b)?, sorted(x.numbers([a[1u64].clone()], 0u64, b)?)); let out: Vec<f64> = Vec.filled(tops.len() + 1u64, 0.0); for n in ns { let k: u64 = 0u64; while k < tops.len() && n > tops[k] { k += 1u64 }; out[k] += 1.0 }; let cells: Vec<Value> = []; for n in out { cells.push(.Num(n)) }; a_grid(cells.len(), 1u64, move cells) }
+        "CORREL" | "PEARSON" | "RSQ" => { let (p, q) = x.pairs(a, 0u64, 1u64, b)?; if p.len() < 2u64 { return .Err(.Div) }; let d = std.f64.sqrt(spread_of(p) * spread_of(q)); if d == 0.0 { return .Err(.Div) }; let r = together(p, q) / d; good(if name == "RSQ" { r * r } else { r }) }
+        "COVAR" | "COVARIANCE.P" | "COVARIANCE.S" => { let (p, q) = x.pairs(a, 0u64, 1u64, b)?; let n = p.len().to_f64() - (if name == "COVARIANCE.S" { 1.0 } else { 0.0 }); if n <= 0.0 { .Err(.Div) } else { good(together(p, q) / n) } }
+        "SLOPE" | "INTERCEPT" | "STEYX" => {
+            let (ys, xs) = x.pairs(a, 0u64, 1u64, b)?
+            if xs.len() < (if name == "STEYX" { 3u64 } else { 2u64 }) { return .Err(.Div) }
+            let d = spread_of(xs)
+            if d == 0.0 { return .Err(.Div) }
+            let k = together(xs, ys) / d
+            good(match name { "SLOPE" => k, "INTERCEPT" => mean(ys) - k * mean(xs), _ => std.f64.sqrt((spread_of(ys) - k * together(xs, ys)) / (xs.len().to_f64() - 2.0)) })
+        }
+        "FORECAST" | "FORECAST.LINEAR" => { let v = x.num_at(a, 0u64, 0.0, b)?; let (ys, xs) = x.pairs(a, 1u64, 2u64, b)?; if xs.is_empty() { return .Err(.NA) }; let d = spread_of(xs); if d == 0.0 { return .Err(.Div) }; let k = together(xs, ys) / d; good(mean(ys) + k * (v - mean(xs))) }
+        "TREND" | "GROWTH" | "LINEST" | "LOGEST" => {
+            // One set of x values; 1, 2, 3, … when none are given.
+            let yg = x.grid(a[0u64], b)
+            let log = name == "GROWTH" || name == "LOGEST"
+            let ys: Vec<f64> = []
+            for n in numbers_only(yg)? { if log && n <= 0.0 { return .Err(.Num) }; ys.push(if log { std.f64.ln(n) } else { n }) }
+            let xs: Vec<f64> = []
+            if a.len() > 1u64 && !(a[1u64] is .Empty) { xs = numbers_only(x.grid(a[1u64], b))? } else { for i in 0..ys.len() { xs.push(i.to_f64() + 1.0) } }
+            if xs.len() != ys.len() { return .Err(.Ref) }
+            let d = spread_of(xs)
+            if d == 0.0 { return .Err(.Div) }
+            let k = together(xs, ys) / d
+            let c = mean(ys) - k * mean(xs)
+            if name == "LINEST" { return a_grid(1u64, 2u64, [.Num(k), .Num(c)]) }
+            if name == "LOGEST" { return a_grid(1u64, 2u64, [.Num(std.f64.exp(k)), .Num(std.f64.exp(c))]) }
+            let g = if a.len() > 2u64 && !(a[2u64] is .Empty) { x.grid(a[2u64], b) } else if a.len() > 1u64 && !(a[1u64] is .Empty) { x.grid(a[1u64], b) } else { let cells: Vec<Value> = []; for n in xs { cells.push(.Num(n)) }; Grid { rows: yg.rows, cols: yg.cols, cells: move cells } }
+            let out: Vec<Value> = []
+            for n in numbers_only(g)? { let v = c + k * n; out.push(.Num(if log { std.f64.exp(v) } else { v })) }
+            if out.len() == 1u64 { .Ok(out[0u64].clone()) } else { a_grid(g.rows, g.cols, move out) }
+        }
+        "PROB" => { let (ns, ps) = x.pairs(a, 0u64, 1u64, b)?; let lo = x.num_at(a, 2u64, 0.0, b)?; let hi = x.num_at(a, 3u64, lo, b)?; let s: f64 = 0.0; for i in 0..ns.len() { if ns[i] >= lo && ns[i] <= hi { s += ps[i] } }; good(s) }
+        "T.TEST" | "TTEST" => {
+            let (tails, kind) = (x.num_at(a, 2u64, 1.0, b)?, std.f64.trunc(x.num_at(a, 3u64, 1.0, b)?))
+            let (t, n): (f64, f64) = if kind == 1.0 {
+                let (p, q) = x.pairs(a, 0u64, 1u64, b)?
+                let d: Vec<f64> = []
+                for i in 0..p.len() { d.push(p[i] - q[i]) }
+                let m = d.len().to_f64()
+                if m < 2.0 { return .Err(.Div) }
+                (mean(d) / std.f64.sqrt(spread_of(d) / (m - 1.0) / m), m - 1.0)
+            } else {
+                let (p, q) = (x.numbers([a[0u64].clone()], 0u64, b)?, x.numbers([a[1u64].clone()], 0u64, b)?)
+                let (m, n) = (p.len().to_f64(), q.len().to_f64())
+                if m < 2.0 || n < 2.0 { return .Err(.Div) }
+                if kind == 2.0 { let v = (spread_of(p) + spread_of(q)) / (m + n - 2.0); ((mean(p) - mean(q)) / std.f64.sqrt(v * (1.0 / m + 1.0 / n)), m + n - 2.0) } else { let (u, v) = (spread_of(p) / (m - 1.0) / m, spread_of(q) / (n - 1.0) / n); ((mean(p) - mean(q)) / std.f64.sqrt(u + v), (u + v) * (u + v) / (u * u / (m - 1.0) + v * v / (n - 1.0))) }
+            }
+            good(std.f64.min(tails, 2.0) * (1.0 - student(std.f64.abs(t), n)))
+        }
+        "F.TEST" | "FTEST" => { let (p, q) = (x.numbers([a[0u64].clone()], 0u64, b)?, x.numbers([a[1u64].clone()], 0u64, b)?); let (m, n) = (p.len().to_f64() - 1.0, q.len().to_f64() - 1.0); if m < 1.0 || n < 1.0 { return .Err(.Div) }; let (u, v) = (spread_of(p) / m, spread_of(q) / n); if u == 0.0 || v == 0.0 { return .Err(.Div) }; let f = u / v; let low = beta_part(m * f / (m * f + n), m / 2.0, n / 2.0); good(2.0 * std.f64.min(low, 1.0 - low)) }
+        "Z.TEST" | "ZTEST" => { let ns = x.numbers([a[0u64].clone()], 0u64, b)?; let m = x.num_at(a, 1u64, 0.0, b)?; let n = ns.len().to_f64(); if n < 2.0 { return .Err(.Div) }; let s = if a.len() > 2u64 { x.num_at(a, 2u64, 1.0, b)? } else { std.f64.sqrt(spread_of(ns) / (n - 1.0)) }; if s == 0.0 { .Err(.Div) } else { good(1.0 - norm_below((mean(ns) - m) / (s / std.f64.sqrt(n)))) } }
+        "CHISQ.TEST" | "CHITEST" => { let (p, q) = (x.grid(a[0u64], b), x.grid(a[1u64], b)); if p.rows != q.rows || p.cols != q.cols { return .Err(.NA) }; let (u, v) = (numbers_only(p)?, numbers_only(q)?); let s: f64 = 0.0; for i in 0..u.len() { if v[i] == 0.0 { return .Err(.Div) }; s += (u[i] - v[i]) * (u[i] - v[i]) / v[i] }; let n = if p.rows > 1u64 && p.cols > 1u64 { (p.rows - 1u64) * (p.cols - 1u64) } else { u.len() - 1u64 }; if n == 0u64 { .Err(.NA) } else { good(1.0 - gamma_part(n.to_f64() / 2.0, s / 2.0)) } }
+        "SUMPRODUCT" => {
+            let gs: Vec<Grid> = []
+            for v in a { gs.push(x.grid(v, b)) }
+            let out: Vec<f64> = []
+            for g in gs { if g.rows != gs[0u64].rows || g.cols != gs[0u64].cols { return .Err(.Value) } }
+            for i in 0..gs[0u64].cells.len() { let p: f64 = 1.0; for g in gs { match g.cells[i] { .Num(n) => p *= n, .Bad(f) => return .Err(f), _ => p = 0.0 } }; out.push(p) }
+            good(total(out))
+        }
+        "SUMX2MY2" | "SUMX2PY2" | "SUMXMY2" => { let (p, q) = x.pairs(a, 0u64, 1u64, b)?; let out: Vec<f64> = []; for i in 0..p.len() { let (u, v) = (p[i], q[i]); out.push(match name { "SUMX2MY2" => u * u - v * v, "SUMX2PY2" => u * u + v * v, _ => (u - v) * (u - v) }) }; good(total(out)) }
+        "SERIESSUM" => { let (v, n, m) = (x.num_at(a, 0u64, 0.0, b)?, x.num_at(a, 1u64, 0.0, b)?, x.num_at(a, 2u64, 0.0, b)?); let s: f64 = 0.0; let p = n; for k in x.numbers(a, 3u64, b)? { s += k * std.f64.pow(v, p); p += m }; good(s) }
+        "GCD" | "LCM" => { let r: f64 = if name == "GCD" { 0.0 } else { 1.0 }; for n in x.numbers(a, 0u64, b)? { let n = std.f64.trunc(n); if n < 0.0 || n > 9.0e15 { return .Err(.Num) }; let (p, q) = (r, n); while q != 0.0 { let t = p % q; p = q; q = t }; r = if name == "GCD" { p } else if n == 0.0 { 0.0 } else { r / p * n } }; good(r) }
+        "MULTINOMIAL" => { let (sum, r): (f64, f64) = (0.0, 1.0); for n in x.numbers(a, 0u64, b)? { let n = std.f64.trunc(n); if n < 0.0 { return .Err(.Num) }; sum += n; r *= choose(sum, n) }; good(r) }
+        "MMULT" => { let (p, q) = (x.grid(a[0u64], b), x.grid(a[1u64], b)); if p.cols != q.rows { return .Err(.Value) }; let (u, v) = (numbers_only(p)?, numbers_only(q)?); let out: Vec<Value> = []; for r in 0..p.rows { for c in 0..q.cols { let s: f64 = 0.0; for k in 0..p.cols { s += u[r * p.cols + k] * v[k * q.cols + c] }; out.push(.Num(s)) } }; a_grid(p.rows, q.cols, move out) }
+        "MDETERM" => { let g = x.grid(a[0u64], b); let m = square(g)?; good(solve(move m, g.rows, [], 0u64).0) }
+        "MINVERSE" => { let g = x.grid(a[0u64], b); let m = square(g)?; let n = g.rows; let one: Vec<f64> = Vec.filled(n * n, 0.0); for i in 0..n { one[i * n + i] = 1.0 }; let (d, r) = solve(move m, n, move one, n); if d == 0.0 { return .Err(.Num) }; let out: Vec<Value> = []; for v in r { out.push(.Num(v)) }; a_grid(n, n, move out) }
+        "MUNIT" => { let n = x.num_at(a, 0u64, 1.0, b)?; if n < 1.0 || n > 500.0 { return .Err(.Value) }; let n = n.to_u64(); let out: Vec<Value> = []; for r in 0..n { for c in 0..n { out.push(.Num(if r == c { 1.0 } else { 0.0 })) } }; a_grid(n, n, move out) }
+        "AND" | "OR" | "XOR" => {
+            let (yes, no): (u64, u64) = (0u64, 0u64)
+            for i in 0..a.len() { match a[i] { .Area(_) | .Grid(_) => for v in x.values([a[i].clone()], 0u64, b) { match v { .Bool(t) => if t { yes += 1u64 } else { no += 1u64 }, .Num(n) => if n != 0.0 { yes += 1u64 } else { no += 1u64 }, .Bad(f) => return .Err(f), _ => {} } }, v => if v.truth()? { yes += 1u64 } else { no += 1u64 } } }
+            if yes + no == 0u64 { return .Err(.Value) }
+            .Ok(.Bool(match name { "AND" => no == 0u64, "OR" => yes > 0u64, _ => yes % 2u64 == 1u64 }))
+        }
+        "SUMIF" | "AVERAGEIF" => {
+            let .Area(r) = a[0u64] else { return .Err(.Value) }
+            // The cells to add need only say where they start.
+            let take = if a.len() > 2u64 { if a[2u64] is .Area(t) { Area { r1: std.num.min(t.r0 + (r.r1 - r.r0), ROWS - 1u32), c1: std.num.min(t.c0 + (r.c1 - r.c0), COLS - 1u32), ..t } } else { return .Err(.Value) } } else { r }
+            let ns = only_numbers(x.picked(.Some(.Area(take)), [a[0u64].clone(), a[1u64].clone()], 0u64, b)?)?
+            good(summary(if name == "SUMIF" { "SUM" } else { "AVERAGE" }, ns)?)
+        }
+        "SUMIFS" | "AVERAGEIFS" | "MAXIFS" | "MINIFS" => { let ns = only_numbers(x.picked(.Some(a[0u64].clone()), a, 1u64, b)?)?; good(summary(match name { "SUMIFS" => "SUM", "AVERAGEIFS" => "AVERAGE", "MAXIFS" => "MAX", _ => "MIN" }, ns)?) }
+        "COUNTIF" | "COUNTIFS" => {
+            if name == "COUNTIF" { let t = x.plain(a[1u64].clone(), b); if t is .Grid(g) { let out: Vec<Value> = []; for v in g.cells { out.push(.Num(x.picked(.None, [a[0u64].clone(), v.clone()], 0u64, b)?.len().to_f64())) }; return a_grid(g.rows, g.cols, move out) } }
+            good(x.picked(.None, a, 0u64, b)?.len().to_f64())
+        }
+        "SUBTOTAL" | "AGGREGATE" => {
+            let k = std.f64.trunc(x.num_at(a, 0u64, 0.0, b)?).to_i64()
+            let agg = name == "AGGREGATE"
+            let how = if agg { std.f64.trunc(x.num_at(a, 1u64, 0.0, b)?).to_i64() } else { 0i64 }
+            let skip_hidden = if agg { how == 1i64 || how == 3i64 || how == 5i64 || how == 7i64 } else { k > 100i64 }
+            let skip_bad = agg && (how == 2i64 || how == 3i64 || how == 6i64 || how == 7i64)
+            let k = if !agg && k > 100i64 { k - 100i64 } else { k }
+            let names: [str; 19] = ["AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "STDEV", "STDEVP", "SUM", "VAR", "VARP", "MEDIAN", "MODE", "LARGE", "SMALL", "PERCENTILE", "QUARTILE", "PERCENTILE.EXC", "QUARTILE.EXC"]
+            if k < 1i64 || k > (if agg { 19i64 } else { 11i64 }) { return .Err(.Value) }
+            let what: view str = names[k.to_u64() - 1u64]
+            let out: Vec<Value> = []
+            for i in (if agg { 2u64 } else { 1u64 })..a.len() {
+                if agg && k >= 14i64 && i > 2u64 { break }
+                let .Area(r) = a[i] else { if agg { for v in x.values([a[i].clone()], 0u64, b) { if !(skip_bad && v is .Bad(_)) { out.push(v.clone()) } }; continue }; return .Err(.Value) }
+                let u = in_use(r, b)
+                let s: view Sheet = b.sheets[r.sheet.to_u64()]
+                for q in u.r0..u.r1 + 1u32 {
+                    if s.sifted.contains(q) || (skip_hidden && s.hidden_rows.contains(q)) { continue }
+                    for c in u.c0..u.c1 + 1u32 {
+                        // Totals inside the totals are not counted twice.
+                        if s.cells.get_view(key(q, c)) is .Some(cell) { if cell.formula.starts_with("SUBTOTAL(") || cell.formula.starts_with("AGGREGATE(") { continue } }
+                        let v = x.read(b, r.sheet, q, c)
+                        if skip_bad && v is .Bad(_) { continue }
+                        out.push(move v)
+                    }
+                }
+            }
+            if what == "COUNTA" { let n: f64 = 0.0; for v in out { if !(v is .Empty) { n += 1.0 } }; return good(n) }
+            let n = out.len()
+            if k >= 13i64 { return x.whole(what, [.Grid(Grid { rows: n, cols: 1u64, cells: move out }), if a.len() > 3u64 { a[3u64].clone() } else { .Empty }], args, b) }
+            good(summary(what, only_numbers(out)?)?)
+        }
+        "CONCAT" => { let out = ""; for v in x.values(a, 0u64, b) { out.push(v.words()?) }; text(move out) }
+        "TEXTJOIN" => { let (mark, skip) = (x.values([a[0u64].clone()], 0u64, b), x.at(a, 1u64, b).truth()?); let out = ""; let k: u64 = 0u64; for v in x.values(a, 2u64, b) { let t = v.words()?; if skip && t.is_empty() { continue }; if k > 0u64 && !mark.is_empty() { out.push(mark[(k - 1u64) % mark.len()].words()?) }; out.push(t); k += 1u64 }; text(move out) }
+        "ARRAYTOTEXT" => { let g = x.grid(a[0u64], b); let strict = x.num_at(a, 1u64, 0.0, b)? == 1.0; let out = if strict { "{" } else { "" }; for r in 0..g.rows { for c in 0..g.cols { if c > 0u64 { out.push(if strict { "," } else { ", " }) } else if r > 0u64 { out.push(if strict { ";" } else { ", " }) }; let v = g.at(r, c); let t = if v is .Bad(f) { f.text() } else { v.words()? }; if strict && v is .Text(_) { out.push("\"$t\"") } else { out.push(t) } } }; if strict { out.push("}") }; text(move out) }
+        "TEXTSPLIT" => {
+            let t = x.at(a, 0u64, b).words()?
+            let (across, down) = (x.at(a, 1u64, b).words()?, x.at(a, 2u64, b).words()?)
+            let skip = if a.len() > 3u64 { let v = x.at(a, 3u64, b); if v is .Empty { false } else { v.truth()? } } else { false }
+            let rows: Vec<Vec<str>> = []
+            let wide: u64 = 1u64
+            for line in pieces(t, down) { let row: Vec<str> = []; for w in pieces(line, across) { if !(skip && w.is_empty()) { row.push(w.clone()) } }; if skip && row.is_empty() { continue }; wide = std.num.max(wide, row.len()); rows.push(move row) }
+            let filler = if a.len() > 5u64 { x.at(a, 5u64, b) } else { Value.Bad(.NA) }
+            let out: Vec<Value> = []
+            for row in rows { for c in 0..wide { out.push(if c < row.len() { .Text(row[c].clone()) } else { filler.clone() }) } }
+            a_grid(rows.len(), wide, move out)
+        }
+        "VLOOKUP" | "HLOOKUP" => {
+            let v = x.at(a, 0u64, b)
+            if v is .Bad(f) { return .Err(f) }
+            let down = name == "VLOOKUP"
+            let n = std.f64.trunc(x.num_at(a, 2u64, 0.0, b)?)
+            let near = if a.len() > 3u64 { x.at(a, 3u64, b).truth()? } else { true }
+            if n < 1.0 { return .Err(.Value) }
+            let (list, t): (Vec<Value>, Value) = if a[1u64] is .Area(r) {
+                if n > (if down { r.cols() } else { r.rows() }).to_f64() { return .Err(.Ref) }
+                (line_of(x.cells(in_use(if down { Area { c1: r.c0, ..r } } else { Area { r1: r.r0, ..r } }, b), b)), a[1u64].clone())
+            } else {
+                let g = x.grid(a[1u64], b)
+                if n > (if down { g.cols } else { g.rows }).to_f64() { return .Err(.Ref) }
+                (if down { col_of(g, 0u64) } else { row_of(g, 0u64) }, .Grid(move g))
+            }
+            let wild = if v is .Text(t) { t.contains("*") || t.contains("?") || t.contains("~") } else { false }
+            let at = (if near { last_up_to(v, list, false) } else { seek_value(v, list, if wild { 2i64 } else { 0i64 }, false) }) ?? return .Err(.NA)
+            let i = at.to_i64() + 1i64
+            let got = if down { x.index(t, i, n.to_i64(), b)? } else { x.index(t, n.to_i64(), i, b)? }
+            .Ok(x.plain(move got, b))
+        }
+        "MATCH" => {
+            let v = x.at(a, 0u64, b)
+            let how = x.num_at(a, 2u64, 1.0, b)?
+            let list = x.line(a[1u64], b) ?? return .Err(.NA)
+            if v is .Grid(g) { let out: Vec<Value> = []; for w in g.cells { let k = if how == 0.0 { seek_value(w, list, 0i64, false) } else { last_up_to(w, list, how < 0.0) }; out.push(if k is .Some(i) { .Num(i.to_f64() + 1.0) } else { .Bad(.NA) }) }; return a_grid(g.rows, g.cols, move out) }
+            if v is .Bad(f) { return .Err(f) }
+            let wild = if v is .Text(t) { t.contains("*") || t.contains("?") || t.contains("~") } else { false }
+            good(((if how == 0.0 { seek_value(v, list, if wild { 2i64 } else { 0i64 }, false) } else { last_up_to(v, list, how < 0.0) }) ?? return .Err(.NA)).to_f64() + 1.0)
+        }
+        "XMATCH" => { let list = x.line(a[1u64], b) ?? return .Err(.Value); let v = x.at(a, 0u64, b); let (m, s) = (x.num_at(a, 2u64, 0.0, b)?.to_i64(), x.num_at(a, 3u64, 1.0, b)?); if v is .Grid(g) { let out: Vec<Value> = []; for w in g.cells { out.push(if seek_value(w, list, m, s < 0.0) is .Some(i) { .Num(i.to_f64() + 1.0) } else { .Bad(.NA) }) }; return a_grid(g.rows, g.cols, move out) }; good((seek_value(v, list, m, s < 0.0) ?? return .Err(.NA)).to_f64() + 1.0) }
+        "XLOOKUP" => {
+            let v = x.at(a, 0u64, b)
+            if v is .Bad(f) { return .Err(f) }
+            let list = x.line(a[1u64], b) ?? return .Err(.Value)
+            let (m, s) = (x.num_at(a, 4u64, 0.0, b)?.to_i64(), x.num_at(a, 5u64, 1.0, b)?)
+            let across = if a[1u64] is .Area(r) { r.r0 == r.r1 && r.c0 != r.c1 } else if a[1u64] is .Grid(g) { g.rows == 1u64 && g.cols > 1u64 } else { false }
+            if v is .Grid(g) {
+                let out: Vec<Value> = []
+                for w in g.cells { let i = seek_value(w, list, m, s < 0.0); out.push(if i is .Some(i) { let n = i.to_i64() + 1i64; let got = if across { x.index(a[2u64], 1i64, n, b)? } else { x.index(a[2u64], n, 1i64, b)? }; x.plain(move got, b) } else if a.len() > 3u64 { x.at(a, 3u64, b) } else { .Bad(.NA) }) }
+                return a_grid(g.rows, g.cols, move out)
+            }
+            let .Some(i) = seek_value(v, list, m, s < 0.0) else { return if a.len() > 3u64 && !(a[3u64] is .Empty) { .Ok(a[3u64].clone()) } else { .Err(.NA) } }
+            if across { x.index(a[2u64], 0i64, i.to_i64() + 1i64, b) } else { x.index(a[2u64], i.to_i64() + 1i64, 0i64, b) }
+        }
+        "LOOKUP" => {
+            let v = x.at(a, 0u64, b)
+            if v is .Bad(f) { return .Err(f) }
+            let g = { let t = if a[1u64] is .Area(r) { Value.Area(in_use(r, b)) } else { a[1u64].clone() }; x.grid(t, b) }
+            let (list, gives): (Vec<Value>, Vec<Value>) = if a.len() > 2u64 { (line_of(g), x.line(a[2u64], b) ?? return .Err(.NA)) } else if g.cols > g.rows { (row_of(g, 0u64), row_of(g, g.rows - 1u64)) } else { (col_of(g, 0u64), col_of(g, g.cols - 1u64)) }
+            let i = last_up_to(v, list, false) ?? return .Err(.NA)
+            if i < gives.len() { .Ok(gives[i].clone()) } else { .Err(.NA) }
+        }
+        "INDEX" => {
+            let (r, c) = (std.f64.trunc(x.num_at(a, 1u64, 0.0, b)?).to_i64(), std.f64.trunc(x.num_at(a, 2u64, 0.0, b)?).to_i64())
+            let flat = if a[0u64] is .Area(z) { z.r0 == z.r1 && z.c0 != z.c1 } else if a[0u64] is .Grid(g) { g.rows == 1u64 && g.cols > 1u64 } else { false }
+            // One number into a single row counts along it.
+            if a.len() == 2u64 && flat { x.index(a[0u64], 0i64, r, b) } else { x.index(a[0u64], r, c, b) }
+        }
+        "ROW" | "COLUMN" => {
+            let rows = name == "ROW"
+            if a.is_empty() || a[0u64] is .Empty { return good((if rows { x.row } else { x.col }).to_f64() + 1.0) }
+            let .Area(r) = a[0u64] else { return .Err(.Value) }
+            let u = if (if rows { r.rows() } else { r.cols() }) > 20000u64 { in_use(r, b) } else { r }
+            if (if rows { u.rows() } else { u.cols() }) == 1u64 { return good((if rows { r.r0 } else { r.c0 }).to_f64() + 1.0) }
+            let out: Vec<Value> = []
+            if rows { for i in u.r0..u.r1 + 1u32 { out.push(.Num(i.to_f64() + 1.0)) }; a_grid(out.len(), 1u64, move out) } else { for i in u.c0..u.c1 + 1u32 { out.push(.Num(i.to_f64() + 1.0)) }; a_grid(1u64, out.len(), move out) }
+        }
+        "ROWS" => match a[0u64] { .Area(r) => good(r.rows().to_f64()), .Grid(g) => good(g.rows.to_f64()), .Bad(f) => .Err(f), _ => good(1.0) }
+        "COLUMNS" => match a[0u64] { .Area(r) => good(r.cols().to_f64()), .Grid(g) => good(g.cols.to_f64()), .Bad(f) => .Err(f), _ => good(1.0) }
+        "AREAS" => good(1.0)
+        "OFFSET" => {
+            let .Area(r) = a[0u64] else { return .Err(.Value) }
+            let (d, s) = (std.f64.trunc(x.num_at(a, 1u64, 0.0, b)?), std.f64.trunc(x.num_at(a, 2u64, 0.0, b)?))
+            let (h, w) = (std.f64.trunc(x.num_at(a, 3u64, r.rows().to_f64(), b)?), std.f64.trunc(x.num_at(a, 4u64, r.cols().to_f64(), b)?))
+            if h == 0.0 || w == 0.0 { return .Err(.Ref) }
+            let (p, q) = (r.r0.to_f64() + d, r.c0.to_f64() + s)
+            let (r0, r1) = if h > 0.0 { (p, p + h - 1.0) } else { (p + h + 1.0, p) }
+            let (c0, c1) = if w > 0.0 { (q, q + w - 1.0) } else { (q + w + 1.0, q) }
+            if r0 < 0.0 || c0 < 0.0 || r1 >= ROWS.to_f64() || c1 >= COLS.to_f64() { return .Err(.Ref) }
+            .Ok(.Area(Area { sheet: r.sheet, r0: r0.to_u32(), c0: c0.to_u32(), r1: r1.to_u32(), c1: c1.to_u32() }))
+        }
+        "INDIRECT" => {
+            let t = x.at(a, 0u64, b).words()?
+            match read_formula(t, b.sheet_names(), x.sheet) { .Ok(e) => { if !(e is .Ref(_) | .Name(_) | .Table { .. }) { return .Err(.Ref) }; let v = eval(e, b, mut x); if v is .Area(_) { .Ok(move v) } else { .Err(.Ref) } }, .Err(_) => .Err(.Ref) }
+        }
+        "TRANSPOSE" => .Ok(.Grid(turned(x.grid(a[0u64], b))))
+        "SHEET" => { if a.is_empty() { return good(x.sheet.to_f64() + 1.0) }; if a[0u64] is .Area(r) { return good(r.sheet.to_f64() + 1.0) }; good((b.find_sheet(x.at(a, 0u64, b).words()?) ?? return .Err(.NA)).to_f64() + 1.0) }
+        "SHEETS" => good(b.sheets.len().to_f64())
+        "ISFORMULA" => { let .Area(r) = a[0u64] else { return .Err(.Value) }; .Ok(.Bool(if b.sheets[r.sheet.to_u64()].cells.get_view(key(r.r0, r.c0)) is .Some(c) { !c.formula.is_empty() } else { false })) }
+        "FORMULATEXT" => { let .Area(r) = a[0u64] else { return .Err(.Value) }; if b.sheets[r.sheet.to_u64()].cells.get_view(key(r.r0, r.c0)) is .Some(c) { if !c.formula.is_empty() { return .Ok(.Text("=${c.formula}")) } }; .Err(.NA) }
+        "TYPE" => good(match a[0u64] { .Area(r) => if r.single() { match x.at(a, 0u64, b) { .Text(_) => 2.0, .Bool(_) => 4.0, .Bad(_) => 16.0, _ => 1.0 } } else { 64.0 }, .Grid(_) => 64.0, .Text(_) => 2.0, .Bool(_) => 4.0, .Bad(_) => 16.0, _ => 1.0 })
+        "CELL" => {
+            let what = x.at(a, 0u64, b).words()?.lower()
+            let r = if a.len() > 1u64 { if a[1u64] is .Area(r) { r } else { return .Err(.Value) } } else { Area.one(x.sheet, x.row, x.col) }
+            match what { "row" => good(r.r0.to_f64() + 1.0), "col" => good(r.c0.to_f64() + 1.0), "address" => .Ok(.Text("$$${letters(r.c0)}$$${r.r0 + 1u32}")), "contents" => .Ok(x.read(b, r.sheet, r.r0, r.c0)), "type" => .Ok(.Text(match x.read(b, r.sheet, r.r0, r.c0) { .Empty => "b", .Text(_) => "l", _ => "v" })), _ => .Err(.Value) }
+        }
+        "FILTER" => {
+            let (g, t) = (x.whole_grid(a[0u64], b), x.whole_grid(a[1u64], b))
+            let keep: Vec<u64> = []
+            if t.cols == 1u64 && t.rows == g.rows {
+                for r in 0..g.rows { if t.at(r, 0u64).truth()? { keep.push(r) } }
+                if keep.is_empty() { return if a.len() > 2u64 { .Ok(x.at(a, 2u64, b)) } else { .Err(.NA) } }
+                return rows_at(g, keep)
+            }
+            if t.rows != 1u64 || t.cols != g.cols { return .Err(.Value) }
+            for c in 0..g.cols { if t.at(0u64, c).truth()? { keep.push(c) } }
+            if keep.is_empty() { return if a.len() > 2u64 { .Ok(x.at(a, 2u64, b)) } else { .Err(.NA) } }
+            let v = rows_at(turned(g), keep)?
+            .Ok(.Grid(turned(x.grid(v, b))))
+        }
+        "SORT" | "SORTBY" => {
+            let g = x.whole_grid(a[0u64], b)
+            let side = name == "SORT" && a.len() > 3u64 && x.at(a, 3u64, b).truth()?
+            let g = if side { turned(g) } else { g }
+            let keys: Vec<(Vec<Value>, bool)> = []
+            if name == "SORT" {
+                let one: Vec<Value> = [.Num(1.0)]
+                let cols = if a.len() > 1u64 && !(a[1u64] is .Empty) { x.values([a[1u64].clone()], 0u64, b) } else { one.clone() }
+                let ways = if a.len() > 2u64 && !(a[2u64] is .Empty) { x.values([a[2u64].clone()], 0u64, b) } else { move one }
+                for i in 0..cols.len() { let c = cols[i].number()?; if c < 1.0 || c > g.cols.to_f64() { return .Err(.Value) }; keys.push((col_of(g, c.to_u64() - 1u64), order_of(ways[std.num.min(i, ways.len() - 1u64)].number()?)?)) }
+            } else {
+                let i: u64 = 1u64
+                while i < a.len() { let k = line_of(x.whole_grid(a[i], b)); if k.len() != g.rows { return .Err(.Value) }; keys.push((move k, order_of(x.num_at(a, i + 1u64, 1.0, b)?)?)); i += 2u64 }
+            }
+            let v = rows_at(g, sort_order(keys, g.rows))?
+            .Ok(if side { .Grid(turned(x.grid(v, b))) } else { move v })
+        }
+        "UNIQUE" => {
+            let side = a.len() > 1u64 && x.at(a, 1u64, b).truth()?
+            let once = a.len() > 2u64 && x.at(a, 2u64, b).truth()?
+            let g = x.whole_grid(a[0u64], b)
+            let g = if side { turned(g) } else { g }
+            let seen: Map<str, u64> = Map.new()
+            let marks: Vec<str> = []
+            for r in 0..g.rows { let t = ""; for c in 0..g.cols { t.push(mark_of(g.at(r, c))); t.push("\u{1}") }; seen.insert(t.clone(), (seen.lookup(t) ?? 0u64) + 1u64); marks.push(move t) }
+            let keep: Vec<u64> = []
+            for r in 0..g.rows { let n = seen.lookup(marks[r]) ?? 0u64; if n > 0u64 { if !once || n == 1u64 { keep.push(r) }; seen.insert(marks[r].clone(), 0u64) } }
+            let v = rows_at(g, keep)?
+            .Ok(if side { .Grid(turned(x.grid(v, b))) } else { move v })
+        }
+        "SEQUENCE" | "RANDARRAY" => {
+            let (r, c) = (std.f64.trunc(x.num_at(a, 0u64, 1.0, b)?), std.f64.trunc(x.num_at(a, 1u64, 1.0, b)?))
+            if r < 1.0 || c < 1.0 || r * c > 1000000.0 { return .Err(.Value) }
+            let out: Vec<Value> = []
+            if name == "SEQUENCE" { let (n, d) = (x.num_at(a, 2u64, 1.0, b)?, x.num_at(a, 3u64, 1.0, b)?); for i in 0..(r * c).to_u64() { out.push(.Num(n + d * i.to_f64())) } } else { let (lo, hi, whole) = (x.num_at(a, 2u64, 0.0, b)?, x.num_at(a, 3u64, 1.0, b)?, x.num_at(a, 4u64, 0.0, b)? != 0.0); if lo > hi { return .Err(.Value) }; for _ in 0..(r * c).to_u64() { out.push(.Num(if whole { lo + std.f64.floor(x.random() * (hi - lo + 1.0)) } else { lo + x.random() * (hi - lo) })) } }
+            a_grid(r.to_u64(), c.to_u64(), move out)
+        }
+        "TAKE" | "DROP" => {
+            let g = x.grid(a[0u64], b)
+            let (r, c) = (x.some_at(a, 1u64, b)?, x.some_at(a, 2u64, b)?)
+            let take = name == "TAKE"
+            let (r0, r1) = part(g.rows, r, take)
+            let (c0, c1) = part(g.cols, c, take)
+            if r0 >= r1 || c0 >= c1 { return .Err(.NA) }
+            let out: Vec<Value> = []
+            for i in r0..r1 { for j in c0..c1 { out.push(g.at(i, j)) } }
+            a_grid(r1 - r0, c1 - c0, move out)
+        }
+        "CHOOSEROWS" | "CHOOSECOLS" => {
+            let g = x.grid(a[0u64], b)
+            let g = if name == "CHOOSECOLS" { turned(g) } else { g }
+            let keep: Vec<u64> = []
+            for v in x.values(a, 1u64, b) { let n = std.f64.trunc(v.number()?).to_i64(); let i = if n > 0i64 { n - 1i64 } else { g.rows.to_i64() + n }; if n == 0i64 || i < 0i64 || i >= g.rows.to_i64() { return .Err(.Value) }; keep.push(i.to_u64()) }
+            let v = rows_at(g, keep)?
+            .Ok(if name == "CHOOSECOLS" { .Grid(turned(x.grid(v, b))) } else { move v })
+        }
+        "VSTACK" | "HSTACK" => {
+            let gs: Vec<Grid> = []
+            let (rows, cols): (u64, u64) = (0u64, 0u64)
+            for v in a { let g = x.grid(v, b); let g = if name == "HSTACK" { turned(g) } else { g }; rows += g.rows; cols = std.num.max(cols, g.cols); gs.push(move g) }
+            let out: Vec<Value> = []
+            for g in gs { for r in 0..g.rows { for c in 0..cols { out.push(if c < g.cols { g.at(r, c) } else { .Bad(.NA) }) } } }
+            let g = Grid { rows, cols, cells: move out }
+            .Ok(.Grid(if name == "HSTACK" { turned(g) } else { g }))
+        }
+        "TOCOL" | "TOROW" => {
+            let g = x.whole_grid(a[0u64], b)
+            let skip = x.num_at(a, 1u64, 0.0, b)?.to_i64()
+            let g = if a.len() > 2u64 && x.at(a, 2u64, b).truth()? { turned(g) } else { g }
+            let out: Vec<Value> = []
+            for v in g.cells { if (skip & 1i64 != 0i64 && v is .Empty) || (skip & 2i64 != 0i64 && v is .Bad(_)) { continue }; out.push(v.clone()) }
+            let n = out.len()
+            if name == "TOCOL" { a_grid(n, 1u64, move out) } else { a_grid(1u64, n, move out) }
+        }
+        "WRAPROWS" | "WRAPCOLS" => {
+            let list = line_of(x.grid(a[0u64], b))
+            let n = std.f64.trunc(x.num_at(a, 1u64, 1.0, b)?)
+            if n < 1.0 { return .Err(.Num) }
+            let n = n.to_u64()
+            let filler = if a.len() > 2u64 { x.at(a, 2u64, b) } else { Value.Bad(.NA) }
+            while list.len() % n != 0u64 { list.push(filler.clone()) }
+            let g = Grid { rows: list.len() / n, cols: n, cells: move list }
+            .Ok(.Grid(if name == "WRAPCOLS" { turned(g) } else { g }))
+        }
+        "EXPAND" => {
+            let g = x.grid(a[0u64], b)
+            let (r, c) = (x.num_at(a, 1u64, g.rows.to_f64(), b)?, x.num_at(a, 2u64, g.cols.to_f64(), b)?)
+            if r < g.rows.to_f64() || c < g.cols.to_f64() || r * c > 1000000.0 { return .Err(.Value) }
+            let filler = if a.len() > 3u64 { x.at(a, 3u64, b) } else { Value.Bad(.NA) }
+            let out: Vec<Value> = []
+            for i in 0..r.to_u64() { for j in 0..c.to_u64() { out.push(if i < g.rows && j < g.cols { g.at(i, j) } else { filler.clone() }) } }
+            a_grid(r.to_u64(), c.to_u64(), move out)
+        }
+        "MAP" => {
+            let f: view Value = a[a.len() - 1u64]
+            let gs: Vec<Grid> = []
+            let (rows, cols): (u64, u64) = (1u64, 1u64)
+            for i in 0..a.len() - 1u64 { let g = x.grid(a[i], b); rows = std.num.max(rows, g.rows); cols = std.num.max(cols, g.cols); gs.push(move g) }
+            let out: Vec<Value> = []
+            for r in 0..rows { for c in 0..cols { let now: Vec<Value> = []; for g in gs { now.push(g.at(r, c)) }; out.push(x.cell_of(f, move now, b)) } }
+            a_grid(rows, cols, move out)
+        }
+        "BYROW" | "BYCOL" => {
+            let g = x.grid(a[0u64], b)
+            let side = name == "BYCOL"
+            let out: Vec<Value> = []
+            for i in 0..(if side { g.cols } else { g.rows }) { let line = if side { Grid { rows: g.rows, cols: 1u64, cells: col_of(g, i) } } else { Grid { rows: 1u64, cols: g.cols, cells: row_of(g, i) } }; out.push(x.cell_of(a[1u64], [.Grid(move line)], b)) }
+            if side { a_grid(1u64, out.len(), move out) } else { a_grid(out.len(), 1u64, move out) }
+        }
+        "REDUCE" | "SCAN" => {
+            let g = x.grid(a[1u64], b)
+            let sum = x.plain(a[0u64].clone(), b)
+            let out: Vec<Value> = []
+            for v in g.cells { let next = x.invoke(a[2u64], [move sum, v.clone()], b); sum = x.plain(move next, b); if name == "SCAN" { out.push(sum.clone()) } }
+            if name == "SCAN" { a_grid(g.rows, g.cols, move out) } else { .Ok(move sum) }
+        }
+        "MAKEARRAY" => {
+            let (r, c) = (x.num_at(a, 0u64, 1.0, b)?, x.num_at(a, 1u64, 1.0, b)?)
+            if r < 1.0 || c < 1.0 || r * c > 200000.0 { return .Err(.Value) }
+            let out: Vec<Value> = []
+            for i in 0..r.to_u64() { for j in 0..c.to_u64() { out.push(x.cell_of(a[2u64], [.Num(i.to_f64() + 1.0), .Num(j.to_f64() + 1.0)], b)) } }
+            a_grid(r.to_u64(), c.to_u64(), move out)
+        }
+        "NPV" => { let r = x.num_at(a, 0u64, 0.0, b)?; if r == -1.0 { return .Err(.Div) }; let (s, k): (f64, f64) = (0.0, 1.0); for n in x.numbers(a, 1u64, b)? { s += n / std.f64.pow(1.0 + r, k); k += 1.0 }; good(s) }
+        "IRR" => { let ns = x.numbers([a[0u64].clone()], 0u64, b)?; let ts: Vec<f64> = []; for i in 0..ns.len() { ts.push(i.to_f64()) }; good(return_of(ns, ts, x.num_at(a, 1u64, 0.1, b)?)?) }
+        "XNPV" | "XIRR" => {
+            let k: u64 = if name == "XNPV" { 1u64 } else { 0u64 }
+            let (ns, ds) = (x.numbers([a[k].clone()], 0u64, b)?, x.numbers([a[k + 1u64].clone()], 0u64, b)?)
+            if ns.len() != ds.len() || ns.is_empty() { return .Err(.Num) }
+            let ts: Vec<f64> = []
+            for d in ds { ts.push((std.f64.floor(d) - std.f64.floor(ds[0u64])) / 365.0) }
+            if name == "XNPV" { let r = x.num_at(a, 0u64, 0.0, b)?; if r <= -1.0 { .Err(.Num) } else { good(worth(ns, ts, r)) } } else { good(return_of(ns, ts, x.num_at(a, 2u64, 0.1, b)?)?) }
+        }
+        "MIRR" => { let ns = x.numbers([a[0u64].clone()], 0u64, b)?; let (f, r) = (x.num_at(a, 1u64, 0.0, b)?, x.num_at(a, 2u64, 0.0, b)?); let (up, down): (f64, f64) = (0.0, 0.0); let n = ns.len().to_f64(); for i in 0..ns.len() { let k = i.to_f64(); if ns[i] > 0.0 { up += ns[i] * std.f64.pow(1.0 + r, n - 1.0 - k) } else { down += ns[i] / std.f64.pow(1.0 + f, k) } }; if up == 0.0 || down == 0.0 || n < 2.0 { .Err(.Div) } else { good(std.f64.pow(0.0 - up / down, 1.0 / (n - 1.0)) - 1.0) } }
+        "FVSCHEDULE" => { let v = x.num_at(a, 0u64, 0.0, b)?; for r in x.numbers([a[1u64].clone()], 0u64, b)? { v *= 1.0 + r }; good(v) }
+        "NETWORKDAYS" | "NETWORKDAYS.INTL" | "WORKDAY" | "WORKDAY.INTL" => {
+            let intl = name.ends_with("INTL")
+            let free = free_days(if intl { x.at(a, 2u64, b) } else { .Empty })?
+            let off: Set<u64> = Set.new()
+            let k: u64 = if intl { 3u64 } else { 2u64 }
+            if a.len() > k { for n in x.numbers([a[k].clone()], 0u64, b)? { if n >= 0.0 { off.insert(n.to_u64()) } } }
+            let s = std.f64.floor(x.num_at(a, 0u64, 0.0, b)?)
+            let e = std.f64.trunc(x.num_at(a, 1u64, 0.0, b)?)
+            if s < 0.0 || s > 2958465.0 { return .Err(.Num) }
+            if name.starts_with("NET") {
+                if e < 0.0 || e > 2958465.0 { return .Err(.Num) }
+                let n: f64 = 0.0
+                let d = std.f64.min(s, e)
+                while d <= std.f64.max(s, e) { if !free[weekday(d).to_u64()] && !off.contains(d.to_u64()) { n += 1.0 }; d += 1.0 }
+                return good(if s > e { 0.0 - n } else { n })
+            }
+            let (d, left) = (s, std.f64.abs(e))
+            while left > 0.0 { d += if e > 0.0 { 1.0 } else { -1.0 }; if d < 0.0 || d > 2958465.0 { return .Err(.Num) }; if !free[weekday(d).to_u64()] && !off.contains(d.to_u64()) { left -= 1.0 } }
+            good(d)
+        }
+        "DSUM" | "DAVERAGE" | "DCOUNT" | "DCOUNTA" | "DMAX" | "DMIN" | "DGET" | "DPRODUCT" | "DSTDEV" | "DSTDEVP" | "DVAR" | "DVARP" => {
+            let (g, t) = (x.whole_grid(a[0u64], b), x.grid(a[2u64], b))
+            let f = x.at(a, 1u64, b)
+            let col = if f is .Num(n) { if n < 1.0 || n > g.cols.to_f64() { return .Err(.Value) }; n.to_u64() - 1u64 } else if f is .Empty { g.cols } else { seek_value(f, row_of(g, 0u64), 0i64, false) ?? return .Err(.Value) }
+            let out: Vec<Value> = []
+            for r in 1..g.rows {
+                // The row must meet everything in at least one line of conditions.
+                let any = false
+                for q in 1..t.rows {
+                    let all = true
+                    for c in 0..t.cols { let want = t.at(q, c); if want is .Empty { continue }; let k = seek_value(t.at(0u64, c), row_of(g, 0u64), 0i64, false) ?? continue; let want = if want is .Text(w) { if w.starts_with("=") || w.starts_with("<") || w.starts_with(">") || w.ends_with("*") { want } else { Value.Text("$w*") } } else { want }; if !read_test(want).takes(g.at(r, k)) { all = false; break } }
+                    if all { any = true; break }
+                }
+                if any { out.push(if col < g.cols { g.at(r, col) } else { .Num(1.0) }) }
+            }
+            match name {
+                "DGET" => if out.is_empty() { .Err(.Value) } else if out.len() > 1u64 { .Err(.Num) } else { .Ok(out[0u64].clone()) }
+                "DCOUNTA" => { let n: f64 = 0.0; for v in out { if !(v is .Empty) { n += 1.0 } }; good(n) }
+                _ => good(summary(name[1u64..name.len()], only_numbers(out)?)?)
+            }
+        }
+        _ => .Err(.Name)
+    }
+}
+
+fn pieces(t: str, mark: str) -> Vec<str> { if mark.is_empty() { return [t.clone()] }; t.split(mark).clone() }
+
+fn part(n: u64, k: Option<i64>, take: bool) -> (u64, u64) {
+    let .Some(k) = k else { return (0u64, n) }
+    let size = std.num.min((if k < 0i64 { 0i64 - k } else { k }).to_u64(), n)
+    if take { if k >= 0i64 { (0u64, size) } else { (n - size, n) } } else if k >= 0i64 { (size, n) } else { (0u64, n - size) }
+}
+
+/// Like `grid`, but cut to what is in use, for functions that leave empty rows out.
+fn Work.whole_grid(mut x: Work, v: Value, b: Book) -> Grid { if v is .Area(a) { let u = in_use(a, b); x.cells(if a.rows() > 20000u64 || a.cols() > 2000u64 { u } else { a }, b) } else { x.grid(v, b) } }
+
+/// A single row or column as a list.
+fn Work.line(mut x: Work, v: Value, b: Book) -> Option<Vec<Value>> {
+    match v {
+        .Area(a) => { if a.r0 != a.r1 && a.c0 != a.c1 { return .None }; .Some(line_of(x.cells(in_use(a, b), b))) }
+        .Grid(g) => if g.rows != 1u64 && g.cols != 1u64 { .None } else { .Some(line_of(g)) }
+        _ => .Some([v.clone()])
+    }
+}
+
+/// What a function made with `LAMBDA` gives for one cell of a list.
+fn Work.cell_of(mut x: Work, f: Value, move given: Vec<Value>, b: Book) -> Value { let v = x.invoke(f, move given, b); match x.plain(move v, b) { .Grid(g) => if g.cells.len() == 1u64 { g.cells[0u64].clone() } else { .Bad(.Value) }, w => w } }

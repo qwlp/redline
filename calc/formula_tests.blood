@@ -1,0 +1,47 @@
+namespace calc
+
+/// An expression with every bracket written out.
+fn full(e: Expr) -> str {
+    match e {
+        .Num(n) => number_text(n)
+        .Text(t) => "\"$t\""
+        .Bool(b) => if b { "TRUE" } else { "FALSE" }
+        .Bad(f) => f.text()
+        .Missing => "_"
+        .Ref(a) => "${a.sheet}!${a.text()}"
+        .Name(n) => n.clone()
+        .Table { name, rows, from, to } => "$name[$rows|$from|$to]"
+        .Minus(x) => "-(${full(x[0u64])})"
+        .Percent(x) => "(${full(x[0u64])})%"
+        .One(x) => "@${full(x[0u64])}"
+        .Spilled(x) => "${full(x[0u64])}#"
+        .Two { op, args } => "(${full(args[0u64])} ${op.name()} ${full(args[1u64])})"
+        .Call { name, args, .. } => { let t = "$name("; for i in 0..args.len() { if i > 0u64 { t.push(",") }; t.push(full(args[i])) }; t.push(")"); t }
+        .List { cols, cells } => "{$cols/${cells.len()}}"
+        .Invoke { f, args } => "<${full(f[0u64])}:${args.len()}>"
+    }
+}
+
+fn Op.name(o: Op) -> str { match o { .Add => "+", .Sub => "-", .Mul => "*", .Div => "/", .Pow => "^", .Join => "&", .Eq => "=", .Ne => "<>", .Lt => "<", .Gt => ">", .Le => "<=", .Ge => ">=", .Range => ":", .Cross => " " } }
+
+test "formulas are read in the right order" {
+    let sheets: Vec<str> = ["One", "My data"]
+    for (t, want) in [("1+2*3", "(1 + (2 * 3))"), ("-2^2", "(-2 ^ 2)"), ("2^3^2", "((2 ^ 3) ^ 2)"), ("A1:B2 B2", "(0!A1:B2   0!B2)"), ("5%*2", "((5)% * 2)"), ("SUM(A1,,'My data'!B:C)", "SUM(0!A1,_,1!B:C)"), ("one!A$$1&\"a\"\"b\"", "(0!A1 & \"a\"b\")"), ("IF(A1>=3,TRUE,x)", "IF((0!A1 >= 3),TRUE,x)"), ("3:5", "0!3:5"), ("{1,2;3,4}", "{2/4}"), ("_xlfn.XLOOKUP(1,A:A,B:B)", "XLOOKUP(1,0!A:A,0!B:B)"), ("Nowhere!A1", "#REF!"), ("Sales[Total]", "sales[|Total|Total]"), ("Sales[[#Headers],[A]:[B]]", "sales[headers|A|B]"), ("[@Price]*2", "([this row|Price|Price] * 2)"), ("A1#", "0!A1#"), ("@A1:A3", "@0!A1:A3"), ("LAMBDA(x,x+1)(2)", "<LAMBDA(x,(x + 1)):1>"), ("A1:INDEX(B:B,2)", "(0!A1 : INDEX(0!B:B,2))"), (" 1 + 1 ", "(1 + 1)")] {
+        match read_formula(t, sheets, 0u32) { .Ok(e) => std.r#test.assert_eq(t, full(e), want), .Err(m) => std.r#test.assert_eq(t, m, want) }
+    }
+    for t in ["1+", "(1", "1)", "SUM(1", "\"a", "", "A1 1", "{1,2;3}", "{A1}", "1 2", "$$", "'x", "[", "#", "é(", "1:"] { assert read_formula(t, sheets, 0u32) is .Err(_) }
+}
+
+fn go(t: str, s: Shift) -> str { shifted(t, "One", s) }
+
+test "references follow copied, added, removed and moved cells" {
+    std.r#test.assert_eq("copied", go("A1+$$B$$2+C$$3*\"A1\"", .Copied { down: 1i64, across: 1i64 }), "B2+$$B$$2+D$$3*\"A1\"")
+    std.r#test.assert_eq("off the sheet", go("A1+B2", .Copied { down: -1i64, across: 0i64 }), "#REF!+B1")
+    std.r#test.assert_eq("row put in", go("SUM(A2:A4)+A1+Two!A3+2:3", .Opened { sheet: "One", rows: true, at: 2u32, n: 2u32 }), "SUM(A2:A6)+A1+Two!A3+2:5")
+    std.r#test.assert_eq("rows out", go("SUM(A2:A6)+A3+A9+$$A$$1", .Closed { sheet: "one", rows: true, at: 2u32, n: 2u32 }), "SUM(A2:A4)+#REF!+A7+$$A$$1")
+    std.r#test.assert_eq("end out", go("SUM(A2:A4)", .Closed { sheet: "One", rows: true, at: 2u32, n: 5u32 }), "SUM(A2:A2)")
+    std.r#test.assert_eq("column out", go("B1:D1+C1+E:E", .Closed { sheet: "One", rows: false, at: 2u32, n: 1u32 }), "B1:C1+#REF!+D:D")
+    std.r#test.assert_eq("moved", go("SUM(B1:B2)+$$B$$1+C1", .Moved { from: "One", area: Area { r0: 0u32, c0: 1u32, r1: 5u32, c1: 1u32 }, to: "Two", down: 2i64, across: 0i64 }), "SUM(Two!B3:B4)+Two!$$B$$3+C1")
+    std.r#test.assert_eq("renamed", go("Two!A1+'Two'!B2:C3+A1", .Renamed { from: "two", to: "My data" }), "'My data'!A1+'My data'!B2:C3+A1")
+    std.r#test.assert_eq("dropped", go("Two!A1+A1", .Dropped { sheet: "Two" }), "#REF!+A1")
+}

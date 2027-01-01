@@ -1,0 +1,455 @@
+/// Formulas: reading them, and rewriting the references in them when cells move.
+namespace calc
+
+@derive(Copy, Eq, Show)
+pub enum Op { Add, Sub, Mul, Div, Pow, Join, Eq, Ne, Lt, Gt, Le, Ge, Range, Cross }
+
+/// What a formula is made of once read.
+@derive(Show)
+pub enum Expr {
+    Num(f64)
+    Text(str)
+    Bool(bool)
+    Bad(Fault)
+    /// An argument left out.
+    Missing
+    Ref(Area)
+    Name(str)
+    /// Columns of a table: its name ("" for the one the formula is in), which rows, and from which
+    /// column to which ("" for all).
+    Table { name: str, rows: str, from: str, to: str }
+    Minus(Vec<Expr>)
+    Percent(Vec<Expr>)
+    /// `@`: the one cell in line with the formula.
+    One(Vec<Expr>)
+    /// `A1#`: everything a formula spilled.
+    Spilled(Vec<Expr>)
+    Two { op: Op, args: Vec<Expr> }
+    /// `kind` says how its arguments are worked out: see `FUNCTIONS`.
+    Call { name: str, kind: u8, args: Vec<Expr> }
+    List { cols: u64, cells: Vec<Expr> }
+    /// What a name or `LAMBDA` gives is called with these.
+    Invoke { f: Vec<Expr>, args: Vec<Expr> }
+}
+
+@derive(Copy, Eq, Show)
+enum Kind { Num, Text, Word, Op, Sheet, Columns, Fault, Open, Close, Comma, Semi, BraceOpen, BraceClose, Gap, End }
+
+struct Token { kind: Kind, from: u64, to: u64 }
+
+fn is_word(b: u8) -> bool { is_letter(b) || is_digit(b) || b == 95u8 || b == 46u8 || b == 36u8 || b == 92u8 || b == 63u8 || b >= 128u8 }
+
+/// Cuts a formula into its pieces. Gaps are kept only where they could mean "the cells in both".
+fn cut(t: str) -> Result<Vec<Token>, str> {
+    let out: Vec<Token> = []
+    let n = t.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b = t.byte(i)
+        let from = i
+        let kind: Kind = .Op
+        if b == 32u8 || b == 10u8 || b == 13u8 || b == 9u8 {
+            while i < n && (t.byte(i) == 32u8 || t.byte(i) == 10u8 || t.byte(i) == 13u8 || t.byte(i) == 9u8) { i += 1u64 }
+            kind = .Gap
+        } else if b == 34u8 {
+            i += 1u64
+            loop {
+                if i >= n { return .Err("The text in quotes has no end") }
+                if t.byte(i) == 34u8 { if i + 1u64 < n && t.byte(i + 1u64) == 34u8 { i += 2u64; continue }; break }
+                i += 1u64
+            }
+            i += 1u64
+            kind = .Text
+        } else if b == 39u8 {
+            i += 1u64
+            loop {
+                if i >= n { return .Err("The sheet's name in quotes has no end") }
+                if t.byte(i) == 39u8 { if i + 1u64 < n && t.byte(i + 1u64) == 39u8 { i += 2u64; continue }; break }
+                i += 1u64
+            }
+            i += 1u64
+            if i >= n || t.byte(i) != 33u8 { return .Err("A sheet's name needs ! after it") }
+            i += 1u64
+            kind = .Sheet
+        } else if b == 35u8 {
+            // An error, or `#` after a cell.
+            let end: u64 = 0u64
+            for f in ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#SPILL!", "#CIRC!"] { if i + f.len() <= n && t.byte(i + 1u64) == f.byte(1u64) && t.is_char_boundary(i + f.len()) && t[i..i + f.len()] == f { end = i + f.len() } }
+            if end > 0u64 { kind = .Fault; i = end } else { i += 1u64 }
+        } else if is_digit(b) || (b == 46u8 && i + 1u64 < n && is_digit(t.byte(i + 1u64))) {
+            while i < n && (is_digit(t.byte(i)) || t.byte(i) == 46u8) { i += 1u64 }
+            if i < n && (t.byte(i) | 32u8) == 101u8 {
+                let k = i + 1u64
+                if k < n && (t.byte(k) == 43u8 || t.byte(k) == 45u8) { k += 1u64 }
+                if k < n && is_digit(t.byte(k)) { while k < n && is_digit(t.byte(k)) { k += 1u64 }; i = k }
+            }
+            kind = .Num
+        } else if b == 91u8 || is_word(b) {
+            while i < n && is_word(t.byte(i)) { i += 1u64 }
+            kind = .Word
+            if i < n && t.byte(i) == 91u8 {
+                let deep: u64 = 0u64
+                while i < n {
+                    let c = t.byte(i)
+                    if c == 39u8 && i + 1u64 < n { i += 2u64; continue }
+                    if c == 91u8 { deep += 1u64 } else if c == 93u8 { deep -= 1u64; if deep == 0u64 { i += 1u64; break } }
+                    i += 1u64
+                }
+                if deep > 0u64 { return .Err("A [ has no ] after it") }
+                kind = .Columns
+                // `[2]Sheet1!A1` is in another file.
+                if i < n && is_word(t.byte(i)) { while i < n && is_word(t.byte(i)) { i += 1u64 }; kind = .Word }
+            }
+            if i < n && t.byte(i) == 33u8 { i += 1u64; kind = .Sheet }
+        } else {
+            i += 1u64
+            match b {
+                40u8 => kind = .Open
+                41u8 => kind = .Close
+                44u8 => kind = .Comma
+                59u8 => kind = .Semi
+                123u8 => kind = .BraceOpen
+                125u8 => kind = .BraceClose
+                60u8 => if i < n && (t.byte(i) == 61u8 || t.byte(i) == 62u8) { i += 1u64 }
+                62u8 => if i < n && t.byte(i) == 61u8 { i += 1u64 }
+                43u8 | 45u8 | 42u8 | 47u8 | 94u8 | 38u8 | 61u8 | 37u8 | 58u8 | 64u8 => {}
+                _ => return .Err("This can't be read from \"${letter_at(t, from)}\" on")
+            }
+        }
+        out.push(Token { kind, from, to: i })
+    }
+    let kept: Vec<Token> = []
+    for k in 0..out.len() {
+        if out[k].kind is .Gap {
+            if k == 0u64 || k + 1u64 == out.len() { continue }
+            let ends = out[k - 1u64].kind is .Word | .Close | .Columns | .Fault
+            let begins = out[k + 1u64].kind is .Word | .Open | .Sheet | .Columns
+            if !ends || !begins { continue }
+        }
+        kept.push(Token { kind: out[k].kind, from: out[k].from, to: out[k].to })
+    }
+    kept.push(Token { kind: .End, from: n, to: n })
+    .Ok(move kept)
+}
+
+struct Reading { t: str, all: Vec<Token>, at: u64, sheets: Vec<str>, home: u32, deep: u64 }
+
+/// Reads a formula (without its `=`) on sheet `home` of a book with these sheets.
+pub fn read_formula(t: str, sheets: Vec<str>, home: u32) -> Result<Expr, str> {
+    if t.len() > 8192u64 { return .Err("That formula is longer than 8192 characters") }
+    let r = Reading { t: t.clone(), all: cut(t)?, at: 0u64, sheets: sheets.clone(), home, deep: 0u64 }
+    let e = r.expr(0u64)?
+    if !(r.kind() is .End) { return .Err("There is something left over at \"${r.word()}\"") }
+    .Ok(move e)
+}
+
+fn Reading.kind(r: Reading) -> Kind { r.all[r.at].kind }
+
+fn Reading.word(r: Reading) -> str { r.t[r.all[r.at].from..r.all[r.at].to].clone() }
+
+fn op_of(k: Kind, t: str) -> Option<(Op, u64)> {
+    if k is .Gap { return .Some((.Cross, 85u64)) }
+    if !(k is .Op) { return .None }
+    .Some(match t { "+" => (.Add, 30u64), "-" => (.Sub, 30u64), "*" => (.Mul, 40u64), "/" => (.Div, 40u64), "^" => (.Pow, 50u64), "&" => (.Join, 20u64), "=" => (.Eq, 10u64), "<>" => (.Ne, 10u64), "<" => (.Lt, 10u64), ">" => (.Gt, 10u64), "<=" => (.Le, 10u64), ">=" => (.Ge, 10u64), ":" => (.Range, 90u64), _ => return .None })
+}
+
+fn Reading.expr(mut r: Reading, least: u64) -> Result<Expr, str> {
+    r.deep += 1u64
+    if r.deep > 120u64 { return .Err("That formula has too much inside other things") }
+    let left = r.first()?
+    let (marks, long) = (0u64, 0u64)
+    loop {
+        let w = r.word()
+        if r.kind() is .Op && w == "%" { if 70u64 < least { break }; r.at += 1u64; left = .Percent([move left]); marks += 1u64; if marks > 60u64 { return .Err("That formula has too much inside other things") }; continue }
+        if r.kind() is .Op && w == "#" { r.at += 1u64; left = .Spilled([move left]); continue }
+        if r.kind() is .Open && (left is .Call { .. } || left is .Invoke { .. }) { r.at += 1u64; let args = r.args()?; left = .Invoke { f: [move left], args: move args }; marks += 1u64; if marks > 60u64 { return .Err("That formula has too much inside other things") }; continue }
+        let (op, power) = op_of(r.kind(), w) ?? break
+        if power < least { break }
+        r.at += 1u64
+        let right = r.expr(power + 1u64)?
+        left = .Two { op, args: [move left, move right] }
+        long += 1u64
+        if long > 1500u64 { return .Err("That formula has too many steps in a row") }
+    }
+    r.deep -= 1u64
+    .Ok(move left)
+}
+
+fn Reading.args(mut r: Reading) -> Result<Vec<Expr>, str> {
+    let out: Vec<Expr> = []
+    if r.kind() is .Close { r.at += 1u64; return .Ok(move out) }
+    loop {
+        out.push(if r.kind() is .Comma | .Close { .Missing } else { r.expr(0u64)? })
+        let k = r.kind()
+        if k is .End { return .Err("A ( has no ) after it") }
+        if !(k is .Comma | .Close) { return .Err("A comma or ) is missing before \"${r.word()}\"") }
+        r.at += 1u64
+        if k is .Close { break }
+    }
+    if out.len() > 255u64 { return .Err("A function takes 255 values at most") }
+    .Ok(move out)
+}
+
+fn unquoted(t: str, q: str) -> str { let body = t[1u64..t.len() - 1u64].clone(); body.replace("$q$q", q) }
+
+fn Reading.first(mut r: Reading) -> Result<Expr, str> {
+    let (k, w) = (r.kind(), r.word())
+    if !(k is .End) { r.at += 1u64 }
+    match k {
+        .Num => {
+            // `3:5` is whole rows.
+            if r.kind() is .Op && r.word() == ":" && r.at + 1u64 < r.all.len() && !w.contains(".") {
+                let next = r.all[r.at + 1u64].kind
+                if next is .Num | .Word { let was = r.at; r.at += 1u64; let to = r.word(); if read_area("$w:$to", r.home) is .Some(a) { r.at += 1u64; return .Ok(.Ref(a)) }; r.at = was }
+            }
+            .Ok(.Num((try std.num.parse_f64(w)).ok() ?? return .Err("\"$w\" isn't a number")))
+        }
+        .Text => .Ok(.Text(unquoted(w, "\"")))
+        .Fault => .Ok(.Bad(fault_of(w) ?? .Ref))
+        .Op => match w {
+            "-" => { let x = r.expr(60u64)?; .Ok(if x is .Num(n) { .Num(0.0 - n) } else { .Minus([move x]) }) }
+            "+" => r.expr(60u64)
+            "@" => { let x = r.expr(95u64)?; .Ok(.One([move x])) }
+            _ => .Err("Something is missing before \"$w\"")
+        }
+        .Open => {
+            let e = r.expr(0u64)?
+            if r.kind() is .Comma { return .Err("Several areas in one pair of brackets can't be worked with yet") }
+            if !(r.kind() is .Close) { return .Err("A ( has no ) after it") }
+            r.at += 1u64
+            .Ok(move e)
+        }
+        .BraceOpen => r.list()
+        .Sheet => {
+            let name = w[0u64..w.len() - 1u64].clone()
+            if name.starts_with("'") { name = unquoted(name, "'") }
+            let low = name.lower()
+            let at = r.home
+            let found = false
+            for i in 0..r.sheets.len() { if r.sheets[i].lower() == low { at = i.to_u32(); found = true } }
+            if r.kind() is .Fault { r.at += 1u64; return .Ok(.Bad(.Ref)) }
+            if !(r.kind() is .Word | .Num) { return .Err("A cell is missing after \"$w\"") }
+            let was = r.home
+            r.home = at
+            let e = r.cell()
+            r.home = was
+            if found { e } else { let _ = e?; .Ok(.Bad(.Ref)) }
+        }
+        .Word => { r.at -= 1u64; r.cell() }
+        .Columns => read_columns(w)
+        .End => .Err("The formula ends too early")
+        .Close => .Err("There is a ) too many, or something missing before it")
+        _ => .Err("Something is missing before \"$w\"")
+    }
+}
+
+/// A cell, a block of cells, a name, TRUE or a function, from the word at hand.
+fn Reading.cell(mut r: Reading) -> Result<Expr, str> {
+    let w = r.word()
+    r.at += 1u64
+    if r.kind() is .Open {
+        r.at += 1u64
+        let name = w.upper()
+        for p in ["_XLFN._XLWS.", "_XLFN._XLUDF.", "_XLFN.", "_XLWS."] { if name.starts_with(p) { name = name[p.len()..name.len()].clone() } }
+        let args = r.args()?
+        if name == "SINGLE" && args.len() == 1u64 { return .Ok(.One(move args)) }
+        if name == "ANCHORARRAY" && args.len() == 1u64 { return .Ok(.Spilled(move args)) }
+        let kind = if find_function(name) is .Some(f) {
+            if args.len() < f.1 { return .Err("$name needs ${if f.1 == f.2 { "" } else { "at least " }}${f.1} value${if f.1 == 1u64 { "" } else { "s" }}") }
+            if args.len() > f.2 { return .Err("$name takes ${f.2} value${if f.2 == 1u64 { "" } else { "s" }} at most") }
+            f.0
+        } else { 63u8 }
+        return .Ok(.Call { name, kind, args: move args })
+    }
+    if r.kind() is .Op && r.word() == ":" && r.at + 1u64 < r.all.len() && r.all[r.at + 1u64].kind is .Word | .Num {
+        let was = r.at
+        r.at += 1u64
+        let to = r.word()
+        // `A1:INDEX(...)` is for the range sign to work out.
+        let calls = r.all[r.at + 1u64].kind is .Open
+        if !calls { if read_area("$w:$to", r.home) is .Some(a) { r.at += 1u64; return .Ok(.Ref(a)) } }
+        r.at = was
+    }
+    if read_area(w, r.home) is .Some(a) { return .Ok(.Ref(a)) }
+    match w.upper() { "TRUE" => return .Ok(.Bool(true)), "FALSE" => return .Ok(.Bool(false)), _ => {} }
+    if w.contains("$$") || is_digit(w.byte(0u64)) { return .Err("\"$w\" isn't a cell or a name") }
+    .Ok(.Name(w.lower().replace("_xlpm.", "")))
+}
+
+fn Reading.list(mut r: Reading) -> Result<Expr, str> {
+    let cells: Vec<Expr> = []
+    let (cols, now) = (0u64, 0u64)
+    loop {
+        let e = r.expr(60u64)?
+        if !(e is .Num(_) | .Text(_) | .Bool(_) | .Bad(_)) { return .Err("Only plain values can stand in { }") }
+        cells.push(move e)
+        now += 1u64
+        let k = r.kind()
+        if k is .End { return .Err("A { has no } after it") }
+        r.at += 1u64
+        if k is .Comma { continue }
+        if cols != 0u64 && cols != now { return .Err("The rows in { } must be the same length") }
+        cols = now
+        now = 0u64
+        if k is .Semi { continue }
+        if k is .BraceClose { break }
+        return .Err("A comma, semicolon or } is missing")
+    }
+    .Ok(.List { cols, cells: move cells })
+}
+
+/// `Sales[Total]`, `Sales[[#Headers],[A]:[C]]`, `[@Price]`.
+fn read_columns(w: str) -> Result<Expr, str> {
+    let at = (try w.find("[")).ok() ?? 0u64
+    let name = w[0u64..at].lower()
+    let body = w[at + 1u64..w.len() - 1u64].trim().clone()
+    let (rows, from, to) = ("", "", "")
+    if body.starts_with("@") { rows = "this row"; body = body[1u64..body.len()].trim().clone() }
+    if !body.contains("[") {
+        if body.starts_with("#") { rows = body[1u64..body.len()].lower() } else { from = body.replace("'", ""); to = from.clone() }
+        return .Ok(.Table { name, rows, from, to })
+    }
+    let i: u64 = 0u64
+    let second = false
+    while i < body.len() {
+        let b = body.byte(i)
+        if b == 58u8 { second = true }
+        if b != 91u8 { i += 1u64; continue }
+        let end = i + 1u64
+        while end < body.len() && body.byte(end) != 93u8 { if body.byte(end) == 39u8 { end += 1u64 }; end += 1u64 }
+        if end >= body.len() { return .Err("A [ has no ] after it") }
+        let item = body[i + 1u64..end].clone()
+        if item.starts_with("#") { let x = item[1u64..item.len()].lower(); rows = if rows.is_empty() { move x } else { "$rows $x" } } else if second { to = item.replace("'", "") } else { from = item.replace("'", ""); to = from.clone() }
+        i = end + 1u64
+    }
+    .Ok(.Table { name, rows, from, to })
+}
+
+/// A reference as it stands in a formula's text: where, on which sheet ("" when none is named),
+/// and its one or two corners.
+pub struct Spot { pub from: u64, pub to: u64, pub sheet: str, pub head: u64, pub a: Corner, pub b: Option<Corner> }
+
+/// Every reference to cells in a formula.
+pub fn refs_in(t: str) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    let all = cut(t).ok() ?? return out
+    let (i, sheet, start) = (0u64, "", 0u64)
+    let named = false
+    while i < all.len() {
+        let k: view Token = all[i]
+        if k.kind is .Sheet { let w = t[k.from..k.to - 1u64].clone(); sheet = if w.starts_with("'") { unquoted(w, "'") } else { move w }; named = true; start = k.from; i += 1u64; continue }
+        let from = if named { start } else { k.from }
+        let head = k.from
+        let name = if named { sheet.clone() } else { "" }
+        named = false
+        i += 1u64
+        if !(k.kind is .Word | .Num) || all[i].kind is .Open { continue }
+        let a = read_corner(t[k.from..k.to]) ?? continue
+        let b: Option<Corner> = .None
+        let to = k.to
+        if all[i].kind is .Op && t[all[i].from..all[i].to] == ":" && i + 1u64 < all.len() && all[i + 1u64].kind is .Word | .Num && !(all[i + 2u64].kind is .Open) {
+            if read_corner(t[all[i + 1u64].from..all[i + 1u64].to]) is .Some(c) { if between(a, c, 0u32, true) is .Some(_) { b = .Some(c); to = all[i + 1u64].to; i += 2u64 } }
+        }
+        if b is .None && (a.r is .None || a.c is .None) { continue }
+        out.push(Spot { from, to, sheet: name, head, a, b })
+    }
+    out
+}
+
+/// What happened to the cells a formula may refer to.
+pub enum Shift {
+    /// The formula was copied this far down and across.
+    Copied { down: i64, across: i64 }
+    /// Rows or columns were put in or taken out on a sheet.
+    Opened { sheet: str, rows: bool, at: u32, n: u32 }
+    Closed { sheet: str, rows: bool, at: u32, n: u32 }
+    /// A block of cells was moved, maybe to another sheet.
+    Moved { from: str, area: Area, to: str, down: i64, across: i64 }
+    Renamed { from: str, to: str }
+    Dropped { sheet: str }
+}
+
+/// A sheet's name as a formula writes it.
+pub fn sheet_mark(name: str) -> str {
+    let plain = !name.is_empty() && !is_digit(name.byte(0u64)) && !(if read_corner(name) is .Some(k) { !(k.r is .None) } else { false }) && name.upper() != "R" && name.upper() != "C"
+    for i in 0..name.len() { let b = name.byte(i); if !(is_letter(b) || is_digit(b) || b == 95u8 || b >= 128u8) { plain = false } }
+    if plain { "$name!" } else { "'${name.replace("'", "''")}'!" }
+}
+
+fn by(v: Option<u32>, fixed: bool, d: i64, most: u32) -> Option<Option<u32>> {
+    let .Some(x) = v else { return .Some(.None) }
+    if fixed { return .Some(.Some(x)) }
+    let n = x.to_i64() + d
+    if n < 0i64 || n >= most.to_i64() { .None } else { .Some(.Some(n.to_u32())) }
+}
+
+fn Corner.moved(k: Corner, down: i64, across: i64, all: bool) -> Option<Corner> {
+    let r = by(k.r, k.fix_r && !all, down, ROWS) ?? return .None
+    let c = by(k.c, k.fix_c && !all, across, COLS) ?? return .None
+    .Some(Corner { r, c, ..k })
+}
+
+fn opened(v: Option<u32>, at: u32, n: u32, most: u32) -> Option<u32> { if v is .Some(x) { if x >= at { .Some(std.num.min(x + n, most - 1u32)) } else { v } } else { v } }
+
+/// Where a run of rows or columns from `a` to `b` is after `n` are taken out at `at`.
+pub fn closed(a: u32, b: u32, at: u32, n: u32) -> Option<(u32, u32)> {
+    let end = at + n
+    if a >= at && b < end { return .None }
+    let x = if a < at { a } else if a >= end { a - n } else { at }
+    let y = if b < at { b } else if b >= end { b - n } else { at - 1u32 }
+    .Some((x, y))
+}
+
+/// The formula with its references following what happened; `home` is the sheet it is on.
+pub fn shifted(t: str, home: str, s: Shift) -> str {
+    let out = ""
+    let done: u64 = 0u64
+    for p in refs_in(t) {
+        let on = if p.sheet.is_empty() { home.lower() } else { p.sheet.lower() }
+        let (a, b) = (p.a, p.b)
+        let lost = false
+        let sheet: Option<str> = .None
+        match s {
+            .Copied { down, across } => {
+                if a.moved(down, across, false) is .Some(k) { a = k } else { lost = true }
+                if b is .Some(q) { if q.moved(down, across, false) is .Some(k) { b = .Some(k) } else { lost = true } }
+            }
+            .Opened { sheet: on_sheet, rows, at, n } => {
+                if on_sheet.lower() != on { continue }
+                let most = if rows { ROWS } else { COLS }
+                if rows { a.r = opened(a.r, at, n, most); if b is .Some(q) { b = .Some(Corner { r: opened(q.r, at, n, most), ..q }) } } else { a.c = opened(a.c, at, n, most); if b is .Some(q) { b = .Some(Corner { c: opened(q.c, at, n, most), ..q }) } }
+            }
+            .Closed { sheet: on_sheet, rows, at, n } => {
+                if on_sheet.lower() != on { continue }
+                let (x, y) = if b is .Some(q) { if rows { (a.r, q.r) } else { (a.c, q.c) } } else if rows { (a.r, a.r) } else { (a.c, a.c) }
+                let (.Some(x), .Some(y)) = (x, y) else { continue }
+                let turned = x > y
+                if closed(std.num.min(x, y), std.num.max(x, y), at, n) is .Some(z) {
+                    let (u, v) = if turned { (z.1, z.0) } else { z }
+                    if rows { a.r = .Some(u) } else { a.c = .Some(u) }
+                    if b is .Some(q) { b = .Some(if rows { Corner { r: .Some(v), ..q } } else { Corner { c: .Some(v), ..q } }) }
+                } else { lost = true }
+            }
+            .Moved { from, area, to, down, across } => {
+                if from.lower() != on { continue }
+                let q = b ?? a
+                let whole = between(a, q, area.sheet, b is .Some(_)) ?? continue
+                if !(area.has(whole.r0, whole.c0) && area.has(whole.r1, whole.c1)) { continue }
+                if a.moved(down, across, true) is .Some(k) { a = k } else { lost = true }
+                if b is .Some(q) { if q.moved(down, across, true) is .Some(k) { b = .Some(k) } else { lost = true } }
+                if to.lower() != from.lower() { sheet = .Some(to.clone()) }
+            }
+            .Renamed { from, to } => { if p.sheet.lower() != from.lower() { continue }; sheet = .Some(to.clone()) }
+            .Dropped { sheet: gone } => { if p.sheet.is_empty() || p.sheet.lower() != gone.lower() { continue }; lost = true }
+        }
+        out.push(t[done..p.from])
+        if lost { out.push("#REF!") } else {
+            if sheet is .Some(n) { out.push(sheet_mark(n)) } else { out.push(t[p.from..p.head]) }
+            out.push(a.text())
+            if b is .Some(q) { out.push(":"); out.push(q.text()) }
+        }
+        done = p.to
+    }
+    out.push(t[done..t.len()])
+    out
+}

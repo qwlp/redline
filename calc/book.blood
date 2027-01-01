@@ -1,0 +1,238 @@
+/// A workbook: its sheets, their cells, and how the cells look.
+namespace calc
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Across { Auto, Left, Center, Right, Fill, Justify, CenterAcross }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Down { Bottom, Middle, Top }
+
+/// One side of a cell's border: 0 none, 1 thin, 2 medium, 3 thick, 4 dashed, 5 dotted, 6 double,
+/// 7 hair. Colors are `doc.COLOR_SET | rgb`, 0 for the usual one.
+@derive(Copy, Eq, Hash, Show)
+pub struct Edge { pub style: u32 = 0u32, pub color: u32 = 0u32 }
+
+/// How a cell looks. `font` is "" for the book's usual one.
+@derive(Eq, Hash, Show)
+pub struct Look {
+    pub font: str = ""
+    /// Half points, 0 for the usual size.
+    pub size: u32 = 0u32
+    pub bold: bool = false
+    pub italic: bool = false
+    pub underline: u32 = 0u32
+    pub strike: bool = false
+    pub color: u32 = 0u32
+    pub fill: u32 = 0u32
+    pub across: Across = .Auto
+    pub down: Down = .Bottom
+    pub wrap: bool = false
+    pub shrink: bool = false
+    pub indent: u32 = 0u32
+    /// Degrees turned to the left, -90 to 90; 255 stacks the letters.
+    pub turn: i32 = 0i32
+    /// The number format's code, "" for General.
+    pub format: str = ""
+    pub left: Edge = Edge {}
+    pub right: Edge = Edge {}
+    pub top: Edge = Edge {}
+    pub bottom: Edge = Edge {}
+    pub unlocked: bool = false
+}
+
+/// One cell. `formula` is without its `=`, "" for none.
+pub struct Cell {
+    pub value: Value = .Empty
+    pub formula: str = ""
+    pub look: u32 = 0u32
+    /// Comes from a file whose formula gives one value only, however much it refers to.
+    pub single: bool = false
+    /// The formula this value spilled out of.
+    pub spill: Option<(u32, u32)> = .None
+}
+
+/// A rule that colors cells by what they hold. `kind` is one of: greater, less, between, equal, not equal, text, duplicate,
+/// unique, top, bottom, above average, below average, formula, blank, not blank, scale, bar.
+pub struct Rule { pub areas: Vec<Area>, pub kind: str, pub a: str = "", pub b: str = "", pub n: u32 = 10u32, pub percent: bool = false, pub color: u32 = 0u32, pub fill: u32 = 0u32, pub bold: bool = false, pub low: u32 = 0u32, pub mid: u32 = 0u32, pub high: u32 = 0u32, pub stop: bool = false }
+
+/// What may be typed in some cells: `kind` is list, whole, decimal, date, length or custom.
+pub struct Limit { pub areas: Vec<Area>, pub kind: str, pub op: str = "between", pub a: str = "", pub b: str = "", pub title: str = "", pub message: str = "", pub soft: bool = false }
+
+/// Something drawn over the cells, its corner in points from the sheet's.
+pub struct Figure { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub chart: Option<doc.Chart> = .None, pub title: str = "", pub names: str = "", pub values: Vec<(str, str)>, pub photo: Vec<u8>, pub ending: str = "" }
+
+/// A table with a name: its first row holds the names of its columns.
+pub struct Table { pub name: str, pub area: Area, pub totals: bool = false, pub style: str = "TableStyleMedium2", pub banded: bool = true }
+
+/// Rows left out of sight by what a column holds: `keep` are the values shown.
+pub struct Sieve { pub col: u32, pub keep: Vec<str> }
+
+pub struct Sheet {
+    pub name: str
+    pub cells: Map<u64, Cell>
+    /// Widths and heights in points where they differ from the usual.
+    pub widths: Map<u32, f32>
+    pub heights: Map<u32, f32>
+    /// Columns and rows that look a way from end to end.
+    pub col_looks: Map<u32, u32>
+    pub row_looks: Map<u32, u32>
+    pub hidden_cols: Set<u32>
+    pub hidden_rows: Set<u32>
+    /// Rows a filter hides.
+    pub sifted: Set<u32>
+    pub merges: Vec<Area>
+    pub rules: Vec<Rule>
+    pub limits: Vec<Limit>
+    pub figures: Vec<Figure>
+    pub notes: Map<u64, (str, str)>
+    pub links: Map<u64, str>
+    pub filter: Option<Area> = .None
+    pub sieves: Vec<Sieve>
+    /// Rows and columns that stay in sight at the top and left.
+    pub frozen: (u32, u32)
+    pub hidden: bool = false
+    pub no_lines: bool = false
+    pub tab: u32 = 0u32
+    pub usual_w: f32 = 48.0
+    pub usual_h: f32 = 15.0
+    /// One past the last row and column in use.
+    pub rows: u32 = 0u32
+    pub cols: u32 = 0u32
+    /// Landscape, and how many pages across it is made to fit (0 as many as it takes).
+    pub wide: bool = false
+    pub fit: u32 = 0u32
+    /// Paper size in twips, and margins left, right, top and bottom.
+    pub paper: (i32, i32)
+    pub margins: [i32; 4] = [1008i32, 1008i32, 1080i32, 1080i32]
+    /// Parts of the file's sheet we only carry along: element name and XML.
+    pub kept: Vec<(str, str)>
+    /// Where the sheet came from in the file.
+    pub part: str = ""
+}
+
+pub struct Name { pub name: str, pub text: str, pub home: Option<u32>, pub expr: Expr }
+
+pub struct Book {
+    pub sheets: Vec<Sheet>
+    /// The first is the usual look.
+    pub looks: Vec<Look>
+    pub names: Vec<Name>
+    pub tables: Vec<Table>
+    /// The sheet in front.
+    pub front: u32 = 0u32
+    pub font: str = "Calibri"
+    pub size: u32 = 22u32
+    /// The file it was read from, for the parts we don't know.
+    pub source: Vec<u8>
+}
+
+pub fn key(r: u32, c: u32) -> u64 { r.to_u64() << 14u64 | c.to_u64() }
+
+pub fn unkey(k: u64) -> (u32, u32) { ((k >> 14u64 & 0xfffffu64).to_u32(), (k & 0x3fffu64).to_u32()) }
+
+pub fn Sheet.new(name: str) -> Sheet {
+    Sheet { name: name.clone(), cells: Map.new(), widths: Map.new(), heights: Map.new(), col_looks: Map.new(), row_looks: Map.new(), hidden_cols: Set.new(), hidden_rows: Set.new(), sifted: Set.new(), merges: [], rules: [], limits: [], figures: [], notes: Map.new(), links: Map.new(), sieves: [], kept: [], frozen: (0u32, 0u32), paper: (12240i32, 15840i32) }
+}
+
+pub fn Book.new() -> Book { Book { sheets: [Sheet.new("Sheet1")], looks: [Look {}], names: [], tables: [], source: [] } }
+
+pub fn Book.sheet_names(b: Book) -> Vec<str> { let out: Vec<str> = []; for s in b.sheets { out.push(s.name.clone()) }; out }
+
+pub fn Book.find_sheet(b: Book, name: str) -> Option<u32> { let low = name.lower(); for i in 0..b.sheets.len() { if b.sheets[i].name.lower() == low { return .Some(i.to_u32()) } }; .None }
+
+/// The number of a look, added if it is new.
+pub fn Book.intern(mut b: Book, l: Look) -> u32 {
+    for i in 0..b.looks.len() { if b.looks[i] == l { return i.to_u32() } }
+    b.looks.push(l.clone())
+    (b.looks.len() - 1u64).to_u32()
+}
+
+pub fn Sheet.look_at(s: Sheet, r: u32, c: u32) -> u32 {
+    if s.cells.get_view(key(r, c)) is .Some(x) { return x.look }
+    if s.row_looks.lookup(r) is .Some(x) { return x }
+    s.col_looks.lookup(c) ?? 0u32
+}
+
+pub fn Sheet.value(s: Sheet, r: u32, c: u32) -> Value { if s.cells.get_view(key(r, c)) is .Some(x) { x.value.clone() } else { .Empty } }
+
+pub fn Sheet.width(s: Sheet, c: u32) -> f32 { if s.hidden_cols.contains(c) { 0.0 } else { s.widths.lookup(c) ?? s.usual_w } }
+
+pub fn Sheet.height(s: Sheet, r: u32) -> f32 { if s.hidden_rows.contains(r) || s.sifted.contains(r) { 0.0 } else { s.heights.lookup(r) ?? s.usual_h } }
+
+pub fn Sheet.is_hidden(s: Sheet, r: u32) -> bool { s.hidden_rows.contains(r) || s.sifted.contains(r) }
+
+/// Puts a cell in, keeping count of how far the sheet goes.
+pub fn Sheet.put(mut s: Sheet, r: u32, c: u32, move x: Cell) {
+    s.rows = std.num.max(s.rows, r + 1u32)
+    s.cols = std.num.max(s.cols, c + 1u32)
+    s.cells.insert(key(r, c), move x)
+}
+
+/// Counts again how far the sheet goes.
+pub fn Sheet.measure(mut s: Sheet) {
+    let (r, c) = (0u32, 0u32)
+    for k in s.cells.keys_view() { let (a, b) = unkey(k); r = std.num.max(r, a + 1u32); c = std.num.max(c, b + 1u32) }
+    s.rows = r
+    s.cols = c
+}
+
+pub fn Sheet.merge_at(s: Sheet, r: u32, c: u32) -> Option<Area> { for m in s.merges { if m.has(r, c) { return .Some(m) } }; .None }
+
+/// The block a cell stands in, as far as its neighbors hold something.
+pub fn Sheet.block(s: Sheet, r: u32, c: u32) -> Area {
+    let a = Area.one(0u32, r, c)
+    loop {
+        let was = a
+        let (r0, c0) = (if a.r0 > 0u32 { a.r0 - 1u32 } else { 0u32 }, if a.c0 > 0u32 { a.c0 - 1u32 } else { 0u32 })
+        let (r1, c1) = (std.num.min(a.r1 + 1u32, ROWS - 1u32), std.num.min(a.c1 + 1u32, COLS - 1u32))
+        if s.any(r0, c0, r0, c1) { a.r0 = r0 }
+        if s.any(r1, c0, r1, c1) { a.r1 = r1 }
+        if s.any(r0, c0, r1, c0) { a.c0 = c0 }
+        if s.any(r0, c1, r1, c1) { a.c1 = c1 }
+        if a == was { break }
+    }
+    // The start itself may be empty beside a block.
+    while a.r0 < a.r1 && !s.any(a.r0, a.c0, a.r0, a.c1) { a.r0 += 1u32 }
+    while a.r1 > a.r0 && !s.any(a.r1, a.c0, a.r1, a.c1) { a.r1 -= 1u32 }
+    while a.c0 < a.c1 && !s.any(a.r0, a.c0, a.r1, a.c0) { a.c0 += 1u32 }
+    while a.c1 > a.c0 && !s.any(a.r0, a.c1, a.r1, a.c1) { a.c1 -= 1u32 }
+    a
+}
+
+pub fn Sheet.any(s: Sheet, r0: u32, c0: u32, r1: u32, c1: u32) -> bool {
+    for r in r0..std.num.min(r1 + 1u32, s.rows) { for c in c0..std.num.min(c1 + 1u32, s.cols) { if s.cells.get_view(key(r, c)) is .Some(x) { if !(x.value is .Empty) || !x.formula.is_empty() { return true } } } }
+    false
+}
+
+/// What a cell shows, and the color its format gives it.
+pub fn Book.shown(b: Book, sheet: u32, r: u32, c: u32) -> Shown {
+    let s: view Sheet = b.sheets[sheet.to_u64()]
+    if s.cells.get_view(key(r, c)) is .Some(x) { return show(x.value, b.looks[x.look.to_u64()].format) }
+    plain("")
+}
+
+/// What a cell holds, as it is typed.
+pub fn Book.source_of(b: Book, sheet: u32, r: u32, c: u32) -> str {
+    let s: view Sheet = b.sheets[sheet.to_u64()]
+    let .Some(x) = s.cells.get_view(key(r, c)) else { return "" }
+    if !x.formula.is_empty() { return "=${x.formula}" }
+    match x.value {
+        .Num(n) => {
+            let code: view str = b.looks[x.look.to_u64()].format
+            if is_date(code) {
+                let day = show(x.value, "m/d/yyyy").text
+                let time = n - std.f64.floor(n)
+                if n < 1.0 && n >= 0.0 { return show(x.value, "h:mm:ss AM/PM").text }
+                if n < 0.0 || n >= 2958466.0 { return number_text(n) }
+                return if time < 0.000005 { day } else { "$day ${show(x.value, "h:mm:ss AM/PM").text}" }
+            }
+            if code.ends_with("%") { "${number_text(round_to(n * 100.0, 12i64))}%" } else { number_text(n) }
+        }
+        .Text(t) => if reads_as_words(t) { t.clone() } else { "'$t" }
+        .Bad(f) => f.text()
+        _ => x.value.words().ok() ?? ""
+    }
+}
+
+/// Whether some text stays text when it is typed.
+fn reads_as_words(t: str) -> bool { typed(t, 2026i64).0 is .Text(_) && !t.starts_with("=") && !t.starts_with("'") }

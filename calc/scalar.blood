@@ -1,0 +1,571 @@
+/// Functions that take single values. Given a grid they work on each of its cells.
+namespace calc
+
+fn num(a: Vec<Value>, i: u64) -> Result<f64, Fault> { if i < a.len() { a[i].number() } else { .Ok(0.0) } }
+
+fn num_or(a: Vec<Value>, i: u64, usual: f64) -> Result<f64, Fault> { if i < a.len() && !(a[i] is .Empty) { a[i].number() } else { .Ok(usual) } }
+
+/// A whole number, cut off towards zero.
+fn int(a: Vec<Value>, i: u64, usual: i64) -> Result<i64, Fault> { let n = num_or(a, i, usual.to_f64())?; if std.f64.abs(n) > 9.0e15 { .Err(.Num) } else { .Ok(std.f64.trunc(n).to_i64()) } }
+
+fn words(a: Vec<Value>, i: u64) -> Result<str, Fault> { if i < a.len() { a[i].words() } else { .Ok("") } }
+
+fn yes(a: Vec<Value>, i: u64, usual: bool) -> Result<bool, Fault> { if i < a.len() && !(a[i] is .Empty) { a[i].truth() } else { .Ok(usual) } }
+
+fn good(n: f64) -> Result<Value, Fault> { if std.f64.is_finite(n) { .Ok(.Num(n)) } else { .Err(.Num) } }
+
+fn text(move t: str) -> Result<Value, Fault> { if t.len() > 200000u64 { .Err(.Value) } else { .Ok(.Text(move t)) } }
+
+/// How many letters there are.
+pub fn letters_in(t: str) -> u64 { let n: u64 = 0u64; for i in 0..t.len() { if t.byte(i) & 0xc0u8 != 0x80u8 { n += 1u64 } }; n }
+
+/// `n` letters from the `from`th on, counted from 0.
+pub fn letters_of(t: str, from: u64, n: u64) -> str {
+    let (i, k) = (0u64, 0u64)
+    while i < t.len() && k < from { i += 1u64; while i < t.len() && t.byte(i) & 0xc0u8 == 0x80u8 { i += 1u64 }; k += 1u64 }
+    let a = i
+    k = 0u64
+    while i < t.len() && k < n { i += 1u64; while i < t.len() && t.byte(i) & 0xc0u8 == 0x80u8 { i += 1u64 }; k += 1u64 }
+    t[a..i].clone()
+}
+
+/// Whether text fits a pattern with `*`, `?` and `~` before either. Both are in small letters.
+pub fn fits(p: str, t: str) -> bool {
+    let (i, j) = (0u64, 0u64)
+    let star: Option<(u64, u64)> = .None
+    while j < t.len() {
+        let same = false
+        if i < p.len() {
+            let b = p.byte(i)
+            if b == 42u8 { star = .Some((i + 1u64, j)); i += 1u64; continue }
+            if b == 63u8 { i += 1u64; j += letter_at(t, j).len(); continue }
+            let k = if b == 126u8 && i + 1u64 < p.len() { i + 1u64 } else { i }
+            if p.byte(k) == t.byte(j) { i = k + 1u64; j += 1u64; same = true }
+        }
+        if !same { if star is .Some(s) { i = s.0; j = s.1 + letter_at(t, s.1).len(); star = .Some((i, j)) } else { return false } }
+    }
+    while i < p.len() && p.byte(i) == 42u8 { i += 1u64 }
+    i == p.len()
+}
+
+/// Where a pattern first fits, in bytes.
+fn seek(p: str, t: str, from: u64) -> Option<u64> {
+    if !(p.contains("*") || p.contains("?") || p.contains("~")) { return .Some(from + ((try t[from..t.len()].find(p)).ok() ?? return .None)) }
+    let wide = "$p*"
+    let i = from
+    while i < t.len() { if fits(wide, t[i..t.len()]) { return .Some(i) }; i += letter_at(t, i).len() }
+    .None
+}
+
+fn byte_at(t: str, letter: u64) -> u64 { letters_of(t, 0u64, letter).len() }
+
+fn proper(t: str) -> str {
+    let out = ""
+    let start = true
+    let i: u64 = 0u64
+    while i < t.len() { let c = letter_at(t, i); i += c.len(); let b = c.byte(0u64); out.push(if start { c.upper() } else { c.lower() }); start = !(is_letter(b) || b >= 128u8) }
+    out
+}
+
+fn factorial(n: f64) -> f64 { let f: f64 = 1.0; let i: f64 = 2.0; while i <= n && i < 180.0 { f *= i; i += 1.0 }; if n > 170.0 { std.f64.INFINITY } else { f } }
+
+pub fn choose(n: f64, k: f64) -> f64 {
+    if k < 0.0 || n < k { return 0.0 }
+    let k = std.f64.min(k, n - k)
+    if k > 2000.0 { return std.f64.exp(ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0)) }
+    let c: f64 = 1.0
+    let i: f64 = 1.0
+    while i <= k { c = c * (n - k + i) / i; i += 1.0 }
+    if c < 9.0e15 { std.f64.round(c) } else { c }
+}
+
+fn to_step(x: f64, step: f64, up: bool) -> f64 {
+    if step == 0.0 || x == 0.0 { return 0.0 }
+    let q = x / step
+    let near = std.f64.round(q)
+    if std.f64.abs(q - near) < std.f64.abs(q) * 1.0e-14 + 1.0e-300 { return near * step }
+    (if up { std.f64.ceil(q) } else { std.f64.floor(q) }) * step
+}
+
+priv const ROMANS: [(i64, str); 13] = [(1000i64, "M"), (900i64, "CM"), (500i64, "D"), (400i64, "CD"), (100i64, "C"), (90i64, "XC"), (50i64, "L"), (40i64, "XL"), (10i64, "X"), (9i64, "IX"), (5i64, "V"), (4i64, "IV"), (1i64, "I")]
+priv const DIGITS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+fn in_base(n: i64, base: i64) -> str { if n == 0i64 { return "0" }; let (out, k) = ("", n); while k > 0i64 { let d = (k % base).to_u64(); out = "${DIGITS[d..d + 1u64]}$out"; k = k / base }; out }
+
+fn from_base(t: str, base: i64) -> Option<i64> {
+    let n: i64 = 0i64
+    if t.len() > 11u64 && base < 11i64 || t.len() > 40u64 { return .None }
+    for i in 0..t.len() { let b = t.upper().byte(i); let d = if is_digit(b) { (b - 48u8).to_i64() } else if b >= 65u8 && b <= 90u8 { (b - 55u8).to_i64() } else { return .None }; if d >= base || n > 200000000000000i64 { return .None }; n = n * base + d }
+    .Some(n)
+}
+
+/// Numbers written in ten places of a base wrap round for those below zero, as in Excel.
+fn base_in(a: Vec<Value>, base: i64) -> Result<i64, Fault> {
+    let t = words(a, 0u64)?
+    if t.len() > 10u64 { return .Err(.Num) }
+    let n = from_base(t, base) ?? return .Err(.Num)
+    let all = std.f64.pow(base.to_f64(), 10.0).to_i64()
+    .Ok(if t.len() == 10u64 && n >= all / 2i64 { n - all } else { n })
+}
+
+fn base_out(n: i64, base: i64, a: Vec<Value>) -> Result<Value, Fault> {
+    let all = std.f64.pow(base.to_f64(), 10.0).to_i64()
+    if n >= all / 2i64 || n < 0i64 - all / 2i64 { return .Err(.Num) }
+    let t = in_base(if n < 0i64 { n + all } else { n }, base)
+    if a.len() > 1u64 && n >= 0i64 { let w = int(a, 1u64, 0i64)?; if w < t.len().to_i64() || w > 10i64 { return .Err(.Num) }; while t.len().to_i64() < w { t = "0$t" } }
+    .Ok(.Text(move t))
+}
+
+priv const UNITS: [(str, str, f64); 62] = [("g", "mass", 1.0), ("kg", "mass", 1000.0), ("mg", "mass", 0.001), ("lbm", "mass", 453.59237), ("ozm", "mass", 28.349523125), ("stone", "mass", 6350.29318), ("ton", "mass", 907184.74), ("grain", "mass", 0.06479891), ("m", "length", 1.0), ("km", "length", 1000.0), ("cm", "length", 0.01), ("mm", "length", 0.001), ("mi", "length", 1609.344), ("Nmi", "length", 1852.0), ("in", "length", 0.0254), ("ft", "length", 0.3048), ("yd", "length", 0.9144), ("ly", "length", 9460730472580800.0), ("Pica", "length", 0.000352777777777778), ("sec", "time", 1.0), ("s", "time", 1.0), ("min", "time", 60.0), ("mn", "time", 60.0), ("hr", "time", 3600.0), ("day", "time", 86400.0), ("d", "time", 86400.0), ("yr", "time", 31557600.0), ("Pa", "pressure", 1.0), ("kPa", "pressure", 1000.0), ("atm", "pressure", 101325.0), ("mmHg", "pressure", 133.322), ("psi", "pressure", 6894.75729316836), ("N", "force", 1.0), ("lbf", "force", 4.4482216152605), ("dyn", "force", 0.00001), ("J", "energy", 1.0), ("kJ", "energy", 1000.0), ("cal", "energy", 4.1868), ("kcal", "energy", 4186.8), ("c", "energy", 4.184), ("BTU", "energy", 1055.05585262), ("Wh", "energy", 3600.0), ("kWh", "energy", 3600000.0), ("HP", "power", 745.69987158227), ("W", "power", 1.0), ("kW", "power", 1000.0), ("l", "volume", 1.0), ("L", "volume", 1.0), ("ml", "volume", 0.001), ("gal", "volume", 3.785411784), ("qt", "volume", 0.946352946), ("pt", "volume", 0.473176473), ("cup", "volume", 0.2365882365), ("tsp", "volume", 0.00492892159375), ("tbs", "volume", 0.01478676478125), ("m3", "volume", 1000.0), ("m2", "area", 1.0), ("ft2", "area", 0.09290304), ("ha", "area", 10000.0), ("uk_acre", "area", 4046.8564224), ("m/s", "speed", 1.0), ("mph", "speed", 0.44704)]
+
+fn convert(n: f64, from: str, to: str) -> Result<Value, Fault> {
+    let heat = { let t: fn(str) -> bool = { u => u == "C" || u == "F" || u == "K" || u == "cel" || u == "fah" || u == "kel" }; t(from) && t(to) }
+    if heat {
+        let c = match from { "F" | "fah" => (n - 32.0) / 1.8, "K" | "kel" => n - 273.15, _ => n }
+        return good(match to { "F" | "fah" => c * 1.8 + 32.0, "K" | "kel" => c + 273.15, _ => c })
+    }
+    let (a, b): (Option<(str, f64)>, Option<(str, f64)>) = (.None, .None)
+    for u in UNITS { if u.0 == from { a = .Some((u.1.clone(), u.2)) }; if u.0 == to { b = .Some((u.1.clone(), u.2)) } }
+    let (p, q) = (a ?? return .Err(.NA), b ?? return .Err(.NA))
+    if p.0 != q.0 { .Err(.NA) } else { good(n * p.1 / q.1) }
+}
+
+/// Payment, and what is owed after some periods, of a loan.
+fn payment(rate: f64, n: f64, pv: f64, fv: f64, early: f64) -> f64 { if rate == 0.0 { 0.0 - (pv + fv) / n } else { let k = std.f64.pow(1.0 + rate, n); 0.0 - rate * (pv * k + fv) / ((1.0 + rate * early) * (k - 1.0)) } }
+
+fn owed(rate: f64, n: f64, pmt: f64, pv: f64, early: f64) -> f64 { if rate == 0.0 { 0.0 - pv - pmt * n } else { let k = std.f64.pow(1.0 + rate, n); 0.0 - pv * k - pmt * (1.0 + rate * early) * (k - 1.0) / rate } }
+
+fn interest(rate: f64, per: f64, n: f64, pv: f64, fv: f64, early: f64) -> f64 {
+    let pmt = payment(rate, n, pv, fv, early)
+    if per == 1.0 { return if early > 0.0 { 0.0 } else { 0.0 - pv * rate } }
+    let was = owed(rate, per - 1.0, pmt, pv, early)
+    if early > 0.0 { (was * rate) / (1.0 + rate) } else { was * rate }
+}
+
+fn rate_of(n: f64, pmt: f64, pv: f64, fv: f64, early: f64, guess: f64) -> Option<f64> {
+    let r = guess
+    for _ in 0..200 {
+        let f = owed(r, n, pmt, pv, early) + fv * 1.0
+        let f = 0.0 - owed(r, n, pmt, pv, early) + fv
+        let h = 1.0e-7
+        let g = 0.0 - owed(r + h, n, pmt, pv, early) + fv
+        let d = (g - f) / h
+        if d == 0.0 || !std.f64.is_finite(d) { return .None }
+        let next = r - f / d
+        if next <= -1.0 { next = (r - 1.0) / 2.0 }
+        if std.f64.abs(next - r) < 1.0e-12 { return .Some(next) }
+        r = next
+    }
+    if std.f64.abs(owed(r, n, pmt, pv, early) - fv) < 1.0e-4 { .Some(r) } else { .None }
+}
+
+fn day_in(a: Vec<Value>, i: u64) -> Result<f64, Fault> { let n = std.f64.floor(num(a, i)?); if n < 0.0 || n >= 2958466.0 { .Err(.Num) } else { .Ok(n) } }
+
+fn later(n: f64, months: i64, last: bool) -> Result<Value, Fault> {
+    let (y, m, d) = date_of(n)
+    let t = y * 12i64 + m - 1i64 + months
+    let (y, m) = (floor_div(t, 12i64), rem(t, 12i64) + 1i64)
+    if y < 1900i64 || y > 9999i64 { return .Err(.Num) }
+    .Ok(.Num(day_number(y, m, if last { month_days(y, m) } else { std.num.min(d, month_days(y, m)) })))
+}
+
+fn days360(a: f64, b: f64, euro: bool) -> f64 {
+    let (y, m, d) = date_of(a)
+    let (z, n, e) = date_of(b)
+    if euro { d = std.num.min(d, 30i64); e = std.num.min(e, 30i64) } else {
+        if m == 2i64 && d == month_days(y, m) { d = 30i64; if n == 2i64 && e == month_days(z, n) { e = 30i64 } }
+        if d == 31i64 { d = 30i64 }
+        if e == 31i64 && d >= 30i64 { e = 30i64 }
+    }
+    ((z - y) * 360i64 + (n - m) * 30i64 + e - d).to_f64()
+}
+
+pub fn year_part(a: f64, b: f64, basis: i64) -> f64 {
+    let (a, b) = (std.f64.min(a, b), std.f64.max(a, b))
+    match basis {
+        1i64 => {
+            let (y, m, d) = date_of(a)
+            let (z, n, e) = date_of(b)
+            if a == b { return 0.0 }
+            if z == y || (z == y + 1i64 && (n < m || (n == m && e <= d))) {
+                let leap = { let feb = { let k = if m <= 2i64 { y } else { z }; month_days(k, 2i64) == 29i64 }; if z == y { month_days(y, 2i64) == 29i64 } else if feb { let day = day_number(if m <= 2i64 { y } else { z }, 2i64, 29i64); day >= a && day <= b } else { false } }
+                return (b - a) / (if leap { 366.0 } else { 365.0 })
+            }
+            let all = day_number(z + 1i64, 1i64, 1i64) - day_number(y, 1i64, 1i64)
+            (b - a) / (all / (z - y + 1i64).to_f64())
+        }
+        2i64 => (b - a) / 360.0
+        3i64 => (b - a) / 365.0
+        4i64 => days360(a, b, true) / 360.0
+        _ => days360(a, b, false) / 360.0
+    }
+}
+
+fn iso_week(n: f64) -> f64 { let d = n - rem(weekday(n) - 1i64, 7i64).to_f64() + 3.0; let (y, _, _) = date_of(d); std.f64.floor((d - day_number(y, 1i64, 1i64)) / 7.0) + 1.0 }
+
+/// What stands before or after the nth mark in some text.
+fn beside(a: Vec<Value>, after: bool) -> Result<Value, Fault> {
+    let (t, mark, n) = (words(a, 0u64)?, words(a, 1u64)?, int(a, 2u64, 1i64)?)
+    let loose = int(a, 3u64, 0i64)? == 1i64
+    let to_end = int(a, 4u64, 0i64)? == 1i64
+    if n == 0i64 { return .Err(.Value) }
+    if mark.is_empty() { return .Ok(.Text(if (n > 0i64) == after { move t } else { "" })) }
+    let (hay, pin) = if loose { (t.lower(), mark.lower()) } else { (t.clone(), mark.clone()) }
+    let all: Vec<u64> = []
+    let from: u64 = 0u64
+    while from <= hay.len() { let k = (try hay[from..hay.len()].find(pin)).ok() ?? break; all.push(from + k); from = from + k + pin.len() }
+    let count = all.len().to_i64()
+    let i = if n > 0i64 { n - 1i64 } else { count + n }
+    if i < 0i64 || i >= count {
+        if to_end && (i == count || i == -1i64) { return .Ok(.Text(if (n > 0i64) == after { "" } else { move t })) }
+        return if a.len() > 5u64 { .Ok(a[5u64].clone()) } else { .Err(.NA) }
+    }
+    let at = all[i.to_u64()]
+    .Ok(.Text(if after { t[at + mark.len()..t.len()].clone() } else { t[0u64..at].clone() }))
+}
+
+pub fn Work.scalar(mut x: Work, name: str, a: Vec<Value>) -> Result<Value, Fault> {
+    match name {
+        "ABS" => good(std.f64.abs(num(a, 0u64)?))
+        "SIGN" => { let n = num(a, 0u64)?; good(if n > 0.0 { 1.0 } else if n < 0.0 { -1.0 } else { 0.0 }) }
+        "INT" => { let n = num(a, 0u64)?; good(std.f64.floor(if std.f64.abs(n - std.f64.round(n)) < std.f64.abs(n) * 2.0e-16 { std.f64.round(n) } else { n })) }
+        "TRUNC" => { let (n, p) = (num(a, 0u64)?, int(a, 1u64, 0i64)?); let k = std.f64.pow(10.0, std.num.clamp(p, -300i64, 300i64).to_f64()); let y = std.f64.abs(n) * k; if y > 1.0e15 { return good(n) }; let r = std.f64.floor(y + y * 1.0e-15) / k; good(if n < 0.0 { 0.0 - r } else { r }) }
+        "ROUND" => good(round_to(num(a, 0u64)?, int(a, 1u64, 0i64)?))
+        "ROUNDUP" | "ROUNDDOWN" => { let (n, p) = (num(a, 0u64)?, std.num.clamp(int(a, 1u64, 0i64)?, -300i64, 300i64)); let k = std.f64.pow(10.0, std.f64.abs(p.to_f64())); let y = std.f64.abs(if p >= 0i64 { n * k } else { n / k }); if y > 1.0e15 { return good(n) }; let near = std.f64.round(y); let r = if std.f64.abs(y - near) <= y * 1.0e-15 { near } else if name == "ROUNDUP" { std.f64.ceil(y) } else { std.f64.floor(y) }; let r = if p >= 0i64 { r / k } else { r * k }; good(if n < 0.0 { 0.0 - r } else { r }) }
+        "MROUND" => { let (n, s) = (num(a, 0u64)?, num(a, 1u64)?); if s == 0.0 { return good(0.0) }; if (n < 0.0) != (s < 0.0) && n != 0.0 { return .Err(.Num) }; good(std.f64.floor(n / s + 0.5 + 1.0e-12) * s) }
+        "CEILING" | "FLOOR" => { let (n, s) = (num(a, 0u64)?, num_or(a, 1u64, 1.0)?); if n > 0.0 && s < 0.0 { return .Err(.Num) }; if s == 0.0 && name == "FLOOR" && n != 0.0 { return .Err(.Div) }; good(to_step(n, s, name == "CEILING")) }
+        "CEILING.MATH" | "FLOOR.MATH" => { let (n, s, m) = (num(a, 0u64)?, std.f64.abs(num_or(a, 1u64, 1.0)?), num_or(a, 2u64, 0.0)? != 0.0); let up = name == "CEILING.MATH"; good(to_step(n, s, if n < 0.0 && m { !up } else { up })) }
+        "CEILING.PRECISE" | "ISO.CEILING" => good(to_step(num(a, 0u64)?, std.f64.abs(num_or(a, 1u64, 1.0)?), true))
+        "FLOOR.PRECISE" => good(to_step(num(a, 0u64)?, std.f64.abs(num_or(a, 1u64, 1.0)?), false))
+        "EVEN" | "ODD" => { let n = num(a, 0u64)?; let up = std.f64.ceil(std.f64.abs(n)); let want: f64 = if name == "EVEN" { 0.0 } else { 1.0 }; if up % 2.0 != want { up += 1.0 }; good(if n < 0.0 { 0.0 - up } else { up }) }
+        "MOD" => { let (n, d) = (num(a, 0u64)?, num(a, 1u64)?); if d == 0.0 { return .Err(.Div) }; let q = n / d; let near = std.f64.round(q); good(n - d * (if std.f64.abs(q - near) < 1.0e-14 * std.f64.max(std.f64.abs(q), 1.0) { near } else { std.f64.floor(q) })) }
+        "QUOTIENT" => { let (n, d) = (num(a, 0u64)?, num(a, 1u64)?); if d == 0.0 { .Err(.Div) } else { good(std.f64.trunc(n / d)) } }
+        "SQRT" => { let n = num(a, 0u64)?; if n < 0.0 { .Err(.Num) } else { good(std.f64.sqrt(n)) } }
+        "SQRTPI" => { let n = num(a, 0u64)?; if n < 0.0 { .Err(.Num) } else { good(std.f64.sqrt(n * std.f64.PI)) } }
+        "POWER" => match power(num(a, 0u64)?, num(a, 1u64)?) { .Bad(f) => .Err(f), v => .Ok(v) }
+        "EXP" => good(std.f64.exp(num(a, 0u64)?))
+        "LN" => { let n = num(a, 0u64)?; if n <= 0.0 { .Err(.Num) } else { good(std.f64.ln(n)) } }
+        "LOG10" => { let n = num(a, 0u64)?; if n <= 0.0 { .Err(.Num) } else { good(std.f64.log10(n)) } }
+        "LOG" => { let (n, b) = (num(a, 0u64)?, num_or(a, 1u64, 10.0)?); if n <= 0.0 || b <= 0.0 { return .Err(.Num) }; if b == 1.0 { return .Err(.Div) }; good(if b == 10.0 { std.f64.log10(n) } else if b == 2.0 { std.f64.log2(n) } else { std.f64.ln(n) / std.f64.ln(b) }) }
+        "PI" => good(std.f64.PI)
+        "SIN" => good(std.f64.sin(num(a, 0u64)?))
+        "COS" => good(std.f64.cos(num(a, 0u64)?))
+        "TAN" => good(std.f64.tan(num(a, 0u64)?))
+        "ASIN" => { let n = num(a, 0u64)?; if std.f64.abs(n) > 1.0 { .Err(.Num) } else { good(std.f64.asin(n)) } }
+        "ACOS" => { let n = num(a, 0u64)?; if std.f64.abs(n) > 1.0 { .Err(.Num) } else { good(std.f64.acos(n)) } }
+        "ATAN" => good(std.f64.atan(num(a, 0u64)?))
+        "ATAN2" => { let (p, q) = (num(a, 0u64)?, num(a, 1u64)?); if p == 0.0 && q == 0.0 { .Err(.Div) } else { good(std.f64.atan2(q, p)) } }
+        "SINH" => good(std.f64.sinh(num(a, 0u64)?))
+        "COSH" => good(std.f64.cosh(num(a, 0u64)?))
+        "TANH" => good(std.f64.tanh(num(a, 0u64)?))
+        "ASINH" => { let n = num(a, 0u64)?; let y = std.f64.abs(n); let r = std.f64.ln(y + std.f64.sqrt(y * y + 1.0)); good(if n < 0.0 { 0.0 - r } else { r }) }
+        "ACOSH" => { let n = num(a, 0u64)?; if n < 1.0 { .Err(.Num) } else { good(std.f64.ln(n + std.f64.sqrt(n * n - 1.0))) } }
+        "ATANH" => { let n = num(a, 0u64)?; if std.f64.abs(n) >= 1.0 { .Err(.Num) } else { good(0.5 * std.f64.ln((1.0 + n) / (1.0 - n))) } }
+        "SEC" => good(1.0 / std.f64.cos(num(a, 0u64)?))
+        "CSC" => { let s = std.f64.sin(num(a, 0u64)?); if s == 0.0 { .Err(.Div) } else { good(1.0 / s) } }
+        "COT" => { let s = std.f64.tan(num(a, 0u64)?); if s == 0.0 { .Err(.Div) } else { good(1.0 / s) } }
+        "DEGREES" => good(num(a, 0u64)? * 180.0 / std.f64.PI)
+        "RADIANS" => good(num(a, 0u64)? * std.f64.PI / 180.0)
+        "FACT" => { let n = std.f64.trunc(num(a, 0u64)?); if n < 0.0 { .Err(.Num) } else { good(factorial(n)) } }
+        "FACTDOUBLE" => { let n = std.f64.trunc(num(a, 0u64)?); if n < -1.0 { return .Err(.Num) }; let f: f64 = 1.0; while n > 1.0 && std.f64.is_finite(f) { f *= n; n -= 2.0 }; good(f) }
+        "COMBIN" => { let (n, k) = (std.f64.trunc(num(a, 0u64)?), std.f64.trunc(num(a, 1u64)?)); if n < 0.0 || k < 0.0 || k > n { .Err(.Num) } else { good(choose(n, k)) } }
+        "COMBINA" => { let (n, k) = (std.f64.trunc(num(a, 0u64)?), std.f64.trunc(num(a, 1u64)?)); if n < 0.0 || k < 0.0 || (n == 0.0 && k > 0.0) { .Err(.Num) } else if n == 0.0 { good(1.0) } else { good(choose(n + k - 1.0, k)) } }
+        "PERMUT" => { let (n, k) = (std.f64.trunc(num(a, 0u64)?), std.f64.trunc(num(a, 1u64)?)); if n < 0.0 || k < 0.0 || k > n { return .Err(.Num) }; let p: f64 = 1.0; let i: f64 = 0.0; while i < k && std.f64.is_finite(p) { p *= n - i; i += 1.0 }; good(p) }
+        "RAND" => good(x.random())
+        "RANDBETWEEN" => { let (lo, hi) = (std.f64.ceil(num(a, 0u64)?), std.f64.floor(num(a, 1u64)?)); if lo > hi { .Err(.Num) } else { good(lo + std.f64.floor(x.random() * (hi - lo + 1.0))) } }
+        "ROMAN" => { let n = int(a, 0u64, 0i64)?; if n < 0i64 || n > 3999i64 { return .Err(.Value) }; let t = ""; for r in ROMANS { while n >= r.0 { t.push(r.1); n -= r.0 } }; .Ok(.Text(move t)) }
+        "ARABIC" => { let t = words(a, 0u64)?.trim().upper(); let minus = t.starts_with("-"); let (i, n) = (if minus { 1u64 } else { 0u64 }, 0i64); while i < t.len() { let hit = false; for r in ROMANS { if t[i..t.len()].starts_with(r.1) { n += r.0; i += r.1.len(); hit = true; break } }; if !hit { return .Err(.Value) } }; good((if minus { 0i64 - n } else { n }).to_f64()) }
+        "BASE" => { let (n, b, w) = (int(a, 0u64, 0i64)?, int(a, 1u64, 10i64)?, int(a, 2u64, 0i64)?); if n < 0i64 || b < 2i64 || b > 36i64 || w < 0i64 || w > 255i64 { return .Err(.Num) }; let t = in_base(n, b); while t.len().to_i64() < w { t = "0$t" }; .Ok(.Text(move t)) }
+        "DECIMAL" => { let b = int(a, 1u64, 10i64)?; if b < 2i64 || b > 36i64 { return .Err(.Num) }; good((from_base(words(a, 0u64)?, b) ?? return .Err(.Num)).to_f64()) }
+        "BIN2DEC" => good(base_in(a, 2i64)?.to_f64())
+        "OCT2DEC" => good(base_in(a, 8i64)?.to_f64())
+        "HEX2DEC" => good(base_in(a, 16i64)?.to_f64())
+        "DEC2BIN" => base_out(int(a, 0u64, 0i64)?, 2i64, a)
+        "DEC2OCT" => base_out(int(a, 0u64, 0i64)?, 8i64, a)
+        "DEC2HEX" => base_out(int(a, 0u64, 0i64)?, 16i64, a)
+        "BIN2HEX" => base_out(base_in(a, 2i64)?, 16i64, a)
+        "BIN2OCT" => base_out(base_in(a, 2i64)?, 8i64, a)
+        "HEX2BIN" => base_out(base_in(a, 16i64)?, 2i64, a)
+        "HEX2OCT" => base_out(base_in(a, 16i64)?, 8i64, a)
+        "OCT2BIN" => base_out(base_in(a, 8i64)?, 2i64, a)
+        "OCT2HEX" => base_out(base_in(a, 8i64)?, 16i64, a)
+        "BITAND" | "BITOR" | "BITXOR" | "BITLSHIFT" | "BITRSHIFT" => {
+            let (p, q) = (int(a, 0u64, 0i64)?, int(a, 1u64, 0i64)?)
+            if p < 0i64 || p >= 281474976710656i64 { return .Err(.Num) }
+            if name.ends_with("SHIFT") { if q < -53i64 || q > 53i64 { return .Err(.Num) }; let s = if name == "BITLSHIFT" { q } else { 0i64 - q }; let r = std.f64.floor(p.to_f64() * std.f64.pow(2.0, s.to_f64())); return if r >= 281474976710656.0 { .Err(.Num) } else { good(r) } }
+            if q < 0i64 || q >= 281474976710656i64 { return .Err(.Num) }
+            good((match name { "BITAND" => p & q, "BITOR" => p | q, _ => p ^ q }).to_f64())
+        }
+        "DELTA" => good(if num(a, 0u64)? == num_or(a, 1u64, 0.0)? { 1.0 } else { 0.0 })
+        "GESTEP" => good(if num(a, 0u64)? >= num_or(a, 1u64, 0.0)? { 1.0 } else { 0.0 })
+        "ERF" => { let p = num(a, 0u64)?; good(if a.len() > 1u64 { std.f64.erf(num(a, 1u64)?) - std.f64.erf(p) } else { std.f64.erf(p) }) }
+        "ERFC" => good(std.f64.erfc(num(a, 0u64)?))
+        "CONVERT" => convert(num(a, 0u64)?, words(a, 1u64)?, words(a, 2u64)?)
+        "NOT" => .Ok(.Bool(!a[0u64].truth()?))
+        "TRUE" => .Ok(.Bool(true))
+        "FALSE" => .Ok(.Bool(false))
+        "NA" => .Err(.NA)
+        "ISBLANK" => .Ok(.Bool(a[0u64] is .Empty))
+        "ISNUMBER" => .Ok(.Bool(a[0u64] is .Num(_)))
+        "ISTEXT" => .Ok(.Bool(a[0u64] is .Text(_)))
+        "ISNONTEXT" => .Ok(.Bool(!(a[0u64] is .Text(_))))
+        "ISLOGICAL" => .Ok(.Bool(a[0u64] is .Bool(_)))
+        "ISERROR" => .Ok(.Bool(a[0u64] is .Bad(_)))
+        "ISERR" => .Ok(.Bool(if a[0u64] is .Bad(f) { !(f is .NA) } else { false }))
+        "ISNA" => .Ok(.Bool(if a[0u64] is .Bad(f) { f is .NA } else { false }))
+        "ISEVEN" | "ISODD" => { let odd = std.f64.abs(std.f64.trunc(num(a, 0u64)?)) % 2.0 == 1.0; .Ok(.Bool(odd == (name == "ISODD"))) }
+        "ERROR.TYPE" => if a[0u64] is .Bad(f) { good(match f { .Null => 1.0, .Div => 2.0, .Value => 3.0, .Ref => 4.0, .Name => 5.0, .Num => 6.0, .NA => 7.0, .Spill => 9.0, .Circular => 13.0 }) } else { .Err(.NA) }
+        "N" => match a[0u64] { .Num(n) => good(n), .Bool(b) => good(if b { 1.0 } else { 0.0 }), .Bad(f) => .Err(f), _ => good(0.0) }
+        "T" => match a[0u64] { .Text(t) => .Ok(.Text(t.clone())), .Bad(f) => .Err(f), _ => .Ok(.Text("")) }
+        "LEN" => good(letters_in(words(a, 0u64)?).to_f64())
+        "LENB" => good(words(a, 0u64)?.len().to_f64())
+        "LEFT" | "RIGHT" => { let (t, n) = (words(a, 0u64)?, int(a, 1u64, 1i64)?); if n < 0i64 { return .Err(.Value) }; let all = letters_in(t); let n = std.num.min(n.to_u64(), all); .Ok(.Text(letters_of(t, if name == "LEFT" { 0u64 } else { all - n }, n))) }
+        "MID" => { let (t, s, n) = (words(a, 0u64)?, int(a, 1u64, 1i64)?, int(a, 2u64, 0i64)?); if s < 1i64 || n < 0i64 { .Err(.Value) } else { .Ok(.Text(letters_of(t, s.to_u64() - 1u64, n.to_u64()))) } }
+        "UPPER" => text(words(a, 0u64)?.upper())
+        "LOWER" => text(words(a, 0u64)?.lower())
+        "PROPER" => text(proper(words(a, 0u64)?))
+        "TRIM" => { let out = ""; for w in words(a, 0u64)?.split(" ") { if !w.is_empty() { if !out.is_empty() { out.push(" ") }; out.push(w) } }; text(move out) }
+        "CLEAN" => { let t = words(a, 0u64)?; let out = ""; let i: u64 = 0u64; while i < t.len() { let c = letter_at(t, i); i += c.len(); if c.byte(0u64) >= 32u8 { out.push(c) } }; text(move out) }
+        "EXACT" => .Ok(.Bool(words(a, 0u64)? == words(a, 1u64)?))
+        "FIND" | "SEARCH" => {
+            let (p, t, s) = (words(a, 0u64)?, words(a, 1u64)?, int(a, 2u64, 1i64)?)
+            if s < 1i64 || s.to_u64() > letters_in(t) + 1u64 { return .Err(.Value) }
+            let from = byte_at(t, s.to_u64() - 1u64)
+            if p.is_empty() { return good(s.to_f64()) }
+            let hit: Option<u64> = if name == "FIND" { let k = (try t[from..t.len()].find(p)).ok(); if k is .Some(k) { .Some(from + k) } else { .None } } else { let (q, u) = (p.lower(), t.lower()); if u.len() == t.len() { seek(q, u, from) } else { seek(p, t, from) } }
+            good((letters_in(t[0u64..hit ?? return .Err(.Value)]) + 1u64).to_f64())
+        }
+        "SUBSTITUTE" => {
+            let (t, old, new) = (words(a, 0u64)?, words(a, 1u64)?, words(a, 2u64)?)
+            if old.is_empty() { return .Ok(.Text(move t)) }
+            if a.len() < 4u64 { return text(t.replace(old, new).clone()) }
+            let n = int(a, 3u64, 1i64)?
+            if n < 1i64 { return .Err(.Value) }
+            let from: u64 = 0u64
+            loop { let k = (try t[from..t.len()].find(old)).ok() ?? return .Ok(.Text(move t)); n -= 1i64; if n == 0i64 { return text("${t[0u64..from + k]}$new${t[from + k + old.len()..t.len()]}") }; from = from + k + old.len() }
+        }
+        "REPLACE" => { let (t, s, n, new) = (words(a, 0u64)?, int(a, 1u64, 1i64)?, int(a, 2u64, 0i64)?, words(a, 3u64)?); if s < 1i64 || n < 0i64 { return .Err(.Value) }; let all = letters_in(t); let s = std.num.min(s.to_u64() - 1u64, all); text("${letters_of(t, 0u64, s)}$new${letters_of(t, s + n.to_u64(), all)}") }
+        "REPT" => { let (t, n) = (words(a, 0u64)?, int(a, 1u64, 0i64)?); if n < 0i64 || n.to_u64() * t.len() > 32767u64 { return .Err(.Value) }; let out = ""; for _ in 0..n { out.push(t) }; text(move out) }
+        "CONCATENATE" => { let out = ""; for i in 0..a.len() { out.push(words(a, i)?) }; text(move out) }
+        "CHAR" | "UNICHAR" => { let n = int(a, 0u64, 0i64)?; if n < 1i64 || n > 1114111i64 || (n >= 55296i64 && n < 57344i64) || (name == "CHAR" && n > 255i64) { return .Err(.Value) }; .Ok(.Text(xml.decode(std.bytes.of_str("&#$n;")))) }
+        "CODE" | "UNICODE" => { for c in words(a, 0u64)?.chars() { let n: u32 = c; return good(n.to_f64()) }; .Err(.Value) }
+        "VALUE" => if a[0u64] is .Bool(_) { .Err(.Value) } else { good(num(a, 0u64)?) }
+        "NUMBERVALUE" => { let t = words(a, 0u64)?.replace(" ", "").clone(); let (dot, mark) = (if a.len() > 1u64 { words(a, 1u64)? } else { "." }, if a.len() > 2u64 { words(a, 2u64)? } else { "," }); if t.is_empty() { return good(0.0) }; if dot.is_empty() { return .Err(.Value) }; let u = if mark.is_empty() { t.clone() } else { t.replace(mark, "").clone() }; let v = u.replace(dot, ".").clone(); good((number_in(v) ?? return .Err(.Value)).0) }
+        "TEXT" => { let f = words(a, 1u64)?; if f.is_empty() { return .Ok(.Text("")) }; let v = if a[0u64] is .Text(t) { if number_in(t) is .Some(n) { Value.Num(n.0) } else { a[0u64].clone() } } else if a[0u64] is .Empty { Value.Num(0.0) } else { a[0u64].clone() }; if v is .Bad(q) { return .Err(q) }; let s = show(v, f); if s.wide { .Err(.Value) } else { .Ok(.Text(s.text)) } }
+        "FIXED" => { let (n, p, bare) = (num(a, 0u64)?, int(a, 1u64, 2i64)?, yes(a, 2u64, false)?); if p > 127i64 { return .Err(.Value) }; let code = if bare { "0" } else { "#,##0" }; if p > 0i64 { code.push("."); for _ in 0..p { code.push("0") } }; .Ok(.Text(show(.Num(round_to(n, p)), code).text)) }
+        "DOLLAR" => { let (n, p) = (num(a, 0u64)?, int(a, 1u64, 2i64)?); let code = "$$#,##0"; if p > 0i64 { code.push("."); for _ in 0..std.num.min(p, 30i64) { code.push("0") } }; .Ok(.Text(show(.Num(round_to(n, p)), "${code};($code)").text)) }
+        "VALUETOTEXT" => if a[0u64] is .Text(t) { if int(a, 1u64, 0i64)? == 1i64 { .Ok(.Text("\"${t.replace("\"", "\"\"")}\"")) } else { .Ok(.Text(t.clone())) } } else { .Ok(.Text(words(a, 0u64)?)) }
+        "ENCODEURL" => { let out = ""; for b in std.bytes.of_str(words(a, 0u64)?) { if is_letter(b) || is_digit(b) || b == 45u8 || b == 95u8 || b == 46u8 || b == 126u8 { out.push(std.bytes.to_str([b]) ?? "") } else { let (h, l) = ((b >> 4u8).to_u64(), (b & 15u8).to_u64()); out.push("%${DIGITS[h..h + 1u64]}${DIGITS[l..l + 1u64]}") } }; text(move out) }
+        "TEXTBEFORE" => beside(a, false)
+        "TEXTAFTER" => beside(a, true)
+        "ADDRESS" => {
+            let (r, c, k, a1) = (int(a, 0u64, 1i64)?, int(a, 1u64, 1i64)?, int(a, 2u64, 1i64)?, yes(a, 3u64, true)?)
+            if r < 1i64 || r > ROWS.to_i64() || c < 1i64 || c > COLS.to_i64() || k < 1i64 || k > 4i64 { return .Err(.Value) }
+            let (fr, fc) = (k == 1i64 || k == 2i64, k == 1i64 || k == 3i64)
+            let t = if a1 { Corner { r: .Some(r.to_u32() - 1u32), c: .Some(c.to_u32() - 1u32), fix_r: fr, fix_c: fc }.text() } else { "R${if fr { "$r" } else { "[$r]" }}C${if fc { "$c" } else { "[$c]" }}" }
+            .Ok(.Text(if a.len() > 4u64 { "${sheet_mark(words(a, 4u64)?)}$t" } else { move t }))
+        }
+        "HYPERLINK" => if a.len() > 1u64 { .Ok(a[1u64].clone()) } else { .Ok(a[0u64].clone()) }
+        "DATE" => { let (y, m, d) = (int(a, 0u64, 0i64)?, int(a, 1u64, 0i64)?, int(a, 2u64, 0i64)?); if y < 0i64 || y > 9999i64 || std.num.max(m, 0i64 - m) > 200000i64 || std.num.max(d, 0i64 - d) > 3000000i64 { return .Err(.Num) }; let n = day_number(if y < 1900i64 { y + 1900i64 } else { y }, m, d); if n < 0.0 || n >= 2958466.0 { .Err(.Num) } else { good(n) } }
+        "TIME" => { let n = (num(a, 0u64)? * 3600.0 + num(a, 1u64)? * 60.0 + num(a, 2u64)?) / 86400.0; if n < 0.0 { .Err(.Num) } else { good(n - std.f64.floor(n)) } }
+        "YEAR" => good(date_of(day_in(a, 0u64)?).0.to_f64())
+        "MONTH" => good(date_of(day_in(a, 0u64)?).1.to_f64())
+        "DAY" => good(date_of(day_in(a, 0u64)?).2.to_f64())
+        "HOUR" | "MINUTE" | "SECOND" => { let n = num(a, 0u64)?; if n < 0.0 { return .Err(.Num) }; let s = std.f64.round((n - std.f64.floor(n)) * 86400.0).to_i64() % 86400i64; good((match name { "HOUR" => s / 3600i64, "MINUTE" => s / 60i64 % 60i64, _ => s % 60i64 }).to_f64()) }
+        "TODAY" => good(std.f64.floor(x.now))
+        "NOW" => good(x.now)
+        "WEEKDAY" => { let (d, k) = (weekday(day_in(a, 0u64)?), int(a, 1u64, 1i64)?); good((match k { 1i64 => d + 1i64, 2i64 => rem(d - 1i64, 7i64) + 1i64, 3i64 => rem(d - 1i64, 7i64), _ => if k >= 11i64 && k <= 17i64 { rem(d - (k - 10i64), 7i64) + 1i64 } else { return .Err(.Num) } }).to_f64()) }
+        "WEEKNUM" => { let (n, k) = (day_in(a, 0u64)?, int(a, 1u64, 1i64)?); if k == 21i64 { return good(iso_week(n)) }; let first = match k { 1i64 | 17i64 => 0i64, 2i64 | 11i64 => 1i64, _ => if k >= 12i64 && k <= 16i64 { k - 10i64 } else { return .Err(.Num) } }; let (y, _, _) = date_of(n); let jan = day_number(y, 1i64, 1i64); good(std.f64.floor((n - jan + rem(weekday(jan) - first, 7i64).to_f64()) / 7.0) + 1.0) }
+        "ISOWEEKNUM" => good(iso_week(day_in(a, 0u64)?))
+        "DATEVALUE" => { let (n, f) = number_in(words(a, 0u64)?) ?? return .Err(.Value); if is_date(f) && n >= 1.0 { good(std.f64.floor(n)) } else { .Err(.Value) } }
+        "TIMEVALUE" => { let (n, f) = number_in(words(a, 0u64)?) ?? return .Err(.Value); if is_date(f) { good(n - std.f64.floor(n)) } else { .Err(.Value) } }
+        "DAYS" => good(std.f64.floor(num(a, 0u64)?) - std.f64.floor(num(a, 1u64)?))
+        "DAYS360" => good(days360(day_in(a, 0u64)?, day_in(a, 1u64)?, yes(a, 2u64, false)?))
+        "EDATE" => later(day_in(a, 0u64)?, int(a, 1u64, 0i64)?, false)
+        "EOMONTH" => later(day_in(a, 0u64)?, int(a, 1u64, 0i64)?, true)
+        "YEARFRAC" => { let k = int(a, 2u64, 0i64)?; if k < 0i64 || k > 4i64 { .Err(.Num) } else { good(year_part(day_in(a, 0u64)?, day_in(a, 1u64)?, k)) } }
+        "DATEDIF" => {
+            let (s, e) = (day_in(a, 0u64)?, day_in(a, 1u64)?)
+            if s > e { return .Err(.Num) }
+            let (y, m, d) = date_of(s)
+            let (z, n, f) = date_of(e)
+            let months = (z - y) * 12i64 + n - m - (if f < d { 1i64 } else { 0i64 })
+            good(match words(a, 2u64)?.upper() {
+                "D" => e - s, "M" => months.to_f64(), "Y" => (months / 12i64).to_f64(), "YM" => (months % 12i64).to_f64()
+                "MD" => if f >= d { (f - d).to_f64() } else { let (p, q) = if n == 1i64 { (z - 1i64, 12i64) } else { (z, n - 1i64) }; e - day_number(p, q, std.num.min(d, month_days(p, q))) }
+                "YD" => { let k = day_number(z, m, d); if k > e { k = day_number(z - 1i64, m, d) }; e - k }
+                _ => return .Err(.Num)
+            })
+        }
+        "PMT" => { let n = num(a, 1u64)?; if n == 0.0 { .Err(.Num) } else { good(payment(num(a, 0u64)?, n, num(a, 2u64)?, num(a, 3u64)?, if num(a, 4u64)? != 0.0 { 1.0 } else { 0.0 })) } }
+        "FV" => good(owed(num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, num(a, 3u64)?, if num(a, 4u64)? != 0.0 { 1.0 } else { 0.0 }))
+        "PV" => { let (r, n, p, f, e): (f64, f64, f64, f64, f64) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, num(a, 3u64)?, if num(a, 4u64)? != 0.0 { 1.0 } else { 0.0 }); if r == 0.0 { return good(0.0 - f - p * n) }; let k = std.f64.pow(1.0 + r, n); good((0.0 - f - p * (1.0 + r * e) * (k - 1.0) / r) / k) }
+        "NPER" => { let (r, p, v, f, e): (f64, f64, f64, f64, f64) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, num(a, 3u64)?, if num(a, 4u64)? != 0.0 { 1.0 } else { 0.0 }); if r == 0.0 { return if p == 0.0 { .Err(.Num) } else { good(0.0 - (v + f) / p) } }; let q = p * (1.0 + r * e) / r; let t = (q - f) / (q + v); if t <= 0.0 { .Err(.Num) } else { good(std.f64.ln(t) / std.f64.ln(1.0 + r)) } }
+        "RATE" => good(rate_of(num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, num(a, 3u64)?, if num(a, 4u64)? != 0.0 { 1.0 } else { 0.0 }, num_or(a, 5u64, 0.1)?) ?? return .Err(.Num))
+        "IPMT" | "PPMT" => { let (r, k, n, v, f, e): (f64, f64, f64, f64, f64, f64) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, num(a, 3u64)?, num(a, 4u64)?, if num(a, 5u64)? != 0.0 { 1.0 } else { 0.0 }); if k < 1.0 || k > n { return .Err(.Num) }; let i = interest(r, k, n, v, f, e); good(if name == "IPMT" { i } else { payment(r, n, v, f, e) - i }) }
+        "CUMIPMT" | "CUMPRINC" => { let (r, n, v, s, t, e) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, std.f64.trunc(num(a, 3u64)?), std.f64.trunc(num(a, 4u64)?), num(a, 5u64)?); if r <= 0.0 || n <= 0.0 || v <= 0.0 || s < 1.0 || t < s || t > n || t > 100000.0 { return .Err(.Num) }; let (sum, p): (f64, f64) = (0.0, payment(r, n, v, 0.0, e)); let k = s; while k <= t { let i = interest(r, k, n, v, 0.0, e); sum += if name == "CUMIPMT" { i } else { p - i }; k += 1.0 }; good(sum) }
+        "SLN" => { let n = num(a, 2u64)?; if n == 0.0 { .Err(.Div) } else { good((num(a, 0u64)? - num(a, 1u64)?) / n) } }
+        "SYD" => { let (c, s, n, k) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, num(a, 3u64)?); if n <= 0.0 || k < 1.0 || k > n { .Err(.Num) } else { good((c - s) * (n - k + 1.0) * 2.0 / (n * (n + 1.0))) } }
+        "DDB" => { let (c, s, n, k, f) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, num(a, 3u64)?, num_or(a, 4u64, 2.0)?); if c < 0.0 || s < 0.0 || n <= 0.0 || k < 1.0 || k > n || f <= 0.0 || n > 100000.0 { return .Err(.Num) }; let (left, d, i): (f64, f64, f64) = (c, 0.0, 1.0); while i <= k { d = std.f64.max(std.f64.min(left * std.f64.min(f / n, 1.0), left - s), 0.0); left -= d; i += 1.0 }; good(d) }
+        "DB" => { let (c, s, n, k, m) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, num(a, 3u64)?, num_or(a, 4u64, 12.0)?); if c <= 0.0 || s < 0.0 || n <= 0.0 || k < 1.0 || k > n + 1.0 || n > 100000.0 { return .Err(.Num) }; let r = round_to(1.0 - std.f64.pow(s / c, 1.0 / n), 3i64); let (sum, d, i): (f64, f64, f64) = (0.0, 0.0, 1.0); while i <= k { d = if i == 1.0 { c * r * m / 12.0 } else if i == n + 1.0 { (c - sum) * r * (12.0 - m) / 12.0 } else { (c - sum) * r }; sum += d; i += 1.0 }; good(d) }
+        "EFFECT" => { let (r, n) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?)); if r <= 0.0 || n < 1.0 { .Err(.Num) } else { good(std.f64.pow(1.0 + r / n, n) - 1.0) } }
+        "NOMINAL" => { let (r, n) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?)); if r <= 0.0 || n < 1.0 { .Err(.Num) } else { good((std.f64.pow(1.0 + r, 1.0 / n) - 1.0) * n) } }
+        "RRI" => { let (n, p, f) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?); if n <= 0.0 || p == 0.0 { .Err(.Num) } else { good(std.f64.pow(f / p, 1.0 / n) - 1.0) } }
+        "PDURATION" => { let (r, p, f) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?); if r <= 0.0 || p <= 0.0 || f <= 0.0 { .Err(.Num) } else { good((std.f64.ln(f) - std.f64.ln(p)) / std.f64.ln(1.0 + r)) } }
+        _ => odds(name, a)
+    }
+}
+
+/// Chances: the functions of probability.
+fn odds(name: str, a: Vec<Value>) -> Result<Value, Fault> {
+    match name {
+        "NORM.DIST" | "NORMDIST" => { let (v, m, s, all) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, yes(a, 3u64, true)?); if s <= 0.0 { return .Err(.Num) }; let z = (v - m) / s; good(if all { norm_below(z) } else { norm_at(z) / s }) }
+        "NORM.S.DIST" | "NORMSDIST" => { let z = num(a, 0u64)?; good(if yes(a, 1u64, true)? { norm_below(z) } else { norm_at(z) }) }
+        "NORM.INV" | "NORMINV" => { let (p, m, s) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?); if p <= 0.0 || p >= 1.0 || s <= 0.0 { .Err(.Num) } else { good(m + s * norm_back(p)) } }
+        "NORM.S.INV" | "NORMSINV" => { let p = num(a, 0u64)?; if p <= 0.0 || p >= 1.0 { .Err(.Num) } else { good(norm_back(p)) } }
+        "PHI" => good(norm_at(num(a, 0u64)?))
+        "GAUSS" => good(norm_below(num(a, 0u64)?) - 0.5)
+        "STANDARDIZE" => { let s = num(a, 2u64)?; if s <= 0.0 { .Err(.Num) } else { good((num(a, 0u64)? - num(a, 1u64)?) / s) } }
+        "CONFIDENCE" | "CONFIDENCE.NORM" => { let (p, s, n) = (num(a, 0u64)?, num(a, 1u64)?, std.f64.trunc(num(a, 2u64)?)); if p <= 0.0 || p >= 1.0 || s <= 0.0 || n < 1.0 { .Err(.Num) } else { good(0.0 - norm_back(p / 2.0) * s / std.f64.sqrt(n)) } }
+        "CONFIDENCE.T" => { let (p, s, n) = (num(a, 0u64)?, num(a, 1u64)?, std.f64.trunc(num(a, 2u64)?)); if p <= 0.0 || p >= 1.0 || s <= 0.0 || n < 1.0 { return .Err(.Num) }; if n == 1.0 { return .Err(.Div) }; good(student_back(1.0 - p / 2.0, n - 1.0) * s / std.f64.sqrt(n)) }
+        "GAMMA" => { let n = num(a, 0u64)?; if n <= 0.0 && std.f64.floor(n) == n { return .Err(.Num) }; good(if n > 0.0 && n < 171.0 && std.f64.floor(n) == n { factorial(n - 1.0) } else if n > 0.0 { std.f64.exp(ln_gamma(n)) } else { std.f64.PI / (std.f64.sin(std.f64.PI * n) * std.f64.exp(ln_gamma(1.0 - n))) }) }
+        "GAMMALN" | "GAMMALN.PRECISE" => { let n = num(a, 0u64)?; if n <= 0.0 { .Err(.Num) } else { good(ln_gamma(n)) } }
+        "FISHER" => { let n = num(a, 0u64)?; if std.f64.abs(n) >= 1.0 { .Err(.Num) } else { good(0.5 * std.f64.ln((1.0 + n) / (1.0 - n))) } }
+        "FISHERINV" => good(std.f64.tanh(num(a, 0u64)?))
+        "BINOM.DIST" | "BINOMDIST" => {
+            let (k, n, p, all) = (std.f64.trunc(num(a, 0u64)?), std.f64.trunc(num(a, 1u64)?), num(a, 2u64)?, yes(a, 3u64, false)?)
+            if k < 0.0 || k > n || p < 0.0 || p > 1.0 { return .Err(.Num) }
+            if !all { return good(binomial(k, n, p)) }
+            good(if k >= n { 1.0 } else { beta_part(1.0 - p, n - k, k + 1.0) })
+        }
+        "BINOM.INV" | "CRITBINOM" => { let (n, p, q) = (std.f64.trunc(num(a, 0u64)?), num(a, 1u64)?, num(a, 2u64)?); if n < 0.0 || n > 1.0e6 || p <= 0.0 || p >= 1.0 || q <= 0.0 || q >= 1.0 { return .Err(.Num) }; let (k, sum): (f64, f64) = (0.0, binomial(0.0, n, p)); while sum < q && k < n { k += 1.0; sum += binomial(k, n, p) }; good(k) }
+        "NEGBINOM.DIST" | "NEGBINOMDIST" => { let (f, s, p, all) = (std.f64.trunc(num(a, 0u64)?), std.f64.trunc(num(a, 1u64)?), num(a, 2u64)?, yes(a, 3u64, false)?); if f < 0.0 || s < 1.0 || p < 0.0 || p > 1.0 { return .Err(.Num) }; good(if all { beta_part(p, s, f + 1.0) } else { choose(f + s - 1.0, s - 1.0) * std.f64.pow(p, s) * std.f64.pow(1.0 - p, f) }) }
+        "HYPGEOM.DIST" | "HYPGEOMDIST" => { let (k, n, m, t, all) = (std.f64.trunc(num(a, 0u64)?), std.f64.trunc(num(a, 1u64)?), std.f64.trunc(num(a, 2u64)?), std.f64.trunc(num(a, 3u64)?), yes(a, 4u64, false)?); if k < 0.0 || n > t || m > t || k > n || k > m || t > 1.0e7 { return .Err(.Num) }; let (sum, i): (f64, f64) = (0.0, if all { std.f64.max(0.0, n + m - t) } else { k }); while i <= k { sum += std.f64.exp(ln_choose(m, i) + ln_choose(t - m, n - i) - ln_choose(t, n)); i += 1.0 }; good(sum) }
+        "POISSON.DIST" | "POISSON" => { let (k, m, all) = (std.f64.trunc(num(a, 0u64)?), num(a, 1u64)?, yes(a, 2u64, false)?); if k < 0.0 || m < 0.0 { return .Err(.Num) }; good(if m == 0.0 { if all || k == 0.0 { 1.0 } else { 0.0 } } else if all { 1.0 - gamma_part(k + 1.0, m) } else { std.f64.exp(k * std.f64.ln(m) - m - ln_gamma(k + 1.0)) }) }
+        "EXPON.DIST" | "EXPONDIST" => { let (v, l) = (num(a, 0u64)?, num(a, 1u64)?); if v < 0.0 || l <= 0.0 { .Err(.Num) } else { good(if yes(a, 2u64, true)? { 1.0 - std.f64.exp(0.0 - l * v) } else { l * std.f64.exp(0.0 - l * v) }) } }
+        "WEIBULL.DIST" | "WEIBULL" => { let (v, p, q) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?); if v < 0.0 || p <= 0.0 || q <= 0.0 { return .Err(.Num) }; let e = std.f64.exp(0.0 - std.f64.pow(v / q, p)); good(if yes(a, 3u64, true)? { 1.0 - e } else { p / q * std.f64.pow(v / q, p - 1.0) * e }) }
+        "LOGNORM.DIST" | "LOGNORMDIST" => { let (v, m, s) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?); if v <= 0.0 || s <= 0.0 { return .Err(.Num) }; let z = (std.f64.ln(v) - m) / s; good(if yes(a, 3u64, true)? { norm_below(z) } else { norm_at(z) / (s * v) }) }
+        "LOGNORM.INV" | "LOGINV" => { let (p, m, s) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?); if p <= 0.0 || p >= 1.0 || s <= 0.0 { .Err(.Num) } else { good(std.f64.exp(m + s * norm_back(p))) } }
+        "GAMMA.DIST" | "GAMMADIST" => { let (v, p, q) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?); if v < 0.0 || p <= 0.0 || q <= 0.0 { return .Err(.Num) }; good(if yes(a, 3u64, true)? { gamma_part(p, v / q) } else { std.f64.exp((p - 1.0) * std.f64.ln(v) - v / q - p * std.f64.ln(q) - ln_gamma(p)) }) }
+        "GAMMA.INV" | "GAMMAINV" => { let (p, s, q) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?); if p < 0.0 || p >= 1.0 || s <= 0.0 || q <= 0.0 { .Err(.Num) } else { good(back(p, 1.0e9) { v => gamma_part(s, v) } * q) } }
+        "BETA.DIST" => { let (v, p, q, all, lo, hi) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, yes(a, 3u64, true)?, num_or(a, 4u64, 0.0)?, num_or(a, 5u64, 1.0)?); if p <= 0.0 || q <= 0.0 || v < lo || v > hi || lo == hi { return .Err(.Num) }; let t = (v - lo) / (hi - lo); good(if all { beta_part(t, p, q) } else { std.f64.exp((p - 1.0) * std.f64.ln(t) + (q - 1.0) * std.f64.ln(1.0 - t) + ln_gamma(p + q) - ln_gamma(p) - ln_gamma(q)) / (hi - lo) }) }
+        "BETADIST" => { let (v, p, q, lo, hi) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, num_or(a, 3u64, 0.0)?, num_or(a, 4u64, 1.0)?); if p <= 0.0 || q <= 0.0 || v < lo || v > hi || lo == hi { .Err(.Num) } else { good(beta_part((v - lo) / (hi - lo), p, q)) } }
+        "BETA.INV" | "BETAINV" => { let (r, p, q, lo, hi) = (num(a, 0u64)?, num(a, 1u64)?, num(a, 2u64)?, num_or(a, 3u64, 0.0)?, num_or(a, 4u64, 1.0)?); if r <= 0.0 || r >= 1.0 || p <= 0.0 || q <= 0.0 { .Err(.Num) } else { good(lo + (hi - lo) * back(r, 1.0) { v => beta_part(v, p, q) }) } }
+        "CHISQ.DIST" => { let (v, n) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?)); if v < 0.0 || n < 1.0 { return .Err(.Num) }; good(if yes(a, 2u64, true)? { gamma_part(n / 2.0, v / 2.0) } else { std.f64.exp((n / 2.0 - 1.0) * std.f64.ln(v) - v / 2.0 - n / 2.0 * std.f64.ln(2.0) - ln_gamma(n / 2.0)) }) }
+        "CHISQ.DIST.RT" | "CHIDIST" => { let (v, n) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?)); if v < 0.0 || n < 1.0 { .Err(.Num) } else { good(1.0 - gamma_part(n / 2.0, v / 2.0)) } }
+        "CHISQ.INV" | "CHISQ.INV.RT" | "CHIINV" => { let (p, n) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?)); if p < 0.0 || p > 1.0 || n < 1.0 { return .Err(.Num) }; let p = if name == "CHISQ.INV" { p } else { 1.0 - p }; if p >= 1.0 { return .Err(.Num) }; good(2.0 * back(p, 1.0e9) { v => gamma_part(n / 2.0, v) }) }
+        "T.DIST" => { let (v, n) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?)); if n < 1.0 { return .Err(.Num) }; good(if yes(a, 2u64, true)? { student(v, n) } else { std.f64.exp(ln_gamma((n + 1.0) / 2.0) - ln_gamma(n / 2.0)) / std.f64.sqrt(n * std.f64.PI) * std.f64.pow(1.0 + v * v / n, 0.0 - (n + 1.0) / 2.0) }) }
+        "T.DIST.RT" => { let n = std.f64.trunc(num(a, 1u64)?); if n < 1.0 { .Err(.Num) } else { good(1.0 - student(num(a, 0u64)?, n)) } }
+        "T.DIST.2T" => { let (v, n) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?)); if v < 0.0 || n < 1.0 { .Err(.Num) } else { good(2.0 * (1.0 - student(v, n))) } }
+        "TDIST" => { let (v, n, k) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?), std.f64.trunc(num(a, 2u64)?)); if v < 0.0 || n < 1.0 || (k != 1.0 && k != 2.0) { .Err(.Num) } else { good(k * (1.0 - student(v, n))) } }
+        "T.INV" => { let (p, n) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?)); if p <= 0.0 || p >= 1.0 || n < 1.0 { .Err(.Num) } else { good(student_back(p, n)) } }
+        "T.INV.2T" | "TINV" => { let (p, n) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?)); if p <= 0.0 || p > 1.0 || n < 1.0 { .Err(.Num) } else { good(student_back(1.0 - p / 2.0, n)) } }
+        "F.DIST" | "F.DIST.RT" | "FDIST" => { let (v, m, n) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?), std.f64.trunc(num(a, 2u64)?)); if v < 0.0 || m < 1.0 || n < 1.0 { return .Err(.Num) }; let below = beta_part(m * v / (m * v + n), m / 2.0, n / 2.0); if name == "F.DIST" && !yes(a, 3u64, true)? { return good(std.f64.exp(ln_gamma((m + n) / 2.0) - ln_gamma(m / 2.0) - ln_gamma(n / 2.0) + m / 2.0 * std.f64.ln(m / n) + (m / 2.0 - 1.0) * std.f64.ln(v) - (m + n) / 2.0 * std.f64.ln(1.0 + m * v / n))) }; good(if name == "F.DIST" { below } else { 1.0 - below }) }
+        "F.INV" | "F.INV.RT" | "FINV" => { let (p, m, n) = (num(a, 0u64)?, std.f64.trunc(num(a, 1u64)?), std.f64.trunc(num(a, 2u64)?)); if p < 0.0 || p > 1.0 || m < 1.0 || n < 1.0 { return .Err(.Num) }; let p = if name == "F.INV" { p } else { 1.0 - p }; if p >= 1.0 { return .Err(.Num) }; good(back(p, 1.0e12) { v => beta_part(m * v / (m * v + n), m / 2.0, n / 2.0) }) }
+        _ => .Err(.Name)
+    }
+}
+
+fn ln_choose(n: f64, k: f64) -> f64 { if k < 0.0 || k > n { -1.0e300 } else { ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0) } }
+
+fn binomial(k: f64, n: f64, p: f64) -> f64 { if p == 0.0 { return if k == 0.0 { 1.0 } else { 0.0 } }; if p == 1.0 { return if k == n { 1.0 } else { 0.0 } }; if n < 60.0 { choose(n, k) * std.f64.pow(p, k) * std.f64.pow(1.0 - p, n - k) } else { std.f64.exp(ln_choose(n, k) + k * std.f64.ln(p) + (n - k) * std.f64.ln(1.0 - p)) } }
+
+fn norm_at(z: f64) -> f64 { std.f64.exp(-0.5 * z * z) / std.f64.sqrt(std.f64.TAU) }
+
+fn norm_below(z: f64) -> f64 { 0.5 * std.f64.erfc((0.0 - z) / std.f64.sqrt(2.0)) }
+
+priv const NA: [f64; 6] = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239]
+priv const NB: [f64; 5] = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572]
+priv const NC: [f64; 6] = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783]
+priv const ND: [f64; 4] = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416]
+
+/// The value a part `p` of a normal spread lies below: Acklam's estimate, then sharpened.
+fn norm_back(p: f64) -> f64 {
+    let tail = { let q = std.f64.sqrt(-2.0 * std.f64.ln(std.f64.min(p, 1.0 - p))); (((((NC[0] * q + NC[1]) * q + NC[2]) * q + NC[3]) * q + NC[4]) * q + NC[5]) / ((((ND[0] * q + ND[1]) * q + ND[2]) * q + ND[3]) * q + 1.0) }
+    let q = p - 0.5
+    let r = q * q
+    let z = if p < 0.02425 { tail } else if p > 0.97575 { 0.0 - tail } else { (((((NA[0] * r + NA[1]) * r + NA[2]) * r + NA[3]) * r + NA[4]) * r + NA[5]) * q / (((((NB[0] * r + NB[1]) * r + NB[2]) * r + NB[3]) * r + NB[4]) * r + 1.0) }
+    for _ in 0..2 { let u = (norm_below(z) - p) * std.f64.sqrt(std.f64.TAU) * std.f64.exp(z * z / 2.0); let next = z - u / (1.0 + z * u / 2.0); if !std.f64.is_finite(next) { break }; z = next }
+    z
+}
+
+priv const LANCZOS: [f64; 9] = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 0.0000099843695780195716, 0.00000015056327351493116]
+
+pub fn ln_gamma(v: f64) -> f64 {
+    if v < 0.5 { return std.f64.ln(std.f64.PI / std.f64.abs(std.f64.sin(std.f64.PI * v))) - ln_gamma(1.0 - v) }
+    if v < 15.0 && std.f64.floor(v) == v { return std.f64.ln(factorial(v - 1.0)) }
+    let y = v - 1.0
+    let s = LANCZOS[0]
+    for i in 1..9u64 { s += LANCZOS[i] / (y + i.to_f64()) }
+    let t = y + 7.5
+    0.5 * std.f64.ln(std.f64.TAU) + (y + 0.5) * std.f64.ln(t) - t + std.f64.ln(s)
+}
+
+/// The part of a gamma spread below `v`.
+fn gamma_part(a: f64, v: f64) -> f64 {
+    if v <= 0.0 { return 0.0 }
+    let front = std.f64.exp(0.0 - v + a * std.f64.ln(v) - ln_gamma(a))
+    if v < a + 1.0 {
+        let (ap, sum, del) = (a, 1.0 / a, 1.0 / a)
+        for _ in 0..10000 { ap += 1.0; del = del * v / ap; sum += del; if std.f64.abs(del) < std.f64.abs(sum) * 1.0e-17 { break } }
+        return sum * front
+    }
+    let b = v + 1.0 - a
+    let (c, d): (f64, f64) = (1.0e300, 1.0 / b)
+    let h = d
+    for i in 1..10000 {
+        let k = i.to_f64()
+        let an = (0.0 - k) * (k - a)
+        b += 2.0
+        d = an * d + b
+        if std.f64.abs(d) < 1.0e-300 { d = 1.0e-300 }
+        c = b + an / c
+        if std.f64.abs(c) < 1.0e-300 { c = 1.0e-300 }
+        d = 1.0 / d
+        h = h * d * c
+        if std.f64.abs(d * c - 1.0) < 1.0e-16 { break }
+    }
+    1.0 - front * h
+}
+
+fn beta_series(a: f64, b: f64, v: f64) -> f64 {
+    let (c, d): (f64, f64) = (1.0, 1.0 - (a + b) * v / (a + 1.0))
+    if std.f64.abs(d) < 1.0e-300 { d = 1.0e-300 }
+    d = 1.0 / d
+    let h = d
+    for i in 1..10000 {
+        let m = i.to_f64()
+        for half in 0..2u64 {
+            let t = if half == 0u64 { m * (b - m) * v / ((a - 1.0 + 2.0 * m) * (a + 2.0 * m)) } else { (0.0 - (a + m)) * (a + b + m) * v / ((a + 2.0 * m) * (a + 1.0 + 2.0 * m)) }
+            d = 1.0 + t * d
+            if std.f64.abs(d) < 1.0e-300 { d = 1.0e-300 }
+            c = 1.0 + t / c
+            if std.f64.abs(c) < 1.0e-300 { c = 1.0e-300 }
+            d = 1.0 / d
+            h = h * d * c
+        }
+        if std.f64.abs(d * c - 1.0) < 1.0e-16 { break }
+    }
+    h
+}
+
+/// The part of a beta spread below `v`.
+fn beta_part(v: f64, a: f64, b: f64) -> f64 {
+    if v <= 0.0 { return 0.0 }
+    if v >= 1.0 { return 1.0 }
+    let front = std.f64.exp(ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * std.f64.ln(v) + b * std.f64.ln(1.0 - v))
+    if v < (a + 1.0) / (a + b + 2.0) { front * beta_series(a, b, v) / a } else { 1.0 - front * beta_series(b, a, 1.0 - v) / b }
+}
+
+/// The part of Student's spread below `t`.
+fn student(t: f64, n: f64) -> f64 { let p = 0.5 * beta_part(n / (n + t * t), n / 2.0, 0.5); if t > 0.0 { 1.0 - p } else { p } }
+
+fn student_back(p: f64, n: f64) -> f64 { if p == 0.5 { return 0.0 }; let low = p < 0.5; let t = back(if low { 1.0 - p } else { p }, 1.0e12) { v => student(v, n) }; if low { 0.0 - t } else { t } }
+
+/// Where a growing function reaches `p`, between 0 and `most`.
+fn back(p: f64, most: f64, f: f64 -> f64) -> f64 {
+    let (lo, hi): (f64, f64) = (0.0, std.f64.min(1.0, most))
+    while f(hi) < p && hi < most { lo = hi; hi = std.f64.min(hi * 2.0, most) }
+    for _ in 0..200 { let m = (lo + hi) / 2.0; if f(m) < p { lo = m } else { hi = m }; if hi - lo <= std.f64.abs(hi) * 1.0e-16 { break } }
+    (lo + hi) / 2.0
+}

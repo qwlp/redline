@@ -1,0 +1,408 @@
+/// What a cell can hold, how values turn into one another, and where cells are.
+/// The rules follow GridCraft's (see `calc/NOTICE`), which follow Excel's.
+namespace calc
+
+/// A sheet is this big at most, as in Excel.
+pub const ROWS: u32 = 1048576u32
+pub const COLS: u32 = 16384u32
+
+/// Why a formula has no answer.
+@derive(Copy, Eq, Hash, Show)
+pub enum Fault { Null, Div, Value, Ref, Name, Num, NA, Spill, Circular }
+
+pub fn Fault.text(f: Fault) -> str { match f { .Null => "#NULL!", .Div => "#DIV/0!", .Value => "#VALUE!", .Ref => "#REF!", .Name => "#NAME?", .Num => "#NUM!", .NA => "#N/A", .Spill => "#SPILL!", .Circular => "#CIRC!" } }
+
+pub fn fault_of(t: str) -> Option<Fault> { match t.upper() { "#NULL!" => .Some(.Null), "#DIV/0!" => .Some(.Div), "#VALUE!" => .Some(.Value), "#REF!" => .Some(.Ref), "#NAME?" => .Some(.Name), "#NUM!" => .Some(.Num), "#N/A" => .Some(.NA), "#SPILL!" => .Some(.Spill), "#CIRC!" => .Some(.Circular), _ => .None } }
+
+/// A block of cells on one sheet, both ends included, the smaller end first.
+@derive(Copy, Eq, Hash, Show)
+pub struct Area { pub sheet: u32 = 0u32, pub r0: u32, pub c0: u32, pub r1: u32, pub c1: u32 }
+
+pub fn Area.one(sheet: u32, r: u32, c: u32) -> Area { Area { sheet, r0: r, c0: c, r1: r, c1: c } }
+
+/// The block between two corners, whichever way round they are.
+pub fn Area.of(sheet: u32, a: (u32, u32), b: (u32, u32)) -> Area { Area { sheet, r0: std.num.min(a.0, b.0), c0: std.num.min(a.1, b.1), r1: std.num.max(a.0, b.0), c1: std.num.max(a.1, b.1) } }
+
+pub fn Area.rows(a: Area) -> u64 { (a.r1 - a.r0).to_u64() + 1u64 }
+
+pub fn Area.cols(a: Area) -> u64 { (a.c1 - a.c0).to_u64() + 1u64 }
+
+pub fn Area.single(a: Area) -> bool { a.r0 == a.r1 && a.c0 == a.c1 }
+
+pub fn Area.has(a: Area, r: u32, c: u32) -> bool { r >= a.r0 && r <= a.r1 && c >= a.c0 && c <= a.c1 }
+
+pub fn Area.meets(a: Area, b: Area) -> Option<Area> {
+    if a.sheet != b.sheet || a.r0 > b.r1 || b.r0 > a.r1 || a.c0 > b.c1 || b.c0 > a.c1 { return .None }
+    .Some(Area { sheet: a.sheet, r0: std.num.max(a.r0, b.r0), c0: std.num.max(a.c0, b.c0), r1: std.num.min(a.r1, b.r1), c1: std.num.min(a.c1, b.c1) })
+}
+
+/// Values in rows, one after another.
+@derive(Show)
+pub struct Grid { pub rows: u64, pub cols: u64, pub cells: Vec<Value> }
+
+@derive(Show)
+pub enum Value { Empty, Num(f64), Text(str), Bool(bool), Bad(Fault), Grid(Grid), Area(Area), Fn(u64) }
+
+pub fn Grid.at(g: Grid, r: u64, c: u64) -> Value { if r < g.rows && c < g.cols { g.cells[r * g.cols + c].clone() } else { .Bad(.NA) } }
+
+/// The same value, as `=` sees it: `1` and `1.0`, `a` and `A`.
+pub fn same(a: Value, b: Value) -> bool { compare(a, b) is .Equal }
+
+priv fn rank(v: Value) -> u32 { match v { .Empty => 0u32, .Num(_) => 1u32, .Text(_) => 2u32, .Bool(_) => 3u32, .Bad(_) => 4u32, _ => 5u32 } }
+
+pub fn compare_numbers(a: f64, b: f64) -> Ordering {
+    if a == b { return .Equal }
+    // Numbers alike in 15 digits count as the same, so 0.1+0.2 is 0.3.
+    if std.f64.abs(a - b) <= std.f64.max(std.f64.abs(a), std.f64.abs(b)) * 1.0e-15 * 4.0 { return .Equal }
+    if a < b { .Less } else { .Greater }
+}
+
+pub fn compare_text(a: str, b: str) -> Ordering { let (x, y) = (a.lower(), b.lower()); if x == y { .Equal } else if x < y { .Less } else { .Greater } }
+
+/// Numbers come before text, text before TRUE and FALSE; an empty cell is 0, "" or FALSE.
+pub fn compare(a: Value, b: Value) -> Ordering {
+    match (a, b) {
+        (.Num(x), .Num(y)) => compare_numbers(x, y)
+        (.Text(x), .Text(y)) => compare_text(x, y)
+        (.Bool(x), .Bool(y)) => if x == y { .Equal } else if y { .Less } else { .Greater }
+        (.Empty, .Num(y)) => compare_numbers(0.0, y)
+        (.Num(x), .Empty) => compare_numbers(x, 0.0)
+        (.Empty, .Text(y)) => compare_text("", y)
+        (.Text(x), .Empty) => compare_text(x, "")
+        (.Empty, .Bool(y)) => if y { .Less } else { .Equal }
+        (.Bool(x), .Empty) => if x { .Greater } else { .Equal }
+        _ => { let (x, y) = (rank(a), rank(b)); if x == y { .Equal } else if x < y { .Less } else { .Greater } }
+    }
+}
+
+/// A number as General shows it with room to spare: 15 digits and no more.
+pub fn number_text(n: f64) -> str {
+    if n == 0.0 || !std.f64.is_finite(n) { return "0" }
+    if std.f64.abs(n) < 1.0e15 && std.f64.trunc(n) == n { return "${n.to_i64()}" }
+    let mag = magnitude(n)
+    if mag < -9i32 || mag >= 15i32 { return scientific(n, 14u64, mag) }
+    let s = trim_zeros(std.text.fmt_f64_fixed(n, std.num.clamp(14i32 - mag, 0i32, 20i32).to_u64()))
+    if s == "-0" { "0" } else { s }
+}
+
+/// The power of ten of the first digit, once rounded to 15 digits.
+pub fn magnitude(n: f64) -> i32 {
+    let x = std.f64.abs(n)
+    if x == 0.0 || !std.f64.is_finite(x) { return 0i32 }
+    let m = std.f64.floor(std.f64.log10(x)).to_i32()
+    if x >= std.f64.pow(10.0, (m + 1i32).to_f64()) * (1.0 - 1.0e-15) { m += 1i32 } else if x < std.f64.pow(10.0, m.to_f64()) * (1.0 - 1.0e-15) { m -= 1i32 }
+    m
+}
+
+priv fn scientific(n: f64, places: u64, mag: i32) -> str {
+    let m = trim_zeros(std.text.fmt_f64_fixed(n / std.f64.pow(10.0, mag.to_f64()), places))
+    let e = std.num.max(mag, 0i32 - mag)
+    "${m}E${if mag < 0i32 { "-" } else { "+" }}${if e < 10i32 { "0" } else { "" }}$e"
+}
+
+pub fn trim_zeros(t: str) -> str {
+    if !t.contains(".") { return t.clone() }
+    let n = t.len()
+    while n > 0u64 && t.byte(n - 1u64) == 48u8 { n -= 1u64 }
+    if n > 0u64 && t.byte(n - 1u64) == 46u8 { n -= 1u64 }
+    t[0u64..n].clone()
+}
+
+/// The value in a formula where a number is wanted.
+pub fn Value.number(v: Value) -> Result<f64, Fault> {
+    match v {
+        .Empty => .Ok(0.0)
+        .Num(n) => .Ok(n)
+        .Bool(b) => .Ok(if b { 1.0 } else { 0.0 })
+        .Text(t) => if number_in(t) is .Some(n) { .Ok(n.0) } else { .Err(.Value) }
+        .Bad(f) => .Err(f)
+        .Grid(g) => if g.cells.is_empty() { .Err(.Value) } else { g.cells[0u64].number() }
+        .Area(_) | .Fn(_) => .Err(.Value)
+    }
+}
+
+pub fn Value.words(v: Value) -> Result<str, Fault> {
+    match v {
+        .Empty => .Ok("")
+        .Num(n) => .Ok(number_text(n))
+        .Bool(b) => .Ok(if b { "TRUE" } else { "FALSE" })
+        .Text(t) => .Ok(t.clone())
+        .Bad(f) => .Err(f)
+        .Grid(g) => if g.cells.is_empty() { .Ok("") } else { g.cells[0u64].words() }
+        .Area(_) | .Fn(_) => .Err(.Value)
+    }
+}
+
+pub fn Value.truth(v: Value) -> Result<bool, Fault> {
+    match v {
+        .Empty => .Ok(false)
+        .Num(n) => .Ok(n != 0.0)
+        .Bool(b) => .Ok(b)
+        .Text(t) => match t.upper() { "TRUE" => .Ok(true), "FALSE" => .Ok(false), _ => .Err(.Value) }
+        .Bad(f) => .Err(f)
+        .Grid(g) => if g.cells.is_empty() { .Err(.Value) } else { g.cells[0u64].truth() }
+        .Area(_) | .Fn(_) => .Err(.Value)
+    }
+}
+
+/// A column's letters: 0 is A, 26 is AA.
+pub fn letters(c: u32) -> str {
+    let n = c + 1u32
+    let out = ""
+    while n > 0u32 { let k = (n - 1u32) % 26u32; out = "${LETTERS[k.to_u64()..k.to_u64() + 1u64]}$out"; n = (n - 1u32) / 26u32 }
+    out
+}
+
+priv const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+pub fn address(r: u32, c: u32) -> str { "${letters(c)}${r + 1u32}" }
+
+pub fn Area.text(a: Area) -> str {
+    if a.r0 == 0u32 && a.r1 == ROWS - 1u32 { return "${letters(a.c0)}:${letters(a.c1)}" }
+    if a.c0 == 0u32 && a.c1 == COLS - 1u32 { return "${a.r0 + 1u32}:${a.r1 + 1u32}" }
+    if a.single() { address(a.r0, a.c0) } else { "${address(a.r0, a.c0)}:${address(a.r1, a.c1)}" }
+}
+
+/// One end of a reference as written: row and column from 0, and which have a `$`. A whole
+/// column has no row and a whole row no column.
+@derive(Copy, Eq, Show)
+pub struct Corner { pub r: Option<u32>, pub c: Option<u32>, pub fix_r: bool, pub fix_c: bool }
+
+pub fn read_corner(t: str) -> Option<Corner> {
+    let at: u64 = 0u64
+    let n = t.len()
+    let out = Corner { r: .None, c: .None, fix_r: false, fix_c: false }
+    let dollar = false
+    if at < n && t.byte(at) == 36u8 { dollar = true; at += 1u64 }
+    let col: u32 = 0u32
+    let from = at
+    while at < n && is_letter(t.byte(at)) { if at - from >= 3u64 { return .None }; col = col * 26u32 + (t.byte(at) & 31u8).to_u32(); at += 1u64 }
+    if at > from {
+        if col > COLS { return .None }
+        out.c = .Some(col - 1u32)
+        out.fix_c = dollar
+        dollar = false
+        if at < n && t.byte(at) == 36u8 { dollar = true; at += 1u64 }
+    }
+    let start = at
+    let row: u32 = 0u32
+    while at < n && is_digit(t.byte(at)) { if at - start >= 7u64 { return .None }; row = row * 10u32 + (t.byte(at) - 48u8).to_u32(); at += 1u64 }
+    if at != n || (at == start && (dollar || out.c is .None)) { return .None }
+    if at > start { if row == 0u32 || row > ROWS { return .None }; out.r = .Some(row - 1u32); out.fix_r = dollar }
+    .Some(out)
+}
+
+pub fn Corner.text(k: Corner) -> str {
+    let out = ""
+    if k.c is .Some(c) { if k.fix_c { out.push("$$") }; out.push(letters(c)) }
+    if k.r is .Some(r) { if k.fix_r { out.push("$$") }; out.push("${r + 1u32}") }
+    out
+}
+
+/// Reads `B2`, `B2:C9`, `B:D` or `3:5`.
+pub fn read_area(t: str, sheet: u32) -> Option<Area> {
+    let parts = t.trim().split(":")
+    if parts.len() > 2u64 { return .None }
+    let a = read_corner(parts[0u64]) ?? return .None
+    let b = if parts.len() == 2u64 { read_corner(parts[1u64]) ?? return .None } else { a }
+    between(a, b, sheet, parts.len() == 2u64)
+}
+
+pub fn between(a: Corner, b: Corner, sheet: u32, pair: bool) -> Option<Area> {
+    match (a.r, a.c, b.r, b.c) {
+        (.Some(r), .Some(c), .Some(s), .Some(d)) => .Some(Area.of(sheet, (r, c), (s, d)))
+        (.None, .Some(c), .None, .Some(d)) => if pair { .Some(Area.of(sheet, (0u32, c), (ROWS - 1u32, d))) } else { .None }
+        (.Some(r), .None, .Some(s), .None) => if pair { .Some(Area.of(sheet, (r, 0u32), (s, COLS - 1u32))) } else { .None }
+        _ => .None
+    }
+}
+
+pub fn is_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+
+pub fn is_letter(b: u8) -> bool { (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) }
+
+/// The day number of a date, counted as Excel does (1 January 1900 is 1, and 1900 is taken for a
+/// leap year). Months and days past their end run on into the next.
+pub fn day_number(y: i64, m: i64, d: i64) -> f64 {
+    let (y, m) = (y + floor_div(m - 1i64, 12i64), rem(m - 1i64, 12i64) + 1i64)
+    let days = days_from(y, m) + d - 1i64
+    let n = days + 25569i64
+    (if n < 61i64 { n - 1i64 } else { n }).to_f64()
+}
+
+pub fn floor_div(a: i64, b: i64) -> i64 { let q = a / b; if a % b != 0i64 && (a < 0i64) != (b < 0i64) { q - 1i64 } else { q } }
+
+pub fn rem(a: i64, b: i64) -> i64 { a - floor_div(a, b) * b }
+
+/// Days from 1 January 1970 to the first of a month.
+priv fn days_from(y: i64, m: i64) -> i64 {
+    let y = if m <= 2i64 { y - 1i64 } else { y }
+    let era = floor_div(y, 400i64)
+    let yoe = y - era * 400i64
+    let doy = (153i64 * (if m > 2i64 { m - 3i64 } else { m + 9i64 }) + 2i64) / 5i64
+    era * 146097i64 + yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy - 719468i64
+}
+
+/// Year, month and day of a day number.
+pub fn date_of(n: f64) -> (i64, i64, i64) {
+    let s = std.f64.floor(n).to_i64()
+    if s == 60i64 { return (1900i64, 2i64, 29i64) }
+    if s == 0i64 { return (1900i64, 1i64, 0i64) }
+    let z = (if s < 60i64 { s + 1i64 } else { s }) - 25569i64 + 719468i64
+    let era = floor_div(z, 146097i64)
+    let doe = z - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy + 2i64) / 153i64
+    let m = if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }
+    (yoe + era * 400i64 + (if m <= 2i64 { 1i64 } else { 0i64 }), m, doy - (153i64 * mp + 2i64) / 5i64 + 1i64)
+}
+
+/// The day of the week, 0 for Sunday.
+pub fn weekday(n: f64) -> i64 { rem(std.f64.floor(n).to_i64() - 1i64, 7i64) }
+
+pub fn month_days(y: i64, m: i64) -> i64 { match m { 2i64 => if (y % 4i64 == 0i64 && y % 100i64 != 0i64) || y % 400i64 == 0i64 { 29i64 } else { 28i64 }, 4i64 | 6i64 | 9i64 | 11i64 => 30i64, _ => 31i64 } }
+
+priv const MONTHS: [str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+
+priv fn month_named(t: str) -> Option<i64> {
+    let w = t.lower()
+    if w.len() < 3u64 { return .None }
+    for i in 0..12u64 { if MONTHS[i] == w || MONTHS[i][0u64..3u64] == w || (w == "sept" && i == 8u64) { return .Some(i.to_i64() + 1i64) } }
+    .None
+}
+
+/// Digits only, as a number.
+priv fn whole(t: str) -> Option<i64> {
+    if t.is_empty() || t.len() > 15u64 { return .None }
+    for i in 0..t.len() { if !is_digit(t.byte(i)) { return .None } }
+    (try std.num.parse_i64(t)).ok()
+}
+
+priv fn year_of(t: str) -> Option<i64> { let n = whole(t) ?? return .None; if t.len() <= 2u64 { .Some(if n < 30i64 { 2000i64 + n } else { 1900i64 + n }) } else if t.len() == 4u64 && n >= 1900i64 { .Some(n) } else { .None } }
+
+/// `9:30`, `21:30:05` or `9:30 PM` as a part of a day.
+priv fn time_in(t: str) -> Option<(f64, str)> {
+    let w = t.trim().upper()
+    let (pm, am) = (w.ends_with("PM"), w.ends_with("AM"))
+    let body = if pm || am { w[0u64..w.len() - 2u64].trim().clone() } else { w.clone() }
+    let p = body.split(":")
+    if p.len() > 3u64 || (p.len() == 1u64 && !(pm || am)) { return .None }
+    let h = whole(p[0u64]) ?? return .None
+    let m = if p.len() > 1u64 { whole(p[1u64]) ?? return .None } else { 0i64 }
+    let s = if p.len() > 2u64 { plain_number(p[2u64]) ?? return .None } else { 0.0 }
+    if m > 59i64 || s >= 60.0 || h > 9999i64 || ((pm || am) && (h > 12i64 || h == 0i64)) { return .None }
+    if (pm || am) && h == 12i64 { h = 0i64 }
+    if pm { h += 12i64 }
+    let long = p.len() > 2u64
+    let look = if pm || am { if long { "h:mm:ss AM/PM" } else { "h:mm AM/PM" } } else if h > 23i64 { "[h]:mm:ss" } else if long { "h:mm:ss" } else { "h:mm" }
+    .Some((((h * 3600i64 + m * 60i64).to_f64() + s) / 86400.0, look))
+}
+
+priv fn checked(y: i64, m: i64, d: i64) -> Option<f64> { if m < 1i64 || m > 12i64 || d < 1i64 || d > month_days(y, m) { .None } else { .Some(day_number(y, m, d)) } }
+
+/// Dates as people write them: 2026-01-31, 1/31/2026, 31 Jan 2026, January 31, 2026, Jan 2026.
+/// Month and day without a year mean `now`'s.
+priv fn date_in(t: str, year: i64) -> Option<(f64, str)> {
+    let sep = if t.contains("/") { "/" } else if t.contains("-") { "-" } else { " " }
+    let p: Vec<str> = []
+    for w in t.replace(",", " ").split(sep) { let w = w.trim(); if !w.is_empty() { for q in w.split(" ") { if !q.is_empty() { p.push(q.clone()) } } } }
+    if p.len() < 2u64 || p.len() > 3u64 { return .None }
+    if p[0u64].len() == 4u64 && whole(p[0u64]) is .Some(y) {
+        if p.len() != 3u64 || sep == " " || y < 1900i64 { return .None }
+        return .Some((checked(y, whole(p[1u64]) ?? return .None, whole(p[2u64]) ?? return .None) ?? return .None, "yyyy-mm-dd"))
+    }
+    if month_named(p[0u64]) is .Some(m) {
+        if p.len() == 2u64 {
+            if p[1u64].len() == 4u64 { return .Some((checked(year_of(p[1u64]) ?? return .None, m, 1i64) ?? return .None, "mmm-yy")) }
+            return .Some((checked(year, m, whole(p[1u64]) ?? return .None) ?? return .None, "d-mmm"))
+        }
+        return .Some((checked(year_of(p[2u64]) ?? return .None, m, whole(p[1u64]) ?? return .None) ?? return .None, "d-mmm-yy"))
+    }
+    if month_named(p[1u64]) is .Some(m) {
+        let d = whole(p[0u64]) ?? return .None
+        if p.len() == 2u64 { return .Some((checked(year, m, d) ?? return .None, "d-mmm")) }
+        return .Some((checked(year_of(p[2u64]) ?? return .None, m, d) ?? return .None, "d-mmm-yy"))
+    }
+    if sep == " " { return .None }
+    let (m, d) = (whole(p[0u64]) ?? return .None, whole(p[1u64]) ?? return .None)
+    if p.len() == 2u64 { return .Some((checked(year, m, d) ?? return .None, "d-mmm")) }
+    .Some((checked(year_of(p[2u64]) ?? return .None, m, d) ?? return .None, "m/d/yyyy"))
+}
+
+/// Digits with at most one point and an exponent; no words such as "inf".
+priv fn plain_number(t: str) -> Option<f64> {
+    if t.is_empty() { return .None }
+    let seen = false
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if is_digit(b) { seen = true } else if b == 69u8 || b == 101u8 { if !seen || i + 1u64 == t.len() { return .None } } else if !(b == 46u8 || ((b == 45u8 || b == 43u8) && i > 0u64 && (t.byte(i - 1u64) | 32u8) == 101u8)) { return .None }
+    }
+    if !seen { return .None }
+    let n = (try std.num.parse_f64(t)).ok() ?? return .None
+    if std.f64.is_finite(n) { .Some(n) } else { .None }
+}
+
+/// A number written with commas, a currency sign, a percent sign or brackets for a loss.
+priv fn amount_in(t: str) -> Option<(f64, str)> {
+    let s = t.trim().clone()
+    let (minus, money, part) = (false, "", false)
+    if s.starts_with("(") && s.ends_with(")") && s.len() > 2u64 { minus = true; s = s[1u64..s.len() - 1u64].trim().clone() }
+    for _ in 0..2u64 {
+        if s.starts_with("-") && !minus { minus = true; s = s[1u64..s.len()].trim().clone() } else if s.starts_with("+") { s = s[1u64..s.len()].trim().clone() }
+        for m in ["$$", "€", "£", "¥"] { if money.is_empty() && s.starts_with(m) { money = m.clone(); s = s[m.len()..s.len()].trim().clone() } }
+    }
+    if s.ends_with("%") { part = true; s = s[0u64..s.len() - 1u64].trim().clone() }
+    let commas = s.contains(",")
+    if commas {
+        let w = (try s.find(".")).ok() ?? s.len()
+        let whole_part = s[0u64..w].clone()
+        let groups = whole_part.split(",")
+        if s[w..s.len()].contains(",") { return .None }
+        for i in 0..groups.len() { let k = groups[i].len(); if k > 3u64 || k == 0u64 || (i > 0u64 && k != 3u64) { return .None } }
+        s = s.replace(",", "").clone()
+    }
+    let n = plain_number(s) ?? return .None
+    if part { n = n / 100.0 }
+    let dots = s.contains(".")
+    let tail = if dots { ".00" } else { "" }
+    let look = if part { "0${tail}%" } else if !money.is_empty() { if money == "$$" { "$$#,##0$tail" } else { "[$$$money]#,##0$tail" } } else if commas { "#,##0$tail" } else if s.contains("e") || s.contains("E") { "0.00E+00" } else { "" }
+    .Some((if minus { 0.0 - n } else { n }, look))
+}
+
+priv fn read_number(t: str, year: i64) -> Option<(f64, str)> {
+    let t = t.trim()
+    if t.is_empty() || t.len() > 64u64 { return .None }
+    let digit = false
+    for i in 0..t.len() { if is_digit(t.byte(i)) { digit = true } }
+    if !digit { return .None }
+    if amount_in(t) is .Some(x) { return .Some(x) }
+    if date_in(t, year) is .Some(x) { return .Some(x) }
+    if time_in(t) is .Some(x) { return .Some(x) }
+    // A date with a time after it.
+    if (try t.find(" ")).ok() is .Some(_) {
+        let words = t.split(" ")
+        for k in 1..words.len() {
+            let (a, b) = ("", "")
+            for i in 0..words.len() { if i < k { a.push(words[i]); a.push(" ") } else { b.push(words[i]); b.push(" ") } }
+            if !b.contains(":") { continue }
+            if date_in(a.trim(), year) is .Some(d) { if time_in(b) is .Some(h) { return .Some((d.0 + h.0, "${d.1} ${if h.1 == "h:mm" { "h:mm" } else { h.1 }}")) } }
+        }
+    }
+    .None
+}
+
+/// The number some text stands for where a formula wants one, and the format it was written in.
+pub fn number_in(t: str) -> Option<(f64, str)> { read_number(t, 2026i64) }
+
+/// What typing something into a cell gives, and the format it asks for. `=` starts a formula and
+/// is not read here; an apostrophe in front keeps the rest as text.
+pub fn typed(t: str, year: i64) -> (Value, str) {
+    if t.is_empty() { return (.Empty, "") }
+    if t.starts_with("'") { return (.Text(t[1u64..t.len()].clone()), "") }
+    if t.upper() == "TRUE" { return (.Bool(true), "") }
+    if t.upper() == "FALSE" { return (.Bool(false), "") }
+    if fault_of(t) is .Some(f) { return (.Bad(f), "") }
+    if read_number(t, year) is .Some(x) { return (.Num(x.0), x.1.clone()) }
+    (.Text(t.clone()), "")
+}

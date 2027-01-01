@@ -1,0 +1,357 @@
+/// Working formulas out.
+namespace calc
+
+/// What one formula is being worked out with.
+pub struct Work {
+    pub sheet: u32
+    pub row: u32
+    pub col: u32
+    /// Cells whose values are out of date, and those of them this formula asked for.
+    pub stale: Set<u64>
+    pub missing: Vec<u64>
+    /// Names `LET` and `LAMBDA` gave things.
+    pub locals: Vec<(str, Value)>
+    pub makers: Vec<Maker>
+    /// The time now as a day number, and where random numbers have got to.
+    pub now: f64
+    pub seed: u64
+    pub deep: u64
+}
+
+/// A function made in a formula: its parameters, what it works out, and what it knew then.
+pub struct Maker { pub params: Vec<str>, pub body: Expr, pub knows: Vec<(str, Value)> }
+
+pub fn Work.new(now: f64, seed: u64) -> Work { Work { sheet: 0u32, row: 0u32, col: 0u32, stale: Set.new(), missing: [], locals: [], makers: [], now, seed, deep: 0u64 } }
+
+/// A cell of any sheet as one number.
+pub fn full_key(sheet: u32, r: u32, c: u32) -> u64 { sheet.to_u64() << 34u64 | key(r, c) }
+
+pub fn Work.read(mut x: Work, b: Book, sheet: u32, r: u32, c: u32) -> Value {
+    let .Some(cell) = b.sheets[sheet.to_u64()].cells.get_view(key(r, c)) else { return .Empty }
+    if x.stale.len() > 0u64 {
+        let k = if cell.spill is .Some(s) { full_key(sheet, s.0, s.1) } else { full_key(sheet, r, c) }
+        if x.stale.contains(k) { x.missing.push(k); return .Empty }
+    }
+    cell.value.clone()
+}
+
+/// A random number from 0 up to 1.
+@overflow(wrap)
+pub fn Work.random(mut x: Work) -> f64 {
+    x.seed = x.seed + 0x9e3779b97f4a7c15u64
+    let z = x.seed
+    z = (z ^ (z >> 30u64)) * 0xbf58476d1ce4e5b9u64
+    z = (z ^ (z >> 27u64)) * 0x94d049bb133111ebu64
+    (((z ^ (z >> 31u64)) >> 11u64).to_f64()) / 9007199254740992.0
+}
+
+/// The part of an area that is in use, never less than its first cell.
+pub fn in_use(a: Area, b: Book) -> Area {
+    let s: view Sheet = b.sheets[a.sheet.to_u64()]
+    Area { r1: std.num.max(a.r0, std.num.min(a.r1, if s.rows == 0u32 { 0u32 } else { s.rows - 1u32 })), c1: std.num.max(a.c0, std.num.min(a.c1, if s.cols == 0u32 { 0u32 } else { s.cols - 1u32 })), ..a }
+}
+
+pub fn Work.cells(mut x: Work, a: Area, b: Book) -> Grid {
+    // Whole rows and columns go as far as the sheet does; smaller areas keep their shape.
+    let a = if a.rows() * a.cols() > 200000u64 { in_use(a, b) } else { a }
+    let out: Vec<Value> = Vec.with_capacity(a.rows() * a.cols())
+    for r in a.r0..a.r1 + 1u32 { for c in a.c0..a.c1 + 1u32 { out.push(x.read(b, a.sheet, r, c)) } }
+    Grid { rows: a.rows(), cols: a.cols(), cells: move out }
+}
+
+/// A value with its cells fetched: one cell gives its value, more give a grid.
+pub fn Work.plain(mut x: Work, move v: Value, b: Book) -> Value {
+    match v {
+        .Area(a) => if a.single() { x.read(b, a.sheet, a.r0, a.c0) } else { .Grid(x.cells(a, b)) }
+        _ => v
+    }
+}
+
+pub fn Work.grid(mut x: Work, v: Value, b: Book) -> Grid {
+    match v {
+        .Area(a) => x.cells(a, b)
+        .Grid(g) => g.clone()
+        _ => Grid { rows: 1u64, cols: 1u64, cells: [v.clone()] }
+    }
+}
+
+/// The one value in line with the formula.
+fn Work.one(mut x: Work, v: Value, b: Book) -> Value {
+    match v {
+        .Area(a) => {
+            if a.single() { return x.read(b, a.sheet, a.r0, a.c0) }
+            if a.c0 == a.c1 && x.row >= a.r0 && x.row <= a.r1 { return x.read(b, a.sheet, x.row, a.c0) }
+            if a.r0 == a.r1 && x.col >= a.c0 && x.col <= a.c1 { return x.read(b, a.sheet, a.r0, x.col) }
+            .Bad(.Value)
+        }
+        .Grid(g) => if g.cells.is_empty() { .Bad(.Value) } else { g.cells[0u64].clone() }
+        _ => v.clone()
+    }
+}
+
+pub fn eval(e: Expr, b: Book, mut x: Work) -> Value {
+    match e {
+        .Num(n) => .Num(n)
+        .Text(t) => .Text(t.clone())
+        .Bool(v) => .Bool(v)
+        .Bad(f) => .Bad(f)
+        .Missing => .Empty
+        .Ref(a) => .Area(a)
+        .Name(n) => x.named(n, b)
+        .Table { name, rows, from, to } => x.columns(name, rows, from, to, b)
+        .Minus(y) => { let v = eval(y[0u64], b, mut x); x.two(.Sub, .Num(0.0), move v, b) }
+        .Percent(y) => { let v = eval(y[0u64], b, mut x); x.two(.Div, move v, .Num(100.0), b) }
+        .One(y) => { let v = eval(y[0u64], b, mut x); x.one(v, b) }
+        .Spilled(y) => {
+            let v = eval(y[0u64], b, mut x)
+            let .Area(a) = v else { return .Bad(.Ref) }
+            let _ = x.read(b, a.sheet, a.r0, a.c0)
+            .Area(spill_of(b, a.sheet, a.r0, a.c0) ?? return .Bad(.Ref))
+        }
+        .Two { op, args } => {
+            let l = eval(args[0u64], b, mut x)
+            let r = eval(args[1u64], b, mut x)
+            x.two(op, move l, move r, b)
+        }
+        .List { cols, cells } => { let out: Vec<Value> = []; for c in cells { out.push(eval(c, b, mut x)) }; .Grid(Grid { rows: cells.len() / cols, cols, cells: move out }) }
+        .Call { name, kind, args } => {
+            x.deep += 1u64
+            let v = if x.deep > 220u64 { Value.Bad(.Num) } else { x.call(name, kind, args, b) }
+            x.deep -= 1u64
+            v
+        }
+        .Invoke { f, args } => {
+            let g = eval(f[0u64], b, mut x)
+            let given: Vec<Value> = []
+            for a in args { given.push(eval(a, b, mut x)) }
+            x.invoke(g, move given, b)
+        }
+    }
+}
+
+/// How far what a formula spilled goes.
+pub fn spill_of(b: Book, sheet: u32, r: u32, c: u32) -> Option<Area> {
+    let s: view Sheet = b.sheets[sheet.to_u64()]
+    if s.cells.get_view(key(r, c)) is .None { return .None }
+    let a = Area.one(sheet, r, c)
+    while spilled_from(s, a.r1 + 1u32, c, r, c) { a.r1 += 1u32 }
+    while spilled_from(s, r, a.c1 + 1u32, r, c) { a.c1 += 1u32 }
+    .Some(a)
+}
+
+fn spilled_from(s: Sheet, r: u32, c: u32, r0: u32, c0: u32) -> bool { if s.cells.get_view(key(r, c)) is .Some(x) { x.spill == .Some((r0, c0)) } else { false } }
+
+fn Work.named(mut x: Work, n: str, b: Book) -> Value {
+    let i = x.locals.len()
+    while i > 0u64 { i -= 1u64; if x.locals[i].0 == n { return x.locals[i].1.clone() } }
+    // A sheet's own name wins over the book's.
+    let hit = b.names.len()
+    for k in 0..b.names.len() { if b.names[k].name.lower() == n { if b.names[k].home == .Some(x.sheet) { hit = k; break }; if b.names[k].home is .None { hit = k } } }
+    if hit < b.names.len() {
+        x.deep += 1u64
+        let v = if x.deep > 40u64 { Value.Bad(.Name) } else { eval(b.names[hit].expr, b, mut x) }
+        x.deep -= 1u64
+        return v
+    }
+    for t in b.tables { if t.name.lower() == n { return .Area(body_of(t)) } }
+    .Bad(.Name)
+}
+
+/// A table's rows without its headings and totals.
+pub fn body_of(t: Table) -> Area { Area { r0: std.num.min(t.area.r0 + 1u32, t.area.r1), r1: if t.totals && t.area.r1 > t.area.r0 + 1u32 { t.area.r1 - 1u32 } else { t.area.r1 }, ..t.area } }
+
+fn Work.columns(mut x: Work, name: str, rows: str, from: str, to: str, b: Book) -> Value {
+    let hit = b.tables.len()
+    for i in 0..b.tables.len() { let t: view Table = b.tables[i]; if (name.is_empty() && t.area.sheet == x.sheet && t.area.has(x.row, x.col)) || (!name.is_empty() && t.name.lower() == name) { hit = i } }
+    if hit == b.tables.len() { return .Bad(.Ref) }
+    let t: view Table = b.tables[hit]
+    let (all, body) = (t.area, body_of(t))
+    let a = body
+    if rows.contains("this row") { if x.row < body.r0 || x.row > body.r1 { return .Bad(.Value) }; a.r0 = x.row; a.r1 = x.row }
+    else if rows.contains("all") { a = all }
+    else if rows.contains("headers") { a.r0 = all.r0; a.r1 = if rows.contains("data") { body.r1 } else { all.r0 } }
+    else if rows.contains("totals") { if !t.totals { return .Bad(.Ref) }; a.r1 = all.r1; a.r0 = if rows.contains("data") { body.r0 } else { all.r1 } }
+    if !from.is_empty() {
+        let (p, q) = (x.column_named(all, from, b) ?? return .Bad(.Ref), x.column_named(all, to, b) ?? return .Bad(.Ref))
+        a.c0 = std.num.min(p, q)
+        a.c1 = std.num.max(p, q)
+    }
+    .Area(a)
+}
+
+fn Work.column_named(mut x: Work, all: Area, name: str, b: Book) -> Option<u32> {
+    let low = name.lower()
+    for c in all.c0..all.c1 + 1u32 { if (x.read(b, all.sheet, all.r0, c).words().ok() ?? "").lower() == low { return .Some(c) } }
+    .None
+}
+
+fn Work.two(mut x: Work, op: Op, move l: Value, move r: Value, b: Book) -> Value {
+    if op is .Range | .Cross {
+        let .Area(p) = l else { return if l is .Bad(f) { .Bad(f) } else { .Bad(.Value) } }
+        let .Area(q) = r else { return if r is .Bad(f) { .Bad(f) } else { .Bad(.Value) } }
+        if op is .Cross { return if p.meets(q) is .Some(m) { .Area(m) } else { .Bad(.Null) } }
+        if p.sheet != q.sheet { return .Bad(.Value) }
+        return .Area(Area { sheet: p.sheet, r0: std.num.min(p.r0, q.r0), c0: std.num.min(p.c0, q.c0), r1: std.num.max(p.r1, q.r1), c1: std.num.max(p.c1, q.c1) })
+    }
+    let (l, r) = (x.plain(move l, b), x.plain(move r, b))
+    if !(l is .Grid(_)) && !(r is .Grid(_)) { return sum_of(op, l, r) }
+    let (p, q) = (x.grid(l, b), x.grid(r, b))
+    let (rows, cols) = (std.num.max(p.rows, q.rows), std.num.max(p.cols, q.cols))
+    let out: Vec<Value> = Vec.with_capacity(rows * cols)
+    for i in 0..rows { for j in 0..cols { out.push(sum_of(op, p.spread(i, j), q.spread(i, j))) } }
+    .Grid(Grid { rows, cols, cells: move out })
+}
+
+/// A cell of a grid stretched to a bigger one: a single row or column repeats.
+pub fn Grid.spread(g: Grid, r: u64, c: u64) -> Value { g.at(if g.rows == 1u64 { 0u64 } else { r }, if g.cols == 1u64 { 0u64 } else { c }) }
+
+fn number_or(n: f64) -> Value { if std.f64.is_finite(n) { .Num(n) } else { .Bad(.Num) } }
+
+/// Two plain values with a sign between them.
+fn sum_of(op: Op, l: Value, r: Value) -> Value {
+    if l is .Bad(f) { return .Bad(f) }
+    if r is .Bad(f) { return .Bad(f) }
+    match op {
+        .Eq => return .Bool(compare(l, r) is .Equal)
+        .Ne => return .Bool(!(compare(l, r) is .Equal))
+        .Lt => return .Bool(compare(l, r) is .Less)
+        .Gt => return .Bool(compare(l, r) is .Greater)
+        .Le => return .Bool(!(compare(l, r) is .Greater))
+        .Ge => return .Bool(!(compare(l, r) is .Less))
+        .Join => { let (p, q) = (l.words().ok() ?? return .Bad(.Value), r.words().ok() ?? return .Bad(.Value)); return if p.len() + q.len() > 200000u64 { .Bad(.Value) } else { .Text("$p$q") } }
+        _ => {}
+    }
+    let p = match l.number() { .Ok(n) => n, .Err(f) => return .Bad(f) }
+    let q = match r.number() { .Ok(n) => n, .Err(f) => return .Bad(f) }
+    match op {
+        .Add => number_or(near_zero(p + q, p))
+        .Sub => number_or(near_zero(p - q, p))
+        .Mul => number_or(p * q)
+        .Div => if q == 0.0 { .Bad(.Div) } else { number_or(p / q) }
+        _ => power(p, q)
+    }
+}
+
+/// What is left of a sum that should have come to nothing, such as 0.3-0.1-0.2.
+fn near_zero(n: f64, was: f64) -> f64 { if n != 0.0 && std.f64.abs(n) < std.f64.abs(was) * 4.0e-16 { 0.0 } else { n } }
+
+pub fn power(p: f64, q: f64) -> Value {
+    if p == 0.0 && q == 0.0 { return .Bad(.Num) }
+    if p == 0.0 && q < 0.0 { return .Bad(.Div) }
+    if p < 0.0 && std.f64.trunc(q) != q { return .Bad(.Num) }
+    if q == 2.0 { return number_or(p * p) }
+    number_or(std.f64.pow(p, q))
+}
+
+/// Calls a function made by `LAMBDA`.
+pub fn Work.invoke(mut x: Work, f: Value, move given: Vec<Value>, b: Book) -> Value {
+    let .Fn(i) = f else { return if f is .Bad(q) { .Bad(q) } else { .Bad(.Value) } }
+    if given.len() > x.makers[i].params.len() { return .Bad(.Value) }
+    x.deep += 1u64
+    if x.deep > 200u64 { x.deep -= 1u64; return .Bad(.Num) }
+    let knows = x.makers[i].knows.clone()
+    let n = given.len()
+    let k: u64 = 0u64
+    for v in move given { knows.push((x.makers[i].params[k].clone(), move v)); k += 1u64 }
+    for j in n..x.makers[i].params.len() { knows.push((x.makers[i].params[j].clone(), .Empty)) }
+    let body = x.makers[i].body.clone()
+    let was = std.mem.replace(mut x.locals, move knows)
+    let v = eval(body, b, mut x)
+    x.locals = move was
+    x.deep -= 1u64
+    v
+}
+
+/// How a function's arguments are worked out, by `kind` in `FUNCTIONS`: lazily (l), all at once (w), or
+/// one value at a time, repeated over grids (s).
+fn Work.call(mut x: Work, name: str, kind: u8, args: Vec<Expr>, b: Book) -> Value {
+    if kind == 108u8 { return x.lazy(name, args, b) }
+    let given: Vec<Value> = []
+    for a in args { given.push(eval(a, b, mut x)) }
+    if kind == 119u8 { return match x.whole(name, given, args, b) { .Ok(v) => v, .Err(f) => .Bad(f) } }
+    if kind != 115u8 {
+        // A name for a function made with `LAMBDA`.
+        let f = x.named(name.lower(), b)
+        return if f is .Fn(_) { x.invoke(f, move given, b) } else { .Bad(.Name) }
+    }
+    let (rows, cols) = (1u64, 1u64)
+    let wide = false
+    let flat: Vec<Value> = []
+    for v in move given { let p = x.plain(move v, b); if p is .Grid(g) { rows = std.num.max(rows, g.rows); cols = std.num.max(cols, g.cols); wide = true }; flat.push(move p) }
+    if !wide { return match x.scalar(name, flat) { .Ok(v) => v, .Err(f) => .Bad(f) } }
+    let out: Vec<Value> = Vec.with_capacity(rows * cols)
+    for i in 0..rows { for j in 0..cols {
+        let now: Vec<Value> = []
+        for v in flat { now.push(if v is .Grid(g) { g.spread(i, j) } else { v.clone() }) }
+        out.push(match x.scalar(name, now) { .Ok(v) => move v, .Err(f) => .Bad(f) })
+    } }
+    .Grid(Grid { rows, cols, cells: move out })
+}
+
+fn Work.lazy(mut x: Work, name: str, args: Vec<Expr>, b: Book) -> Value {
+    match name {
+        "IF" => {
+            let t = eval(args[0u64], b, mut x)
+            let t = x.plain(move t, b)
+            if t is .Grid(g) {
+                let p = { let v = eval(args[1u64], b, mut x); x.grid(v, b) }
+                let q = if args.len() > 2u64 { let v = eval(args[2u64], b, mut x); x.grid(v, b) } else { Grid { rows: 1u64, cols: 1u64, cells: [.Bool(false)] } }
+                let (rows, cols) = (std.num.max(g.rows, std.num.max(p.rows, q.rows)), std.num.max(g.cols, std.num.max(p.cols, q.cols)))
+                let out: Vec<Value> = []
+                for i in 0..rows { for j in 0..cols { out.push(match g.spread(i, j).truth() { .Ok(y) => if y { p.spread(i, j) } else { q.spread(i, j) }, .Err(f) => .Bad(f) }) } }
+                return .Grid(Grid { rows, cols, cells: move out })
+            }
+            match t.truth() { .Ok(y) => if y { eval(args[1u64], b, mut x) } else if args.len() > 2u64 { eval(args[2u64], b, mut x) } else { .Bool(false) }, .Err(f) => .Bad(f) }
+        }
+        "IFERROR" | "IFNA" => {
+            let t = eval(args[0u64], b, mut x)
+            let t = x.plain(move t, b)
+            if t is .Grid(g) {
+                let q = { let v = eval(args[1u64], b, mut x); x.grid(v, b) }
+                let out: Vec<Value> = []
+                for i in 0..g.rows { for j in 0..g.cols { let v = g.at(i, j); out.push(if caught(v, name) { q.spread(i, j) } else { move v }) } }
+                return .Grid(Grid { rows: g.rows, cols: g.cols, cells: move out })
+            }
+            if caught(t, name) { eval(args[1u64], b, mut x) } else { move t }
+        }
+        "IFS" => {
+            if args.len() % 2u64 != 0u64 { return .Bad(.NA) }
+            for i in 0..args.len() / 2u64 { let t = eval(args[i * 2u64], b, mut x); let t = x.plain(move t, b); match t.truth() { .Ok(y) => if y { return eval(args[i * 2u64 + 1u64], b, mut x) }, .Err(f) => return .Bad(f) } }
+            .Bad(.NA)
+        }
+        "SWITCH" => {
+            let t = eval(args[0u64], b, mut x)
+            let t = x.plain(move t, b)
+            if t is .Bad(f) { return .Bad(f) }
+            let i: u64 = 1u64
+            while i + 1u64 < args.len() { let v = eval(args[i], b, mut x); let v = x.plain(move v, b); if same(t, v) { return eval(args[i + 1u64], b, mut x) }; i += 2u64 }
+            if i < args.len() { eval(args[i], b, mut x) } else { .Bad(.NA) }
+        }
+        "CHOOSE" => {
+            let t = eval(args[0u64], b, mut x)
+            let t = x.plain(move t, b)
+            let n = match t.number() { .Ok(n) => n, .Err(f) => return .Bad(f) }
+            if n < 1.0 || n >= args.len().to_f64() { .Bad(.Value) } else { eval(args[std.f64.floor(n).to_u64()], b, mut x) }
+        }
+        "LET" => {
+            if args.len() % 2u64 == 0u64 { return .Bad(.Value) }
+            let had = x.locals.len()
+            let i: u64 = 0u64
+            while i + 1u64 < args.len() { let .Name(n) = args[i] else { x.locals.truncate(had); return .Bad(.Name) }; let v = eval(args[i + 1u64], b, mut x); x.locals.push((n.clone(), move v)); i += 2u64 }
+            let v = eval(args[i], b, mut x)
+            x.locals.truncate(had)
+            v
+        }
+        "LAMBDA" => {
+            let params: Vec<str> = []
+            for i in 0..args.len() - 1u64 { let .Name(n) = args[i] else { return .Bad(.Value) }; params.push(n.clone()) }
+            x.makers.push(Maker { params: move params, body: args[args.len() - 1u64].clone(), knows: x.locals.clone() })
+            .Fn(x.makers.len() - 1u64)
+        }
+        "ISOMITTED" => .Bool(eval(args[0u64], b, mut x) is .Empty)
+        "ISREF" => .Bool(eval(args[0u64], b, mut x) is .Area(_))
+        _ => .Bad(.Name)
+    }
+}
+
+fn caught(v: Value, name: str) -> bool { if v is .Bad(f) { name == "IFERROR" || f is .NA } else { false } }
