@@ -542,7 +542,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(rgb(s.skin.desk)) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         // It folds away and comes back in a moment rather than at once.
-        let tall = if s.panes.focus { 0.0f32 } else { v.spring("bar", s.bar_height(), motion.SETTLE) }
+        let tall = s.bar()
         // The pages go on under the bars, which are glass.
         let clear = ui.Insets { left: 0.0, top: tall, right: 0.0, bottom: s.foot() }
         v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>

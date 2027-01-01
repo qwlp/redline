@@ -50,9 +50,9 @@ pub fn State.move_on(mut s: State, ms: f32) {
 }
 
 /// Whether the pages change size: a zoom under way, or the second pane opening or closing.
-pub fn State.sizing(s: State) -> bool { s.turn is .Some(_) || (s.beside.on && !s.beside.fit && s.beside.open != (if s.beside.shut { 0.0 } else { 1.0 }) && s.beside.sizes.0 != s.beside.sizes.1) }
+pub fn State.sizing(s: State) -> bool { s.turn is .Some(_) || (s.kind() == 2u32 && s.unfolding() && s.zoom == s.reel.fits) || (s.beside.on && !s.beside.fit && s.beside.open != (if s.beside.shut { 0.0 } else { 1.0 }) && s.beside.sizes.0 != s.beside.sizes.1) }
 
-pub fn State.moving(s: State) -> bool { s.glide != 0.0 || s.reel.glide != 0.0 || s.pan_left != 0.0 || s.turn is .Some(_) }
+pub fn State.moving(s: State) -> bool { s.glide != 0.0 || s.reel.glide != 0.0 || s.pan_left != 0.0 || s.turn is .Some(_) || s.unfolding() }
 
 /// One drawing or picture that a scroll up or down would bring into view and that isn't ready,
 /// so that it can be made while nothing moves instead of in the middle of the scroll.
@@ -71,8 +71,16 @@ pub fn State.ahead(mut s: State) -> Option<Request> {
 /// Lets nothing glide any further.
 pub fn State.hold(mut s: State) { s.glide = 0.0; s.speed = 0.0; s.pan_left = 0.0; s.pan_speed = 0.0 }
 
+/// What is at a point of the window.
+pub fn State.place_at(s: State, px: f32, py: f32) -> Turn {
+    let page = s.page_at(px, py)
+    let p = s.sheet(page)
+    let off = if py > p.y + p.h { py - p.y - p.h } else if py < p.y { py - p.y } else { 0.0 }
+    Turn { to: 0.0, page, fx: (px - p.x) / s.k(), fy: (py - off - p.y) / s.k(), off, px, py }
+}
+
 /// Scrolls so that a place on a page is at its point of the window.
-priv fn State.pin(mut s: State, t: Turn) {
+pub fn State.pin(mut s: State, t: Turn) {
     if t.page >= s.page_count() { return }
     let p = s.sheet(t.page)
     let (x, y) = (p.x + t.fx * s.k(), p.y + t.fy * s.k() + t.off)
@@ -91,10 +99,7 @@ pub fn State.max_pan(s: State) -> f32 {
 
 /// Zooms and keeps what is at a point of the window there.
 pub fn State.zoom_at(mut s: State, z: f32, px: f32, py: f32) {
-    let page = s.page_at(px, py)
-    let p = s.sheet(page)
-    let off = if py > p.y + p.h { py - p.y - p.h } else if py < p.y { py - p.y } else { 0.0 }
-    s.zoom_to(z, Turn { to: 0.0, page, fx: (px - p.x) / s.k(), fy: (py - off - p.y) / s.k(), off, px, py })
+    s.zoom_to(z, s.place_at(px, py))
 }
 
 priv fn State.zoom_to(mut s: State, z: f32, at: Turn) {

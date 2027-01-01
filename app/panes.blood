@@ -24,6 +24,9 @@ pub struct Panes {
     pub kept: (bool, bool)
     pub nav_open: f32 = 0.0
     pub nav_speed: f32 = 0.0
+    /// How much of the commands shows below their tabs just now; less than nothing before the first frame.
+    pub bar_open: f32 = -1.0
+    pub bar_speed: f32 = 0.0
     pub section: NavSection = .Headings
     pub search: ui.TextField = ui.TextField {}
     /// Two panes; `low` tells whether the caret is in the lower one, `other` is the other's scroll.
@@ -52,6 +55,19 @@ pub fn State.foot(s: State) -> f32 { if s.panes.focus { 0.0 } else { FOOT } }
 /// The body's layout, wherever it is just now.
 pub fn State.body(s: State) -> view layout.Layout { if s.e.active == 0u32 { s.e.l } else { s.e.aside.l } }
 
+/// Whether the commands or the pane at the left are on their way in or out.
+pub fn State.unfolding(s: State) -> bool { s.glides() && !s.panes.focus && (s.panes.nav_open != (if s.panes.nav { 1.0 } else { 0.0 }) || (s.panes.bar_open >= 0.0 && s.panes.bar_open != s.bar_goal())) }
+
+/// Moves the commands on, `ms` after the last frame. Returns whether they moved.
+pub fn State.move_bar(mut s: State, ms: f32) -> bool {
+    let goal = s.bar_goal()
+    if s.panes.bar_open == goal { return false }
+    if s.panes.bar_open < 0.0 || !s.glides() || s.panes.focus { s.panes.bar_open = goal; s.panes.bar_speed = 0.0; return true }
+    let (left, speed) = spring(goal - s.panes.bar_open, s.panes.bar_speed, 0.028, ms)
+    if std.f32.abs(left) < 0.3 { s.panes.bar_open = goal; s.panes.bar_speed = 0.0 } else { s.panes.bar_open = std.num.max(goal - left, 0.0); s.panes.bar_speed = speed }
+    true
+}
+
 /// Works out the pages area from the window's size, and lays out again if the mode depends on it.
 pub fn State.measure(mut s: State, w: f32, h: f32) {
     let room = w - s.nav_width()
@@ -72,7 +88,9 @@ pub fn State.mode(s: State) -> layout.Mode { if s.e.active == 0u32 { s.e.l.mode 
 /// Room for the text in points. Reading fits as many columns as the chosen width allows.
 pub fn State.room_for(s: State, m: layout.Mode) -> (f32, f32) {
     let k = s.k()
-    if !(m is .Read) { return (std.f32.floor(s.view_w / k), 0.0) }
+    // While the pane at the left moves, lines already break as they will in the end.
+    let wide = std.num.max(s.view_w + s.nav_width() - (if s.panes.nav && !s.panes.focus { NAV } else { 0.0 }), 1.0)
+    if !(m is .Read) { return (std.f32.floor(wide / k), 0.0) }
     let want: f32 = match s.panes.column { 0u32 => 300.0, 1u32 => 420.0, _ => 640.0 }
     let n = std.num.max(std.f32.floor(s.view_w / (want * k)), 1.0)
     (std.f32.floor(((s.view_w - GAP) / n - GAP) / k), std.f32.floor((s.view_h - 2.0 * GAP) / k))

@@ -179,10 +179,13 @@ pub fn State.whole_slide(mut s: State) {
 pub fn State.fit_slides(mut s: State) {
     if s.kind() != 2u32 || s.show is .Some(_) || s.turn is .Some(_) || (s.reel.fits != 0.0 && s.zoom != s.reel.fits) { return }
     let was = s.zoom
+    // The slide at the top stays there, wherever the deck was rolled to.
+    let top = s.place_at(s.view_w / 2.0, GAP)
     s.whole_slide()
     let first = s.reel.fits == 0.0
     s.reel.fits = s.zoom
-    if was != s.zoom || first { s.hold(); s.scroll = std.num.clamp(s.sheet(std.num.min(s.e.slide_here(), s.page_count() - 1u64)).y + s.scroll - GAP, 0.0, s.max_scroll()) }
+    if was != s.zoom && !first { s.hold(); s.pin(top); s.pan = 0.0; return }
+    if first { s.hold(); s.scroll = std.num.clamp(s.sheet(std.num.min(s.e.slide_here(), s.page_count() - 1u64)).y + s.scroll - GAP, 0.0, s.max_scroll()) }
 }
 
 /// The next slide the show has from a place on, going either way.

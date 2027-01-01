@@ -20,7 +20,7 @@ pub fn State.visit_page(mut s: State, page: u64) {
 pub fn State.nav_width(s: State) -> f32 {
     if s.panes.focus || s.panes.nav_open == 0.0 { return 0.0 }
     if !s.glides() { return NAV }
-    std.f32.round(NAV * s.panes.nav_open)
+    s.fine_step(NAV * s.panes.nav_open)
 }
 
 /// The spring can reverse mid-slide without restarting from an endpoint.

@@ -103,7 +103,8 @@ priv fn State.page_alone(mut s: State, n: u64) -> paper.Leaf {
 
 /// The next small slide to draw: those in view first, then those a turn of the wheel away.
 pub fn State.next_small(mut s: State, now: u64) -> Option<SmallJob> needs { std.sys.Fs } {
-    if s.kind() != 2u32 || s.show is .Some(_) || s.nav_width() == 0.0 || s.panes.section is .Results { return .None }
+    // Made ahead while the pane is shut, so that they are there when it opens; none while it moves, which has to be smooth.
+    if s.kind() != 2u32 || s.show is .Some(_) || s.unfolding() || (s.nav_width() == 0.0 && now < s.prefs.busy + RESTS) || s.panes.section is .Results { return .None }
     let of = "${s.no} ${s.fine} ${s.night} ${s.panes.tone} ${s.page_count()} ${s.e.edits()}"
     if s.small.of != of { s.small.of = move of; s.small.sums = Map.new() }
     let (a, b) = s.reel_range()
@@ -111,7 +112,7 @@ pub fn State.next_small(mut s: State, now: u64) -> Option<SmallJob> needs { std.
     for i in a..b { pages.push(i) }
     s.small.turn += 1u64
     for x in mut s.small.shots { for i in a..b { if s.small.sums.lookup(i) == .Some(x.sum) || s.small.lasts.lookup(s.no.to_u64() * 1000000u64 + i) == .Some(x.sum) { x.seen = s.small.turn } } }
-    if !s.moving() { for k in 0..(b - a) * 3u64 { if b + k < s.page_count() { pages.push(b + k) }; if a >= k + 1u64 { pages.push(a - k - 1u64) } } }
+    if !s.moving() && s.nav_width() > 0.0 { for k in 0..(b - a) * 3u64 { if b + k < s.page_count() { pages.push(b + k) }; if a >= k + 1u64 { pages.push(a - k - 1u64) } } }
     let calm = !s.pressed && now > s.prefs.busy + RESTS
     for n in pages {
         if s.small.sums.lookup(n) is .Some(sum) { if s.has_shot(sum) { continue } }

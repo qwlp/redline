@@ -234,7 +234,13 @@ fn State.card_high(s: State) -> f32 { if s.tall() { 96.0 } else { 38.0 } }
 pub fn bar_room(room: f32) -> f32 { room - INSET * 2.0 - FOLD }
 
 pub const BAR: f32 = 120.0
-pub fn State.bar_height(s: State) -> f32 { if s.bar.thin { TOP + TABS } else { TOP + TABS + s.card_high() + 7.0 } }
+/// How much of the commands will show below the tabs once nothing moves, and how much does now.
+pub fn State.bar_goal(s: State) -> f32 { if s.bar.thin { 0.0 } else { s.card_high() + 7.0 } }
+pub fn State.bar_shown(s: State) -> f32 { if s.panes.bar_open < 0.0 || !s.glides() { s.bar_goal() } else { s.fine_step(s.panes.bar_open) } }
+pub fn State.bar_height(s: State) -> f32 { TOP + TABS + s.bar_shown() }
+
+/// To whole pixels of the screen, so that what slides moves evenly and its edges stay sharp.
+pub fn State.fine_step(s: State, v: f32) -> f32 { std.f32.round(v * s.fine) / s.fine }
 
 pub const GAPS: f32 = 17.0
 priv const TILE: f32 = 90.0
@@ -319,8 +325,11 @@ pub fn ribbon(s: State, mut v: ui.View<Msg>, tall: f32) {
         tab_row(s, mut v)
         corner_row(s, mut v, room)
         v.end(move g)
-        if tall > TOP + TABS + 12.0 {
-            let both = v.open_stack("commands", ui.Box { h: .Fill })
+        if tall > TOP + TABS {
+            // They slide out from under the tabs, and back.
+            let slide = v.style(ui.Style { clip_children: true })
+            let gate = v.open_col("gate", ui.Box { w: .Fill, h: .Fixed { pt: tall - TOP - TABS }, justify: if tall - TOP - TABS < s.card_high() + 7.0 { .End } else { .Start }, style: slide })
+            let both = v.open_stack("commands", ui.Box { h: .Fixed { pt: s.card_high() + 7.0 } })
             // A white card that seems to lie just above the window.
             let paper = v.style(ui.Style { radius: 7.0, bg: .Some(s.surface()), shadow_blur: 5.0, shadow_dy: 1.0, shadow_alpha: if s.dark { 0.3 } else { 0.16 } })
             let under = at(mut v, "paper", CARD_X, 0.0)
@@ -342,6 +351,7 @@ pub fn ribbon(s: State, mut v: ui.View<Msg>, tall: f32) {
             v.end(move b)
             v.end(move g)
             v.end(move both)
+            v.end(move gate)
         }
     }
     v.end(move whole)

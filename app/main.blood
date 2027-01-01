@@ -387,7 +387,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             if s.e.faces.spare.len() > n { s.e.relayout(); r.invalidate(ui.app.MAIN) }
         }
         if s.run_show(now) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
-        if s.move_desk(now) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
+        if s.move_desk(now) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(0u64) }
         let redraw = s.beside_due()
         if redraw { beside_waiting = true }
         if pending && replies.try_recv() is .Ok(reply) {
@@ -988,4 +988,26 @@ test "the strip of slides rolls the way the wheel turns, glides to its end and s
     s.work_reel(3u32, -3600.0)
     for _ in 0..200u64 { s.move_on(8.0) }
     assert !s.moving() && s.reel.scroll == 0.0
+}
+
+test "the commands slide away and back evenly, and end exactly where they should" {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let s = new_state(engine.Editor.new(doc.Document.blank(), move book, layout.Faces.new()))
+    s.window = true
+    s.fine = 2.0
+    let whole = s.bar_height()
+    assert s.move_bar(8.0) && s.bar_height() == whole && !s.unfolding()
+    s.bar.thin = true
+    let was = whole
+    for _ in 0..8u64 {
+        assert s.move_bar(8.0) && s.unfolding()
+        assert s.bar_height() <= was && was - s.bar_height() < 16.0
+        was = s.bar_height()
+    }
+    for _ in 0..60u64 { let _ = s.move_bar(8.0) }
+    assert s.bar_height() == TOP + TABS && !s.unfolding() && !s.move_bar(8.0)
+    s.bar.thin = false
+    for _ in 0..60u64 { let _ = s.move_bar(8.0) }
+    assert s.bar_height() == whole && !s.unfolding()
 }

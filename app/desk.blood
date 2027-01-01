@@ -62,6 +62,7 @@ pub struct Strip {
     pub mark: Slip
     pub end: Slip
     pub ticked: u64 = 0u64
+    pub beat: f32 = 8.0
     pub going: bool = false
     pub wide: f32 = 0.0
     /// The window's size.
@@ -341,10 +342,13 @@ priv fn tend(mut q: Slip, x: f32, w: f32, ms: f32, at_once: bool) -> bool {
 /// Moves tabs, panes and what the wheel started on to now. Returns whether anything moved.
 pub fn State.move_desk(mut s: State, now: u64) -> bool {
     let ms = std.num.clamp((now - std.num.min(s.row.ticked, now)).to_f32() / 1000000.0, 0.5, 34.0)
-    if !s.row.going { ms = std.num.min(ms, 9.0) }
+    // Frames come evenly, but the clock is read at odd moments; the average is what is seen.
+    ms = if s.row.going { s.row.beat * 0.75 + ms * 0.25 } else { std.num.min(ms, 6.0) }
+    s.row.beat = ms
     s.row.ticked = now
     let any = s.move_open(ms)
     if s.panes.move_nav(ms, if s.window { s.prefs.get("motion") } else { "none" }) { any = true }
+    if s.move_bar(ms) { any = true }
     if s.move_beside(ms) { any = true }
     let (from, each) = s.tab_room(s.row.w)
     let at_once = !s.glides() || s.row.slips.is_empty() || s.row.wide != s.row.w
