@@ -145,25 +145,6 @@ pub fn cached(file: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs, std.
     .Some(move to)
 }
 
-/// Every font family installed, by name.
-pub fn families() -> Vec<str> needs { std.sys.Process } {
-    let cmd = std.sys.command("fc-list")
-    cmd.args = [":", "family"]
-    let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
-    let out: Vec<str> = []
-    if got.is_empty() { return out }
-    let have: Map<str, bool> = Map.new()
-    for l in got[0u64].stdout.split("\n") {
-        // A family with several names gives the usual one first.
-        let n = l.split(",")[0u64].trim().replace("\\", "")
-        if n.is_empty() || n.starts_with(".") || have.lookup(n) is .Some(_) { continue }
-        have.insert(n.clone(), true)
-        out.push(move n)
-    }
-    out.sort_by_key() { x => x.lower() }
-    out
-}
-
 /// The faces the window itself is written in: SF Pro Text or, where that isn't installed, Inter.
 /// Neither is part of Redline; without them it is the system's own.
 pub fn window_fonts() -> Vec<(u8, str)> needs { std.sys.Process } {

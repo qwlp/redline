@@ -47,6 +47,11 @@ pub enum Msg {
     Drop { what: str }
     Take { ix: u64 }
     Slide { by: i64 }
+    /// The font and size boxes: what is typed, a key, the line pointed at, and the time to show it.
+    Face { edit: ui.FieldChange }
+    Notch { what: u32 }
+    Aim { ix: u64 }
+    Try { turn: u64 }
     Cells { rows: u64, cols: u64, put: bool }
     /// Another line of the palette.
     Step { down: bool }

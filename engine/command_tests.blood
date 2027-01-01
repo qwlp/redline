@@ -80,3 +80,22 @@ test "every command leaves a sound document, and undo takes all of it back" {
     }
     assert bads == ""
 }
+
+test "a trial leaves the document, and what can be undone and redone, as they were" {
+    let e = sample()
+    e.insert("one two")
+    e.seal()
+    e.insert(" three")
+    e.undo_once()
+    e.select_all()
+    let (steps, again, font) = (e.undo.len(), e.redo.len(), e.shared_look().font)
+    let t = e.try_on("format.font", Args.none().with("name", "Georgia"))
+    assert e.d.fonts[e.shared_look().font.to_u64()] == "Georgia"
+    if move t is .Some(t) { e.take_off(move t) }
+    assert e.shared_look().font == font && e.undo.len() == steps && e.redo.len() == again && e.has_selection()
+    e.set_caret(doc.Pos { para: 0u64, at: 3u64 }, false)
+    e.set_caret(doc.Pos { para: 0u64, at: 0u64 }, true)
+    e.format(doc.CharProps { size: 60u32 })
+    e.select_all()
+    assert e.mixed(100u64) == (false, true)
+}

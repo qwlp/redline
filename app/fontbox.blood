@@ -1,0 +1,208 @@
+/// The boxes for the font and its size: what is typed in them, the lists below, and the selection shown
+/// with the font or size pointed at before it is chosen.
+namespace app
+
+pub const FONT_SIZES: [str; 24] = ["8", "9", "10", "10.5", "11", "12", "14", "16", "18", "20", "22", "24", "28", "32", "36", "40", "44", "48", "54", "60", "66", "72", "80", "96"]
+
+/// Lately used fonts that are listed.
+priv const LATELY: u64 = 5u64
+/// Past this many loaded fonts no more are loaded only to be looked at.
+priv const MOST_TRIED: u64 = 190u64
+
+/// Which of the two lists is open: 1 fonts, 2 sizes.
+pub fn State.in_box(s: State) -> u32 { match s.bar.drop { "do:format.font" => 1u32, "do:format.size" => 2u32, _ => 0u32 } }
+
+priv fn box_id(id: str) -> ui.Id { ui.key("root").child("ribbon").child("on it").child("gate").child("commands").child("holder").child("card").child("of Home").child("Font").child("tools").child(id).child("b").child("text").child("text") }
+
+/// What a box says: nothing where the selection has several.
+pub fn State.box_says(s: State, size: bool, c: doc.CharProps) -> str {
+    if s.cells.on { let id = if size { "format.size" } else { "format.font" }; for x in s.commands { if x.id == id { return s.cells_now(id, x.fields[0u64]) ?? "" } }; return "" }
+    let m = s.e.mixed(3000u64)
+    if if size { m.1 } else { m.0 } { return "" }
+    if !size { return if c.font == 0u32 { "" } else { s.e.d.fonts[c.font.to_u64()].clone() } }
+    if c.size == 0u32 { "" } else if c.size % 2u32 == 0u32 { "${c.size / 2u32}" } else { "${c.size / 2u32}.5" }
+}
+
+/// Gets a box ready to type in, once its list is open.
+pub fn State.enter_box(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let which = s.in_box()
+    if which == 0u32 { return }
+    let now = s.box_says(which == 2u32, s.e.shared_look(3000u64))
+    s.bar.field = ui.TextField { value: now.clone() }
+    s.bar.was = now.clone()
+    s.bar.field.select_all()
+    s.bar.typed = false
+    s.bar.used = s.fonts_used()
+    if which == 2u32 { s.near_size(now) }
+    cmds.focus(box_id(s.bar.drop[3u64..s.bar.drop.len()].clone()))
+}
+
+/// Goes to a size in the list, or to where it would be.
+priv fn State.near_size(mut s: State, t: str) {
+    s.bar.on = .None
+    let n = typed_points(t) ?? return
+    let at: u64 = 0u64
+    for i in 0..FONT_SIZES.len() {
+        let k = typed_points(FONT_SIZES[i]) ?? 0.0
+        if k <= n { at = i }
+        if k == n { s.bar.on = .Some(i) }
+    }
+    s.bar.first = if at > 5u64 { at - 5u64 } else { 0u64 }
+}
+
+/// A size as it is typed: half points, with a point or a comma.
+priv fn typed_points(t: str) -> Option<f64> {
+    let n = (try std.num.parse_f64(t.trim().replace(",", ".").replace("pt", "").trim())).ok()?
+    if n >= 1.0 && n <= 1638.0 { .Some(std.f64.round(n * 2.0) / 2.0) } else { .None }
+}
+
+/// The fonts the document's text is in, by name.
+pub fn State.fonts_used(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    let met: Map<u64, bool> = Map.new()
+    let (d, mark): (view doc.Document, u64) = (s.e.d, 0x100000000u64)
+    for p in d.paras { for x in p.spans { s.font_used(mut out, mut met, x.format, p.props, mark) } }
+    for t in d.stories { for p in t.paras { for x in p.spans { s.font_used(mut out, mut met, x.format, p.props, mark) } } }
+    if s.cells.on { for f in d.fonts { if !f.is_empty() && !out.contains(f) { out.push(f.clone()) } } }
+    out.sort_by_key() { x => x.lower() }
+    out
+}
+
+priv fn State.font_used(s: State, mut out: Vec<str>, mut met: Map<u64, bool>, format: u32, p: doc.ParaProps, mark: u64) {
+    let key = p.style.to_u64() * mark + format.to_u64()
+    if met.lookup(key) is .Some(_) { return }
+    met.insert(key, true)
+    let f = s.e.d.resolve_chars(format, p).font
+    if f != 0u32 && !out.contains(s.e.d.fonts[f.to_u64()]) { out.push(s.e.d.fonts[f.to_u64()].clone()) }
+}
+
+/// How well a name fits what was typed; the less the better, and nothing if it doesn't.
+priv fn fit_of(name: str, want: str) -> Option<u32> {
+    let n = name.lower()
+    if n == want { return .Some(0u32) }
+    if n.starts_with(want) { return .Some(1u32) }
+    if n.contains(" $want") { return .Some(2u32) }
+    if n.replace(" ", "").contains(want.replace(" ", "")) { .Some(3u32) } else { .None }
+}
+
+priv fn State.has_family(s: State, name: str) -> bool { for f in s.bar.families { if f.name == name { return true } }; false }
+
+priv fn State.font_line(s: State, name: str, now: str) -> Line {
+    let there = s.bar.families.is_empty() || s.has_family(name)
+    let t: view doc.Theme = s.e.d.theme_now
+    let key = if !there { "Not installed" } else if name == t.major && name == t.minor { "Theme" } else if name == t.major { "Headings" } else if name == t.minor { "Body" } else { "" }
+    Line { label: name.clone(), key: key.clone(), id: "format.font", set: [("name", name.clone())], on: name == now, art: "face:$name" }
+}
+
+/// The list of fonts: those used lately, those in the document and all there are; or, once something is typed, those that fit it.
+pub fn State.font_lines(s: State) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let now = s.bar.was.clone()
+    let want = if s.bar.typed { s.bar.field.value.trim().lower() } else { "" }
+    if want.is_empty() {
+        let n: u64 = 0u64
+        for f in s.prefs.get("fonts lately").split("|") { if !f.is_empty() && n < LATELY { if n == 0u64 { out.push(Line { label: "Used lately" }) }; out.push(s.font_line(f, now)); n += 1u64 } }
+        if !s.bar.used.is_empty() { out.push(Line { label: "In this document" }) }
+        for f in s.bar.used { out.push(s.font_line(f, now)) }
+        if !s.bar.families.is_empty() { out.push(Line { label: "All fonts" }) }
+        for f in s.bar.families { out.push(s.font_line(f.name, now)) }
+        return out
+    }
+    let good: Vec<(u32, str)> = []
+    for f in s.bar.families { if fit_of(f.name, want) is .Some(k) { good.push((k, f.name.clone())) } }
+    for f in s.bar.used { if !s.has_family(f) { if fit_of(f, want) is .Some(k) { good.push((k, f.clone())) } } }
+    for k in 0..4u32 { for g in good { if g.0 == k { out.push(s.font_line(g.1, now)) } } }
+    if out.is_empty() {
+        let typed = s.bar.field.value.trim().clone()
+        out.push(Line { label: "No font has that name" })
+        out.push(Line { label: "Use “$typed” anyway", id: "format.font", set: [("name", typed.clone())] })
+    }
+    out
+}
+
+pub fn State.size_lines(s: State) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let now = s.bar.was.clone()
+    for n in FONT_SIZES { out.push(Line { label: n.clone(), id: "format.size", set: [("size", n.clone())], on: n == now }) }
+    out
+}
+
+/// Something was typed in the open box.
+pub fn State.type_box(mut s: State, edit: ui.FieldChange, mut cmds: ui.Cmds<Msg>) {
+    let was = s.bar.field.value.clone()
+    let _ = s.bar.field.apply_change(edit)
+    if s.bar.field.value == was { return }
+    s.bar.typed = true
+    s.bar.first = 0u64
+    s.bar.on = .None
+    if s.in_box() == 2u32 { s.near_size(s.bar.field.value.clone()); s.aim_soon(260i64, mut cmds); return }
+    if !s.bar.field.value.trim().is_empty() { let all = s.lines(); for i in 0..all.len() { if !all[i].id.is_empty() { s.bar.on = .Some(i); break } } }
+    s.aim_soon(260i64, mut cmds)
+}
+
+/// The keys of an open box: 0 up, 1 down, 2 choose, 3 leave, 4 and 5 a page of the list up and down.
+pub fn State.key_box(mut s: State, what: u32, mut cmds: ui.Cmds<Msg>) -> Option<u64> {
+    match what {
+        0u32 | 1u32 => { s.step_drop(what == 1u32); s.aim_soon(70i64, mut cmds) }
+        4u32 | 5u32 => { for _ in 0..12 { s.step_drop(what == 5u32) }; s.aim_soon(70i64, mut cmds) }
+        2u32 => return s.bar.on
+        _ => s.bar.drop = ""
+    }
+    .None
+}
+
+/// The size typed, if it isn't one from the list.
+pub fn State.typed_size(s: State) -> Option<str> { if s.in_box() != 2u32 || !s.bar.typed || s.bar.on is .Some(_) { return .None }; .Some(s.bar.field.value.trim().clone()) }
+
+pub fn size_text(t: str) -> Option<str> { let n = typed_points(t)?; .Some(if n == std.f64.round(n) { "${n.to_u64()}" } else { "${n.to_u64()}.5" }) }
+
+/// Shows the selection with the line pointed at, once the pointer or the keys have rested on it.
+pub fn State.aim_soon(mut s: State, wait: i64, mut cmds: ui.Cmds<Msg>) {
+    s.bar.aims += 1u64
+    cmds.after(std.time.millis(wait), .Try { turn: s.bar.aims })
+}
+
+pub fn State.try_line(mut s: State) {
+    let which = s.in_box()
+    if which == 0u32 || s.cells.on || s.mode() is .Read { return }
+    let want: Option<str> = match s.bar.on {
+        .Some(i) => { let all = s.lines(); if i < all.len() && all[i].set.len() == 1u64 { .Some(all[i].set[0u64].1.clone()) } else { .None } }
+        .None => if which == 2u32 && s.bar.typed { size_text(s.bar.field.value) } else { .None }
+    }
+    if s.bar.trying is .Some(t) { if want == .Some(t.1.clone()) { return } }
+    s.end_trying()
+    let value = want ?? return
+    if which == 1u32 {
+        // One that isn't there would only look like another.
+        if !s.has_family(value) || s.e.book.faces.len() > MOST_TRIED { return }
+    }
+    let (id, name) = if which == 1u32 { ("format.font", "name") } else { ("format.size", "size") }
+    if s.e.try_on(id, engine.Args.none().with(name, value)) is .Some(t) { s.bar.trying = .Some((move t, move value)) }
+}
+
+/// Puts the selection back as it was.
+pub fn State.end_trying(mut s: State) {
+    let was = std.mem.replace(mut s.bar.trying, .None)
+    if move was is .Some(t) { let (trial, _) = move t; s.e.take_off(move trial) }
+}
+
+/// Remembers a font for the top of the list.
+pub fn State.font_lately(mut s: State, name: str) {
+    let t = name.clone()
+    let n: u64 = 1u64
+    for x in s.prefs.get("fonts lately").split("|") { if !x.is_empty() && x != name && n < LATELY { t.push("|$x"); n += 1u64 } }
+    if !name.contains("|") { s.wishes.push(("fonts lately", move t)) }
+}
+
+/// What may go on while the selection only looks changed.
+pub fn only_looking(m: Msg) -> bool { m is .Aim { .. } | .Try { .. } | .Face { .. } | .Notch { .. } | .Slide { .. } | .Near { .. } | .Rest { .. } | .Over { .. } | .Hush { .. } | .Settle }
+
+test "what is typed finds fonts by any of their words, and sizes in any way they are written" {
+    assert fit_of("Times New Roman", "times new roman") == .Some(0u32)
+    assert fit_of("Times New Roman", "time") == .Some(1u32)
+    assert fit_of("Times New Roman", "rom") == .Some(2u32)
+    assert fit_of("DejaVu Sans Mono", "sansmono") == .Some(3u32)
+    assert fit_of("Calibri", "x") is .None
+    assert size_text("10,5") == .Some("10.5") && size_text(" 13.4pt ") == .Some("13.5") && size_text("12") == .Some("12")
+    assert size_text("0") is .None && size_text("big") is .None
+}

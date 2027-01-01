@@ -9,11 +9,14 @@ pub fn main() -> u8 {
         let slides = std.sync.Channel.new<SmallJob>(1u64)
         let shots = std.sync.Channel.new<SmallReply>(1u64)
         let fetched = std.sync.Channel.new<Fetched>(1u64)
+        let asks = std.sync.Channel.new<FaceAsk>(ASKED)
+        let faces = std.sync.Channel.new<FaceReply>(ASKED)
         let code = scope {
             let worker = fork { render_loop(jobs, replies) }
             let painter = fork { small_loop(slides, shots) }
             let porter = fork { fetch_loop(errands, fetched) }
-            let result = start(jobs, replies, errands, fetched, slides, shots)
+            let scribe = fork { face_loop(asks, faces) }
+            let result = start(jobs, replies, errands, fetched, slides, shots, asks, faces)
             let _ = Early.settle()
             std.sync.Channel.close(jobs)
             std.sync.Channel.close(replies)
@@ -21,9 +24,12 @@ pub fn main() -> u8 {
             std.sync.Channel.close(slides)
             std.sync.Channel.close(shots)
             std.sync.Channel.close(fetched)
+            std.sync.Channel.close(asks)
+            std.sync.Channel.close(faces)
             std.tasks.Task.join_ok(move worker)
             std.tasks.Task.join_ok(move porter)
             std.tasks.Task.join_ok(move painter)
+            std.tasks.Task.join_ok(move scribe)
             result
         }
         std.sync.Channel.release(move jobs)
@@ -32,6 +38,8 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move slides)
         std.sync.Channel.release(move shots)
         std.sync.Channel.release(move fetched)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move faces)
         code
     }
 }
@@ -121,7 +129,7 @@ pub fn sealed(d: doc.Document, move plain: Vec<u8>) -> Vec<u8> needs { std.sys.R
     box.lock(plain, d.secret, r)
 }
 
-priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>, errands: std.sync.Channel<Errand>, fetched: std.sync.Channel<Fetched>, slides: std.sync.Channel<SmallJob>, shots: std.sync.Channel<SmallReply>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, std.tasks.Tasks } {
+priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>, errands: std.sync.Channel<Errand>, fetched: std.sync.Channel<Fetched>, slides: std.sync.Channel<SmallJob>, shots: std.sync.Channel<SmallReply>, letters: std.sync.Channel<FaceAsk>, written: std.sync.Channel<FaceReply>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, std.tasks.Tasks } {
     let args = std.os.args()
     if about_itself(args) is .Some(code) { return code }
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
@@ -222,6 +230,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
     let front = false
     let pending = false
     let painting = false
+    let listed = false
     let beside_waiting = false
     let seen = s.no
     // A file opened on another core, until it is shown.
@@ -332,7 +341,6 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             s.page.shot = id
             r.invalidate(ui.app.MAIN)
         }
-        if s.bar.drop == "do:format.font" && s.bar.families.is_empty() { s.bar.families = families(); r.invalidate(ui.app.MAIN) }
         if s.touch.shape != pointer { pointer = s.touch.shape; show_pointer(host, pointer) } else if pointer == 0u32 { show_pointer(host, 0u32) }
         // A picture as it would be is made from a small copy, quick enough for every frame.
         if s.retouch.trial is .Some(t) && s.retouch.made != s.retouch.trial {
@@ -422,6 +430,16 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
                 else { s.ready = here }
             }
         }
+        // The fonts there are, and their names in their own letters, made on another core.
+        if !listed && !first { listed = letters.send(FaceAsk {}) is .Ok(()) }
+        while written.try_recv() is .Ok(x) {
+            if x.key.is_empty() { s.bar.families = x.all.clone(); if s.in_box() == 1u32 { r.invalidate(ui.app.MAIN) }; continue }
+            let (id, w): (Option<ui.ImageId>, f32) = (.None, 0.0)
+            if x.drawn is .Some(p) { let _ = r.with_window(ui.app.MAIN) { mut w => id = .Some(w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())) }; w = p.w.to_f32() / s.fine }
+            if s.keep_name(x.key, id, w) is .Some(old) { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(old) } }
+            if s.in_box() == 1u32 { r.invalidate(ui.app.MAIN) }
+        }
+        while s.bar.asked.len() < ASKED { if move s.next_name() is .Some(q) { let _ = letters.send(move q) } else { break } }
         if painting && shots.try_recv() is .Ok(x) {
             painting = false
             let id = ui.ImageId.none()
@@ -433,7 +451,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             while !s.reveals.is_empty() && now >= s.reveals[0u64].1 + REVEAL_NS { let _ = s.reveals.remove(0u64) catch { _ => break } }
             r.invalidate(ui.app.MAIN)
             r.set_idle_wait_ms(1u64)
-        } else if (pending || painting) && !s.moving() { r.set_idle_wait_ms(6u64) }
+        } else if (pending || painting || !s.bar.asked.is_empty() || (listed && s.bar.families.is_empty() && s.in_box() == 1u32)) && !s.moving() { r.set_idle_wait_ms(if s.in_box() == 1u32 { 2u64 } else { 6u64 }) }
         if redraw { s.ink_beside(); r.invalidate(ui.app.MAIN) }
         // A picture of the screen waits until this window's own dialog is off it.
         let waits = if s.want is .Some(q) { q.0 == "insert.screenshot" && (shoot_at == 0u64 || now < shoot_at) } else { false }

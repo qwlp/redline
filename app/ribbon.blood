@@ -232,6 +232,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
     s.prefs.busy = std.sys.Clock.now()
     // Whatever else is done may change what the slides look like.
     if !(m is .Wheel { .. } | .Reel { what: 1u32, .. } | .Reel { what: 3u32, .. } | .Over { .. } | .Near { .. } | .Hush { .. }) { s.small.sums = Map.new(); s.small.through = .None }
+    if s.bar.trying is .Some(_) && !only_looking(m) { s.end_trying() }
     let quiet = m_quiet(s)
     // Anything done elsewhere closes the menu.
     if m is .Do { .. } | .Tab { .. } | .Drop { .. } | .Wheel { .. } | .Text { .. } { s.touch.menu = [] }
@@ -245,6 +246,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
     if m is .Do { .. } | .Tab { .. } | .Wheel { .. } | .Text { .. } | .Down { .. } | .Menu { .. } | .Run { .. } { s.bar.drop = ""; s.bar.tip = false }
     let showing = s.show is .Some(_)
     handle(mut s, move m, mut cmds, host)
+    if s.in_box() == 0u32 { s.end_trying() }
     if s.show is .Some(_) { if !showing { cmds.focus(ui.key("show")) } } else if showing { cmds.focus(pages_id()) }
     s.settle_cells()
     s.follow_reel()
@@ -510,7 +512,25 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             s.bar.tip = false
             cmds.focus(pages_id())
         }
-        .Drop { what } => { s.bar.drop = if s.bar.drop == what { "" } else { move what }; s.bar.on = .None; s.bar.first = 0u64; s.bar.rows = 0u64; s.bar.cols = 0u64; cmds.focus(pages_id()) }
+        .Drop { what } => { s.bar.drop = if s.bar.drop == what { "" } else { move what }; s.bar.on = .None; s.bar.first = 0u64; s.bar.rows = 0u64; s.bar.cols = 0u64; s.bar.typed = false; if s.in_box() == 0u32 { cmds.focus(pages_id()) } else { s.enter_box(mut cmds) } }
+        .Face { edit } => s.type_box(edit, mut cmds)
+        .Aim { ix } => {
+            let all = if ix == std.u64.MAX { [] } else { s.lines() }
+            let on: Option<u64> = if ix < all.len() && !all[ix].id.is_empty() { .Some(ix) } else { .None }
+            if on != s.bar.on && !(ix == std.u64.MAX && s.bar.trying is .None) { s.bar.on = on; s.aim_soon(90i64, mut cmds) }
+        }
+        .Try { turn } => if turn == s.bar.aims { s.try_line() }
+        .Notch { what } => {
+            if what != 2u32 { let _ = s.key_box(what, mut cmds); if s.bar.drop.is_empty() { cmds.focus(pages_id()) }; return }
+            if s.typed_size() is .Some(t) {
+                match size_text(t) {
+                    .Some(n) => { s.end_trying(); s.bar.drop = ""; s.status = match s.perform("format.size", engine.Args.none().with("size", n), host) { .Ok(m) => m, .Err(m) => m }; s.reveal(); cmds.focus(pages_id()) }
+                    .None => { if t.is_empty() { s.bar.drop = ""; cmds.focus(pages_id()) } else { s.status = "A size is from 1 to 1638 points" } }
+                }
+                return
+            }
+            match s.key_box(2u32, mut cmds) { .Some(i) => take_line(mut s, i, host, mut cmds), .None => { s.bar.drop = ""; cmds.focus(pages_id()) } }
+        }
         .Take { ix } => take_line(mut s, ix, host, mut cmds)
         .Slide { by } => { let n = if s.hunting && s.jump.on { s.jump.all.len() } else if s.hunting { s.found().len() } else { s.lines().len() }; s.bar.first = std.num.clamp(s.bar.first.to_i64() + by, 0i64, std.num.max(n.to_i64() - (if s.hunting { MOST_FOUND.to_i64() } else { 5i64 }), 0i64)).to_u64() }
         .Past { what, at } => { s.past_done(what, at); cmds.focus(pages_id()) }
@@ -604,6 +624,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
 priv fn take_line(mut s: State, ix: u64, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
     let all = s.lines()
     if ix >= all.len() || all[ix].id.is_empty() { return }
+    s.end_trying()
     if s.bar.drop == "mode" {
         s.bar.drop = ""
         if (s.mode() is .Read) != (ix == 2u64) { start_command(mut s, "view.readMode", host, mut cmds) }
@@ -617,7 +638,7 @@ priv fn take_line(mut s: State, ix: u64, host: u64, mut cmds: ui.Cmds<Msg>) need
         // A list opened from another list.
         let i = s.commands.len()
         for k in 0..s.commands.len() { if s.commands[k].id == id { i = k } }
-        if !x.form && i < s.commands.len() && s.drops(i) { s.bar.drop = "do:$id"; s.bar.on = .None; s.bar.first = 0u64; return }
+        if !x.form && i < s.commands.len() && s.drops(i) { s.bar.drop = "do:$id"; s.bar.typed = false; s.bar.used = s.fonts_used(); s.bar.was = s.box_says(id == "format.size", s.e.shared_look(3000u64)); s.bar.on = .None; s.bar.first = 0u64; return }
         start_command(mut s, id, host, mut cmds)
         s.reveal()
         return
@@ -628,6 +649,7 @@ priv fn take_line(mut s: State, ix: u64, host: u64, mut cmds: ui.Cmds<Msg>) need
     for c in s.commands { if c.id == x.id && c.id != "layout.margins" && c.id != "layout.columns" { for f in c.fields { if !a.has(f.name) && !f.value.is_empty() { a = (move a).with(f.name, f.value) } } } }
     s.bar.drop = ""
     s.lately(x.id)
+    if x.id == "format.font" { s.font_lately(x.label) }
     s.status = match s.perform(x.id, a, host) { .Ok(m) => m, .Err(m) => m }
     s.reveal()
     cmds.focus(pages_id())

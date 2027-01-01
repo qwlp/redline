@@ -73,18 +73,8 @@ pub fn State.lines(s: State) -> Vec<Line> {
     let id = c.id.clone()
     let rest = false
     match id {
-        "format.font" => {
-            let now = s.now(id, c.fields[0u64])
-            let seen: Vec<str> = []
-            for f in s.e.d.fonts { if !f.is_empty() && !seen.contains(f) { seen.push(f.clone()) } }
-            seen.sort()
-            if !seen.is_empty() { out.push(Line { label: "In this document" }) }
-            for f in seen { out.push(Line { label: f.clone(), id: id.clone(), set: [("name", f.clone())], on: f == now }) }
-            if !s.bar.families.is_empty() { out.push(Line { label: "All fonts" }) }
-            for f in s.bar.families { out.push(Line { label: f.clone(), id: id.clone(), set: [("name", f.clone())] }) }
-            return out
-        }
-        "format.size" => { let now = s.now(id, c.fields[0u64]); for n in ["8", "9", "10", "10.5", "11", "12", "14", "16", "18", "20", "22", "24", "28", "36", "48", "72"] { out.push(Line { label: n.clone(), id: id.clone(), set: [("size", n.clone())], on: n == now }) }; rest = true }
+        "format.font" => return s.font_lines()
+        "format.size" => return s.size_lines()
         "para.lineSpacing" => { for n in ["1", "1.15", "1.5", "2", "2.5", "3"] { let q = looks_of(id, n); out.push(Line { label: q.label.clone(), key: q.hint.clone(), art: q.art.clone(), id: id.clone(), set: [("lines", n.clone())] }) }; rest = true }
         "layout.margins" => {
             for m in [("Usual", "72"), ("Narrow", "36"), ("Medium", "54"), ("Wide", "108")] { let q = looks_of(id, m.0); out.push(Line { label: q.label.clone(), key: q.hint.clone(), art: q.art.clone(), id: id.clone(), set: [("top", if m.0 == "Narrow" { "36" } else { "72" }), ("bottom", if m.0 == "Narrow" { "36" } else { "72" }), ("left", m.1.clone()), ("right", m.1.clone())] }) }
@@ -131,14 +121,16 @@ pub fn drop_box(s: State, mut v: ui.View<Msg>) {
     let all = s.lines()
     let cells = s.bar.drop == "do:insert.table"
     let colors = s.colors_open()
+    let all_same = false
     let across: f32 = if cells { 10.0 * SWATCH + 16.0 } else if colors { 10.0 * SWATCH + 16.0 } else {
-        let w: f32 = 150.0
-        for x in all { w = std.num.max(w, wide(mut v, x.label, 13.0) + (if x.key.is_empty() { 0.0 } else { wide(mut v, x.key, 11.5) + 24.0 }) + 66.0) }
+        let w: f32 = if s.in_box() == 2u32 { 74.0 } else { 150.0 }
+        if s.in_box() == 1u32 { w = 320.0; all_same = true }
+        if !all_same && s.in_box() != 2u32 { for x in all { w = std.num.max(w, wide(mut v, x.label, 13.0) + (if x.key.is_empty() { 0.0 } else { wide(mut v, x.key, 11.5) + 24.0 }) + 66.0) } }
         std.num.min(w, 380.0)
     }
     // A group's list has two columns once it is long.
     let group = s.group_open()
-    let two = (group is .Some(_) && all.len() > 6u64) || (!all.is_empty() && !all[0u64].art.is_empty() && all.len() > 14u64)
+    let two = (group is .Some(_) && all.len() > 6u64) || (!all.is_empty() && !all[0u64].art.is_empty() && all.len() > 14u64 && s.in_box() == 0u32)
     let across = if two { std.num.min(across, 250.0) * 2.0 } else { across }
     let rows = if two { (all.len() + 1u64) / 2u64 } else { all.len() }
     let extra: f32 = if group is .Some(_) { 28.0 } else if cells { 8.0 * SWATCH + 30.0 } else if colors { 6.0 * SWATCH + 10.0 } else { 0.0 }
@@ -151,13 +143,22 @@ pub fn drop_box(s: State, mut v: ui.View<Msg>) {
     // Below the bar only: its buttons do what they always do while a list is open.
     let below = at(mut v, "below", 0.0, if s.bar.drop == "new" { TOP } else if s.bar.drop == "mode" { TOP + TABS } else { s.bar_height() })
     v.rect("away", ui.Box { style: shut, ..ui.Box.fill() })
-    v.on_click(.Drop { what: "" })
+    if s.in_box() == 0u32 { v.on_click(.Drop { what: "" }) } else {
+        // Off the list, the selection is as it was.
+        v.on_input() { move e => match e.kind { .Move => .Send(.Aim { ix: std.u64.MAX }), .Down { .. } => .Send(.Drop { what: "" }), _ => .Pass } }
+    }
     v.decorative()
     v.end(move below)
     // Not `blocks_input`, as overlays are if nothing is said: that would take the keys away from the page, which steps through the lines.
     let look = v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: -7.0, pad: ui.Insets.xy(8.0, 6.0), ..s.glass(14.0) })
     let h = at(mut v, "place", std.num.max(std.num.min(x, room - across - 8.0), 4.0), y + 2.0)
     let b = v.open_col("panel", ui.Box { style: look, ..ui.Box.fixed(across, extra + n.to_f32() * LINE_H + 12.0) })
+    if s.in_box() != 0u32 && rows > n {
+        // How far down the list this is.
+        let tall = n.to_f32() * LINE_H
+        let long = std.num.max(tall * n.to_f32() / rows.to_f32(), 24.0)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(across - 6.0, 6.0 + (tall - long) * from.to_f32() / (rows - n).to_f32(), 3.0, long), fill: s.film(s.skin.ink, 0.3), radius: 1.5 })
+    }
     if cells {
         let k = v.open_stack("cells", ui.Box.fixed(10.0 * SWATCH, 8.0 * SWATCH + 26.0))
         let (r, c) = (s.bar.rows, s.bar.cols)
@@ -200,13 +201,14 @@ pub fn drop_box(s: State, mut v: ui.View<Msg>) {
     }
     // Room for pictures only where there are some.
     let left: f32 = 12.0
-    for x in all { if (x.icon != 0u32 && !x.form) || !x.art.is_empty() || x.on { left = 36.0; break } }
+    if s.in_box() == 0u32 { for x in all { if (x.icon != 0u32 && !x.form) || !x.art.is_empty() || x.on { left = 36.0; break } } }
     if two {
         let w = (across - 16.0) / 2.0
         for r in from..from + n { v.row_ix(r, ui.Box { h: .Fixed { pt: LINE_H }, gap: 0.0 }) { mut v => for i in [r, r + rows] { if i < all.len() { one_line(s, mut v, all[i], i, w, left) } } } }
     } else { for i in from..from + n { one_line(s, mut v, all[i], i, across - 16.0, left) } }
     v.end(move b)
-    v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.Slide { by: if dy > 0.0 { 3i64 } else { -3i64 } }), .Down { .. } => .Take, _ => .Pass } }
+    let (boxed, last) = (s.in_box() != 0u32, n)
+    v.on_input() { move e => match e.kind { .Move if boxed => if e.y >= 6.0 && e.y < 6.0 + last.to_f32() * LINE_H { .Send(.Aim { ix: from + ((e.y - 6.0) / LINE_H).to_u64() }) } else { .Pass }, .Wheel { dy, .. } => .Send(.Slide { by: if dy > 0.0 { 3i64 } else { -3i64 } }), .Down { .. } => .Take, _ => .Pass } }
     v.end(move h)
     v.end(move g)
 }
@@ -222,11 +224,20 @@ priv fn one_line(s: State, mut v: ui.View<Msg>, x: Line, i: u64, across: f32, le
     let g = v.open_stack_at("line", i, ui.Box { style: st, ..ui.Box.fixed(across, LINE_H) })
     // What has a picture shows that it is chosen by its color, the rest by a tick.
     let lit = x.on && !x.art.is_empty()
+    let face = x.art.starts_with("face:")
     if lit { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, across, LINE_H), fill: s.tint(), radius: 8.0 }) }
-    if x.art.starts_with("mark:") { } else if !x.art.is_empty() { s.picture_of(mut v, x.art, 7.0, 5.5) } else if x.on { s.glyph(mut v, s.icon("=check"), 7.0, 6.0, 17.0, s.accent()) } else if left > 20.0 { s.glyph(mut v, x.icon, 7.0, 5.5, 20.0, s.ink()) }
-    words(mut v, x.label, left, 0.0, across - left - 4.0, LINE_H, 13.0, if lit { s.accent() } else { s.ink() }, if lit { FIRM } else { THIN }, .Left)
-    if !x.key.is_empty() { words(mut v, x.key, across - 130.0, 0.0, 122.0, LINE_H, 11.5, s.quiet(), THIN, .Right) }
+    if x.art.starts_with("mark:") || face || s.in_box() == 2u32 { if x.on { s.glyph(mut v, s.icon("=check"), across - 26.0, 7.0, 16.0, s.accent()) } } else if !x.art.is_empty() { s.picture_of(mut v, x.art, 7.0, 5.5) } else if x.on { s.glyph(mut v, s.icon("=check"), 7.0, 6.0, 17.0, s.accent()) } else if left > 20.0 { s.glyph(mut v, x.icon, 7.0, 5.5, 20.0, s.ink()) }
+    // A name not drawn yet, or that its own font can't write, is in the usual letters.
+    let shot: Option<(Option<ui.ImageId>, f32)> = if face { s.name_shot(x.label) } else { .None }
+    let drawn: Option<(ui.ImageId, f32)> = match shot { .Some(q) => match q.0 { .Some(id) => .Some((id, q.1)), .None => .None }, .None => .None }
+    if drawn is .None { words(mut v, x.label, left, 0.0, across - left - 4.0, LINE_H, 13.0, if lit { s.accent() } else { s.ink() }, if lit { FIRM } else { THIN }, .Left) }
+    if !x.key.is_empty() { words(mut v, x.key, across - 130.0 - (if face && x.on { 22.0 } else { 0.0 }), 0.0, 122.0, LINE_H, 11.5, s.quiet(), THIN, .Right) }
     if x.art.starts_with("mark:") { s.kind_mark(mut v, (x.art.byte(5u64) - 48u8).to_u64(), 0u64, 7.0, 5.5) }
+    if drawn is .Some(q) {
+        let k = at(mut v, "face", left - 2.0, (LINE_H - 28.0) / 2.0)
+        v.image("i", ui.Size { w: q.1, h: 28.0 }, q.0)
+        v.end(move k)
+    }
     v.end(move g)
     v.on_click(.Take { ix: i })
     v.describe(if x.on { 1u8 } else { 0u8 }, x.label)

@@ -1,0 +1,46 @@
+/// Shows what a command would do without doing it: it is carried out and taken back with no trace.
+namespace engine
+
+pub struct Trial { steps: u64, redo: Vec<Step>, anchor: doc.Pos, caret: doc.Pos, changed: bool }
+
+/// Carries out a command on the selection for the time being. Nothing where there is none, or several.
+pub fn Editor.try_on(mut e: Editor, id: str, a: Args) -> Option<Trial> {
+    if !e.has_selection() || e.scattered() || e.has_block() { return .None }
+    let t = Trial { steps: e.undo.len(), redo: std.mem.take(mut e.redo), anchor: e.anchor, caret: e.caret, changed: e.changed }
+    let _ = e.run(id, a)
+    .Some(move t)
+}
+
+pub fn Editor.take_off(mut e: Editor, move t: Trial) {
+    let Trial { steps, redo, anchor, caret, changed } = move t
+    while e.undo.len() > steps { e.undo_once() }
+    e.redo = move redo
+    e.anchor = anchor
+    e.caret = caret
+    e.changed = changed
+}
+
+/// Whether the selection has more than one font, and more than one size.
+pub fn Editor.mixed(e: Editor, most: u64) -> (bool, bool) {
+    if !e.has_selection() || e.has_block() { return (false, false) }
+    let (a, b) = e.range()
+    let first: Option<(u32, u32)> = .None
+    let out = (false, false)
+    let seen: u64 = 0u64
+    for i in a.para..b.para + 1u64 {
+        let p: view doc.Para = e.d.paras[i]
+        let (lo, hi) = (if i == a.para { a.at } else { 0u64 }, if i == b.para { b.at } else { p.text.len() })
+        let from: u64 = 0u64
+        for s in p.spans {
+            let to = s.end.to_u64()
+            if std.num.max(from, lo) < std.num.min(to, hi) {
+                let r = e.d.resolve_text(s.format, p)
+                match first { .None => first = .Some((r.font, r.size)), .Some(f) => { if f.0 != r.font { out.0 = true }; if f.1 != r.size { out.1 = true } } }
+                seen += 1u64
+            }
+            from = to
+        }
+        if seen > most || (out.0 && out.1) { break }
+    }
+    out
+}

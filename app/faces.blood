@@ -1,0 +1,143 @@
+/// The names of installed fonts, each drawn in its own letters on another core, as the list of fonts shows them.
+namespace app
+
+/// A family and the file of its plain face.
+pub struct Family { pub name: str, pub file: str = "", pub index: u64 = 0u64 }
+
+/// A name to draw; without a name, the list of families is wanted.
+pub struct FaceAsk { pub key: str = "", pub name: str = "", pub file: str = "", pub index: u64 = 0u64, pub size: f32 = 0.0, pub high: u64 = 0u64, pub most: u64 = 0u64, pub color: u32 = 0u32 }
+
+pub struct FaceReply { pub key: str = "", pub all: Vec<Family> = [], pub drawn: Option<image.Image> = Option.None }
+
+/// A drawn name as the window has it, or nothing where a font can't draw it.
+pub struct NameShot { pub key: str, pub id: Option<ui.ImageId>, pub w: f32, pub seen: u64 }
+
+/// Names asked for and not drawn yet, at most.
+pub const ASKED: u64 = 8u64
+/// Drawn names kept; those longest unseen go first.
+priv const NAMES_KEPT: u64 = 220u64
+
+/// Every family installed, by name, with the face nearest to an upright one of usual weight and width.
+pub fn families() -> Vec<Family> needs { std.sys.Process } {
+    let cmd = std.sys.command("fc-list")
+    cmd.args = [":", "--format", "%{family[0]}\t%{weight}\t%{slant}\t%{width}\t%{index}\t%{file}\n"]
+    let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+    if got.is_empty() { return [] }
+    families_in(got[0u64].stdout)
+}
+
+priv fn families_in(t: str) -> Vec<Family> {
+    let out: Vec<Family> = []
+    let have: Map<str, (u64, f64)> = Map.new()
+    for l in t.split("\n") {
+        let p = l.split("\t")
+        if p.len() != 6u64 { continue }
+        let n = p[0u64].trim().replace("\\", "")
+        if n.is_empty() || n.starts_with(".") { continue }
+        // A font with a whole range of weights gives no single number, and begins at the usual one.
+        let off = std.f64.abs((std.num.parse_f64(p[1u64]) ?? 80.0) - 80.0) + (std.num.parse_f64(p[2u64]) ?? 0.0) * 10.0 + std.f64.abs((std.num.parse_f64(p[3u64]) ?? 100.0) - 100.0)
+        let f = Family { name: n.clone(), file: p[5u64].clone(), index: (std.num.parse_u64(p[4u64]) ?? 0u64) & 0xffffu64 }
+        if have.lookup(n) is .Some(k) { if off < k.1 { out[k.0] = move f; have.insert(move n, (k.0, off)) } } else { have.insert(move n, (out.len(), off)); out.push(move f) }
+    }
+    out.sort_by_key() { x => x.name.lower() }
+    out
+}
+
+/// A name in the letters of a font, in one color on nothing. Nothing if the font lacks any of them.
+priv fn drawn_name(b: [u8], q: FaceAsk) -> Option<image.Image> {
+    let f = font.Face.parse(b, q.index) catch { _ => return .None }
+    let p = paper.Path.new(0u32, paper.NO_INK, 0.0)
+    let pen: f32 = 2.0
+    let z = q.size / std.num.max(f.units.to_f32(), 1.0)
+    // A long name is written smaller rather than cut.
+    let long: f32 = 0.0
+    for ch in q.name.chars() { let c: u32 = ch; long += f.glyph_advance(f.glyph(c)).to_f32() * z }
+    let room = q.most.to_f32() - 6.0
+    if long > room { z = z * std.num.max(room / long, 0.55) }
+    for ch in q.name.chars() {
+        let c: u32 = ch
+        let g = f.glyph(c)
+        if g == 0u32 { return .None }
+        let loops = font.outline(b, q.index, g) catch { _ => return .None }
+        if loops.is_empty() && c > 32u32 && c != 160u32 { return .None }
+        for l in loops { trace(mut p, l, pen, z) }
+        pen += f.glyph_advance(g).to_f32() * z
+        if pen > q.most.to_f32() { break }
+    }
+    let w = std.num.clamp(std.f32.ceil(pen + 4.0).to_u64(), 1u64, q.most)
+    let px = Vec.filled(w * q.high * 4u64, 255u8)
+    p.shift(0.0, std.f32.round(q.high.to_f32() * 0.5 + q.size * 0.34))
+    paper.fill_path(mut px, w, q.high, p, 1.0)
+    let any = false
+    for i in 0..w * q.high {
+        let a = 255u8 - px[i * 4u64]
+        if a > 60u8 { any = true }
+        px[i * 4u64] = ((q.color >> 16u32) & 255u32).to_u8()
+        px[i * 4u64 + 1u64] = ((q.color >> 8u32) & 255u32).to_u8()
+        px[i * 4u64 + 2u64] = (q.color & 255u32).to_u8()
+        px[i * 4u64 + 3u64] = a
+    }
+    if !any { return .None }
+    .Some(image.Image { w: w.to_u32(), h: q.high.to_u32(), pixels: move px })
+}
+
+pub fn face_loop(asks: std.sync.Channel<FaceAsk>, faces: std.sync.Channel<FaceReply>) needs { std.sys.Fs, std.sys.Process } {
+    loop {
+        let q = asks.recv() catch { _ => return }
+        if q.name.is_empty() { let _ = faces.send(FaceReply { all: families() }); continue }
+        let b = std.sys.Fs.read(q.file) catch { std.sys.IoError { .. } => [] }
+        let _ = faces.send(FaceReply { key: q.key.clone(), drawn: if b.is_empty() { Option<image.Image>.None } else { drawn_name(b.view_of(), q) } })
+    }
+}
+
+fn State.name_key(s: State, name: str) -> str { "$name|${s.fine}|${s.skin.ink}" }
+
+/// The picture of a font's name. The outer nothing means it isn't drawn yet, the inner that it can't be.
+pub fn State.name_shot(s: State, name: str) -> Option<(Option<ui.ImageId>, f32)> {
+    let key = s.name_key(name)
+    for x in s.bar.names { if x.key == key { return .Some((x.id, x.w)) } }
+    .None
+}
+
+/// The next name to draw: those in view, then the ones after and before them. With the list shut, the first ones it will show.
+pub fn State.next_name(mut s: State) -> Option<FaceAsk> {
+    if s.bar.families.is_empty() { return .None }
+    let open = s.bar.drop == "do:format.font"
+    if !open && s.bar.warm == s.skin.ink.to_u64() + 1u64 { return .None }
+    let all = s.lines()
+    let want: Vec<u64> = []
+    let from = if open { s.bar.first } else { 0u64 }
+    for i in from..from + 32u64 { if i < all.len() { want.push(i) } }
+    for k in 1..16u64 { if from >= k { want.push(from - k) } }
+    s.bar.turn += 1u64
+    for i in want {
+        if !all[i].art.starts_with("face:") { continue }
+        let name = all[i].label.clone()
+        let key = s.name_key(name)
+        let there = false
+        for x in mut s.bar.names { if x.key == key { x.seen = s.bar.turn; there = true } }
+        if there || s.bar.asked.contains(key) { continue }
+        for f in s.bar.families { if f.name == name {
+            s.bar.asked.push(key.clone())
+            return .Some(FaceAsk { key: move key, name: move name, file: f.file.clone(), index: f.index, size: 16.0 * s.fine, high: (28.0 * s.fine).round().to_u64(), most: (268.0 * s.fine).round().to_u64(), color: s.skin.ink })
+        } }
+    }
+    if !open && s.bar.asked.is_empty() { s.bar.warm = s.skin.ink.to_u64() + 1u64 }
+    .None
+}
+
+/// Keeps a drawn name. Returns the picture to let go of for it, if there are too many.
+pub fn State.keep_name(mut s: State, key: str, id: Option<ui.ImageId>, w: f32) -> Option<ui.ImageId> {
+    s.bar.asked.retain({ x => x != key })
+    s.bar.names.push(NameShot { key: key.clone(), id, w, seen: s.bar.turn })
+    if s.bar.names.len() <= NAMES_KEPT { return .None }
+    let k: u64 = 0u64
+    for i in 0..s.bar.names.len() { if s.bar.names[i].seen < s.bar.names[k].seen { k = i } }
+    let gone = s.bar.names.remove(k) catch { _ => return .None }
+    gone.id
+}
+
+test "of a family's files the plain one draws its name" {
+    let all = families_in("Zed\t200\t0\t100\t0\t/b.ttf\nZed\t80\t0\t100\t0\t/r.ttf\nZed\t80\t100\t100\t0\t/i.ttf\nabc\t[0 210]\t0\t100\t65536\t/v.ttf\n.Hidden\t80\t0\t100\t0\t/h.ttf\n")
+    assert all.len() == 2u64 && all[0u64].name == "abc" && all[0u64].index == 0u64 && all[1u64].file == "/r.ttf"
+}

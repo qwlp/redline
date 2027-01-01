@@ -38,7 +38,21 @@ pub struct Bar {
     pub rows: u64 = 0u64
     pub cols: u64 = 0u64
     /// Installed font families, once looked up.
-    pub families: Vec<str> = []
+    pub families: Vec<Family> = []
+    /// Their names as drawn, those asked for, and the color the first of them were made ready in.
+    pub names: Vec<NameShot> = []
+    pub asked: Vec<str> = []
+    pub warm: u64 = 0u64
+    pub turn: u64 = 0u64
+    /// The font or size box being typed in, and whether anything was.
+    pub field: ui.TextField = ui.TextField {}
+    pub typed: bool = false
+    pub used: Vec<str> = []
+    /// What the box said as its list opened.
+    pub was: str = ""
+    /// The font or size the selection shows for now, and how often another was pointed at.
+    pub trying: Option<(engine.Trial, str)> = Option.None
+    pub aims: u64 = 0u64
     /// The last color given by each color button.
     pub colors: Map<str, u32> = Map.new()
     /// The button pointed at, and the one whose name shows.
@@ -491,9 +505,28 @@ fn one_tool(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, c: doc.CharProps, q
             words(mut v, if whole { p.name.clone() } else { short(x.id, x.label) }, 29.0, 0.0, t.w - 30.0, t.h, if s.tall() { 12.5 } else { 12.0 }, ink, THIN, .Left)
             if drops { s.glyph(mut v, s.icon("=down"), t.w - 17.0, (t.h - 12.0) / 2.0, 12.0, s.quiet()) }
         }
+        .Box if s.bar.drop == what => {
+            // Typing finds a font, or sets any size.
+            let own = v.style(ui.Style { font: ui.Font.sized(13.0, THIN), color: .Some(s.ink()), pad: ui.Insets { left: 5.0, top: 0.0, right: 2.0, bottom: 1.0 }, bg: .Some(ui.Color.clear()) })
+            v.key(.Escape, ui.Mods {}, .Notch { what: 3u32 })
+            v.key(.Enter, ui.Mods {}, .Notch { what: 2u32 })
+            v.key(.Tab, ui.Mods {}, .Notch { what: 2u32 })
+            v.key(.Up, ui.Mods {}, .Notch { what: 0u32 })
+            v.key(.Down, ui.Mods {}, .Notch { what: 1u32 })
+            v.key(.PageUp, ui.Mods {}, .Notch { what: 4u32 })
+            v.key(.PageDown, ui.Mods {}, .Notch { what: 5u32 })
+            let h = at(mut v, "arrow", t.w - 20.0, 0.0)
+            let k = v.open_stack("b", ui.Box.fixed(20.0, t.h))
+            s.glyph(mut v, s.icon("=down"), 2.0, (t.h - 11.0) / 2.0, 11.0, s.accent())
+            v.end(move k)
+            v.on_click(.Drop { what: what.clone() })
+            v.describe(1u8, "Close the list")
+            v.end(move h)
+            v.row("text", ui.Box.fixed(t.w - 20.0, t.h)) { mut v => v.text_field("text", if x.id == "format.font" { "Font" } else { "Size" }, s.bar.field, .{ style: own, h: .Fixed { pt: t.h } }, { move e => .Face { edit: move e } }) }
+        }
         .Box => {
-            let label = if s.cells.on { s.cells_now(x.id, x.fields[0u64]) ?? "" } else if x.id == "format.font" { if c.font == 0u32 { "Font" } else { s.e.d.fonts[c.font.to_u64()].clone() } } else if c.size % 2u32 == 0u32 { "${c.size / 2u32}" } else { "${c.size / 2u32}.5" }
-            words(mut v, label, 5.0, 0.0, t.w - 24.0, t.h, 13.0, s.ink(), THIN, .Left)
+            let label = s.box_says(x.id == "format.size", c)
+            words(mut v, shortened(mut v, label, 13.0, t.w - 24.0), 5.0, 0.0, t.w - 22.0, t.h, 13.0, s.ink(), THIN, .Left)
             s.glyph(mut v, s.icon("=down"), t.w - 18.0, (t.h - 11.0) / 2.0, 11.0, s.ink())
         }
         _ => {
@@ -509,6 +542,7 @@ fn one_tool(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, c: doc.CharProps, q
         }
     }
     v.end(move b)
+    if t.look is .Box && s.bar.drop == what { v.end(move g); return }
     v.on_click(if drops { Msg.Drop { what: what.clone() } } else { Msg.Do { id: x.id.clone() } })
     v.describe(if on { 1u8 } else { 0u8 }, if whole { p.name.clone() } else if x.key.is_empty() { x.label.clone() } else { "${x.label} (${x.key})" })
     v.end(move g)

@@ -94,6 +94,7 @@ pub fn State.is_sheet(s: State, no: u32) -> bool { if s.at_no(no) is .Some(i) { 
 
 /// Puts the document being edited aside, leaving an empty one with its fonts in its place.
 pub fn State.shelve(mut s: State) {
+    s.end_trying()
     s.leave_past()
     s.e.open_story(0u32)
     let book = std.mem.replace(mut s.e.book, font.Book.new())
