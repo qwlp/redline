@@ -799,7 +799,10 @@ pub fn Lines.line_at(q: Lines, at: u64) -> u64 {
 }
 
 /// Distance from the paragraph's left edge to byte `at` on `line`.
-pub fn Layout.x_at(l: Layout, d: doc.Document, book: font.Book, para: u64, line: u64, at: u64) -> f32 {
+pub fn Layout.x_at(l: Layout, d: doc.Document, book: font.Book, para: u64, line: u64, at: u64) -> f32 { l.x_within(d, book, d.paras[para], para, line, at) }
+
+/// The same for a paragraph that isn't of the text being edited, such as one in a box.
+pub fn Layout.x_within(l: Layout, d: doc.Document, book: font.Book, p: doc.Para, para: u64, line: u64, at: u64) -> f32 {
     let q: view Lines = l.lines[para]
     let ln = q.lines[line]
     let x = if q.rtl { ln.x + ln.width } else { ln.x }
@@ -807,7 +810,7 @@ pub fn Layout.x_at(l: Layout, d: doc.Document, book: font.Book, para: u64, line:
         let f = q.frags[i.to_u64()]
         if at < f.from.to_u64() { break }
         if at >= f.to.to_u64() { x = if f.rtl { f.x } else { f.x + f.width }; if at == f.to.to_u64() { return x } else { continue } }
-        let w = width_of(d, book, para, f, at)
+        let w = width_of(d, book, p, f, at)
         return if f.rtl { f.x + f.width - w } else { f.x + w }
     }
     // Between fragments there are only spaces: share the gap out evenly.
@@ -824,30 +827,30 @@ pub fn Layout.x_at(l: Layout, d: doc.Document, book: font.Book, para: u64, line:
     x0 + (x1 - x0) * (at - gap_from).to_f32() / (gap_to - gap_from).to_f32()
 }
 
-priv fn width_of(d: doc.Document, book: font.Book, para: u64, f: Frag, at: u64) -> f32 {
+priv fn width_of(d: doc.Document, book: font.Book, p: doc.Para, f: Frag, at: u64) -> f32 {
     let face: view font.Face = book.faces[f.face.to_u64()]
     let scale = f.size / face.units.to_f32()
-    let c = d.resolve_text(f.format, d.paras[para])
+    let c = d.resolve_text(f.format, p)
     // An object or a tab is one step wide, however its character measures.
-    if c.object != 0u32 || c.hidden is .On || d.paras[para].text.byte(f.from.to_u64()) == 9u8 { return f.width * (at - f.from.to_u64()).to_f32() / (f.to - f.from).to_f32() }
+    if c.object != 0u32 || c.hidden is .On || p.text.byte(f.from.to_u64()) == 9u8 { return f.width * (at - f.from.to_u64()).to_f32() / (f.to - f.from).to_f32() }
     let x: f32 = 0.0
     let i = f.from.to_u64()
     let n: f32 = 0.0
-    let text: view str = d.paras[para].text
+    let text: view str = p.text
     if !text.is_ascii() && joins(text[i..f.to.to_u64()]) {
         let last = std.u32.MAX
-        for p in strokes(book, Faces.new(), f.face, text[i..f.to.to_u64()]) {
-            if p.at.to_u64() + i >= at { break }
-            x += p.step * f.size * (if c.stretch == 0u32 { 1.0 } else { c.stretch.to_f32() / 100.0 })
-            if p.at != last && c.spacing != doc.UNSET { x += twips(c.spacing) }
-            last = p.at
+        for z in strokes(book, Faces.new(), f.face, text[i..f.to.to_u64()]) {
+            if z.at.to_u64() + i >= at { break }
+            x += z.step * f.size * (if c.stretch == 0u32 { 1.0 } else { c.stretch.to_f32() / 100.0 })
+            if z.at != last && c.spacing != doc.UNSET { x += twips(c.spacing) }
+            last = z.at
         }
         for _ in text[i..at].chars() { x += f.extra }
         return x
     }
     while i < at {
-        let dec = std.text.decode_char(d.paras[para].text, i)
-        let (u, part) = shown(digit(book, d.paras[para].text, i, joined_by(d.paras[para].text, i, scalar(dec), { u => face.glyph(u) != 0u32 })), c.caps is .On, c.small_caps is .On)
+        let dec = std.text.decode_char(p.text, i)
+        let (u, part) = shown(digit(book, p.text, i, joined_by(p.text, i, scalar(dec), { u => face.glyph(u) != 0u32 })), c.caps is .On, c.small_caps is .On)
         if u != 0xadu32 { x += face.advance(u).to_f32() * scale * part * (if c.stretch == 0u32 { 1.0 } else { c.stretch.to_f32() / 100.0 }) }
         n += 1.0
         i += dec.len

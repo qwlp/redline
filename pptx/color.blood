@@ -113,7 +113,8 @@ pub fn Palette.flat(p: Palette, t: str) -> str {
     let (from, at): (u64, u64) = (0u64, 0u64)
     while at + 4u64 < t.len() {
         if t.byte(at) != 60u8 || t.byte(at + 1u64) != 97u8 || t.byte(at + 2u64) != 58u8 { at += 1u64; continue }
-        let rest = t[at..std.num.min(at + 14u64, t.len())]
+        // What follows a short tag may be a letter of several bytes, which is not to be cut.
+        let rest = t[at..t.floor_char_boundary(std.num.min(at + 14u64, t.len()))]
         let color = rest.starts_with("<a:schemeClr") || rest.starts_with("<a:sysClr") || rest.starts_with("<a:srgbClr") || rest.starts_with("<a:scrgbClr") || rest.starts_with("<a:prstClr")
         if color {
             let end = end_of(t, at)

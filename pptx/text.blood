@@ -168,7 +168,9 @@ pub fn Deck.paras(mut d: Deck, body: str, all: Vec<Look>, k: f64, less: f64) -> 
                 let rpr = run_look(c, k)
                 if mark is .None { mark = .Some(rpr.clone()) }
                 empty = false
+                // Some programs leave the ends of lines in the words, as in pieces of code.
                 let t = docx.spaced(kid(r.1, "t"))
+                if !t.trim().is_empty() { t = t.replace("\r\n", "\u{b}").replace("\n", "\u{b}").clone() }
                 let run = ""
                 let first = true
                 for line in t.split("\u{b}") { if !first { run.push("<w:r>$rpr<w:br/></w:r>") }; first = false; run.push("<w:r>$rpr<w:t xml:space=\"preserve\">${docx.esc(line)}</w:t></w:r>") }

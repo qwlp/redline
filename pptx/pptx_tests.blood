@@ -73,3 +73,24 @@ test "slides that weren't touched are told from those that were" {
     e.slides[1u64].changed = true
     assert prints(first) != prints(write(mut e)?) && prints([1u8, 2u8]).is_empty()
 }
+
+test "letters of several bytes right after a short tag are not cut" {
+    let p = read_palette("", "")
+    for t in ["<a:t>• Tree</a:t>", "<a:t>1234567•</a:t>", "<a:t>12345678–</a:t>", "<a:t>123456😀</a:t>", "<a:t>ខ្មែរ</a:t>"] { assert p.flat(t) == t }
+}
+
+test "ends of lines inside the words of a slide are lines there too" {
+    let d = fresh()
+    d.slides[1u64].changed = true
+    let k = box_of(d, 0u64, 0u64)
+    let p = d.stories[k].paras[0u64].clone()
+    p.text = "one"
+    for s in mut p.spans { s.end = 3u32 }
+    p.rev = d.stamp()
+    d.stories[k].paras = [move p]
+    let b = write(mut d)?
+    let q = docx.Package { z: zip.Archive.from_bytes(b.view_of())? }
+    q.put("ppt/slides/slide1.xml", std.bytes.of_str(q.text("ppt/slides/slide1.xml").replace("<a:t>one</a:t>", "<a:t>one\r\ntwo\n\nthree</a:t>")))?
+    let e = read(q.z.to_bytes())?
+    assert e.stories[box_of(e, 0u64, 0u64)].paras[0u64].text == "one\u{b}two\u{b}\u{b}three"
+}
