@@ -34,13 +34,6 @@ class Pen:
         m = (x1 + x2) / 2; k = (low - top) * .64; f = .64 * (m - x1)
         return self.path((x1, low), (m, top), (x2, low)).line(m - f, top + k, m + f, top + k)
 
-def logo(p):
-    """The app's own mark, as in assets/redline.svg: a drop with a W cut out of it."""
-    w = Pen(24).path((80, 131), (104, 205), (128, 148), (152, 205), (176, 131))
-    p.b.append('M128 7C111 46 39 106 39 163C39 212 78 249 128 249S217 212 217 163C217 106 145 46 128 7Z')
-    p.d.extend(w.d)
-    return p
-
 def thick(p, w): p.w = w; return p
 
 def ring(p, x, y, r):
@@ -61,7 +54,6 @@ def cut(p):
 
 I = {
     'launch': lambda p: p.path((56, 168), (56, 56), (168, 56)).line(112, 112, 200, 200).path((200, 128), (200, 200), (128, 200)),
-    'logo': logo,
     'down': lambda p: thick(p, 22).path((60, 98), (128, 166), (196, 98)),
     'cut': cut,
     'struck': lambda p: ring(ring(p, 82, 160, 32), 174, 160, 32).line(114, 126, 114, 194).line(142, 70, 142, 194).line(26, 138, 230, 138),

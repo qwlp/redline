@@ -88,7 +88,6 @@ add_circle_28 blue +2
 slide_layout_24 blue +2 +3
 play_28 blue +1
 play_circle_28 blue +1
-cloud_checkmark_20 green 1 2
 clipboard_paste_28 orange 0 3
 clipboard_paste_28 cream d:M4.5,5H20V9H14Q11.5,9,11.5,11.5V24.5H6Q4.5,24.5,4.5,23Z
 clipboard_paste_20 orange 0 1
@@ -107,4 +106,3 @@ edit_line_horizontal_3_20 blue 0 1 2 3 4 5
 *outdent blue
 *indent blue
 *special blue
-*logo red

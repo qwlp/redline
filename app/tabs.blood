@@ -7,8 +7,8 @@ pub const NAV_X: f32 = 10.0
 /// Where the tabs of documents are down from the top, and where the first tab of commands begins.
 pub const TAB_Y: f32 = 5.0
 pub const FIRST_TAB: f32 = 9.0
-/// Where the names start, after the app's own mark, and what the buttons at the right take.
-priv const NAMES: f32 = 96.0
+/// Where the tabs start, and what the buttons at the right take.
+priv const NAMES: f32 = 48.0
 priv const RIGHT: f32 = 48.0
 pub const NAV_SIZE: f32 = 28.0
 
@@ -30,20 +30,14 @@ pub fn State.tab_room(s: State, room: f32) -> (f32, f32) {
 }
 
 pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
-    // The name of the app.
-    let mark = s.icon("=logo")
-    for p in [(mark + 0x1000u32, rgb(0xd3122au32)), (mark, rgb(0xffffffu32))] { let _ = v.paint_text(engine.from_code(p.0) ?? "", ui.PaintText { at: ui.Rect.new(65.0, 9.5, 24.0, 22.0), color: p.1, font: ui.Font.sized(22.0, ICONS) }) }
-    s.icon_button(mut v, "navigation", s.icon("view.navigationPane"), NAV_X, 7.0, NAV_SIZE, s.panes.nav, s.nav_hint(), .Do { id: "view.navigationPane" })
-    // One mark lies behind the tab in front and glides from tab to tab.
-    if s.row.mark.w > 4.0 && s.row.order.len() > 1u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(s.row.mark.x, TAB_Y, s.row.mark.w - 3.0, TAB_H - 1.0), fill: s.raised(0.13), radius: 9.0 }) }
-    if s.shows_beside() { for q in s.row.slips { if q.no == s.beside.no && q.w > 4.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(q.x, TAB_Y, q.w - 3.0, TAB_H - 1.0), fill: s.raised(0.05), radius: 9.0 }) } } }
-    for i in 0..s.row.slips.len() {
-        let q: view Slip = s.row.slips[i]
-        // A fine line between two that lie next to each other unmarked.
-        let after: u32 = 0u32
-        for j in 0..s.row.order.len() { if s.row.order[j] == q.no && j + 1u64 < s.row.order.len() { after = s.row.order[j + 1u64] } }
-        if after != 0u32 || q.no == 0u32 { if q.no != s.no && after != s.no && !q.gone && s.row.order.len() > 1u64 && s.row.order[s.row.order.len() - 1u64] != q.no && !s.shows_beside() { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(q.x + q.w - 2.0, TAB_Y + 8.0, 1.0, 14.0), fill: s.hair() }) } }
+    // Every tab has a shape of its own; that of the one in front is raised, and glides from tab to tab.
+    for q in s.row.slips { if q.no != s.no && !q.gone && q.w > 4.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(q.x, TAB_Y, q.w - 4.0, TAB_H), fill: s.raised(if s.shows_beside() && q.no == s.beside.no { 0.1 } else { 0.045 }), radius: 7.0 }) } }
+    if s.row.mark.w > 4.0 {
+        let card = if s.dark { blend(s.skin.surface, 0xffffffu32, 0.07) } else { 0xffffffu32 }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(s.row.mark.x, TAB_Y, s.row.mark.w - 4.0, TAB_H), fill: rgb(card), radius: 7.0, border_w: 1.0, border_color: s.film(s.skin.ink, if s.dark { 0.16 } else { 0.2 }) })
     }
+    // After what is painted here, as nothing painted after a button shows.
+    s.icon_button(mut v, "navigation", s.icon("view.navigationPane"), NAV_X, 7.0, NAV_SIZE, s.panes.nav, s.nav_hint(), .Do { id: "view.navigationPane" })
     let each = s.tab_room(room).1
     let last: Option<u64> = .None
     for i in 0..s.row.slips.len() {
@@ -80,8 +74,18 @@ pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
     s.icon_button(mut v, "settings", s.icon("=settings"), room - 39.0, 6.0, 30.0, false, "Settings", .Do { id: "file.options" })
 }
 
-/// The icon of what a tab holds.
-fn State.sort_icon(s: State, no: u32) -> str { if s.is_sheet(no) { "file.newSheet" } else if s.is_slides(no) { "file.newSlides" } else { "=document" } }
+/// What kind of file it is, 20 by 20: layers of one color for a document, squares for a spreadsheet and
+/// a round one for slides, each with its first letter on a tile.
+pub fn kind_mark(mut v: ui.View<Msg>, kind: u32, x: f32, y: f32) {
+    let layers: Vec<(f32, f32, f32, f32, f32, u32)> = match kind {
+        1u32 => [(5.0f32, 1.0f32, 14.5f32, 18.0f32, 3.5f32, 0x21a05fu32), (12.0, 1.0, 7.5, 9.0, 3.0, 0x7fdba2u32), (12.0, 10.0, 7.5, 9.0, 3.0, 0x137a46u32)]
+        2u32 => [(2.5f32, 1.0f32, 17.0f32, 18.0f32, 8.5f32, 0xf0683cu32), (10.0, 1.5, 9.0, 9.0, 4.5, 0xffb08eu32), (8.0, 11.0, 10.5, 7.0, 3.5, 0xd9471fu32)]
+        _ => [(5.0f32, 1.0f32, 14.5f32, 18.0f32, 3.5f32, 0x62bff5u32), (5.0, 6.5, 14.5, 12.5, 3.5, 0x2f8ae6u32), (5.0, 12.5, 14.5, 6.5, 3.5, 0x1b5cc4u32)]
+    }
+    for l in layers { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + l.0, y + l.1, l.2, l.3), fill: rgb(l.5), radius: l.4 }) }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y + 7.0, 11.0, 11.0), fill: rgb(match kind { 1u32 => 0x0b5a33u32, 2u32 => 0xa92c10u32, _ => 0x123f96u32 }), radius: 2.5 })
+    words(mut v, match kind { 1u32 => "S", 2u32 => "P", _ => "D" }, x - 1.0, y + 7.0, 13.0, 11.0, 8.5, rgb(0xffffffu32), HEAVY, .Center)
+}
 
 /// The row's own color, lifted a little toward the text's.
 priv fn State.raised(s: State, part: f32) -> ui.Color { s.film(s.skin.ink, part) }
@@ -95,36 +99,23 @@ priv fn one_tab(s: State, mut v: ui.View<Msg>, q: Slip, each: f32) {
     let changed = !q.gone && s.editor_of(no).changed
     let mine = if s.row.haul is .Some(h) { h.no == no && h.live } else { false }
     let away = if s.row.haul is .Some(h) { mine && h.to != 0u32 } else { false }
-    let w = q.w - 3.0
+    let w = q.w - 4.0
     // What is on it is laid out for its full width and uncovered as it opens.
-    let full = each - 3.0
+    let full = each - 4.0
     let g = at(mut v, if q.gone { "gone $no" } else { "tab $no" }, q.x, TAB_Y)
     let lifted = mine && !away && !on
-    let st = v.style(ui.Style { radius: 9.0, clip_children: true, bg: if lifted { .Some(s.raised(0.13)) } else { .None }, hover_bg: if on || q.gone { .None } else { .Some(s.raised(0.07)) } })
-    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, TAB_H - 1.0) })
+    let st = v.style(ui.Style { radius: 7.0, clip_children: true, bg: if lifted { .Some(s.raised(0.13)) } else { .None }, hover_bg: if on || q.gone { .None } else { .Some(s.raised(0.07)) } })
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, TAB_H) })
     let small = full < 70.0
-    // Alone, a name needs no icon before it: the app's mark is there.
-    let alone = s.row.order.len() == 1u64
-    let left: f32 = if alone { 16.0 } else { 31.0 }
-    if small || !alone { s.glyph(mut v, s.icon(s.sort_icon(no)), if small { (full - 18.0) / 2.0 } else { 8.0 }, 6.0, 18.0, if on && !away { s.ink() } else { s.quiet() }) }
+    kind_mark(mut v, if s.is_sheet(no) { 1u32 } else if s.is_slides(no) { 2u32 } else { 0u32 }, if small { (full - 20.0) / 2.0 } else { 8.0 }, 5.5)
     let near = !q.gone && s.bar.near_x >= q.x && s.bar.near_x < q.x + w && s.bar.near_y >= TAB_Y && s.bar.near_y < TAB_Y + TAB_H
     if !small {
-        let t = shortened(mut v, q.name, 14.0, full - left - 54.0)
-        words(mut v, t, left, 0.0, full - left - 50.0, TAB_H - 1.0, 14.0, if on && !away { s.ink() } else { s.quiet() }, THIN, .Left)
-        // A cloud says whether all of it is saved, and saves it.
-        if on && !q.gone {
-            let c = at(mut v, "saved", left + wide(mut v, t, 14.0) + 7.0, 3.0)
-            let k = v.open_stack("k", ui.Box { style: s.plain_press(mut v, 4.0), ..ui.Box.fixed(24.0, 24.0) })
-            s.glyph(mut v, s.icon(if changed || s.editor_of(no).path.is_empty() { "=unsaved" } else { "=cloud" }), 2.0, 2.0, 20.0, s.quiet())
-            v.end(move k)
-            v.on_click(.Do { id: "file.save" })
-            v.describe(0u8, if changed { "Save" } else { "Saved" })
-            v.end(move c)
-        }
+        let t = shortened(mut v, q.name, 13.0, full - 35.0 - 30.0)
+        words(mut v, t, 35.0, 0.0, full - 35.0 - 28.0, TAB_H - 1.0, 13.0, if on && !away { s.ink() } else { s.quiet() }, THIN, .Left)
         // A dot tells of changes that aren't saved; the pointer turns it into the cross.
-        if changed && !near && !on { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(full - 18.5, TAB_H / 2.0 - 4.0, 7.0, 7.0), fill: s.accent(), radius: 3.5 }) } else if (near || (on && !alone)) && w >= full - 1.0 {
+        if changed && !near { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(full - 18.5, TAB_H / 2.0 - 4.0, 7.0, 7.0), fill: s.accent(), radius: 3.5 }) } else if (near || on) && w >= full - 1.0 {
             let cross = s.plain_press(mut v, 6.0)
-            let c = at(mut v, "shut", full - 26.0, 4.5)
+            let c = at(mut v, "shut", full - 26.0, 5.0)
             let k = v.open_stack("k", ui.Box { style: cross, ..ui.Box.fixed(21.0, 21.0) })
             s.glyph(mut v, s.icon("=close"), 3.5, 3.5, 14.0, s.quiet())
             v.end(move k)
