@@ -3,7 +3,7 @@
 namespace app
 
 /// Kept pictures of slides; the longest unseen go first.
-priv const SHOTS: u64 = 96u64
+priv const SHOTS: u64 = 260u64
 /// Photos the other core keeps small copies of before it starts over.
 priv const PHOTOS: u64 = 200u64
 /// Typing rests this long before a slide's picture is made again.
@@ -76,6 +76,26 @@ pub fn State.small_shot(s: State, page: u64) -> Option<ui.ImageId> {
     .None
 }
 
+/// Whether a slide of the big view shows so small that its kept picture is as good as drawing it. While
+/// the size changes larger ones do, too.
+pub fn State.tiny(s: State, n: u64) -> bool {
+    if s.kind() != 2u32 || !s.window || s.show is .Some(_) || (s.e.active != 0u32 && n == s.e.slide_here()) { return false }
+    let most = s.small_size().0 * (if s.fine < 1.6 { 1.6 } else { 1.15 })
+    let w = s.sheet(n).w
+    w <= most || (s.turn is .Some(_) && w <= most * 1.7 && s.small_shot(n) is .Some(_))
+}
+
+/// The slides in view, if they are that small.
+pub fn State.tiny_range(s: State) -> (u64, u64) {
+    if s.kind() != 2u32 || !s.window || s.show is .Some(_) { return (0u64, 0u64) }
+    let from = s.page_under(0.0 - s.above())
+    let to = from
+    while to < s.page_count() && !s.past(s.sheet(to)) { to += 1u64 }
+    while from < to && !s.tiny(from) { from += 1u64 }
+    while to > from && !s.tiny(to - 1u64) { to -= 1u64 }
+    (from, to)
+}
+
 /// A page by itself at one size, wherever the window is and however large its pages are.
 priv fn State.page_alone(mut s: State, n: u64) -> paper.Leaf {
     let was = (s.zoom, s.scroll, s.view_w, s.view_h, s.size, s.pan)
@@ -104,14 +124,24 @@ priv fn State.page_alone(mut s: State, n: u64) -> paper.Leaf {
 /// The next small slide to draw: those in view first, then those a turn of the wheel away.
 pub fn State.next_small(mut s: State, now: u64) -> Option<SmallJob> needs { std.sys.Fs } {
     // Made ahead while the pane is shut, so that they are there when it opens; none while it moves, which has to be smooth.
-    if s.kind() != 2u32 || s.show is .Some(_) || s.unfolding() || (s.nav_width() == 0.0 && now < s.prefs.busy + RESTS) || s.panes.section is .Results { return .None }
+    if s.kind() != 2u32 || s.show is .Some(_) || s.unfolding() || s.turn is .Some(_) { return .None }
+    let (c, d) = s.tiny_range()
+    if c == d && ((s.nav_width() == 0.0 && now < s.prefs.busy + RESTS) || s.panes.section is .Results) { return .None }
     let of = "${s.no} ${s.fine} ${s.night} ${s.panes.tone} ${s.page_count()} ${s.e.edits()}"
     if s.small.of != of { s.small.of = move of; s.small.sums = Map.new() }
     let (a, b) = s.reel_range()
     let pages: Vec<u64> = []
     for i in a..b { pages.push(i) }
+    for i in c..d { if i < a || i >= b { pages.push(i) } }
+    // While nothing moves, the rows above and below are made ready.
+    if d > c && !s.moving() { for k in 0..std.num.min(d - c, 60u64) { if d + k < s.page_count() { pages.push(d + k) }; if c >= k + 1u64 { pages.push(c - k - 1u64) } } }
     s.small.turn += 1u64
-    for x in mut s.small.shots { for i in a..b { if s.small.sums.lookup(i) == .Some(x.sum) || s.small.lasts.lookup(s.no.to_u64() * 1000000u64 + i) == .Some(x.sum) { x.seen = s.small.turn } } }
+    let seen: Map<u64, bool> = Map.new()
+    for i in pages {
+        if s.small.sums.lookup(i) is .Some(q) { seen.insert(q, true) }
+        if s.small.lasts.lookup(s.small_name(i)) is .Some(q) { seen.insert(q, true) }
+    }
+    for x in mut s.small.shots { if seen.lookup(x.sum) is .Some(_) { x.seen = s.small.turn } }
     if !s.moving() && s.nav_width() > 0.0 { for k in 0..(b - a) * 3u64 { if b + k < s.page_count() { pages.push(b + k) }; if a >= k + 1u64 { pages.push(a - k - 1u64) } } }
     let calm = !s.pressed && now > s.prefs.busy + RESTS
     for n in pages {

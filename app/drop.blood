@@ -226,7 +226,7 @@ priv fn one_line(s: State, mut v: ui.View<Msg>, x: Line, i: u64, across: f32, le
     if x.art.starts_with("mark:") { } else if !x.art.is_empty() { s.picture_of(mut v, x.art, 7.0, 5.5) } else if x.on { s.glyph(mut v, s.icon("=check"), 7.0, 6.0, 17.0, s.accent()) } else if left > 20.0 { s.glyph(mut v, x.icon, 7.0, 5.5, 20.0, s.ink()) }
     words(mut v, x.label, left, 0.0, across - left - 4.0, LINE_H, 13.0, if lit { s.accent() } else { s.ink() }, if lit { FIRM } else { THIN }, .Left)
     if !x.key.is_empty() { words(mut v, x.key, across - 130.0, 0.0, 122.0, LINE_H, 11.5, s.quiet(), THIN, .Right) }
-    if x.art.starts_with("mark:") { s.kind_mark(mut v, (x.art.byte(5u64) - 48u8).to_u64(), false, 7.0, 5.5) }
+    if x.art.starts_with("mark:") { s.kind_mark(mut v, (x.art.byte(5u64) - 48u8).to_u64(), 0u64, 7.0, 5.5) }
     v.end(move g)
     v.on_click(.Take { ix: i })
     v.describe(if x.on { 1u8 } else { 0u8 }, x.label)

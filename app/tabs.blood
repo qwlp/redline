@@ -75,7 +75,7 @@ pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
 }
 
 /// The sizes the icons for kinds of files are used in.
-priv const MARK_SIZES: [f32; 2] = [20.0f32, 26.0]
+priv const MARK_SIZES: [f32; 3] = [20.0f32, 26.0, 46.0]
 
 /// Those icons as pictures, each size in the window's own pixels: documents, spreadsheets, slides.
 pub fn marks_for(fine: f32) -> Vec<image.Image> {
@@ -90,14 +90,14 @@ pub fn marks_for(fine: f32) -> Vec<image.Image> {
 
 test "every kind of file has its icon in every size" {
     let all = marks_for(1.5)
-    assert all.len() == 6u64 && all[0u64].w == 30u32 && all[5u64].h == 39u32
+    assert all.len() == 9u64 && all[0u64].w == 30u32 && all[5u64].h == 39u32
 }
 
 /// The icon for a kind of file: 0 a document, 1 a spreadsheet, 2 slides. What is painted after it in the same box doesn't show.
-pub fn State.kind_mark(s: State, mut v: ui.View<Msg>, kind: u64, large: bool, x: f32, y: f32) {
-    let i = kind + (if large { 3u64 } else { 0u64 })
+pub fn State.kind_mark(s: State, mut v: ui.View<Msg>, kind: u64, size: u64, x: f32, y: f32) {
+    let i = kind + size * 3u64
     if i >= s.bar.marks.len() { return }
-    let w = MARK_SIZES[if large { 1u64 } else { 0u64 }]
+    let w = MARK_SIZES[size]
     let g = at(mut v, "mark", x, y)
     v.image("i", ui.Size { w, h: w }, s.bar.marks[i])
     v.end(move g)
@@ -139,7 +139,7 @@ priv fn one_tab(s: State, mut v: ui.View<Msg>, q: Slip, each: f32) {
             v.end(move c)
         }
     }
-    s.kind_mark(mut v, if s.is_sheet(no) { 1u64 } else if s.is_slides(no) { 2u64 } else { 0u64 }, false, if small { (full - 20.0) / 2.0 } else { 8.0 }, 5.5)
+    s.kind_mark(mut v, if s.is_sheet(no) { 1u64 } else if s.is_slides(no) { 2u64 } else { 0u64 }, 0u64, if small { (full - 20.0) / 2.0 } else { 8.0 }, 5.5)
     v.end(move b)
     if !q.gone {
         v.on_click(.TabTo { no })

@@ -60,7 +60,8 @@ priv fn State.ink_from(s: State, from: u64, shift: f32) -> paper.Ink {
             let y = t.y + step
             while y < t.y + t.h { ink.shape(paper.Shape { x: t.x, y, w: t.w, h: 1.0, fill: 0xe6ebf2u32 }); y += step }
         }
-        paint_sheet(s, mut ink, n)
+        // So small, a slide is one picture, which `paint_pages` adds.
+        if shift != 0.0 || !s.tiny(n) { paint_sheet(s, mut ink, n) }
         n += 1u64
     }
     ink
@@ -79,6 +80,8 @@ pub fn paint_pages(s: State, mut v: ui.View<Msg>, mut chosen: Option<paper.Spot>
         for q in all { ink.shape(q) }
     }
     show_ops(s, mut v, ink, ink.sheet)
+    let (a, b) = s.tiny_range()
+    for i in a..b { if s.small_shot(i) is .Some(id) { let t = s.sheet(i); show_image(s, mut v, 90000000u64 + i, t.x, t.y, t.w, t.h, id) } }
     // Pictures are nodes and paint comes before a node's children, so text over a picture needs a
     // node of its own, and so does the text in a box that stands in a line. Most pages have neither,
     // and then the text is painted right here.
