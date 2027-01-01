@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <title>A document: three waves of blue on a page</title>
+  <defs>
+    <clipPath id="all"><path d="M31 5H79A12 12 0 0 1 91 17V79A12 12 0 0 1 79 91H31A12 12 0 0 1 19 79V17A12 12 0 0 1 31 5Z"/></clipPath><linearGradient id="a" x1="0" y1="0" x2="1" y2="0.5"><stop offset="0" stop-color="#3fe0ff"/><stop offset=".5" stop-color="#5cc8ff"/><stop offset="1" stop-color="#c9b8ff"/></linearGradient><linearGradient id="b" x1="0" y1="0" x2="1" y2="0.4"><stop offset="0" stop-color="#1aa0ff"/><stop offset="1" stop-color="#7d7bff"/></linearGradient><linearGradient id="c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b4fe8"/><stop offset="1" stop-color="#0f3fd0"/></linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#3f7dff"/><stop offset="1" stop-color="#0a2a9c"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="3"/></filter>
+  </defs>
+  <g clip-path="url(#all)">
+    <path d="M0 0H96V50H0Z" fill="url(#a)"/>
+    <path d="M0 37C22 28 42 32 58 37S84 41 96 32V80H0Z" fill="#0a3bb0" opacity=".35" filter="url(#soft)"/>
+    <path d="M0 39C22 30 42 34 58 39S84 43 96 34V80H0Z" fill="url(#b)"/>
+    <path d="M0 64C22 56 42 60 58 65S84 69 96 60V96H0Z" fill="#06227c" opacity=".45" filter="url(#soft)"/>
+    <path d="M0 66C22 58 42 62 58 67S84 71 96 62V96H0Z" fill="url(#c)"/>
+    <rect x="6" y="46" width="45" height="43" rx="10" fill="#04145c" opacity=".6" filter="url(#soft)"/>
+  </g>
+  <rect x="5" y="43.5" width="44" height="44" rx="10.5" fill="url(#badge)"/>
+  <rect x="5.7" y="44.2" width="42.6" height="42.6" rx="9.8" fill="none" stroke="url(#rim)" stroke-width="1.4"/>
+  <path d="M17 54H25.5C33 54 37.5 58.7 37.5 65.5S33 77 25.5 77H17ZM23 59V72H25.2C29 72 31.2 69.6 31.2 65.5S29 59 25.2 59Z" fill="#fff" fill-rule="evenodd"/>
+</svg>

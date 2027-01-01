@@ -298,6 +298,15 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
                 break
             } } }
         }
+        if s.bar.marked != s.fine && r.window(ui.app.MAIN) is .Some(_) {
+            s.bar.marked = s.fine
+            let old = std.mem.take(mut s.bar.marks)
+            let all = marks_for(s.fine)
+            let ids: Vec<ui.ImageId> = []
+            let _ = r.with_window(ui.app.MAIN) { mut w => { for x in old { w.release_image(x) }; for p in all { ids.push(w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())) } } }
+            s.bar.marks = move ids
+            r.invalidate(ui.app.MAIN)
+        }
         if !s.page.part.is_empty() && s.page.stale { s.look_round(); r.invalidate(ui.app.MAIN) }
         if !s.finder.id.is_empty() {
             if s.finder.stale {

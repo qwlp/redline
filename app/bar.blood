@@ -22,6 +22,9 @@ pub struct Bar {
     /// Icons by command: the small one and the large one.
     pub art: Map<str, (u32, u32)>
     pub tints: Map<u32, str>
+    /// The icons for kinds of files as the window has them, and the size of its pixels they are for.
+    pub marks: Vec<ui.ImageId> = []
+    pub marked: f32 = 0.0
     /// Only the tabs show, not their commands.
     pub thin: bool = false
     /// When its button was last pressed: twice at once changes between the slim bar and the big one.

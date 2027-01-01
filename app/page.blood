@@ -45,7 +45,7 @@ priv fn State.endings(s: State) -> Vec<(str, str)> {
 }
 
 /// The picture for a file in a list.
-priv fn file_icon(path: str) -> str { if is_book(path) { "file.newSheet" } else if kind_of(path) == "pptx" { "file.newSlides" } else { "=document" } }
+priv fn file_icon(path: str) -> str { if is_book(path) { "mark:1" } else if kind_of(path) == "pptx" { "mark:2" } else { "mark:0" } }
 
 pub const KINDS: [(str, str); 8] = [("docx", "Word document"), ("odt", "OpenDocument"), ("pdf", "PDF"), ("rtf", "Rich text"), ("html", "Web page"), ("md", "Markdown"), ("txt", "Plain text"), ("tex", "LaTeX")]
 
@@ -203,10 +203,12 @@ pub fn wide_row(s: State, mut v: ui.View<Msg>, i: u64, icon: str, name: str, und
     let st = if card { s.card_style(mut v) } else { s.press_style(mut v, false, 7.0) }
     let tall: f32 = if under.is_empty() { 36.0 } else { 52.0 }
     let g = v.open_stack_at("row", i, ui.Box { h: .Fixed { pt: tall }, style: st })
-    s.glyph(mut v, s.icon(icon), 13.0, (tall - 22.0) / 2.0, 22.0, if icon == "=folder" { s.quiet() } else { s.accent() })
+    let marked = icon.starts_with("mark:")
+    if !marked { s.glyph(mut v, s.icon(icon), 13.0, (tall - 22.0) / 2.0, 22.0, if icon == "=folder" { s.quiet() } else { s.accent() }) }
     words(mut v, name, 48.0, if under.is_empty() { 0.0 } else { 6.0 }, 420.0, if under.is_empty() { tall } else { 22.0 }, 13.5, s.ink(), FIRM, .Left)
     words(mut v, under, 48.0, 27.0, 620.0, 18.0, 12.0, s.quiet(), THIN, .Left)
     if !right.is_empty() { let _ = v.paint_text(right, ui.PaintText { at: ui.Rect.new(-14.0, 0.0, 130.0, std.num.min(tall, 25.0)), pin_x: .End, pin_y: .Center, color: s.quiet(), font: ui.Font { align: .Right, ..ui.Font.sized(12.0, THIN) } }) }
+    if marked { s.kind_mark(mut v, (icon.byte(5u64) - 48u8).to_u64(), true, 11.0, (tall - 26.0) / 2.0) }
     v.end(move g)
     v.on_click(move msg)
     v.describe(0u8, if under.is_empty() { name.clone() } else { "$name. $under" })

@@ -74,17 +74,33 @@ pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
     s.icon_button(mut v, "settings", s.icon("=settings"), room - 39.0, 6.0, 30.0, false, "Settings", .Do { id: "file.options" })
 }
 
-/// What kind of file it is, 20 by 20: layers of one color for a document, squares for a spreadsheet and
-/// a round one for slides, each with its first letter on a tile.
-pub fn kind_mark(mut v: ui.View<Msg>, kind: u32, x: f32, y: f32) {
-    let layers: Vec<(f32, f32, f32, f32, f32, u32)> = match kind {
-        1u32 => [(5.0f32, 1.0f32, 14.5f32, 18.0f32, 3.5f32, 0x21a05fu32), (12.0, 1.0, 7.5, 9.0, 3.0, 0x7fdba2u32), (12.0, 10.0, 7.5, 9.0, 3.0, 0x137a46u32)]
-        2u32 => [(2.5f32, 1.0f32, 17.0f32, 18.0f32, 8.5f32, 0xf0683cu32), (10.0, 1.5, 9.0, 9.0, 4.5, 0xffb08eu32), (8.0, 11.0, 10.5, 7.0, 3.5, 0xd9471fu32)]
-        _ => [(5.0f32, 1.0f32, 14.5f32, 18.0f32, 3.5f32, 0x62bff5u32), (5.0, 6.5, 14.5, 12.5, 3.5, 0x2f8ae6u32), (5.0, 12.5, 14.5, 6.5, 3.5, 0x1b5cc4u32)]
-    }
-    for l in layers { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + l.0, y + l.1, l.2, l.3), fill: rgb(l.5), radius: l.4 }) }
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y + 7.0, 11.0, 11.0), fill: rgb(match kind { 1u32 => 0x0b5a33u32, 2u32 => 0xa92c10u32, _ => 0x123f96u32 }), radius: 2.5 })
-    words(mut v, match kind { 1u32 => "S", 2u32 => "P", _ => "D" }, x - 1.0, y + 7.0, 13.0, 11.0, 8.5, rgb(0xffffffu32), HEAVY, .Center)
+/// The sizes the icons for kinds of files are used in.
+priv const MARK_SIZES: [f32; 2] = [20.0f32, 26.0]
+
+/// Those icons as pictures, each size in the window's own pixels: documents, spreadsheets, slides.
+pub fn marks_for(fine: f32) -> Vec<image.Image> {
+    let out: Vec<image.Image> = []
+    for size in MARK_SIZES { for t in [MARK_DOCUMENT, MARK_SHEET, MARK_SLIDES] {
+        let b = std.enc.base64_decode_vec(std.bytes.of_str(t), .Standard) catch { std.Malformed { .. } => return [] }
+        let p = image.decode(b.view_of(), image.Caps.default()) catch { _ => return [] }
+        out.push(small_of(move p, std.f32.round(size * fine).to_u32()))
+    } }
+    out
+}
+
+test "every kind of file has its icon in every size" {
+    let all = marks_for(1.5)
+    assert all.len() == 6u64 && all[0u64].w == 30u32 && all[5u64].h == 39u32
+}
+
+/// The icon for a kind of file: 0 a document, 1 a spreadsheet, 2 slides. What is painted after it in the same box doesn't show.
+pub fn State.kind_mark(s: State, mut v: ui.View<Msg>, kind: u64, large: bool, x: f32, y: f32) {
+    let i = kind + (if large { 3u64 } else { 0u64 })
+    if i >= s.bar.marks.len() { return }
+    let w = MARK_SIZES[if large { 1u64 } else { 0u64 }]
+    let g = at(mut v, "mark", x, y)
+    v.image("i", ui.Size { w, h: w }, s.bar.marks[i])
+    v.end(move g)
 }
 
 /// The row's own color, lifted a little toward the text's.
@@ -107,7 +123,6 @@ priv fn one_tab(s: State, mut v: ui.View<Msg>, q: Slip, each: f32) {
     let st = v.style(ui.Style { radius: 7.0, clip_children: true, bg: if lifted { .Some(s.raised(0.13)) } else { .None }, hover_bg: if on || q.gone { .None } else { .Some(s.raised(0.07)) } })
     let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, TAB_H) })
     let small = full < 70.0
-    kind_mark(mut v, if s.is_sheet(no) { 1u32 } else if s.is_slides(no) { 2u32 } else { 0u32 }, if small { (full - 20.0) / 2.0 } else { 8.0 }, 5.5)
     let near = !q.gone && s.bar.near_x >= q.x && s.bar.near_x < q.x + w && s.bar.near_y >= TAB_Y && s.bar.near_y < TAB_Y + TAB_H
     if !small {
         let t = shortened(mut v, q.name, 13.0, full - 35.0 - 30.0)
@@ -124,6 +139,7 @@ priv fn one_tab(s: State, mut v: ui.View<Msg>, q: Slip, each: f32) {
             v.end(move c)
         }
     }
+    s.kind_mark(mut v, if s.is_sheet(no) { 1u64 } else if s.is_slides(no) { 2u64 } else { 0u64 }, false, if small { (full - 20.0) / 2.0 } else { 8.0 }, 5.5)
     v.end(move b)
     if !q.gone {
         v.on_click(.TabTo { no })

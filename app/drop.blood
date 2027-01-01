@@ -58,7 +58,7 @@ priv fn State.group_open(s: State) -> Option<(u32, str)> {
 
 pub fn State.lines(s: State) -> Vec<Line> {
     let out: Vec<Line> = []
-    if s.bar.drop == "new" { for x in [("file.new", "Document", "=document"), ("file.newSheet", "Spreadsheet", "file.newSheet"), ("file.newSlides", "Presentation", "file.newSlides")] { out.push(Line { label: x.1.clone(), id: x.0.clone(), icon: s.icon(x.2) }) }; return out }
+    if s.bar.drop == "new" { for x in [("file.new", "Document", "mark:0"), ("file.newSheet", "Spreadsheet", "mark:1"), ("file.newSlides", "Presentation", "mark:2")] { out.push(Line { label: x.1.clone(), id: x.0.clone(), art: x.2.clone() }) }; return out }
     if s.bar.drop == "mode" {
         let now = s.way().0
         for x in [("Editing", "Change anything"), ("Reviewing", "Suggest changes"), ("Viewing", "Only read")] { out.push(Line { label: x.0.clone(), key: x.1.clone(), id: "mode", on: x.0 == now }) }
@@ -223,9 +223,10 @@ priv fn one_line(s: State, mut v: ui.View<Msg>, x: Line, i: u64, across: f32, le
     // What has a picture shows that it is chosen by its color, the rest by a tick.
     let lit = x.on && !x.art.is_empty()
     if lit { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, across, LINE_H), fill: s.tint(), radius: 8.0 }) }
-    if !x.art.is_empty() { s.picture_of(mut v, x.art, 7.0, 5.5) } else if x.on { s.glyph(mut v, s.icon("=check"), 7.0, 6.0, 17.0, s.accent()) } else if left > 20.0 { s.glyph(mut v, x.icon, 7.0, 5.5, 20.0, s.ink()) }
+    if x.art.starts_with("mark:") { } else if !x.art.is_empty() { s.picture_of(mut v, x.art, 7.0, 5.5) } else if x.on { s.glyph(mut v, s.icon("=check"), 7.0, 6.0, 17.0, s.accent()) } else if left > 20.0 { s.glyph(mut v, x.icon, 7.0, 5.5, 20.0, s.ink()) }
     words(mut v, x.label, left, 0.0, across - left - 4.0, LINE_H, 13.0, if lit { s.accent() } else { s.ink() }, if lit { FIRM } else { THIN }, .Left)
     if !x.key.is_empty() { words(mut v, x.key, across - 130.0, 0.0, 122.0, LINE_H, 11.5, s.quiet(), THIN, .Right) }
+    if x.art.starts_with("mark:") { s.kind_mark(mut v, (x.art.byte(5u64) - 48u8).to_u64(), false, 7.0, 5.5) }
     v.end(move g)
     v.on_click(.Take { ix: i })
     v.describe(if x.on { 1u8 } else { 0u8 }, x.label)
