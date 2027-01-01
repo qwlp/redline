@@ -1,6 +1,60 @@
 /// Files opened while a window is already there go to it. Each window has a box of its own, a folder
-/// for the names of files, and a socket that is knocked on to have it look there.
+/// for the names of files, and a socket that is knocked on to have it look there. Files dragged onto a
+/// window come in here too.
 namespace app
+
+extern service Drops {
+    /// Files dropped on the window, a link on each line. They are taken only if all fit; says how long the list is.
+    fn take(mut out: [u8]) -> u64 = "redline_dropped"
+}
+
+/// The names of files dropped on the window, and whether there was something else.
+pub fn take_drops() -> (Vec<str>, bool) needs { Drops } {
+    let small = std.Vec.zeroed_u8(1u64)
+    let n = Drops.take(mut small.view_of_mut())
+    if n < 2u64 { return ([], false) }
+    let buf = std.Vec.zeroed_u8(n)
+    let _ = Drops.take(mut buf.view_of_mut())
+    linked_files(buf.to_str() catch { std.Malformed { .. } => "" })
+}
+
+priv fn hex_digit(b: u8) -> Option<u8> {
+    if b >= 48u8 && b <= 57u8 { return .Some(b - 48u8) }
+    if b >= 97u8 && b <= 102u8 { return .Some(b - 87u8) }
+    if b >= 65u8 && b <= 70u8 { return .Some(b - 55u8) }
+    .None
+}
+
+/// The names of files in a list of links, one on each line, and whether any led elsewhere.
+pub fn linked_files(list: str) -> (Vec<str>, bool) {
+    let out: Vec<str> = []
+    let other = false
+    for l in list.split("\n") {
+        let line = l.trim().clone()
+        if line.is_empty() || line.starts_with("#") { continue }
+        if !line.starts_with("file:/") { other = true; continue }
+        let rest = line[5u64..line.len()].clone()
+        // A computer may be named before the file.
+        if rest.starts_with("//") {
+            let past = rest[2u64..rest.len()].clone()
+            let at = (try past.find("/")).ok() ?? { other = true; continue }
+            rest = past[at..past.len()].clone()
+        }
+        let bytes: Vec<u8> = []
+        let i = 0u64
+        while i < rest.len() {
+            let b = rest.byte(i)
+            if b == 37u8 && i + 2u64 < rest.len() {
+                if hex_digit(rest.byte(i + 1u64)) is .Some(x) { if hex_digit(rest.byte(i + 2u64)) is .Some(y) { bytes.push(x * 16u8 + y); i += 3u64; continue } }
+            }
+            bytes.push(b)
+            i += 1u64
+        }
+        let name = bytes.to_str() catch { std.Malformed { .. } => { other = true; continue } }
+        if !out.contains(name) { out.push(name.clone()) }
+    }
+    (out, other)
+}
 
 priv fn box_of(who: str) -> str needs { std.sys.Env } { state_dir("open/$who") }
 

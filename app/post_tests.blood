@@ -1,0 +1,10 @@
+namespace app
+
+test "files dropped on the window are named by links" {
+    let (all, other) = linked_files("# from a file manager\r\nfile:///home/me/My%20notes%2C%20100%25.docx\r\nfile://desk/tmp/%E1%9E%80.xlsx\r\nfile:/tmp/a%zz.pptx\r\nfile:///home/me/My%20notes%2C%20100%25.docx\r\n")
+    assert !other
+    assert all == ["/home/me/My notes, 100%.docx", "/tmp/ក.xlsx", "/tmp/a%zz.pptx"]
+    let (none, link) = linked_files("https://example.com/a.docx\n")
+    assert none.is_empty() && link
+    assert linked_files("").0.is_empty()
+}

@@ -218,6 +218,9 @@ void     ui_gpu_settle(void);
 // The two colours (0xRRGGBB) a window shows until its first frame: 'top' for the first 'height'
 // points, 'rest' below.
 void     ui_linux_backdrop(uint32_t top, uint32_t rest, uint32_t height);
+// Files dropped on a window since last asked, as a text/uri-list. Without room for it all nothing is
+// taken; returns the length either way, zero when nothing was dropped.
+uint64_t ui_linux_take_dropped(uint8_t *out, uint64_t cap);
 UiGpu   *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale);
 // The most pixels a side this GPU makes an image or a window; UI_MAX_IMAGE_DIM before there is one.
 uint32_t ui_gpu_max_dim(const UiGpu *g);

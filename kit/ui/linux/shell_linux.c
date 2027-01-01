@@ -492,6 +492,38 @@ UI_LINUX_INTERNAL void ui_linux_request_repaint(LinuxShell *s) {
     if (wake) signal_wake(s);
 }
 
+static pthread_mutex_t g_drop_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t        *g_drop;
+static size_t          g_drop_len;
+
+// Keeps a dropped list until it is asked for, and has the window look.
+UI_LINUX_INTERNAL void ui_linux_dropped(LinuxShell *s, const uint8_t *list, size_t len) {
+    if (!list || len == 0u) return;
+    pthread_mutex_lock(&g_drop_mu);
+    uint8_t *all = len < SIZE_MAX - g_drop_len - 1u ? realloc(g_drop, g_drop_len + len + 1u) : NULL;
+    if (all) {
+        memcpy(all + g_drop_len, list, len);
+        all[g_drop_len + len] = '\n';
+        g_drop = all;
+        g_drop_len += len + 1u;
+    }
+    pthread_mutex_unlock(&g_drop_mu);
+    if (all) ui_linux_request_repaint(s);
+}
+
+uint64_t ui_linux_take_dropped(uint8_t *out, uint64_t cap) {
+    pthread_mutex_lock(&g_drop_mu);
+    uint64_t len = g_drop_len;
+    if (out && len > 0uLL && len <= cap) {
+        memcpy(out, g_drop, g_drop_len);
+        free(g_drop);
+        g_drop = NULL;
+        g_drop_len = 0u;
+    }
+    pthread_mutex_unlock(&g_drop_mu);
+    return len;
+}
+
 UI_LINUX_INTERNAL void ui_linux_wayland_gpu_dims(LinuxShell *s, float es, uint32_t *gw_out, uint32_t *gh_out, float *es_out) {
     wayland_gpu_dims(s, es, gw_out, gh_out, es_out);
 }
@@ -2742,6 +2774,7 @@ uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *fea
     (void)host; (void)face; (void)features; (void)features_len; return 0uLL;
 }
 void blood_ui_wait(uint64_t wait_ms) { (void)wait_ms; }
+uint64_t ui_linux_take_dropped(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0uLL; }
 uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
     (void)host; (void)out; (void)cap;
     errno = ENOSYS;

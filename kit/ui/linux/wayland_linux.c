@@ -68,6 +68,7 @@ uint64_t blood_linux_layer_active(uint64_t handle) {
 #define WL_CLIP_MAX                   (4u * 1024u * 1024u)
 #define WL_CLIP_TIMEOUT_NS            100000000uLL
 #define WL_CLIP_HARD_TIMEOUT_NS       500000000uLL
+#define WL_DROP_TIMEOUT_NS            1500000000uLL
 #define WL_CLIP_WRITE_TIMEOUT_NS      500000000uLL
 #define WL_CLIP_WRITE_HARD_TIMEOUT_NS 2000000000uLL
 #define WL_CLIP_POLL_SLICE_MS         50uLL
@@ -79,6 +80,7 @@ typedef struct WlClipOffer {
     struct wl_data_offer *offer;
     char                  mime[WL_CLIP_MIME_CAP];
     int                   rank;
+    bool                  files;
 } WlClipOffer;
 
 typedef struct WlClipState {
@@ -91,6 +93,8 @@ typedef struct WlClipState {
     char                           sel_mime[WL_CLIP_MIME_CAP];
     int                            sel_rank;
     struct wl_data_offer          *dnd_offer;
+    bool                           dnd_files;
+    uint32_t                       dnd_action;
     WlClipOffer                    pending_offers[WL_CLIP_PENDING_CAP];
     uint32_t                       last_serial;
     bool                           has_serial;
@@ -214,6 +218,7 @@ static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *m
     if (!cs || !offer || !mime) return;
     for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
         if (cs->pending_offers[i].offer == offer) {
+            if (strcmp(mime, UI_DROP_MIME) == 0) cs->pending_offers[i].files = true;
             wl_clip_record_mime(cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime);
             return;
         }
@@ -223,7 +228,10 @@ static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *m
     }
 }
 static void wl_clip_offer_src_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
-static void wl_clip_offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
+static void wl_clip_offer_action(void *d, struct wl_data_offer *o, uint32_t a) {
+    WlClipState *cs = (WlClipState *)d;
+    if (cs && cs->dnd_offer == o) cs->dnd_action = a;
+}
 static const struct wl_data_offer_listener wl_clip_offer_l = {
     .offer = wl_clip_offer_ev,
     .source_actions = wl_clip_offer_src_actions,
@@ -267,9 +275,18 @@ static void wl_clip_dd_enter(void *d, struct wl_data_device *dev, uint32_t ser, 
     if (!cs) { if (id) wl_data_offer_destroy(id); return; }
     if (cs->dnd_offer && cs->dnd_offer != id) wl_data_offer_destroy(cs->dnd_offer);
     cs->dnd_offer = id;
+    cs->dnd_files = false;
+    cs->dnd_action = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
     if (id) {
+        for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
+            if (cs->pending_offers[i].offer == id) cs->dnd_files = cs->pending_offers[i].files;
+        }
         (void)wl_clip_take_pending(cs, id, NULL, NULL);
-        wl_data_offer_accept(id, ser, NULL);
+        // Files are only ever read where they are, never moved.
+        wl_data_offer_accept(id, ser, cs->dnd_files ? UI_DROP_MIME : NULL);
+        if (cs->dnd_files && cs->mgr_ver >= 3u) {
+            wl_data_offer_set_actions(id, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+        }
     }
 }
 
@@ -284,7 +301,7 @@ static void wl_clip_dd_leave(void *d, struct wl_data_device *dev) {
 static void wl_clip_dd_motion(void *d, struct wl_data_device *dev, uint32_t tm, wl_fixed_t x, wl_fixed_t y) {
     (void)d; (void)dev; (void)tm; (void)x; (void)y;
 }
-static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
+static void wl_clip_dd_drop(void *d, struct wl_data_device *dev);
 
 static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
     (void)dev;
@@ -393,15 +410,16 @@ static void wl_clip_write_fd(int fd, const uint8_t *data, size_t nbytes) {
     }
 }
 
-static uint8_t *wl_clip_read_fd(int fd, size_t *out_len) {
+// Gives up after `wait_ns` without a byte, and after five times that in all.
+static uint8_t *wl_clip_read_fd(int fd, uint64_t wait_ns, size_t *out_len) {
     if (out_len) *out_len = 0u;
     if (fd < 0 || !out_len) return NULL;
     uint8_t *tmp = NULL;
     size_t got_len = 0u, got_cap = 0u;
     bool eof = false, failed = false;
     uint64_t start_ns = mono_ns();
-    uint64_t deadline = wl_clip_add_ns(start_ns, WL_CLIP_TIMEOUT_NS);
-    uint64_t hard_end = wl_clip_add_ns(start_ns, WL_CLIP_HARD_TIMEOUT_NS);
+    uint64_t deadline = wl_clip_add_ns(start_ns, wait_ns);
+    uint64_t hard_end = wl_clip_add_ns(start_ns, wait_ns * 5uLL);
     while (!eof && !failed) {
         short revents = 0;
         if (wl_clip_poll_fd(fd, POLLIN, deadline, &revents) <= 0) break;
@@ -441,7 +459,7 @@ static uint8_t *wl_clip_read_fd(int fd, size_t *out_len) {
                 break;
             }
             if (grew) {
-                uint64_t ext = wl_clip_add_ns(mono_ns(), WL_CLIP_TIMEOUT_NS);
+                uint64_t ext = wl_clip_add_ns(mono_ns(), wait_ns);
                 deadline = ext < hard_end ? ext : hard_end;
             }
         }
@@ -476,6 +494,36 @@ static bool wl_clip_flush_receive(LinuxShell *s, int read_fd) {
         }
     }
     return true;
+}
+
+static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) {
+    (void)dev;
+    WlClipState *cs = (WlClipState *)d;
+    if (!cs || !cs->dnd_offer) return;
+    struct wl_data_offer *offer = cs->dnd_offer;
+    LinuxShell *s = (LinuxShell *)cs->owner;
+    cs->dnd_offer = NULL;
+    int fds[2];
+    if (cs->dnd_files && pipe(fds) == 0) {
+        for (int i = 0; i < 2; i++) {
+            int fdfl = fcntl(fds[i], F_GETFD, 0);
+            if (fdfl >= 0) (void)fcntl(fds[i], F_SETFD, fdfl | FD_CLOEXEC);
+        }
+        int fl = fcntl(fds[0], F_GETFL, 0);
+        if (fl >= 0) (void)fcntl(fds[0], F_SETFL, fl | O_NONBLOCK);
+        wl_data_offer_receive(offer, UI_DROP_MIME, fds[1]);
+        close(fds[1]);
+        if (wl_clip_flush_receive(s, fds[0])) {
+            size_t len = 0u;
+            uint8_t *list = wl_clip_read_fd(fds[0], WL_DROP_TIMEOUT_NS, &len);
+            close(fds[0]);
+            ui_linux_dropped(s, list, len);
+            free(list);
+            // Finishing a drop that came to no action is a fatal error.
+            if (cs->mgr_ver >= 3u && cs->dnd_action != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE) wl_data_offer_finish(offer);
+        }
+    }
+    wl_data_offer_destroy(offer);
 }
 
 static void wl_clip_ds_target(void *d, struct wl_data_source *src, const char *mime) { (void)d; (void)src; (void)mime; }
@@ -1063,7 +1111,7 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
     } else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
         WlClipState *cs = wl_clip_find(s);
         if (cs && !cs->mgr) {
-            uint32_t bind_ver = ver < 2u ? ver : 2u;
+            uint32_t bind_ver = ver < 3u ? ver : 3u;
             cs->mgr = wl_registry_bind(reg, name, &wl_data_device_manager_interface, bind_ver);
             if (cs->mgr) {
                 cs->mgr_ver = bind_ver;
@@ -1664,7 +1712,7 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, u
     close(fds[1]);
     if (!wl_clip_flush_receive(s, fds[0])) return 0uLL;
     size_t got_len = 0u;
-    uint8_t *tmp = wl_clip_read_fd(fds[0], &got_len);
+    uint8_t *tmp = wl_clip_read_fd(fds[0], WL_CLIP_TIMEOUT_NS, &got_len);
     close(fds[0]);
     if (!tmp || got_len == 0u) {
         free(tmp);

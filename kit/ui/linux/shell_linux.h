@@ -60,6 +60,9 @@
 #  define UI_LINUX_INTERNAL
 #endif
 
+// How a list of files is dragged from one program to another.
+#define UI_DROP_MIME "text/uri-list"
+
 #define INBOX_CAP   256u
 #define BENCH_MAX   512u
 #define MAX_OUTPUTS 8u
@@ -295,6 +298,7 @@ UI_LINUX_INTERNAL bool     ui_linux_push_locked(LinuxShell *s, HostEvent ev);
 #endif
 UI_LINUX_INTERNAL void     ui_linux_push(LinuxShell *s, HostEvent ev);
 UI_LINUX_INTERNAL void     ui_linux_request_repaint(LinuxShell *s);
+UI_LINUX_INTERNAL void     ui_linux_dropped(LinuxShell *s, const uint8_t *list, size_t len);
 UI_LINUX_INTERNAL int      ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pollfd *display, int timeout);
 UI_LINUX_INTERNAL void     drain_wake(LinuxShell *s);
 UI_LINUX_INTERNAL void     set_focus(LinuxShell *s, bool on);
