@@ -114,8 +114,8 @@ pub fn State.lines(s: State) -> Vec<Line> {
 
 /// Where the open list's button is, from the left edge of the window.
 priv fn State.drop_from(s: State, mut v: ui.View<Msg>, room: f32) -> (f32, f32) {
-    if s.bar.drop == "new" { return (s.row.end.x + 3.0, TOP - 8.0) }
-    if s.bar.drop == "mode" { let used = s.row_end(mut v); for c in s.corners(mut v, room, used) { if c.id == "mode" { return (c.x, TOP + 32.0) } } }
+    if s.bar.drop == "new" { return (s.row.end.x + 3.0, TOP - 7.0) }
+    if s.bar.drop == "mode" { let used = s.row_end(mut v); for c in s.corners(mut v, room, used) { if c.id == "mode" { return (c.x, TOP + 28.0) } } }
     if s.bar.thin { return (16.0, TOP + TABS) }
     for p in s.parts(mut v, bar_room(room)) {
         if s.bar.drop == p.key() && s.tall() { return (p.x + INSET + 1.0, TOP + TABS + INTO + DEEP + 20.0) }

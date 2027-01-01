@@ -2,8 +2,8 @@
 /// groups of large and small buttons.
 namespace app
 
-pub const TOP: f32 = 52.0
-pub const TABS: f32 = 40.0
+pub const TOP: f32 = 42.0
+pub const TABS: f32 = 33.0
 /// From the window's edge to the card the commands stand on, and to the first of them.
 pub const CARD_X: f32 = 7.0
 pub const INSET: f32 = 16.0
@@ -228,12 +228,12 @@ pub fn State.parts(s: State, mut v: ui.View<Msg>, room: f32) -> Vec<Part> {
 }
 
 /// How tall the card of commands is.
-fn State.card_high(s: State) -> f32 { if s.tall() { 109.0 } else { 38.0 } }
+fn State.card_high(s: State) -> f32 { if s.tall() { 96.0 } else { 38.0 } }
 
 /// How much of a window so wide the commands have.
 pub fn bar_room(room: f32) -> f32 { room - INSET * 2.0 - FOLD }
 
-pub const BAR: f32 = 137.0
+pub const BAR: f32 = 120.0
 pub fn State.bar_height(s: State) -> f32 { if s.bar.thin { TOP + TABS } else { TOP + TABS + s.card_high() + 7.0 } }
 
 pub const GAPS: f32 = 17.0
@@ -415,7 +415,7 @@ priv fn tab_row(s: State, mut v: ui.View<Msg>) {
     for t in s.tabs() { let w = s.tab_wide(mut v, t); if t == s.tab { from = k + TAB_PAD; across = w - TAB_PAD * 2.0 }; k += w }
     let ux = v.spring("line x", from, motion.SNAP)
     let uw = v.spring("line w", across, motion.SNAP)
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ux, 31.0, uw, 2.4), fill: s.accent(), radius: 1.2 })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ux, 27.0, uw, 2.4), fill: s.accent(), radius: 1.2 })
     // File opens a page of its own.
     let all = s.tabs()
     all.insert(0u64, "File") catch { _ => {} }
@@ -424,7 +424,7 @@ priv fn tab_row(s: State, mut v: ui.View<Msg>) {
         let own = !file && !USUAL.contains(" $t ")
         let w = s.tab_wide(mut v, t)
         let st = v.style(ui.Style { radius: 4.0, hover_bg: if on { .None } else { .Some(s.over()) }, pressed_bg: .Some(s.press()) })
-        let g = at(mut v, t, x, 5.0)
+        let g = at(mut v, t, x, 2.0)
         let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 26.0) })
         words(mut v, t, 0.0, 0.0, w, 26.0, TAB_TEXT, if own { s.accent() } else if on { s.ink() } else { s.film(s.skin.ink, 0.86) }, if on { STRONG } else { THIN }, .Center)
         v.end(move b)

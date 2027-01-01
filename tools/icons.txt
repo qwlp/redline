@@ -777,7 +777,6 @@ slide.transition filmstrip!
 slide.notes note_edit!
 slide.show play!
 slide.showHere play_circle!
-=menu grid_dots
 =cloud cloud_checkmark
 =unsaved cloud_arrow_up
 =catchup catch_up
@@ -785,6 +784,5 @@ slide.showHere play_circle!
 =mode.review comment_edit
 =mode.view eye
 =settings settings
-=person person
 =launch *launch
 =logo *logo

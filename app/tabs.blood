@@ -5,22 +5,21 @@ namespace app
 priv const TAB_H: f32 = 31.0
 pub const NAV_X: f32 = 10.0
 /// Where the tabs of documents are down from the top, and where the first tab of commands begins.
-pub const TAB_Y: f32 = 11.0
+pub const TAB_Y: f32 = 5.0
 pub const FIRST_TAB: f32 = 9.0
 /// Where the names start, after the app's own mark, and what the buttons at the right take.
 priv const NAMES: f32 = 96.0
-priv const RIGHT: f32 = 100.0
+priv const RIGHT: f32 = 48.0
 pub const NAV_SIZE: f32 = 28.0
 
 pub fn State.nav_hint(s: State) -> str { if s.panes.nav { "Hide navigation pane" } else { "Show navigation pane" } }
 
-/// Where the search field is and how wide: in the middle while the tabs leave it room, else beside them, and at last only its icon.
+/// Where the search field is and how wide: at the right beside the settings, shorter when the tabs need the room, and at last only its icon.
 priv fn State.find_room(s: State, room: f32) -> (f32, f32) {
-    let w = std.num.clamp(room * 0.29, 200.0, 520.0)
+    let w = std.num.clamp(room * 0.26, 200.0, 420.0)
     let after = NAMES + std.num.max(s.row.order.len().to_f32(), 1.0) * 150.0 + 44.0
-    let x = std.num.max((room - w) / 2.0, after)
-    let w = std.num.min(w, room - RIGHT - 12.0 - x)
-    if w < 130.0 { (room - RIGHT - 12.0 - 35.0, 35.0) } else { (std.f32.round(x), std.f32.round(w)) }
+    let w = std.f32.round(std.num.min(w, room - RIGHT - after))
+    if w < 130.0 { (room - RIGHT - 32.0, 32.0) } else { (room - RIGHT - w, w) }
 }
 
 /// Where the row starts and how wide each tab is.
@@ -33,8 +32,8 @@ pub fn State.tab_room(s: State, room: f32) -> (f32, f32) {
 pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
     // The name of the app.
     let mark = s.icon("=logo")
-    for p in [(mark + 0x1000u32, rgb(0xd3122au32)), (mark, rgb(0xffffffu32))] { let _ = v.paint_text(engine.from_code(p.0) ?? "", ui.PaintText { at: ui.Rect.new(65.0, 15.0, 24.0, 22.0), color: p.1, font: ui.Font.sized(22.0, ICONS) }) }
-    s.icon_button(mut v, "navigation", s.icon("=menu"), NAV_X, 12.0, NAV_SIZE, s.panes.nav, s.nav_hint(), .Do { id: "view.navigationPane" })
+    for p in [(mark + 0x1000u32, rgb(0xd3122au32)), (mark, rgb(0xffffffu32))] { let _ = v.paint_text(engine.from_code(p.0) ?? "", ui.PaintText { at: ui.Rect.new(65.0, 9.5, 24.0, 22.0), color: p.1, font: ui.Font.sized(22.0, ICONS) }) }
+    s.icon_button(mut v, "navigation", s.icon("view.navigationPane"), NAV_X, 7.0, NAV_SIZE, s.panes.nav, s.nav_hint(), .Do { id: "view.navigationPane" })
     // One mark lies behind the tab in front and glides from tab to tab.
     if s.row.mark.w > 4.0 && s.row.order.len() > 1u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(s.row.mark.x, TAB_Y, s.row.mark.w - 3.0, TAB_H - 1.0), fill: s.raised(0.13), radius: 9.0 }) }
     if s.shows_beside() { for q in s.row.slips { if q.no == s.beside.no && q.w > 4.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(q.x, TAB_Y, q.w - 3.0, TAB_H - 1.0), fill: s.raised(0.05), radius: 9.0 }) } } }
@@ -65,42 +64,20 @@ pub fn title_row(s: State, mut v: ui.View<Msg>, room: f32) {
     v.end(move g)
     let (px, pill) = s.find_room(room)
     let look = v.style(ui.Style { radius: 4.0, bg: .Some(s.surface()), border_w: 1.0, border: .Some(s.film(s.skin.ink, 0.13)), shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.1, hover_bg: .Some(rgb(s.skin.over)), pressed_bg: .Some(rgb(s.skin.press)) })
-    let g = at(mut v, "find", px, 8.5)
-    let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(pill, 35.0) })
-    s.glyph(mut v, s.icon("tools.search"), if pill > 100.0 { 17.0 } else { 8.0 }, 8.0, 19.0, s.quiet())
+    let g = at(mut v, "find", px, 6.0)
+    let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(pill, 30.0) })
+    s.glyph(mut v, s.icon("tools.search"), if pill > 100.0 { 13.0 } else { 6.5 }, 5.5, 19.0, s.quiet())
     if pill > 100.0 {
         let key = s.key_of("tools.search")
         let long = "Search for tools, help, and more ($key)"
         let say = if wide(mut v, long, 14.0) < pill - 62.0 { move long } else { "Search ($key)" }
-        words(mut v, say, 48.0, 0.0, pill - 56.0, 35.0, 14.0, s.quiet(), THIN, .Left)
+        words(mut v, say, 42.0, 0.0, pill - 50.0, 30.0, 13.5, s.quiet(), THIN, .Left)
     }
     v.end(move b)
     v.on_click(.Do { id: "tools.search" })
     v.describe(0u8, "Search commands (${s.key_of("tools.search")})")
     v.end(move g)
-    s.icon_button(mut v, "settings", s.icon("=settings"), room - 93.0, 11.0, 30.0, false, "Settings", .Do { id: "file.options" })
-    // Whose window it is.
-    let ring = v.style(ui.Style { radius: 17.5, border_w: 1.0, border: .Some(s.ink()), hover_bg: .Some(s.over()), pressed_bg: .Some(s.press()) })
-    let g = at(mut v, "me", room - 44.0, 8.5)
-    let b = v.open_stack("b", ui.Box { style: ring, ..ui.Box.fixed(35.0, 35.0) })
-    let me = initials(s.e.author)
-    if me.is_empty() { s.glyph(mut v, s.icon("=person"), 7.5, 7.5, 20.0, s.ink()) } else { words(mut v, me, 0.0, 0.0, 35.0, 35.0, 12.5, s.ink(), THIN, .Center) }
-    v.end(move b)
-    v.on_click(.Do { id: "file.options" })
-    v.describe(0u8, "Your name and settings")
-    v.end(move g)
-}
-
-/// The first letters of a name's first and last word.
-fn initials(name: str) -> str {
-    if name == "Author" { return "" }
-    let out: Vec<str> = []
-    for w in name.trim().split(" ") { if !w.is_empty() { out.push(w[0u64..std.text.decode_char(w, 0u64).len].upper()) } }
-    if out.len() > 1u64 { "${out[0u64]}${out[out.len() - 1u64]}" } else if out.len() == 1u64 { out[0u64].clone() } else { "" }
-}
-
-test "a name's initials are those of its first and last word" {
-    assert initials("Ada King Lovelace") == "AL" && initials("élan") == "É" && initials("Author") == "" && initials(" ") == ""
+    s.icon_button(mut v, "settings", s.icon("=settings"), room - 39.0, 6.0, 30.0, false, "Settings", .Do { id: "file.options" })
 }
 
 /// The icon of what a tab holds.
@@ -228,11 +205,11 @@ pub fn State.row_end(s: State, mut v: ui.View<Msg>) -> f32 {
 pub fn corner_row(s: State, mut v: ui.View<Msg>, room: f32) {
     let used = s.row_end(mut v)
     for c in s.corners(mut v, room, used) {
-        if c.id == "=fold" { s.icon_button(mut v, c.id, s.icon(c.icon), c.x, 4.0, 28.0, false, c.say, Msg.Thin); continue }
+        if c.id == "=fold" { s.icon_button(mut v, c.id, s.icon(c.icon), c.x, 1.5, 28.0, false, c.say, Msg.Thin); continue }
         let filled = c.id == "file.share"
         let ink = if filled { rgb(s.skin.on_fill) } else { s.ink() }
         let st = if c.on { s.ribbon_style(mut v, true) } else { s.rimmed(mut v, filled) }
-        let g = at(mut v, c.id, c.x, 4.8)
+        let g = at(mut v, c.id, c.x, 2.0)
         let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(c.w, 26.4) })
         s.glyph(mut v, s.icon(c.icon), if c.text.is_empty() { 7.0 } else { 9.0 }, 4.0, 18.0, ink)
         if !c.text.is_empty() { words(mut v, c.text, 31.0, 0.0, c.w - 32.0, 26.4, 13.0, ink, THIN, .Left) }

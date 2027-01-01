@@ -2,12 +2,12 @@
 namespace app
 
 /// Height of a group's buttons, above its name.
-pub const DEEP: f32 = 81.0
-priv const THIRD: f32 = 28.0
+pub const DEEP: f32 = 71.0
+priv const THIRD: f32 = 24.0
 /// How much of the bar lies between two paragraph styles, and the box around them.
 pub const TALL_TILE: f32 = 139.0
-pub const TILE_TOP: f32 = 7.0
-pub const TILE_H: f32 = 67.0
+pub const TILE_TOP: f32 = 4.0
+pub const TILE_H: f32 = 61.0
 pub const TILE_ARROW: f32 = 27.0
 
 /// Home's groups as two rows of icons; `|` leaves a small gap.
@@ -70,7 +70,7 @@ fn State.fit_tall(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
                 let i = s.find_command(id) ?? continue
                 let field = id == "format.font" || id == "format.size"
                 let w = s.tall_wide(i, level > 0u32)
-                p.tools.push(Knob { ix: i, look: if field { .Box } else { .Bare }, x, y: 10.0 + line * 31.0, w, h: 26.0 })
+                p.tools.push(Knob { ix: i, look: if field { .Box } else { .Bare }, x, y: 6.0 + line * 29.0, w, h: 26.0 })
                 x += w + (if id == "format.font" { -1.0 } else { 2.0 })
             }
             p.w = std.num.max(p.w, x - 2.0)
@@ -86,7 +86,7 @@ fn State.fit_tall(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
         let drops = s.drops(t.0)
         if name == "Clipboard" && !t.1 {
             // Everyone knows these three.
-            p.tools.push(Knob { ix: t.0, look: .Bare, x, y: y * THIRD, w: 28.0, h: 26.0 })
+            p.tools.push(Knob { ix: t.0, look: .Bare, x, y: y * THIRD, w: 28.0, h: 23.0 })
             col = std.num.max(col, 28.0)
             y += 1.0
             if y >= 3.0 { x += col + 2.0; y = 0.0; col = 0.0 }
@@ -98,7 +98,7 @@ fn State.fit_tall(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
             x += w + 2.0
         } else {
             let w = wide(mut v, label, 12.0) + (if drops { 51.0 } else { 38.0 })
-            p.tools.push(Knob { ix: t.0, look: .Line, x, y: y * THIRD, w, h: 26.0 })
+            p.tools.push(Knob { ix: t.0, look: .Line, x, y: y * THIRD, w, h: 23.0 })
             col = std.num.max(col, w)
             y += 1.0
             if y >= 3.0 { x += col + 2.0; y = 0.0; col = 0.0 }
@@ -149,14 +149,14 @@ fn tall_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: doc.Pa
 /// What is on a large button: its icon with the name below.
 fn tall_face(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, ink: ui.Color, drops: bool) {
     let x: view engine.Command = s.commands[t.ix]
-    s.glyph(mut v, s.icon_large(x.id), (t.w - 26.0) / 2.0, 7.0, 26.0, ink)
+    s.glyph(mut v, s.icon_large(x.id), (t.w - 26.0) / 2.0, 4.0, 26.0, ink)
     // A folded group has its name below it already.
-    if t.look is .Whole { s.glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 48.0, 12.0, s.quiet()); return }
+    if t.look is .Whole { s.glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 42.0, 12.0, s.quiet()); return }
     let (a, d) = halves(short(x.id, x.label))
-    words(mut v, a, 0.0, 45.0, t.w, 17.0, 12.5, ink, THIN, .Center)
-    if d.is_empty() { if drops { s.glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 65.0, 12.0, s.quiet()) }; return }
-    words(mut v, d, 0.0, 61.0, if drops { t.w - 14.0 } else { t.w }, 17.0, 12.5, ink, THIN, .Center)
-    if drops { let w = wide(mut v, d, 12.5); s.glyph(mut v, s.icon("=down"), (t.w - 14.0 + w) / 2.0 + 2.0, 64.0, 12.0, s.quiet()) }
+    words(mut v, a, 0.0, 37.0, t.w, 17.0, 12.5, ink, THIN, .Center)
+    if d.is_empty() { if drops { s.glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 56.0, 12.0, s.quiet()) }; return }
+    words(mut v, d, 0.0, 52.0, if drops { t.w - 14.0 } else { t.w }, 17.0, 12.5, ink, THIN, .Center)
+    if drops { let w = wide(mut v, d, 12.5); s.glyph(mut v, s.icon("=down"), (t.w - 14.0 + w) / 2.0 + 2.0, 55.0, 12.0, s.quiet()) }
 }
 
 /// A paragraph style with a sample of how it looks.
@@ -173,9 +173,9 @@ fn tall_style(s: State, mut v: ui.View<Msg>, t: Knob) {
     let name = first_large(y.name)
     let size = std.num.clamp(c.size.to_f32() / 2.0 * 1.35, 15.0, 23.0)
     let size = std.num.clamp(size * (t.w - 12.0) / std.num.max(v.measure_text(name, ui.Font.sized(size, face)), 1.0), 10.5, size)
-    words(mut v, name, 3.0, 5.0, t.w - 6.0, 30.0, size, ink, face, .Center)
+    words(mut v, name, 3.0, 2.0, t.w - 6.0, 28.0, size, ink, face, .Center)
     let font = if c.font == 0u32 { "" } else { "${s.e.d.fonts[c.font.to_u64()]}, " }
-    words(mut v, shortened(mut v, "$font${c.size / 2u32}${if c.size % 2u32 == 1u32 { ".5" } else { "" }}", 11.0, t.w - 8.0), 3.0, 34.0, t.w - 6.0, 16.0, 11.0, s.ink(), THIN, .Center)
+    words(mut v, shortened(mut v, "$font${c.size / 2u32}${if c.size % 2u32 == 1u32 { ".5" } else { "" }}", 11.0, t.w - 8.0), 3.0, 30.0, t.w - 6.0, 16.0, 11.0, s.ink(), THIN, .Center)
     v.end(move b)
     v.on_click(.Run { id: "styles.apply", name: "name", value: y.name.clone() })
     v.describe(if on { 1u8 } else { 0u8 }, "Style ${y.name}")
