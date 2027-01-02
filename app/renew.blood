@@ -1,0 +1,208 @@
+/// Redline keeps itself up to date. Once a day a window starts `redline update`, a program of its own
+/// that never holds the window up. It asks GitHub for the releases, takes a newer one, checks it, puts
+/// it in place of the installed file in one step, and knocks on the windows that are open. Only the
+/// copy `redline install` made is touched; a package manager looks after its own.
+namespace app
+
+priv const RELEASES: str = "https://api.github.com/repos/qwlp/redline/releases?per_page=20"
+priv const DOWNLOADS: str = "https://github.com/qwlp/redline/releases/download/"
+priv const ASSET: str = "redline-x86_64-linux"
+
+/// What a window knows about updates.
+pub struct Renew {
+    /// Whether this is the copy that is kept up to date.
+    pub mine: bool = false
+    /// Look now, as it was asked for.
+    pub ask: bool = false
+    /// When the day was last looked at, and the last news heard.
+    pub at: u64 = 0u64
+    pub heard: str = ""
+    /// A version that is in place and starts next time.
+    pub ready: str = ""
+}
+
+/// Whether version `a` comes after `b`. What follows a dash comes before the version itself: 1.0.0-beta, then 1.0.0.
+pub fn newer(a: str, b: str) -> bool {
+    let (x, y) = (cut_version(a), cut_version(b))
+    for i in 0..std.num.max(x.0.len(), y.0.len()) {
+        let p = if i < x.0.len() { x.0[i].clone() } else { "0" }
+        let q = if i < y.0.len() { y.0[i].clone() } else { "0" }
+        if p != q { return piece_after(p, q) }
+    }
+    if x.1.is_empty() || y.1.is_empty() { return x.1.is_empty() && !y.1.is_empty() }
+    for i in 0..std.num.min(x.1.len(), y.1.len()) { if x.1[i] != y.1[i] { return piece_after(x.1[i], y.1[i]) } }
+    x.1.len() > y.1.len()
+}
+
+priv fn cut_version(t: str) -> (Vec<str>, Vec<str>) {
+    let v = if t.starts_with("v") { t[1u64..t.len()].clone() } else { t.clone() }
+    let at = (try v.find("-")).ok() ?? v.len()
+    let rest: Vec<str> = []
+    if at < v.len() { let tail = v[at + 1u64..v.len()].clone(); rest = tail.split(".") }
+    let main = v[0u64..at].clone()
+    (main.split("."), move rest)
+}
+
+/// Numbers by their size, and before words.
+priv fn piece_after(p: str, q: str) -> bool {
+    let (m, n) = ((try std.num.parse_u64(p)).ok(), (try std.num.parse_u64(q)).ok())
+    if m is .Some(a) { return if n is .Some(b) { a > b } else { false } }
+    if n is .Some(_) { return true }
+    p > q
+}
+
+/// A release to take: its version, and where its file and the file's checksum are.
+pub struct Release { pub version: str, pub file: str, pub sum: str }
+
+/// The newest release in GitHub's list that comes after `now` and has a file for this computer. Unfinished
+/// versions are only for those who have one.
+pub fn pick_release(list: [u8], now: str) -> Option<Release> fails { std.json.Bad } {
+    let best: Option<Release> = .None
+    let all = std.json.Cursor.new(list)
+    while all.next_elem()? is .Some(r) {
+        if r.bool_or("draft", false)? { continue }
+        let tag = r.str_or("tag_name", "")?
+        let version = if tag.starts_with("v") { tag[1u64..tag.len()].clone() } else { tag.clone() }
+        if version.is_empty() || !plain_version(version) { continue }
+        if version.contains("-") && !now.contains("-") { continue }
+        if !newer(version, if best is .Some(b) { b.version } else { now }) { continue }
+        let (file, sum) = ("", "")
+        let Some(assets) = r.opt_field("assets")? else { continue }
+        while assets.next_elem()? is .Some(a) {
+            let name = a.str_or("name", "")?
+            let at = a.str_or("browser_download_url", "")?
+            if !at.starts_with(DOWNLOADS) { continue }
+            if name == ASSET { file = at.clone() }
+            if name == "$ASSET.sha256" { sum = at.clone() }
+        }
+        if !file.is_empty() && !sum.is_empty() { best = .Some(Release { version, file, sum }) }
+    }
+    best
+}
+
+priv fn plain_version(t: str) -> bool {
+    for c in t.chars() { let u: u32 = c; if !((u >= 48u32 && u <= 57u32) || (u >= 97u32 && u <= 122u32) || (u >= 65u32 && u <= 90u32) || u == 45u32 || u == 46u32) { return false } }
+    true
+}
+
+priv fn hex_of_sum(data: [u8]) -> str {
+    let out = ""
+    let digits = "0123456789abcdef"
+    for b in std.crypto.sha256(data) { out.push(digits[(b / 16u8).to_u64()..(b / 16u8).to_u64() + 1u64]); out.push(digits[(b % 16u8).to_u64()..(b % 16u8).to_u64() + 1u64]) }
+    out
+}
+
+/// The program's own file, also when another has taken its place since.
+priv fn own_file() -> str needs { std.sys.Fs } {
+    let me = std.sys.Fs.read_link("/proc/self/exe") catch { _ => return "" }
+    if me.ends_with(" (deleted)") { me[0u64..me.len() - 10u64].clone() } else { me }
+}
+
+/// Whether this is the copy `redline install` made.
+priv fn is_installed() -> bool needs { std.sys.Fs, std.sys.Env } {
+    let (bin, _, _) = places() ?? { return false }
+    let at = bin[0u64..bin.len() - 8u64].clone()
+    let folder = std.sys.Fs.resolve(at) catch { std.sys.IoError { .. } => return false }
+    own_file() == std.path.join(folder, "redline")
+}
+
+/// Runs curl, which only ever speaks to safe addresses. Returns what it printed.
+priv fn fetch_web(address: str, more: Vec<str>) -> Option<str> needs { std.sys.Host } {
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "--connect-timeout", "15", "--max-filesize", "200000000"]
+    for m in more { std.sys.arg(mut cmd, m) }
+    std.sys.arg(mut cmd, "--")
+    std.sys.arg(mut cmd, address)
+    let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => return .None }
+    if got.is_empty() || !(got[0u64].status is .Code { code: 0u8 }) { return .None }
+    .Some(got[0u64].stdout.clone())
+}
+
+/// Puts a newer release in place. Returns its version, or nothing when this is the newest.
+priv fn renew() -> Result<Option<str>, str> needs { std.sys.Host } {
+    if !is_installed() {
+        return .Err(if own_file().starts_with("/usr/") { "Redline came with your system's packages, which also update it" } else { "This copy of Redline isn't installed. Run its install first: ${own_file()} install" })
+    }
+    if !does("curl", ["--version"]) { return .Err("Updates need curl, which isn't installed") }
+    let Some(list) = fetch_web(RELEASES, ["--max-time", "30"]) else { return .Err("GitHub can't be reached to look for a new version") }
+    let found = pick_release(std.bytes.of_str(list), VERSION) catch { _ => return .Err("GitHub's list of versions can't be read") }
+    let Some(r) = found else { return .Ok(.None) }
+    let Some(said) = fetch_web(r.sum, ["--max-time", "30"]) else { return .Err("Redline ${r.version} can't be downloaded") }
+    let me = own_file()
+    let folder = me[0u64..me.len() - 7u64].clone()
+    // What an update that was cut short left behind.
+    for n in listed(folder, ".new") { if n.starts_with(".redline-") && !there("/proc/${n[9u64..n.len()]}") { gone("$folder$n.new") } }
+    // Beside the old file, so that it can take its place in one step.
+    let fresh = "$folder.redline-${std.sys.Process.pid()}.new"
+    let out = take_release(r, said, fresh, me)
+    gone(fresh)
+    out
+}
+
+priv fn take_release(r: Release, said: str, fresh: str, me: str) -> Result<Option<str>, str> needs { std.sys.Host } {
+    // One that has all but stopped is given up.
+    if fetch_web(r.file, ["--speed-limit", "1000", "--speed-time", "60", "-o", fresh.clone()]) is .None { return .Err("Redline ${r.version} can't be downloaded") }
+    let bytes = std.sys.Fs.read(fresh) catch { std.sys.IoError { .. } => return .Err("Redline ${r.version} can't be downloaded") }
+    let sum = said.trim().split(" ")[0u64].clone()
+    if sum.len() != 64u64 || hex_of_sum(bytes.view_of()) != sum { return .Err("Redline ${r.version} didn't arrive as it was sent, so it isn't used") }
+    if !does("chmod", ["755", fresh.clone()]) { return .Err("The new version can't be put in place") }
+    // It must run on this computer before the old one goes.
+    let cmd = std.sys.command(fresh)
+    cmd.args = ["--version"]
+    let got = std.sys.run_batch([move cmd], 1u64) catch { std.sys.IoError { .. } => [] }
+    if got.is_empty() || got[0u64].stdout.trim() != "Redline ${r.version}" { return .Err("Redline ${r.version} doesn't run on this computer, so ${VERSION} stays") }
+    std.sys.Fs.rename(fresh, me) catch { std.sys.IoError { .. } => return .Err("The new version can't be put in place") }
+    // Its icon and its entry in the launcher may be new too.
+    let _ = does(me, ["install"])
+    .Ok(.Some(r.version.clone()))
+}
+
+/// `redline update`. A window that starts it hears of the outcome by a knock on its door: of anything
+/// with `--asked`, and only of a new version with `--quiet`.
+priv fn update_itself(how: str) -> u8 needs { std.sys.Host } {
+    let got = renew()
+    let (now, text, bad): (str, str, bool) = match got {
+        .Ok(.Some(v)) => (v.clone(), "Redline is updated to $v. Windows that are open use it once they are opened again", false)
+        .Ok(.None) => (VERSION.clone(), "Redline $VERSION is the newest version", false)
+        .Err(m) => (VERSION.clone(), m.clone(), true)
+    }
+    if how.is_empty() { if bad { std.sys.Stdio.eprintln(text) } else { say(text) } }
+    if how == "--asked" || now != VERSION {
+        let _ = put(state_dir("update.news"), std.bytes.of_str("${std.sys.Process.pid()}\n$now\n$text"))
+        for who in listed(state_dir("open"), ".at") { let fd = std.sys.Unix.connect(door_of(who)) catch { _ => continue }; std.sys.close_quiet(move fd) }
+    }
+    if bad { 1u8 } else { 0u8 }
+}
+
+/// Hears what an update had to say. Returns whether it was something new.
+pub fn State.hear_news(mut s: State) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let t = read_or(state_dir("update.news"), "")
+    if t.is_empty() || t == s.renew.heard { return false }
+    s.renew.heard = t.clone()
+    let p = t.split("\n")
+    if p.len() < 3u64 { return false }
+    if newer(p[1u64], VERSION) { s.renew.ready = p[1u64].clone(); s.status = "Redline ${s.renew.ready} is ready. Close Redline and open it again to use it" } else { s.status = p[2u64].clone() }
+    true
+}
+
+/// Starts an update when one was asked for, or once a day.
+pub fn State.tend_updates(mut s: State, now: u64) needs { std.sys.Host } {
+    if s.renew.at == 0u64 {
+        s.renew.at = now
+        s.renew.mine = is_installed()
+        // What was said before this window came is old.
+        s.renew.heard = read_or(state_dir("update.news"), "")
+    }
+    if s.renew.ask {
+        s.renew.ask = false
+        s.status = if launch(["update", "--asked"]) { "Looking for a new version" } else { "The update can't be started" }
+        return
+    }
+    if !s.renew.mine || !s.pref_on("updates") || now < s.renew.at + 20000000000u64 { return }
+    s.renew.at = now + 600000000000u64
+    let d = today()
+    let day = "${d.year}-${d.month}-${d.day}"
+    if read_or(state_dir("update.day"), "") == day { return }
+    // Noted first, so that only one window looks, and no more than once a day without a connection.
+    if put(state_dir("update.day"), std.bytes.of_str(day)) { let _ = launch(["update", "--quiet"]) }
+}

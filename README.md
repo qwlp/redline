@@ -22,18 +22,17 @@ An office suite for Linux on Wayland, written in [Blood](https://github.com/anom
 
 ## Install
 
-On Arch, from the AUR:
+    curl -fsSL https://raw.githubusercontent.com/qwlp/redline/main/install.sh | sh
 
-    yay -S redline-bin
+That downloads the newest version, checks it, and puts it in `~/.local/bin` and in your app launcher, without root. To also open Word files with it, end the line with `sh -s -- --default` instead of `sh`. `redline uninstall` takes it away again.
 
-Anywhere else, Redline is one file. Take `redline-x86_64-linux` from [Releases](https://github.com/qwlp/redline/releases), then:
-
-    chmod +x redline-x86_64-linux
-    ./redline-x86_64-linux install
-
-That puts it in `~/.local/bin` and in your app launcher, without root. Add `--default` to open Word files with it, and run `redline uninstall` to take it away again. You can also just run the file where it is.
+You can also take `redline-x86_64-linux` from [Releases](https://github.com/qwlp/redline/releases) yourself, make it executable, and run it where it is or with `install`.
 
 It runs on Ubuntu 22.04, Debian 12, Fedora and anything newer (glibc 2.35), on x86-64 processors from about 2009 on. It needs a Wayland desktop and a Vulkan driver. American English spelling is built in; for other languages, install a Hunspell dictionary.
+
+### Updates
+
+An installed Redline looks on GitHub once a day for a new version, checks it, and uses it from the next start on. It needs `curl`, and sends nothing about you or your documents. Turn it off in Settings > General, or run `redline update` to look right away. A Redline from a package manager leaves updates to that.
 
 ## Without a window
 

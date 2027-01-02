@@ -291,6 +291,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             loop { let c = std.sys.Unix.accept(d) catch { _ => break }; std.sys.close_quiet(move c); knocked = true }
             if knocked {
                 for f in take_post() { s.row.queue.push(f.clone()) }
+                if s.hear_news() { r.invalidate(Win.Pages) }
                 if bell is .Some(b) { let _ = b.rearm() }
             }
         }
@@ -376,6 +377,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             s.check_words()
             r.invalidate(Win.Pages)
         }
+        if s.window && !first { let asked = s.renew.ask; s.tend_updates(now); if asked { r.invalidate(Win.Pages) } }
         // The desktop's theme may change while this is open.
         if s.prefs.get("theme") == "desktop" && now > looked + 1500000000u64 {
             looked = now

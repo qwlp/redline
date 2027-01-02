@@ -12,6 +12,7 @@ priv const HELP: str = "Redline, a word processor
   redline commands              list the commands for run
   redline install [--default]   put Redline in ~/.local/bin and the app launcher;
                                 with --default, open Word files with it from now on
+  redline update                take the newest version, if there is one
   redline uninstall             take it away again; settings and documents stay
   redline licenses              the licenses of what's inside
   redline --version
@@ -115,6 +116,8 @@ pub fn about_itself(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
     match args[0u64].clone() {
         "install" if !more => .Some(put_in_place(false))
         "install" if args.len() == 2u64 && args[1u64] == "--default" => .Some(put_in_place(true))
+        "update" if !more => .Some(update_itself(""))
+        "update" if args.len() == 2u64 && (args[1u64] == "--quiet" || args[1u64] == "--asked") => .Some(update_itself(args[1u64]))
         "uninstall" if !more => .Some(take_away())
         "licenses" | "licences" if !more => { say(LICENCES); .Some(0u8) }
         "--version" if !more => { say("Redline $VERSION"); .Some(0u8) }

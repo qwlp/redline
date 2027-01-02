@@ -206,6 +206,9 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
     card(s, mut v, "ruler", "Ruler", "Above the pages") { mut v => toggle(s, mut v, "Ruler", s.panes.ruler, "ruler", "yes", "") }
     card(s, mut v, "steady", "Typewriter mode", "The line you write on stays in the middle, and the rest is pale") { mut v => toggle(s, mut v, "Typewriter mode", s.panes.steady, "typewriter", "yes", "") }
     card(s, mut v, "nav", "Navigation pane", "Browse headings, pages, and search results on the left") { mut v => toggle(s, mut v, "Navigation pane", s.panes.nav, "nav", "yes", "") }
+    title(s, mut v, "Updates")
+    if s.renew.mine { card(s, mut v, "updates", "Keep Redline up to date", "Looks on GitHub once a day. A new version starts the next time you open Redline") { mut v => toggle(s, mut v, "Keep Redline up to date", s.pref_on("updates"), "updates", "", "no") } }
+    card(s, mut v, "version", "Redline $VERSION", if !s.renew.ready.is_empty() { "${s.renew.ready} is ready. Close Redline and open it again to use it" } else if s.renew.mine { "An early version: keep copies of documents that matter" } else { "This copy is updated by whatever installed it" }) { mut v => if s.renew.mine { small_button(s, mut v, "look", "Check now", .Set { what: "update now", value: "" }) } }
 }
 
 priv fn writing(s: State, mut v: ui.View<Msg>) {
@@ -368,6 +371,7 @@ priv fn top_bar(s: State, mut v: ui.View<Msg>) {
 pub fn State.set_up(mut s: State, what: str, value: str) {
     match what {
         "later" => s.tally.left = 0u64
+        "update now" => s.renew.ask = true
         "forget" => { s.page.over = "=left"; s.page.stale = true }
         "tab" => s.setup.tab = value.clone()
         "record" => { s.setup.record = value.clone(); s.setup.keys = ""; s.setup.clash = "" }

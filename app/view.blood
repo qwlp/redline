@@ -281,6 +281,7 @@ pub struct State {
     pub prefs: Prefs
     /// A longer answer, shown until closed.
     pub report: str
+    pub renew: Renew = Renew {}
     /// Commands given when starting.
     pub orders: Vec<str>
     /// The file being opened on another core, if any.

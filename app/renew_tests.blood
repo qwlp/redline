@@ -1,0 +1,31 @@
+namespace app
+
+test "versions come one after another" {
+    for x in [("0.0.3-alpha", "0.0.2-alpha"), ("0.0.10-alpha", "0.0.9-alpha"), ("0.0.3", "0.0.3-alpha"), ("0.0.3-beta", "0.0.3-alpha"), ("0.0.3-alpha.2", "0.0.3-alpha"), ("0.0.3-alpha.10", "0.0.3-alpha.9"), ("0.1.0-alpha", "0.0.9"), ("v1.0.0", "0.9.9"), ("1.0.1", "1.0")] {
+        assert newer(x.0, x.1)
+        assert !newer(x.1, x.0)
+        assert !newer(x.0, x.0)
+    }
+}
+
+priv fn a_release(tag: str, draft: bool, names: Vec<str>) -> str {
+    let a = ""
+    for n in names { a.push("${if a.is_empty() { "" } else { "," }}{\"name\":\"$n\",\"size\":3,\"browser_download_url\":\"https://github.com/qwlp/redline/releases/download/$tag/$n\"}") }
+    "{\"id\":1,\"tag_name\":\"$tag\",\"draft\":$draft,\"prerelease\":true,\"author\":{\"login\":\"x\"},\"assets\":[$a]}"
+}
+
+test "the newest release with a file for this computer is taken" {
+    let both: Vec<str> = ["redline-x86_64-linux", "redline-x86_64-linux.sha256"]
+    let list = "[${a_release("v0.0.4-alpha", false, both)},${a_release("v0.0.9-alpha", true, both)},${a_release("v0.0.6-alpha", false, ["redline-x86_64-linux"])},${a_release("v0.0.5-alpha", false, both)},${a_release("v0.0.1-alpha", false, both)}]"
+    let got = (try pick_release(std.bytes.of_str(list), "0.0.3-alpha")).ok()
+    assert if got is .Some(.Some(r)) { r.version == "0.0.5-alpha" && r.file == "https://github.com/qwlp/redline/releases/download/v0.0.5-alpha/redline-x86_64-linux" && r.sum.ends_with(".sha256") } else { false }
+    // Nothing newer, and nothing unfinished for those who have a finished version.
+    for now in ["0.0.5-alpha", "0.0.3"] { assert (try pick_release(std.bytes.of_str(list), now)).ok() is .Some(.None) }
+    // A file from anywhere else is not taken.
+    assert (try pick_release(std.bytes.of_str(list.replace("github.com/qwlp", "github.com/other")), "0.0.3-alpha")).ok() is .Some(.None)
+    assert (try pick_release(std.bytes.of_str("<html>"), "0.0.3-alpha")).is_err()
+}
+
+test "a file's checksum is written as sha256sum does" {
+    assert hex_of_sum(std.bytes.of_str("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}
