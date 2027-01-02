@@ -448,7 +448,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             pending = false
             // Before there is no room, also in the middle of a zoom: what is in view stays.
             let more = if reply.pixels is .Some(p) { p.w.to_u64() * p.h.to_u64() * 4u64 } else { 0u64 }
-            if reply.target is .Drawing { .. } && (s.plates_hold + more > PLATE_BYTES || (s.plates.len() >= PLATE_LIMIT && !s.sizing())) { trim_plates(mut s, mut r) }
+            if reply.target is .Drawing { .. } && (s.plates_hold + more > PLATE_BYTES || (s.plates.len() >= PLATE_LIMIT && !s.sizing() && !s.sizing_in(true))) { trim_plates(mut s, mut r) }
             if reply.no == s.no { upload(mut s, mut r, reply) }
             else if s.beside.on && reply.no == s.beside.no {
                 s.as_beside() { mut t => upload(mut t, mut r, reply) }
@@ -489,7 +489,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             while !s.reveals.is_empty() && now >= s.reveals[0u64].1 + REVEAL_NS { let _ = s.reveals.remove(0u64) catch { _ => break } }
             r.invalidate(Win.Pages)
             r.set_idle_wait_ms(1u64)
-        } else if (pending || painting || !s.bar.asked.is_empty() || (listed && s.bar.families.is_empty() && s.in_box() == 1u32)) && !s.moving() { r.set_idle_wait_ms(if s.in_box() == 1u32 { 2u64 } else { 6u64 }) }
+        } else if (pending || painting || !s.bar.asked.is_empty() || (listed && s.bar.families.is_empty() && s.in_box() == 1u32)) && !s.moving() && !s.row.going { r.set_idle_wait_ms(if s.in_box() == 1u32 { 2u64 } else { 6u64 }) }
         if redraw { s.ink_beside(); r.invalidate(Win.Pages) }
         // A picture of the screen waits until this window's own dialog is off it.
         let waits = if s.want is .Some(q) { q.0 == "insert.screenshot" && (shoot_at == 0u64 || now < shoot_at) } else { false }
@@ -1140,6 +1140,43 @@ test "zoom keeps a point on the page steady and settles at the requested scale" 
     s.still = true
     s.zoom_at(1.0, 300.0, 210.0)
     assert s.zoom == 1.0 && !s.moving()
+}
+
+test "zooming over the pane without the caret keeps the place under the pointer and leaves the other pane alone" {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let s = new_state(engine.Editor.new(doc.Document.blank(), move book, layout.Faces.new()))
+    s.e.relayout()
+    s.shelve()
+    s.e.relayout()
+    s.fine = 2.0
+    s.view_w = 600.0
+    s.view_h = 450.0
+    s.beside.on = true
+    s.beside.no = s.others[0u64].no
+    s.beside.open = 1.0
+    s.beside.w = 500.0
+    s.beside.h = 450.0
+    s.others[0u64].scroll = 80.0
+    let front = (s.zoom, s.scroll, s.pan)
+    let at = Turn { to: 0.0, page: 0u64, fx: 0.0, fy: 0.0, off: 0.0, px: 0.0, py: 0.0 }
+    s.as_beside() { mut t => at = t.place_at(300.0, 210.0) }
+    s.roll_beside(-72.0, true, false, 300.0, 210.0)
+    assert s.others[0u64].zoom == 1.0 && s.turn is .None
+    let was: f32 = 1.0
+    for _ in 0..80u64 {
+        let _ = s.move_beside(8.0)
+        let z = s.others[0u64].zoom
+        assert z >= was && z < was * 1.12
+        was = z
+        s.as_beside() { mut t =>
+            let p = t.sheet(0u64)
+            assert std.f32.abs(p.x + at.fx * t.k() - 300.0) < 0.3
+            assert std.f32.abs(p.y + at.fy * t.k() - 210.0) < 0.3
+        }
+    }
+    assert std.f32.abs(was - std.f32.exp(0.3456)) < 0.001 && !s.move_beside(8.0)
+    assert s.zoom == front.0 && s.scroll == front.1 && s.pan == front.2 && !s.moving()
 }
 
 test "the strip of slides rolls the way the wheel turns, glides to its end and stays within it" {

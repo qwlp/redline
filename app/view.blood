@@ -84,7 +84,7 @@ pub enum Msg {
     Close
     CloseReport
     /// The wheel over the document beside.
-    Roll { dy: f32, zoom: bool }
+    Roll { dy: f32, zoom: bool, aside: bool, x: f32, y: f32 }
     /// Shows the next line of a replay.
     Replay
     /// Opens a pane at the side, or closes it when empty.

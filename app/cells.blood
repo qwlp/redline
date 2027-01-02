@@ -966,18 +966,7 @@ pub fn State.cells_first(mut s: State, m: Msg, host: u64, mut cmds: ui.Cmds<Msg>
         .Up { copy } => { s.pressed = false; s.touch.pulling = false; s.cells_up(copy) }
         .Wheel { dy, zoom, aside, x, y, .. } => {
             if s.cells.menu is .Some(_) { let _ = s.book_press("roll", if dy > 0.0 { 102u64 } else { 98u64 }); return true }
-            if zoom {
-                // The place under the pointer stays there.
-                let (c, r) = ((x - s.side_w()) / s.k(), (y - HEADS) / s.k())
-                s.turn = .None
-                s.zoom = std.num.clamp(s.zoom * std.f32.exp(0.0 - dy * (if (dy / 36.0).round() == dy / 36.0 { 0.0048 } else { 0.008 })), SMALLEST, LARGEST)
-                s.cells.x = std.num.max(s.cells.x + c - (x - s.side_w()) / s.k(), 0.0)
-                s.cells.y = std.num.max(s.cells.y + r - (y - HEADS) / s.k(), 0.0)
-                return true
-            }
-            let (mx, my) = s.most_cells()
-            let by = dy * (if (dy / 36.0).round() == dy / 36.0 { 1.7 } else { 1.0 }) / s.k()
-            if aside { s.cells.x = std.num.clamp(s.cells.x + by, 0.0, mx) } else { s.cells.y = std.num.clamp(s.cells.y + by, 0.0, my) }
+            s.wheel_cells(dy, zoom, aside, x, y)
         }
         .Rail { which, what, at } => s.slide(which, what, at)
         .Menu { x, y } => { if !s.end_typing(false) { return true }; s.pressed = false; s.cells.menu = .None; s.cells_menu(x, y); cmds.focus(pages_id()) }
@@ -1148,4 +1137,20 @@ fn State.about_book(s: State) -> str {
     let (cells, formulas) = (0u64, 0u64)
     for t in b.sheets { for k in t.cells.keys_view() { if t.cells.get_view(k) is .Some(x) { if !(x.value is .Empty) { cells += 1u64 }; if !x.formula.is_empty() { formulas += 1u64 } } } }
     "${if s.e.path.is_empty() { "A new spreadsheet" } else { s.e.path.clone() }}\nSheets: ${b.sheets.len()}\nCells in use: $cells\nFormulas: $formulas\nTables: ${b.tables.len()}\nNames: ${b.names.len()}${if s.e.changed { "\nThere are changes that aren't saved" } else { "" }}"
+}
+
+/// A turn of the wheel over the cells.
+pub fn State.wheel_cells(mut s: State, dy: f32, zoom: bool, aside: bool, x: f32, y: f32) {
+    if zoom {
+        // The place under the pointer stays there.
+        let (c, r) = ((x - s.side_w()) / s.k(), (y - HEADS) / s.k())
+        s.turn = .None
+        s.zoom = std.num.clamp(s.zoom * std.f32.exp(0.0 - dy * (if (dy / 36.0).round() == dy / 36.0 { 0.0048 } else { 0.008 })), SMALLEST, LARGEST)
+        s.cells.x = std.num.max(s.cells.x + c - (x - s.side_w()) / s.k(), 0.0)
+        s.cells.y = std.num.max(s.cells.y + r - (y - HEADS) / s.k(), 0.0)
+        return
+    }
+    let (mx, my) = s.most_cells()
+    let by = dy * (if (dy / 36.0).round() == dy / 36.0 { 1.7 } else { 1.0 }) / s.k()
+    if aside { s.cells.x = std.num.clamp(s.cells.x + by, 0.0, mx) } else { s.cells.y = std.num.clamp(s.cells.y + by, 0.0, my) }
 }

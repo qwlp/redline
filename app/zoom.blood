@@ -11,7 +11,9 @@ pub const LARGEST: f32 = 20.0
 pub struct Turn { pub to: f32, pub page: u64, pub fx: f32, pub fy: f32, pub off: f32, pub px: f32, pub py: f32 }
 
 /// Keep fractional positions while scaling. Align the settled page to physical pixels.
-pub fn State.snap(s: State, v: f32) -> f32 { if s.window && !s.sizing() { std.f32.round(v * s.fine) / s.fine } else { v } }
+pub fn State.snap(s: State, v: f32) -> f32 { s.snap_in(v, false) }
+
+pub fn State.snap_in(s: State, v: f32, second: bool) -> f32 { if s.window && !s.sizing_in(second) { std.f32.round(v * s.fine) / s.fine } else { v } }
 
 /// How far a spring at rest at 0 has come back after `ms`: what is left and its speed.
 pub fn spring(left: f32, speed: f32, pull: f32, ms: f32) -> (f32, f32) {
@@ -23,6 +25,11 @@ pub fn spring(left: f32, speed: f32, pull: f32, ms: f32) -> (f32, f32) {
 /// Moves on what is under way, `ms` after the last frame.
 pub fn State.move_on(mut s: State, ms: f32) {
     s.move_reel(ms)
+    s.move_pages(ms)
+}
+
+/// The same for the pages alone.
+pub fn State.move_pages(mut s: State, ms: f32) {
     if s.glide != 0.0 {
         let (left, speed) = spring(s.glide, s.speed, s.pull, ms)
         if std.f32.abs(left) < 0.4 && std.f32.abs(speed) < 0.03 { left = 0.0; speed = 0.0 }
@@ -51,6 +58,9 @@ pub fn State.move_on(mut s: State, ms: f32) {
 
 /// Whether the pages change size: a zoom under way, or the second pane opening or closing.
 pub fn State.sizing(s: State) -> bool { s.turn is .Some(_) || (s.kind() == 2u32 && s.unfolding() && s.zoom == s.reel.fits) || (s.beside.on && !s.beside.fit && s.beside.open != (if s.beside.shut { 0.0 } else { 1.0 }) && s.beside.sizes.0 != s.beside.sizes.1) }
+
+/// The same for what one of the two panes shows.
+pub fn State.sizing_in(s: State, second: bool) -> bool { if second { s.beside.turn is .Some(_) } else { s.sizing() } }
 
 pub fn State.moving(s: State) -> bool { s.glide != 0.0 || s.reel.glide != 0.0 || s.pan_left != 0.0 || s.turn is .Some(_) || s.unfolding() }
 
@@ -158,7 +168,7 @@ pub fn State.wheel(mut s: State, dy: f32, zoom: bool, aside: bool, x: f32, y: f3
     s.pull = if notch { 0.021 } else { 0.06 }
     let by = if notch { dy * 2.6 } else { dy }
     if aside && s.max_pan() > 0.0 { s.pan_left += by } else { s.glide += by }
-    s.move_on(4.0)
+    s.move_pages(4.0)
 }
 
 // The slider in the corner

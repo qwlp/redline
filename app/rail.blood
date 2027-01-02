@@ -37,6 +37,7 @@ pub fn State.slide(mut s: State, which: u32, what: u32, at: f32) {
     let part = std.num.clamp((at - s.rail.grab) / std.num.max(r.0 - r.2, 1.0), 0.0, 1.0)
     if which == 3u32 {
         s.beside.glide = 0.0
+        s.beside.turn = .None
         if s.at_no(s.beside.no) is .Some(i) { s.others[i].scroll = part * s.beside.most }
         return
     }

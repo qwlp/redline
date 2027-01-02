@@ -349,7 +349,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             if how == "drop" { s.e.changed = false; s.leave(mut cmds) }
             if how == "stay" { s.shut = false; cmds.focus(pages_id()) }
         }
-        .Roll { dy, zoom } => { s.roll_beside(dy, zoom); if s.beside.sync && !zoom { s.wheel(dy, false, false, 0.0, 0.0) } }
+        .Roll { dy, zoom, aside, x, y } => { s.roll_beside(dy, zoom, aside, x, y); if s.beside.sync && !zoom && !aside { s.wheel(dy, false, false, 0.0, 0.0) } }
         .TabTo { no } => { s.pick_tab(no); cmds.focus(pages_id()) }
         .TabShut { no } => {
             // One with changes comes to the front, so that it is seen what is asked about.
@@ -490,7 +490,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         .Wheel { dy, zoom, aside, low, x, y } => {
             if s.panes.split && low != s.panes.low && !zoom { let was = std.mem.replace(mut s.scroll, s.panes.other); s.panes.other = std.num.clamp(s.scroll + dy * 2.0, 0.0, s.max_scroll()); s.scroll = was } else {
                 s.wheel(dy, zoom, aside, x, y)
-                if s.beside.sync && !zoom && !aside { s.roll_beside(dy, false) }
+                if s.beside.sync && !zoom && !aside { s.roll_beside(dy, false, false, 0.0, 0.0) }
             }
         }
         .Zoom { to, held } => { s.sliding = held; if held { s.set_zoom(to) } }

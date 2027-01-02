@@ -34,13 +34,18 @@ pub struct Beside {
     pub glide: f32 = 0.0
     pub speed: f32 = 0.0
     pub pull: f32 = 0.021
+    pub pan_left: f32 = 0.0
+    pub pan_speed: f32 = 0.0
+    pub turn: Option<Turn> = Option.None
+    /// Its document is in front for a moment, to be worked on.
+    pub working: bool = false
     pub ink: paper.Ink
-    pub drawn: ((u32, u64), (f32, f32), (f32, f32, f32))
+    pub drawn: ((u32, u64), (f32, f32, f32, bool), (f32, f32, f32))
 }
 
 pub const SEAM: f32 = 7.0
 
-pub fn Beside.new() -> Beside { Beside { back: [], sizes: (1.0, 1.0), ink: paper.Ink.new(), drawn: ((0u32, 0u64), (0.0, 0.0), (0.0, 0.0, 0.0)) } }
+pub fn Beside.new() -> Beside { Beside { back: [], sizes: (1.0, 1.0), ink: paper.Ink.new(), drawn: ((0u32, 0u64), (0.0, 0.0, 0.0, false), (0.0, 0.0, 0.0)) } }
 
 /// A tab being dragged. `to` is where it would go: 0 along the row, 1 the left pane, 2 the right
 /// one, 3 a window of its own.
@@ -261,6 +266,7 @@ priv fn State.fitting(s: State, l: layout.Layout, w: f32) -> f32 {
 pub fn State.put_beside(mut s: State, no: u32, left: bool) {
     if s.others.is_empty() { s.status = "Open a second document to show two side by side"; return }
     if s.beside.ghost { s.settle_open() }
+    s.hold_beside()
     let fresh = !s.shows_beside()
     if no == s.no {
         if fresh { s.beside.no = s.neighbor(false) }
@@ -270,7 +276,6 @@ pub fn State.put_beside(mut s: State, no: u32, left: bool) {
         s.beside.left = left
     } else if s.at_no(no) is .Some(i) { s.take_up(i) }
     s.beside.on = true
-    s.beside.glide = 0.0
     if fresh { s.beside.share = 0.5; s.beside.fit = true; s.beside.open = 0.0; s.beside.pace = 0.0 }
     s.beside.shut = false
 }
@@ -284,6 +289,7 @@ priv fn State.size_before(s: State, no: u32, now: f32) -> f32 {
 /// Closes the second pane.
 pub fn State.close_beside(mut s: State) {
     if !s.shows_beside() { return }
+    s.hold_beside()
     s.settle_open()
     s.zoom = s.aim()
     s.turn = .None
@@ -396,6 +402,12 @@ pub fn State.move_desk(mut s: State, now: u64) -> bool {
 pub fn State.go_beside(mut s: State) {
     let Some(i) = s.beside_ix() else { return }
     let old = s.no
+    // A zoom under way goes on in either pane.
+    let (mine, theirs) = (s.turn, s.beside.turn)
+    let keep = !s.panes.sideways
+    if keep { s.turn = .None } else { s.hold_beside() }
+    s.beside.turn = .None
+    s.beside.pan_left = 0.0
     s.take_up(i)
     s.beside.no = old
     s.beside.left = !s.beside.left
@@ -405,12 +417,13 @@ pub fn State.go_beside(mut s: State) {
     s.beside.w = w
     s.settle_row()
     s.arrive()
+    if keep { s.turn = theirs; s.beside.turn = mine }
     s.ink_beside()
 }
 
-priv fn State.beside_look(s: State, i: u64) -> ((u32, u64), (f32, f32), (f32, f32, f32)) {
+priv fn State.beside_look(s: State, i: u64) -> ((u32, u64), (f32, f32, f32, bool), (f32, f32, f32)) {
     let o: view Shelved = s.others[i]
-    ((o.no, worth(o.e, o.cells)), (if o.cells.on { o.cells.x + o.cells.y * 3.0 } else { o.scroll }, o.zoom), (s.beside.w, s.beside.h, s.fine))
+    ((o.no, worth(o.e, o.cells)), (if o.cells.on { o.cells.x + o.cells.y * 3.0 } else { o.scroll }, o.zoom, o.pan, s.beside.turn is .Some(_)), (s.beside.w, s.beside.h, s.fine))
 }
 
 pub fn State.beside_due(s: State) -> bool { if s.beside_ix() is .Some(i) { !s.panes.focus && s.beside_look(i) != s.beside.drawn } else { false } }
@@ -419,12 +432,13 @@ pub fn State.beside_due(s: State) -> bool { if s.beside_ix() is .Some(i) { !s.pa
 pub fn State.as_beside(mut s: State, work: |mut State| -> ()) {
     let Some(i) = s.beside_ix() else { return }
     let size = (s.view_w, s.view_h, s.turn, s.panes.split, s.panes.sideways)
-    let story = s.e.active
-    if story != 0u32 { return }
+    let motion = (s.glide, s.speed, s.pull, s.pan_left, s.pan_speed)
+    s.beside.working = true
     s.trade(i)
+    s.glide = s.beside.glide; s.speed = s.beside.speed; s.pull = s.beside.pull; s.pan_left = s.beside.pan_left; s.pan_speed = s.beside.pan_speed
     s.view_w = s.beside.w
     s.view_h = s.beside.h
-    s.turn = .None
+    s.turn = s.beside.turn
     s.panes.split = false
     s.panes.sideways = false
     let mode = s.mode()
@@ -435,6 +449,10 @@ pub fn State.as_beside(mut s: State, work: |mut State| -> ()) {
     s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
     work(mut s)
     s.trade(i)
+    s.beside.glide = s.glide; s.beside.speed = s.speed; s.beside.pull = s.pull; s.beside.pan_left = s.pan_left; s.beside.pan_speed = s.pan_speed
+    s.beside.turn = s.turn
+    s.beside.working = false
+    s.glide = motion.0; s.speed = motion.1; s.pull = motion.2; s.pan_left = motion.3; s.pan_speed = motion.4
     s.view_w = size.0
     s.view_h = size.1
     s.turn = size.2
@@ -452,32 +470,33 @@ pub fn State.ink_beside(mut s: State) {
     if s.beside_ix() is .Some(i) { s.beside.drawn = s.beside_look(i) }
 }
 
-/// Scrolls or sizes the document in the second pane.
-pub fn State.roll_beside(mut s: State, dy: f32, zoom: bool) {
-    let Some(i) = s.beside_ix() else { return }
-    if s.others[i].cells.on && !zoom { s.others[i].cells.y = std.num.max(s.others[i].cells.y + dy / (s.others[i].zoom * s.inch()), 0.0); return }
-    let notch = (dy / 36.0).round() == dy / 36.0
-    if zoom {
-        let was = s.others[i].zoom
-        let to = std.num.clamp(was * std.f32.exp(0.0 - dy * (if notch { 0.0048 } else { 0.008 })), SMALLEST, LARGEST)
-        s.others[i].zoom = to
-        s.others[i].scroll = s.others[i].scroll * to / was
-        return
+/// A turn of the wheel over the second pane, which does there what it does in the pane with the caret.
+pub fn State.roll_beside(mut s: State, dy: f32, zoom: bool, aside: bool, x: f32, y: f32) {
+    s.as_beside() { mut t =>
+        if t.cells.on { t.wheel_cells(dy, zoom, aside, x, y); return }
+        let (was, from) = (t.zoom, t.scroll)
+        t.wheel(dy, zoom, aside, x, y)
+        // Text that follows the pane's width has no pages to hold on to.
+        if zoom && !(t.mode() is .Print) { t.scroll = from * t.zoom / was }
     }
-    s.beside.pull = if notch { 0.021 } else { 0.06 }
-    s.beside.glide += if notch { dy * 2.6 } else { dy }
 }
 
 /// Moves the second pane on, `ms` after the last frame. Returns whether it still goes.
 pub fn State.move_beside(mut s: State, ms: f32) -> bool {
-    if s.beside.glide == 0.0 { return false }
-    let Some(i) = s.beside_ix() else { s.beside.glide = 0.0; return false }
-    let (left, speed) = spring(s.beside.glide, s.beside.speed, s.beside.pull, ms)
-    if std.f32.abs(left) < 0.4 && std.f32.abs(speed) < 0.03 { left = 0.0; speed = 0.0 }
-    s.others[i].scroll = std.num.max(s.others[i].scroll + s.beside.glide - left, 0.0)
-    s.beside.glide = left
-    s.beside.speed = speed
+    if s.beside.glide == 0.0 && s.beside.pan_left == 0.0 && s.beside.turn is .None { return false }
+    if s.beside_ix() is .None { s.hold_beside(); return false }
+    s.as_beside() { mut t => t.move_pages(ms) }
     true
+}
+
+/// Ends at once what is under way in the second pane.
+priv fn State.hold_beside(mut s: State) {
+    if s.beside.turn is .Some(q) { s.as_beside() { mut t => t.zoom = q.to; t.pin(q) } }
+    s.beside.turn = .None
+    s.beside.glide = 0.0
+    s.beside.speed = 0.0
+    s.beside.pan_left = 0.0
+    s.beside.pan_speed = 0.0
 }
 
 /// The line between the panes: pressed, moved or let go.

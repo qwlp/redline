@@ -83,6 +83,8 @@ pub fn State.small_shot(s: State, page: u64) -> Option<ui.ImageId> {
 /// Whether a slide of the big view shows so small that its kept picture is as good as drawing it. While
 /// the size changes larger ones do, too.
 pub fn State.tiny(s: State, n: u64) -> bool {
+    // The second pane has no kept pictures to show instead.
+    if s.beside.working { return false }
     if s.kind() != 2u32 || !s.window || s.show is .Some(_) || (s.e.active != 0u32 && n == s.e.slide_here()) { return false }
     let most = s.small_size().0 * (if s.fine < 1.6 { 1.6 } else { 1.15 })
     let w = s.sheet(n).w

@@ -285,7 +285,7 @@ pub fn beside_pane(s: State, mut v: ui.View<Msg>, left: bool, clear: ui.Insets) 
     v.on_input() { move e => match e.kind {
         .Down { button: .Left, clicks } => .Send(.GoBeside { x: e.x, y: e.y, clicks, shift: e.mods.shift })
         .Down { button: .Right, .. } => .Send(.GoBeside { x: e.x, y: e.y, clicks: 0u32, shift: false })
-        .Wheel { dy, .. } => .Send(.Roll { dy, zoom: e.mods.cmd || e.mods.ctrl })
+        .Wheel { dy, .. } => .Send(.Roll { dy, zoom: e.mods.cmd || e.mods.ctrl, aside: e.mods.shift, x: e.x, y: e.y })
         _ => .Pass
     } }
     v.end(move q)

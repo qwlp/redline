@@ -135,7 +135,7 @@ pub fn paint_other(s: State, mut v: ui.View<Msg>) {
 /// The pages of the second pane.
 pub fn paint_beside(s: State, mut v: ui.View<Msg>) {
     let ink: view paper.Ink = s.beside.ink
-    show_ops(s, mut v, ink, ink.sheet)
+    show_ops(s, mut v, ink, ink.sheet, true)
     for i in 0..ink.behind.len() { show_layer(s, mut v, ink, ink.behind[i], i + 1u64, true) }
     show_layer(s, mut v, ink, ink.body, 0u64, true)
     for i in 0..ink.front.len() { show_layer(s, mut v, ink, ink.front[i], 1000u64 + i, true) }
@@ -162,20 +162,20 @@ pub fn handle_at(p: paper.Spot, i: u32) -> (f32, f32) {
 
 fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer, n: u64, second: bool = false) {
     show_images(s, mut v, l, n, second)
-    if l.ops.is_empty() { show_late(s, mut v, l, n); return }
+    if l.ops.is_empty() { show_late(s, mut v, l, n, second); return }
     let g = v.open_stack_at("over", n, ui.Box { w: .Fill, h: .Fill })
-    show_ops(s, mut v, ink, l)
+    show_ops(s, mut v, ink, l, second)
     v.end(move g)
-    show_late(s, mut v, l, n)
+    show_late(s, mut v, l, n, second)
 }
 
-fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) {
+fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer, second: bool = false) {
     let waves: Vec<paper.Shape> = []
     for op in l.ops {
         match op {
             .Shape(r) if r.wave > 0.0 => waves.push(r)
             .Shape(r) => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x, r.y, r.w, r.h), fill: rgb(if r.alpha < 1.0 { r.fill } else { s.toned(r.fill) }).with_alpha(r.alpha), radius: r.radius, border_w: r.border_w, border_color: rgb(s.toned(r.border)) }) }
-            .Run(r) => show_run(s, mut v, ink.text[r.from..r.to], r)
+            .Run(r) => show_run(s, mut v, ink.text[r.from..r.to], r, second)
         }
     }
     // Last, as nothing a group paints itself shows after what it holds.
@@ -212,7 +212,7 @@ priv fn show_waves(s: State, mut v: ui.View<Msg>, all: Vec<paper.Shape>) {
 priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64, second: bool = false) {
     for i in 0..l.arts.len() {
         let a: view paper.Art = l.arts[i]
-        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + i, s.snap(a.x), s.snap(a.y), s.dots(a.w * a.shown), s.dots(a.h * a.shown), id) }
+        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + i, s.snap_in(a.x, second), s.snap_in(a.y, second), s.dots(a.w * a.shown, second), s.dots(a.h * a.shown, second), id) }
     }
     for i in 0..l.pics.len() {
         let p = l.pics[i]
@@ -232,10 +232,10 @@ priv fn State.image_of(s: State, p: paper.Pic, second: bool) -> Option<ui.ImageI
     s.looks.lookup(p.media.to_u64())
 }
 
-priv fn show_late(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
+priv fn show_late(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64, second: bool = false) {
     for i in 0..l.late.len() {
         let a: view paper.Art = l.late[i]
-        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + 8000u64 + i, s.snap(a.x), s.snap(a.y), s.dots(a.w * a.shown), s.dots(a.h * a.shown), id) }
+        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + 8000u64 + i, s.snap_in(a.x, second), s.snap_in(a.y, second), s.dots(a.w * a.shown, second), s.dots(a.h * a.shown, second), id) }
     }
 }
 
@@ -256,7 +256,7 @@ priv fn show_image(s: State, mut v: ui.View<Msg>, n: u64, x: f32, y: f32, w: f32
 }
 
 /// A drawing's side as its picture has it, in whole pixels: any other size would blur every edge.
-priv fn State.dots(s: State, v: f32) -> f32 { if s.window && !s.sizing() && v * s.fine >= 1.0 { std.f32.floor(v * s.fine) / s.fine } else { v } }
+priv fn State.dots(s: State, v: f32, second: bool) -> f32 { if s.window && !s.sizing_in(second) && v * s.fine >= 1.0 { std.f32.floor(v * s.fine) / s.fine } else { v } }
 
 /// The picture of a shape; one of another size will do while the size changes.
 priv fn State.plate_of(s: State, a: paper.Art) -> Option<ui.ImageId> {
@@ -265,7 +265,7 @@ priv fn State.plate_of(s: State, a: paper.Art) -> Option<ui.ImageId> {
     .None
 }
 
-priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run) {
+priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run, second: bool) {
     let h = r.size * 1.5
     if r.face == paper.PLAIN {
         let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(r.x, r.base - r.size, r.w, h), color: rgb(s.toned(r.color)), font: ui.Font.sized(r.size, ui.FACE_REGULAR) })
@@ -278,7 +278,7 @@ priv fn show_run(s: State, mut v: ui.View<Msg>, text: str, r: paper.Run) {
     // While the pages change size, letters are taken from the next of a few sizes and shrunk a little:
     // drawing every letter anew for every frame would take longer than the frame.
     // Letters come in quarters of a pixel, which is much for very small ones, so those are shrunk to fit too.
-    let size = if s.sizing() { rung(r.size) } else if r.size * s.fine < 9.0 { std.num.max(std.f32.ceil(r.size * s.fine * 4.0 - 0.01) / 4.0 / s.fine, 1.0) } else { r.size }
+    let size = if s.sizing_in(second) { rung(r.size) } else if r.size * s.fine < 9.0 { std.num.max(std.f32.ceil(r.size * s.fine * 4.0 - 0.01) / 4.0 / s.fine, 1.0) } else { r.size }
     let c = r.size / size
     let h = size * 2.15
     let drop = (std.f32.ceil(face.draw_ascent.to_f32() * size / face.units.to_f32()) - std.f32.ceil(face.draw_descent.to_f32() * size / face.units.to_f32()) + h) / 2.0

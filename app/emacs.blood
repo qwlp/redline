@@ -632,7 +632,7 @@ priv fn State.act(mut s: State, what: str, arg: Option<i32>, shift: bool, host: 
         "other" if what == "other" => { if s.shows_beside() && !s.beside.ghost { s.go_beside() } else if s.panes.split { let low = s.panes.low; s.use_pane(!low) } else { s.status = "There is only one pane" } }
         "other" => {
             let by = (s.view_h - 60.0) * (if back { -1.0 } else { 1.0 }) + 0.37
-            if s.shows_beside() { s.roll_beside(by, false) } else if s.panes.split { s.panes.other = std.num.clamp(s.panes.other + by, 0.0, s.max_scroll()) } else { s.status = "There is only one pane" }
+            if s.shows_beside() { s.roll_beside(by, false, false, 0.0, 0.0) } else if s.panes.split { s.panes.other = std.num.clamp(s.panes.other + by, 0.0, s.max_scroll()) } else { s.status = "There is only one pane" }
         }
         "page" => {
             let k = s.e.caret_place().0
