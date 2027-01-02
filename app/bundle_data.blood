@@ -1,7 +1,7 @@
 /// Made by tools/bundle.py from package.blood and assets; change those instead of this file.
 namespace app
 
-pub const VERSION: str = "0.0.4-alpha"
+pub const VERSION: str = "0.0.5-alpha"
 
 /// The icon, as an SVG file.
 pub const ICON: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 96\">
