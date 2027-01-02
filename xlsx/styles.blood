@@ -214,3 +214,10 @@ pub fn write_styles(old: str, b: calc.Book, extras: Vec<calc.Look>) -> (str, Vec
     }
     (out, move at)
 }
+
+/// The same colors, by their names as a chart calls them. The light and the dark one of each pair come the other way round.
+pub fn chart_theme(t: Vec<u32>) -> doc.Theme {
+    let d = doc.Theme.none()
+    for i in [1u64, 0u64, 3u64, 2u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64] { d.colors.push(if i < t.len() { doc.COLOR_SET | t[i] } else { 0u32 }) }
+    d
+}

@@ -19,7 +19,8 @@ priv fn series_in(t: str, old: Vec<doc.Series>) -> Result<Vec<doc.Series>, str> 
     for part in pieces_of(t) {
         if part.is_empty() { continue }
         let at = (try part.find("=")).ok()
-        let s = doc.Series { name: match at { .Some(k) => part[0u64..k].trim().clone(), .None => "Series ${out.len() + 1u64}" }, color: if out.len() < old.len() { old[out.len()].color } else { 0u32 }, values: [] }
+        let s = doc.Series { name: match at { .Some(k) => part[0u64..k].trim().clone(), .None => "Series ${out.len() + 1u64}" }, color: 0u32, values: [] }
+        if out.len() < old.len() { s = doc.Series { name: s.name.clone(), values: [], ..old[out.len()].clone() } }
         let numbers = match at { .Some(k) => part[k + 1u64..part.len()].clone(), .None => part.clone() }
         for n in numbers.split(",") {
             let w = n.trim().clone()

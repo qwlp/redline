@@ -298,7 +298,8 @@ pub fn Book.chart_now(b: Book, f: Figure, sheet: u32) -> Option<doc.Chart> {
         let ns: Vec<Option<f64>> = []
         if read_formula(f.values[i].1, names, sheet) is .Ok(.Ref(a)) { for p in b.spots(a) { ns.push(if b.sheets[a.sheet.to_u64()].value(p.0, p.1) is .Num(n) { .Some(n) } else { .None }) } } else if i < c.series.len() { ns = c.series[i].values.clone() }
         most = std.num.max(most, ns.len())
-        series.push(doc.Series { name: if t.is_empty() { "Series ${i + 1u64}" } else { move t }, color: if i < c.series.len() { c.series[i].color } else { 0u32 }, values: move ns })
+        let old = if i < c.series.len() { c.series[i].clone() } else { doc.Series { name: "", color: 0u32, values: [] } }
+        series.push(doc.Series { name: if t.is_empty() { "Series ${i + 1u64}" } else { move t }, values: move ns, ..old })
     }
     if texts.is_empty() && f.names.is_empty() && c.names.len() >= most && !c.names.is_empty() { texts = c.names.clone() }
     for i in texts.len()..most { texts.push("${i + 1u64}") }

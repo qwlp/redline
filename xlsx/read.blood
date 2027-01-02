@@ -353,7 +353,7 @@ fn read_drawing(z: zip.Archive, name: str, styles: Styles, mut s: calc.Sheet) {
         let chart = docx.part_of(k.1, "c:chart")
         if !chart.is_empty() {
             let raw = docx.marked(part(z, by_id(rels, docx.head_attr(chart, "r:id"))), "c")
-            let c = docx.read_chart(raw) ?? continue
+            let c = docx.read_chart(raw, chart_theme(styles.theme)) ?? continue
             f.title = c.title.clone()
             f.chart = .Some(c)
             read_sources(raw, mut f)

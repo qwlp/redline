@@ -6,7 +6,41 @@ pub enum ChartKind { Column, Bar, Line, Area, Pie, Ring, Scatter }
 
 /// `color` 0 takes the theme's next one. A value may be missing.
 @derive(Eq, Show)
-pub struct Series { pub name: str, pub color: u32, pub values: Vec<Option<f64>> }
+pub struct Series { pub name: str, pub color: u32, pub values: Vec<Option<f64>>
+    /// How thick its line is in points: 0 as usual, less for none.
+    pub width: f32 = 0.0
+    /// The mark at each point: 0 as usual, 1 circle, 2 square, 3 diamond, 4 triangle, 9 none. Its size is in points.
+    pub dot: u32 = 0u32
+    pub dot_size: f32 = 5.0
+    pub dot_color: u32 = 0u32
+    /// Points with a color of their own.
+    pub spots: Vec<(u64, u32)> = [] }
+
+/// How some words of a chart look. What is 0 or empty is as usual; `+mj-lt` and `+mn-lt` are the theme's fonts.
+@derive(Eq, Show)
+pub struct Lettering { pub size: f32 = 0.0, pub color: u32 = 0u32, pub bold: bool = false, pub font: str = "" }
+
+/// One side of a chart. Widths are in points: 0 as usual, less for no line.
+@derive(Eq, Show)
+pub struct Axis {
+    pub title: str = ""
+    pub title_look: Lettering = Lettering {}
+    pub look: Lettering = Lettering {}
+    pub line: u32 = 0u32
+    pub line_w: f32 = 0.0
+    pub grid: u32 = 0u32
+    pub grid_w: f32 = 0.0
+    pub ticks: bool = false
+    pub low: Option<f64> = Option.None
+    pub high: Option<f64> = Option.None
+    pub step: Option<f64> = Option.None
+    /// How numbers are written, as in a cell.
+    pub form: str = ""
+    /// Runs the other way.
+    pub back: bool = false
+    /// Has no numbers or names.
+    pub bare: bool = false
+}
 
 @derive(Eq, Show)
 pub struct Chart {
@@ -20,6 +54,21 @@ pub struct Chart {
     pub series: Vec<Series>
     /// Made or changed here, so the file's own part no longer says what it is.
     pub fresh: bool
+    pub title_look: Lettering = Lettering {}
+    pub key_look: Lettering = Lettering {}
+    /// The names' side, and the numbers'.
+    pub across: Axis = Axis {}
+    pub up: Axis = Axis {}
+    /// What is behind it: 0 white, 1 nothing, or `COLOR_SET` and a color.
+    pub back: u32 = 0u32
+    /// Room between groups of bars, and how much bars of a group cover each other, as parts of a bar.
+    pub gap: f32 = 0.8
+    pub over: f32 = 0.0
+    /// Stacks are parts of a whole, and labels say how large a part is.
+    pub full: bool = false
+    pub share: bool = false
+    /// The first and last point are on the edges.
+    pub edge: bool = false
 }
 
 /// Texts with how deep each is; `scheme` 0 is one color, 1 many, 2 outlines.

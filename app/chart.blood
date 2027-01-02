@@ -1,0 +1,367 @@
+/// Draws charts.
+namespace app
+
+/// Words of a chart: their face, size and color.
+@derive(Copy)
+priv struct Voice { slot: u32, size: f32, ink: u32 }
+
+/// Words wait until the shapes are drawn, which they go over. `at` 0 starts them at `x`, 0.5 centres them there
+/// and 1 ends them there.
+priv struct Say { t: str, v: Voice, x: f32, y: f32, at: f32 }
+
+priv const GRAY: u32 = 0x595959u32
+
+priv fn State.voice(s: State, l: doc.Lettering, usual: f32, k: f32) -> Voice {
+    let c = s.e.d.resolve_chars(0u32, doc.ParaProps {})
+    let name = docx.font_named(l.font, s.e.d.theme_now)
+    for i in 1..s.e.d.fonts.len() { if s.e.d.fonts[i] == name { c.font = i.to_u32() } }
+    let slot = s.e.faces.slot(doc.CharProps { bold: if l.bold { .On } else { .Off }, italic: .Off, ..c })
+    Voice { slot, size: if l.size > 0.0 { l.size * k } else { usual }, ink: if l.color != 0u32 { l.color & 0xffffffu32 } else { GRAY } }
+}
+
+priv fn State.long(s: State, v: Voice, t: str) -> f32 { layout.text_width(s.e.book, s.e.faces, v.slot, v.size, t) }
+
+/// A round step that gives about five lines.
+priv fn step_for(span: f64) -> f64 {
+    if !(span > 0.0) { return 1.0 }
+    let p = std.f64.pow(10.0, std.f64.floor(std.f64.log10(span / 5.0)))
+    let m = span / 5.0 / p
+    p * (if m <= 1.0 { 1.0 } else if m <= 2.0 { 2.0 } else if m <= 5.0 { 5.0 } else { 10.0 })
+}
+
+/// A number with as many places as it needs.
+priv fn brief(v: f64) -> str {
+    let r = std.f64.round(v * 100.0) / 100.0
+    if r == std.f64.round(r) && std.f64.abs(r) < 1.0e15 { "${r.to_i64()}" } else { "$r" }
+}
+
+/// A number the way a cell with this format has it. Of formats only the usual parts are known: places,
+/// thousands, percent and a currency sign.
+priv fn formed(v: f64, form: str) -> str {
+    let f = form.split(";")[0u64].replace("\"", "").replace("\\", "")
+    let first: u64 = 0u64
+    while first < f.len() && f.byte(first) != 35u8 && f.byte(first) != 48u8 { first += 1u64 }
+    if form == "General" || first == f.len() || f.contains("/") || f.contains("E") || f.contains("[") || !(std.f64.abs(v) < 1.0e14) { return brief(v) }
+    let places: u64 = 0u64
+    let dot = (try f.find(".")).ok()
+    if dot is .Some(d) { let i = d + 1u64; while i < f.len() && places < 6u64 && (f.byte(i) == 48u8 || f.byte(i) == 35u8) { places += 1u64; i += 1u64 } }
+    let share = f.contains("%")
+    let p = std.f64.pow(10.0, places.to_f64())
+    let n = std.f64.round(std.f64.abs(v) * (if share { 100.0 } else { 1.0 }) * p).to_u64()
+    let (whole, part) = (n / p.to_u64(), n % p.to_u64())
+    let digits = "$whole"
+    let out = ""
+    for i in 0..digits.len() { if i > 0u64 && (digits.len() - i) % 3u64 == 0u64 && f.contains("#,##") { out.push(",") }; out.push(digits[i..i + 1u64]) }
+    if places > 0u64 { let t = "$part"; while t.len() < places { t = "0$t" }; out.push("."); out.push(t) }
+    "${if v < 0.0 && n > 0u64 { "-" } else { "" }}${f[0u64..first].trim()}$out${if share { "%" } else { "" }}"
+}
+
+test "numbers on a chart are written as their format says" {
+    assert formed(1234567.0, "#,##0") == "1,234,567" && formed(0.256, "0%") == "26%" && formed(0.256, "0.0%") == "25.6%"
+    assert formed(-3.5, "$$#,##0.00") == "-$$3.50" && formed(2.5, "General") == "2.5" && formed(7.0, "") == "7" && formed(3.0, "d/m/yy") == "3"
+}
+
+priv fn hue(c: doc.Chart, theme: doc.Theme, i: u64) -> u32 { if c.series[i].color != 0u32 { c.series[i].color & 0xffffffu32 } else { doc.accent(theme, i) } }
+
+priv fn slab(x: f32, y: f32, w: f32, h: f32, fill: u32) -> paper.Path { let p = paper.Path.new(fill, paper.NO_INK, 0.0); p.box(x, y, w, h); p }
+
+priv fn stroke(ink: u32, width: f32) -> paper.Path { let p = paper.Path.new(paper.NO_INK, ink, width); p.closed = false; p }
+
+/// Draws a mark around a point.
+priv fn mark(mut p: paper.Path, form: u32, x: f32, y: f32, r: f32) {
+    match form {
+        2u32 => p.box(x - r, y - r, r * 2.0, r * 2.0)
+        3u32 => { p.start(x, y - r); p.to(x + r, y); p.to(x, y + r); p.to(x - r, y) }
+        4u32 => { p.start(x, y - r); p.to(x + r, y + r); p.to(x - r, y + r) }
+        _ => p.oval(x - r, y - r, r * 2.0, r * 2.0)
+    }
+}
+
+/// How thick a series' line is in points, or 0 for none, and the form of its marks, 0 for none.
+priv fn line_of(c: doc.Chart, q: doc.Series) -> (f32, u32) {
+    let joined = c.kind is .Line
+    (if q.width > 0.0 { q.width } else if q.width == 0.0 && joined { 2.25 } else { 0.0 }, if q.dot == 9u32 || (q.dot == 0u32 && joined) { 0u32 } else if q.dot == 0u32 { 1u32 } else { q.dot })
+}
+
+pub fn paint_chart(s: State, mut v: paper.Ink, c: doc.Chart, x: f32, y: f32, w: f32, h: f32, k: f32) {
+    let theme: view doc.Theme = s.e.d.theme_now
+    let usual = std.num.clamp(std.num.min(w, h) / k / 24.0, 5.0, 9.0) * k
+    let art = paper.Art { x, y, w, h, paths: [] }
+    if c.back != 1u32 { art.paths.push(slab(0.0, 0.0, w, h, if c.back == 0u32 { 0xffffffu32 } else { c.back & 0xffffffu32 })) }
+    let pad = usual * 0.8
+    let (left, top, right, bottom) = (pad, pad, w - pad, h - pad)
+    let says: Vec<Say> = []
+    if !c.title.is_empty() {
+        let t = s.voice(c.title_look, usual * 1.5, k)
+        says.push(Say { t: cut_to(s, t.slot, c.title, t.size, w - pad * 2.0), v: t, x: w / 2.0, y: top + t.size * 0.85, at: 0.5 })
+        top += t.size * 1.55
+    }
+    let round = c.kind is .Pie | .Ring
+    let keys: Vec<str> = if round { c.names.clone() } else { let all: Vec<str> = []; for q in c.series { all.push(q.name.clone()) }; all }
+    if c.legend != 0u32 && !keys.is_empty() {
+        let t = s.voice(c.key_look, usual, k)
+        let size = t.size
+        // A line is shown as a piece of it, anything else as a little box.
+        let lined = c.kind is .Line | .Scatter
+        let lead = size * (if lined { 2.2 } else { 1.0 })
+        let names: Vec<(str, f32)> = []
+        let (widest, total): (f32, f32) = (0.0, 0.0)
+        for q in keys { let n = cut_to(s, t.slot, q, size, w * 0.3); let one = s.long(t, n) + lead + size * 0.8; widest = std.num.max(widest, one); total += one; names.push((move n, one)) }
+        let beside = c.legend == 1u32 || c.legend == 4u32
+        let (kx, ky) = if beside { (if c.legend == 1u32 { right - widest + size * 0.8 } else { left }, std.num.max((top + bottom) / 2.0 - keys.len().to_f32() * size * 0.75, top)) } else { (std.num.max((w - total + size * 0.8) / 2.0, left), if c.legend == 2u32 { bottom - size * 1.15 } else { top }) }
+        for i in 0..keys.len() {
+            if if beside { ky + size > bottom } else { kx + names[i].1 - size * 0.8 > right + size } { break }
+            let mid = ky + size * 0.6
+            let color = if round { docx.slice_color(c.series[0u64], theme, i) } else { hue(c, theme, i) }
+            if lined {
+                let (width, form) = line_of(c, c.series[i])
+                if width > 0.0 { let p = stroke(color, width * k); p.start(kx, mid); p.to(kx + size * 1.9, mid); art.paths.push(move p) }
+                if form != 0u32 { let p = paper.Path.new(if c.series[i].dot_color != 0u32 { c.series[i].dot_color & 0xffffffu32 } else { color }, paper.NO_INK, 0.0); mark(mut p, form, kx + size * 0.95, mid, c.series[i].dot_size * k / 2.0); art.paths.push(move p) }
+            } else { art.paths.push(slab(kx, mid - size * 0.35, size * 0.7, size * 0.7, color)) }
+            says.push(Say { t: names[i].0.clone(), v: t, x: kx + lead, y: ky + size * 0.95, at: 0.0 })
+            if beside { ky += size * 1.5 } else { kx += names[i].1 }
+        }
+        match c.legend { 1u32 => right -= widest + pad, 4u32 => left += widest + pad, 2u32 => bottom -= size * 1.9, _ => top += size * 1.8 }
+    }
+    let up: Vec<Say> = []
+    if round { slices(s, c, theme, mut art, mut says, left, top, right, bottom, usual, k) } else { s.field(if c.full { shares(c) } else { c.clone() }, theme, mut art, mut says, mut up, left, top, right, bottom, usual, k) }
+    v.art(move art)
+    for q in says { let _ = write_line(s, mut v, q.v.slot, q.t, q.v.size, x + q.x, y + q.y, q.at, q.v.ink) }
+    // Words that run up the side are written out from a point and then turned around it.
+    for q in up {
+        let m = v.mark()
+        let _ = write_line(s, mut v, q.v.slot, q.t, q.v.size, x + q.x, y + q.y, q.at, q.v.ink)
+        finish_turn(s, mut v, m, 3u32, x + q.x, y + q.y)
+    }
+}
+
+/// A chart whose stacks each add up to one.
+priv fn shares(c: doc.Chart) -> doc.Chart {
+    let d = c.clone()
+    let rows: u64 = 0u64
+    for q in c.series { rows = std.num.max(rows, q.values.len()) }
+    for i in 0..rows {
+        let sum: f64 = 0.0
+        for q in c.series { if i < q.values.len() { if q.values[i] is .Some(x) { sum += std.f64.abs(x) } } }
+        if sum > 0.0 { for q in mut d.series { if i < q.values.len() { if q.values[i] is .Some(x) { q.values[i] = .Some(x / sum) } } } }
+    }
+    if !d.up.form.contains("%") { d.up.form = "0%" }
+    // The axis of some files counts in hundreds.
+    if d.up.high is .Some(x) { if x > 1.0 { d.up.high = .Some(x / 100.0); if d.up.step is .Some(z) { d.up.step = .Some(z / 100.0) } } }
+    d
+}
+
+priv fn slices(s: State, c: doc.Chart, theme: doc.Theme, mut art: paper.Art, mut says: Vec<Say>, left: f32, top: f32, right: f32, bottom: f32, usual: f32, k: f32) {
+    let r = std.num.max(std.num.min(right - left, bottom - top) / 2.0, 1.0)
+    let (cx, cy) = ((left + right) / 2.0, (top + bottom) / 2.0)
+    let t = Voice { ink: 0xffffffu32, ..s.voice(doc.Lettering { color: 0u32, ..c.key_look.clone() }, usual, k) }
+    let rings: u64 = if c.kind is .Ring { c.series.len() } else { 1u64 }
+    let hole = if c.kind is .Ring { r * 0.55 } else { 0.0 }
+    for n in 0..rings {
+        let total: f64 = 0.0
+        for q in c.series[n].values { if q is .Some(x) { total += std.f64.abs(x) } }
+        if !(total > 0.0) { continue }
+        let (inner, outer) = (hole + (r - hole) * n.to_f32() / rings.to_f32(), hole + (r - hole) * (n.to_f32() + 1.0) / rings.to_f32())
+        let from: f32 = -90.0
+        for i in 0..c.series[n].values.len() {
+            let .Some(x) = c.series[n].values[i] else { continue }
+            let sweep = (std.f64.abs(x) / total * 360.0).to_f32()
+            if sweep <= 0.0 { continue }
+            let p = paper.Path.new(docx.slice_color(c.series[n], theme, i), 0xffffffu32, k)
+            p.pieces.push([])
+            p.arc(cx, cy, outer, outer, from, sweep)
+            if inner > 0.0 { p.arc(cx, cy, inner, inner, from + sweep, 0.0 - sweep) } else { p.to(cx, cy) }
+            art.paths.push(move p)
+            if c.labels { let a = (from + sweep / 2.0) * 0.01745329252; let m = if inner > 0.0 { (inner + outer) / 2.0 } else { outer * 0.65 }; says.push(Say { t: if c.share { formed(std.f64.abs(x) / total, "0%") } else { brief(x) }, v: t, x: cx + m * std.f32.cos(a), y: cy + m * std.f32.sin(a) + t.size * 0.35, at: 0.5 }) }
+            from += sweep
+        }
+    }
+}
+
+/// The ends and steps of an axis for values from `lo` to `hi`, with what the chart asks for in place of round ones.
+priv fn scale_of(a: doc.Axis, lo: f64, hi: f64) -> (f64, f64, Vec<f64>) {
+    let (low, high) = (a.low ?? lo, a.high ?? hi)
+    if !(high > low) { high = low + 1.0 }
+    let step = a.step ?? step_for(high - low)
+    if !((high - low) / step < 200.0) { step = step_for(high - low) }
+    if a.high is .None { high = std.f64.ceil(high / step - 0.000001) * step }
+    if a.low is .None { low = std.f64.floor(low / step + 0.000001) * step }
+    let ticks: Vec<f64> = []
+    let n: f64 = 0.0
+    while low + n * step <= high + step * 0.001 && ticks.len() < 201u64 { ticks.push(low + n * step); n += 1.0 }
+    (low, high, move ticks)
+}
+
+test "an axis ends where its chart says, or else at a round number" {
+    let (a, b, t) = scale_of(doc.Axis {}, 0.0, 87.0)
+    assert a == 0.0 && b == 100.0 && t.len() == 6u64
+    let (c, d, u) = scale_of(doc.Axis { high: .Some(100.0), low: .Some(50.0), step: .Some(25.0) }, 0.0, 300.0)
+    assert c == 50.0 && d == 100.0 && u.len() == 3u64
+}
+
+/// The part of a chart with axes.
+priv fn State.field(s: State, c: doc.Chart, theme: doc.Theme, mut art: paper.Art, mut says: Vec<Say>, mut up: Vec<Say>, left0: f32, top0: f32, right0: f32, bottom0: f32, usual: f32, k: f32) {
+    let (left, top, right, bottom) = (left0, top0, right0, bottom0)
+    let rows = c.names.len()
+    for q in c.series { rows = std.num.max(rows, q.values.len()) }
+    if rows == 0u64 { return }
+    let (lying, dots) = (c.kind is .Bar, c.kind is .Scatter)
+    // The range of values, from nothing.
+    let (lo, hi): (f64, f64) = (0.0, 0.0)
+    for i in 0..rows {
+        let (more, less): (f64, f64) = (0.0, 0.0)
+        for q in c.series { if i < q.values.len() { if q.values[i] is .Some(x) { if c.stacked { if x > 0.0 { more += x } else { less += x } } else { more = std.num.max(more, x); less = std.num.min(less, x) } } } }
+        hi = std.num.max(hi, more)
+        lo = std.num.min(lo, less)
+    }
+    let (lo, hi, ticks) = scale_of(c.up, lo, hi)
+    // Across, for dots, the names are numbers.
+    let xs: Vec<f64> = []
+    let (xlo, xhi): (f64, f64) = (0.0, 0.0)
+    if dots { for i in 0..rows { let x = if i < c.names.len() { (try std.num.parse_f64(c.names[i])).ok() ?? (i.to_f64() + 1.0) } else { i.to_f64() + 1.0 }; xs.push(x); xlo = std.num.min(xlo, x); xhi = std.num.max(xhi, x) } }
+    let (xlo, xhi, xticks) = scale_of(c.across, xlo, xhi)
+    let (nv, vv) = (s.voice(c.across.look, usual, k), s.voice(c.up.look, usual, k))
+    // What stands at the left side, and what lies below.
+    let (side, low) = if lying { (c.across.clone(), c.up.clone()) } else { (c.up.clone(), c.across.clone()) }
+    let (sv, lv) = if lying { (nv, vv) } else { (vv, nv) }
+    let tick = 4.0 * k
+    let st = s.voice(side.title_look, usual, k)
+    let lt = s.voice(low.title_look, usual, k)
+    if !side.title.is_empty() { left += st.size * 1.5 }
+    if !low.title.is_empty() { bottom -= lt.size * 1.6 }
+    let wide: f32 = 0.0
+    if !side.bare {
+        if lying { for n in c.names { wide = std.num.max(wide, std.num.min(s.long(sv, n), (right - left) * 0.3)) } } else { for q in ticks { wide = std.num.max(wide, s.long(sv, formed(q, c.up.form))) } }
+        left += wide + sv.size * 0.5
+        top += sv.size * 0.35
+    }
+    if side.ticks { left += tick }
+    if !low.bare { bottom -= lv.size * 1.5; if lying || dots { right -= lv.size * 0.8 } }
+    if low.ticks { bottom -= tick }
+    if right - left < 2.0 || bottom - top < 2.0 { return }
+    let (sx, ly) = (left - sv.size * 0.5 - (if side.ticks { tick } else { 0.0 }), bottom + lv.size * 1.15 + (if low.ticks { tick } else { 0.0 }))
+    if !side.title.is_empty() { up.push(Say { t: cut_to(s, st.slot, side.title, st.size, bottom - top), v: st, x: left0 + st.size * 0.85, y: (top + bottom) / 2.0, at: 0.5 }) }
+    if !low.title.is_empty() { says.push(Say { t: cut_to(s, lt.slot, low.title, lt.size, right - left), v: lt, x: (left + right) / 2.0, y: bottom0 - lt.size * 0.35, at: 0.5 }) }
+    let at = if lying { left } else { bottom }
+    let long = if lying { right - left } else { bottom - top }
+    // Where a value falls along its axis; what is past an end stays at it.
+    let (l0, span) = (lo, hi - lo)
+    let along: fn(f64, f64, f64, f32) -> f32 = { q, l0, span, long => std.num.clamp(((q - l0) / span).to_f32(), 0.0, 1.0) * long }
+    let hair: fn(f32, f32) -> f32 = { w, k => std.num.max(w * k, 0.5) }
+    let marks = stroke(if c.up.line != 0u32 { c.up.line & 0xffffffu32 } else { 0xa6a6a6u32 }, hair(c.up.line_w, k))
+    let grid = stroke(if c.up.grid != 0u32 { c.up.grid & 0xffffffu32 } else { 0xd9d9d9u32 }, hair(if c.up.grid_w > 0.0 { c.up.grid_w } else { 0.5 }, k))
+    for q in ticks {
+        let d = along(q, l0, span, long)
+        let t = formed(q, c.up.form)
+        if lying { grid.start(at + d, top); grid.to(at + d, bottom); marks.start(at + d, bottom); marks.to(at + d, bottom + tick) } else { grid.start(left, at - d); grid.to(right, at - d); marks.start(left - tick, at - d); marks.to(left, at - d) }
+        if !c.up.bare { says.push(if lying { Say { t, v: lv, x: at + d, y: ly, at: 0.5 } } else { Say { t, v: sv, x: sx, y: at - d + sv.size * 0.35, at: 1.0 } }) }
+    }
+    if c.up.grid_w >= 0.0 { art.paths.push(move grid) }
+    let zero = along(0.0, l0, span, long)
+    let room = if lying { bottom - top } else { right - left }
+    let edge = c.edge && rows > 1u64 && !lying && !(c.kind is .Column)
+    let band = room / (if edge { rows.to_f32() - 1.0 } else { rows.to_f32() })
+    // The middle of a place along the names, which start at the bottom or the left unless turned round.
+    let back = c.across.back
+    let mid_of: fn(u64, f32, f32, bool, bool) -> f32 = { i, band, room, edge, back => let m = (i.to_f32() + (if edge { 0.0 } else { 0.5 })) * band; if back { room - m } else { m } }
+    let names = stroke(if c.across.line != 0u32 { c.across.line & 0xffffffu32 } else { 0xa6a6a6u32 }, hair(if c.across.line_w > 0.0 { c.across.line_w } else { 0.75 }, k))
+    let posts = stroke(if c.across.grid != 0u32 { c.across.grid & 0xffffffu32 } else { 0xd9d9d9u32 }, hair(if c.across.grid_w > 0.0 { c.across.grid_w } else { 0.5 }, k))
+    if dots {
+        for q in xticks {
+            let d = left + along(q, xlo, xhi - xlo, right - left)
+            if !low.bare { says.push(Say { t: formed(q, c.across.form), v: lv, x: d, y: ly, at: 0.5 }) }
+            posts.start(d, top); posts.to(d, bottom)
+            if low.ticks { names.start(d, bottom); names.to(d, bottom + tick) }
+        }
+    } else {
+        // Names that would run together are left out, every second or so.
+        let widest: f32 = 1.0
+        for n in c.names { widest = std.num.max(widest, std.num.min(s.long(nv, n), band + nv.size * 6.0)) }
+        let every = if lying { std.num.max(std.f32.ceil(nv.size * 1.1 / band), 1.0).to_u64() } else { std.num.max(std.f32.ceil((std.num.min(widest, nv.size * 7.0) + nv.size * 0.4) / band), 1.0).to_u64() }
+        for i in 0..c.names.len() {
+            if i % every != 0u64 || c.across.bare { continue }
+            let mid = mid_of(i, band, room, edge, back)
+            says.push(if lying { Say { t: cut_to(s, nv.slot, c.names[i], nv.size, wide), v: nv, x: sx, y: bottom - mid + nv.size * 0.35, at: 1.0 } } else { Say { t: cut_to(s, nv.slot, c.names[i], nv.size, band * every.to_f32()), v: nv, x: left + mid, y: ly, at: 0.5 } })
+        }
+        let count = if edge { rows } else { rows + 1u64 }
+        if count <= 400u64 { for i in 0..count {
+            let d = i.to_f32() * band
+            if lying { posts.start(left, bottom - d); posts.to(right, bottom - d) } else { posts.start(left + d, top); posts.to(left + d, bottom) }
+            if c.across.ticks { if lying { names.start(left - tick, bottom - d); names.to(left, bottom - d) } else { names.start(left + d, bottom); names.to(left + d, bottom + tick) } }
+        } }
+    }
+    if c.across.grid_w > 0.0 { art.paths.push(move posts) }
+    let n = c.series.len()
+    let ups: Vec<f64> = []
+    let downs: Vec<f64> = []
+    for _ in 0..rows { ups.push(0.0); downs.push(0.0) }
+    let tags: Vec<Say> = []
+    let size = vv.size
+    // Bars of a group beside each other, each over a part of the next, with a gap after the last.
+    let count = if c.stacked { 1.0 } else { n.to_f32() }
+    let one = band / (1.0 + (count - 1.0) * (1.0 - c.over) + c.gap)
+    for j in 0..n {
+        let q: view doc.Series = c.series[j]
+        let color = hue(c, theme, j)
+        let shape = paper.Path.new(color, paper.NO_INK, 0.0)
+        let (width, form) = line_of(c, q)
+        let line = stroke(color, width * k)
+        let points = paper.Path.new(if q.dot_color != 0u32 { q.dot_color & 0xffffffu32 } else { color }, paper.NO_INK, 0.0)
+        let own: Vec<paper.Path> = []
+        let area: Vec<paper.Pt> = []
+        let floor: Vec<paper.Pt> = []
+        let drawing = false
+        for i in 0..rows {
+            let got: Option<f64> = if i < q.values.len() { q.values[i] } else { .None }
+            let .Some(value) = got else { drawing = false; continue }
+            let from: f64 = if c.stacked { if value >= 0.0 { ups[i] } else { downs[i] } } else { 0.0 }
+            let to = from + value
+            if c.stacked { if value >= 0.0 { ups[i] = to } else { downs[i] = to } }
+            let (a, b) = (along(from, l0, span, long), along(to, l0, span, long))
+            let mid = mid_of(i, band, room, edge, back)
+            let tag = formed(value, if c.full { "0%" } else { c.up.form })
+            match c.kind {
+                .Column | .Bar => {
+                    let all = one * (1.0 + (count - 1.0) * (1.0 - c.over))
+                    let step = if c.stacked { 0.0 } else { one * (1.0 - c.over) * j.to_f32() }
+                    let off = if back { mid + all / 2.0 - one - step } else { mid - all / 2.0 + step }
+                    let (near, far) = (std.num.min(a, b), std.num.max(a, b))
+                    let r = if lying { (at + near, bottom - off - one, far - near, one) } else { (left + off, at - far, one, far - near) }
+                    let mine = false
+                    for z in q.spots { if z.0 == i { own.push(slab(r.0, r.1, r.2, r.3, z.1 & 0xffffffu32)); mine = true; break } }
+                    if !mine { shape.box(r.0, r.1, r.2, r.3) }
+                    if c.labels { tags.push(if lying { Say { t: tag, v: vv, x: at + b + (if c.stacked { (a - b) / 2.0 } else { size * 0.3 }), y: bottom - off - one / 2.0 + size * 0.35, at: if c.stacked { 0.5 } else { 0.0 } } } else { Say { t: tag, v: vv, x: left + off + one / 2.0, y: at - b + (if c.stacked { (b - a) / 2.0 + size * 0.35 } else { 0.0 - size * 0.3 }), at: 0.5 } }) }
+                }
+                _ => {
+                    let px = if dots { left + along(xs[i], xlo, xhi - xlo, right - left) } else { left + mid }
+                    if drawing { line.to(px, at - b) } else { line.start(px, at - b); drawing = true }
+                    if form != 0u32 { mark(mut points, form, px, at - b, q.dot_size * k / 2.0) }
+                    area.push(paper.Pt { x: px, y: at - b })
+                    floor.push(paper.Pt { x: px, y: at - a })
+                    if c.labels { tags.push(Say { t: tag, v: vv, x: px, y: at - b - size * 0.5 - (if form != 0u32 { q.dot_size * k / 2.0 } else { 0.0 }), at: 0.5 }) }
+                }
+            }
+        }
+        if c.kind is .Line | .Scatter {
+            if width > 0.0 { art.paths.push(move line) }
+            if form != 0u32 { art.paths.push(move points) }
+        } else if c.kind is .Area {
+            floor.reverse()
+            for p in floor { area.push(p) }
+            shape.pieces.push(move area)
+            shape.alpha = if c.stacked { 1.0 } else { 0.75 }
+            art.paths.push(move shape)
+        } else { art.paths.push(move shape); for p in move own { art.paths.push(move p) } }
+    }
+    // The line everything stands on, and the one the numbers stand at.
+    if c.across.line_w >= 0.0 {
+        if lying { names.start(at + zero, top); names.to(at + zero, bottom) } else { names.start(left, at - zero); names.to(right, at - zero) }
+        art.paths.push(move names)
+    }
+    if c.up.line_w > 0.0 {
+        if !c.up.ticks { marks.pieces.clear() }
+        if lying { marks.start(left, bottom); marks.to(right, bottom) } else { marks.start(left, top); marks.to(left, bottom) }
+        art.paths.push(move marks)
+    }
+    for q in move tags { says.push(move q) }
+}

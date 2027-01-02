@@ -106,19 +106,19 @@ pub fn Reader.blend_in(r: Reader, raw: str) -> Option<(doc.Blend, f32)> fails { 
 }
 
 /// The color an element with a color in it gives, and how solid it is.
-pub fn Reader.paint_in(r: Reader, raw: str) -> (u32, f32) fails { Error } {
+pub fn paint_of(theme: doc.Theme, raw: str) -> (u32, f32) fails { Error } {
     if raw.is_empty() { return (0u32, 1.0) }
     let kids = children(raw)?
     // A gradient or pattern is shown in its first color.
-    if raw.starts_with("<a:gradFill") { let stop = part_of(raw, "a:gs"); if stop.is_empty() { return (0u32, 1.0) }; return r.paint_in(stop)? }
+    if raw.starts_with("<a:gradFill") { let stop = part_of(raw, "a:gs"); if stop.is_empty() { return (0u32, 1.0) }; return paint_of(theme, stop)? }
     for e in kids {
-        if e.0 == "fgClr" { return r.paint_in(e.1)? }
+        if e.0 == "fgClr" { return paint_of(theme, e.1)? }
         let c: u32 = 0u32
         match e.0 {
             "srgbClr" => c = color(.Some(head_attr(e.1, "val")))
             "sysClr" => c = color(.Some(head_attr(e.1, "lastClr")))
             "prstClr" => c = named_color(head_attr(e.1, "val"))
-            "schemeClr" => { let n = head_attr(e.1, "val"); c = r.theme.color(match n { "bg1" => "lt1", "tx1" => "dk1", "bg2" => "lt2", "tx2" => "dk2", _ => n }) }
+            "schemeClr" => { let n = head_attr(e.1, "val"); c = theme.color(match n { "bg1" => "lt1", "tx1" => "dk1", "bg2" => "lt2", "tx2" => "dk2", _ => n }) }
             _ => continue
         }
         if c & doc.COLOR_SET == 0u32 { c = doc.COLOR_SET | 0x4472c4u32 }
@@ -138,6 +138,8 @@ pub fn Reader.paint_in(r: Reader, raw: str) -> (u32, f32) fails { Error } {
     }
     (0u32, 1.0)
 }
+
+pub fn Reader.paint_in(r: Reader, raw: str) -> (u32, f32) fails { Error } { paint_of(r.theme, raw)? }
 
 priv fn read_place(w: str) -> doc.Place fails { Error } {
     let p = doc.Place { z: std.num.clamp(own_int(w, "relativeHeight"), 0i64, 2000000000i64).to_i32() }
@@ -191,7 +193,7 @@ pub fn Reader.drawn(mut r: Reader, raw: str, inner: str) -> doc.Object fails { E
     let shape = child(data, "wsp")?
     if !shape.is_empty() { r.read_shape(mut o, shape)?; return o }
     let to = r.rels.lookup(head_attr(part_of(data, "c:chart"), "r:id")) ?? ""
-    if !to.is_empty() { if read_chart(r.part_text(to)) is .Some(c) { r.d.charts.push(move c); o.chart = (r.d.charts.len() - 1u64).to_u32(); o.label = "Chart"; return o } }
+    if !to.is_empty() { if read_chart(r.part_text(to), r.theme) is .Some(c) { for l in [c.title_look.font.clone(), c.key_look.font.clone(), c.across.look.font.clone(), c.across.title_look.font.clone(), c.up.look.font.clone(), c.up.title_look.font.clone()] { let f = font_named(l, r.theme); if !f.is_empty() { let _ = r.d.font_index(f) } }; r.d.charts.push(move c); o.chart = (r.d.charts.len() - 1u64).to_u32(); o.label = "Chart"; return o } }
     let dm = r.rels.lookup(head_attr(part_of(data, "dgm:relIds"), "r:dm")) ?? ""
     let found = if dm.is_empty() { own_diagram(about) } else { read_diagram(r.part_text(dm)) }
     if found is .None {

@@ -29,7 +29,70 @@ priv fn words_in(raw: str) -> str {
 /// The text up to the next tag, with its spaces.
 pub fn spaced(raw: str) -> str { let a = (try raw.find(">")).ok() ?? return ""; let b = a + 1u64; while b < raw.len() && raw.byte(b) != 60u8 { b += 1u64 }; xml.decode(std.bytes.of_str(raw[a + 1u64..b])) }
 
-pub fn read_chart(t: str) -> Option<doc.Chart> {
+/// The font a chart means by a name; the theme's for none.
+pub fn font_named(f: str, t: doc.Theme) -> str { match f { "" | "+mn-lt" => t.minor.clone(), "+mj-lt" => t.major.clone(), _ => f.clone() } }
+
+priv fn paint(theme: doc.Theme, raw: str) -> u32 { let c = (try paint_of(theme, raw)).ok() ?? return 0u32; c.0 }
+priv fn kid(raw: str, name: str) -> str { (try child(raw, name)).ok() ?? "" }
+priv fn val_of(raw: str, name: str) -> str { head_attr(kid(raw, name), "val") }
+priv fn real_of(t: str) -> Option<f64> { if t.is_empty() { .None } else { (try std.num.parse_f64(t)).ok() } }
+
+/// How some words look, going by what is said about them or else about everything.
+priv fn lettering(theme: doc.Theme, raw: str, usual: doc.Lettering) -> doc.Lettering {
+    let l = usual.clone()
+    for tag in ["a:defRPr", "a:rPr"] {
+        let e = part_of(raw, tag)
+        if e.is_empty() { continue }
+        if real_of(head_attr(e, "sz")) is .Some(v) { l.size = std.num.clamp(v / 100.0, 1.0, 400.0).to_f32() }
+        let b = head_attr(e, "b")
+        if !b.is_empty() { l.bold = b == "1" || b == "true" }
+        let c = paint(theme, kid(e, "solidFill"))
+        if c != 0u32 { l.color = c }
+        let f = head_attr(kid(e, "latin"), "typeface")
+        if !f.is_empty() { l.font = move f }
+    }
+    l
+}
+
+/// A line's color and width in points; less than nothing for none.
+priv fn line_in(theme: doc.Theme, raw: str, color: u32, width: f32) -> (u32, f32) {
+    let ln = kid(raw, "ln")
+    if ln.is_empty() { return (color, width) }
+    if !kid(ln, "noFill").is_empty() { return (color, -1.0) }
+    let c = paint(theme, kid(ln, "solidFill"))
+    (if c != 0u32 { c } else { color }, if real_of(head_attr(ln, "w")) is .Some(w) { std.num.clamp(w / 12700.0, 0.25, 60.0).to_f32() } else { width })
+}
+
+priv fn axis_in(theme: doc.Theme, raw: str, usual: doc.Lettering, form: str) -> doc.Axis {
+    let a = doc.Axis {}
+    let scale = kid(raw, "scaling")
+    a.low = real_of(val_of(scale, "min"))
+    a.high = real_of(val_of(scale, "max"))
+    a.back = val_of(scale, "orientation") == "maxMin"
+    a.step = match real_of(val_of(raw, "majorUnit")) { .Some(v) if v > 0.0 => .Some(v), _ => .None }
+    let title = kid(raw, "title")
+    a.title = words_in(title)
+    a.title_look = lettering(theme, title, usual)
+    a.look = lettering(theme, kid(raw, "txPr"), usual)
+    let gray = doc.COLOR_SET | 0x868686u32
+    let l = line_in(theme, kid(raw, "spPr"), gray, 0.75)
+    a.line = l.0
+    a.line_w = l.1
+    let grid = kid(raw, "majorGridlines")
+    let g = if grid.is_empty() { (0u32, -1.0f32) } else { line_in(theme, kid(grid, "spPr"), doc.COLOR_SET | 0xd9d9d9u32, 0.75) }
+    a.grid = g.0
+    a.grid_w = g.1
+    let mark = val_of(raw, "majorTickMark")
+    a.ticks = a.line_w > 0.0 && mark != "none" && mark != "in"
+    let n = kid(raw, "numFmt")
+    a.form = if head_attr(n, "sourceLinked") == "1" && !form.is_empty() { form.clone() } else { head_attr(n, "formatCode") }
+    if a.form == "General" { a.form = "" }
+    if val_of(raw, "delete") == "1" { a.bare = true; a.line_w = -1.0; a.ticks = false }
+    if val_of(raw, "tickLblPos") == "none" { a.bare = true }
+    a
+}
+
+pub fn read_chart(t: str, theme: doc.Theme) -> Option<doc.Chart> {
     let kinds = [("c:barChart", doc.ChartKind.Column), ("c:lineChart", doc.ChartKind.Line), ("c:areaChart", doc.ChartKind.Area), ("c:pieChart", doc.ChartKind.Pie), ("c:doughnutChart", doc.ChartKind.Ring), ("c:scatterChart", doc.ChartKind.Scatter), ("c:bar3DChart", doc.ChartKind.Column), ("c:pie3DChart", doc.ChartKind.Pie), ("c:line3DChart", doc.ChartKind.Line), ("c:area3DChart", doc.ChartKind.Area)]
     let c = doc.Chart { kind: .Column, stacked: false, title: "", legend: 0u32, labels: false, names: [], series: [], fresh: false }
     let body = ""
@@ -37,27 +100,76 @@ pub fn read_chart(t: str) -> Option<doc.Chart> {
     if body.is_empty() { return .None }
     if c.kind is .Column && head_attr(part_of(body, "c:barDir"), "val") == "bar" { c.kind = .Bar }
     let group = head_attr(part_of(body, "c:grouping"), "val")
-    c.stacked = group == "stacked" || group == "percentStacked"
-    let title = part_of((try child(t_chart(t), "title")).ok() ?? "", "c:tx")
-    c.title = words_in(title)
+    c.full = group == "percentStacked"
+    c.stacked = group == "stacked" || c.full
+    c.gap = std.num.clamp((real_of(val_of(body, "gapWidth")) ?? 150.0) / 100.0, 0.0, 5.0).to_f32()
+    c.over = std.num.clamp((real_of(val_of(body, "overlap")) ?? 0.0) / 100.0, -1.0, 1.0).to_f32()
+    let space = part_of(t, "c:chartSpace")
+    let usual = lettering(theme, kid(space, "txPr"), doc.Lettering {})
+    let head = kid(t_chart(t), "title")
+    c.title = words_in(part_of(head, "c:tx"))
+    // Unless it says otherwise, a title is larger than the rest.
+    c.title_look = lettering(theme, head, doc.Lettering { size: usual.size * 1.2, ..usual.clone() })
+    let back = kid(space, "spPr")
+    if !kid(back, "noFill").is_empty() { c.back = 1u32 } else { c.back = paint(theme, kid(back, "solidFill")) }
     let legend = part_of(t, "c:legend")
     if !legend.is_empty() { c.legend = match head_attr(part_of(legend, "c:legendPos"), "val") { "b" => 2u32, "t" => 3u32, "l" => 4u32, _ => 1u32 } }
-    c.labels = head_attr(part_of(body, "c:showVal"), "val") == "1" || head_attr(part_of(body, "c:showPercent"), "val") == "1"
+    c.key_look = lettering(theme, kid(legend, "txPr"), usual)
+    c.share = head_attr(part_of(body, "c:showPercent"), "val") == "1"
+    c.labels = head_attr(part_of(body, "c:showVal"), "val") == "1" || c.share
+    let lines = c.kind is .Line | .Scatter
+    // Marks that aren't said are of a different form for each.
+    let marked = c.kind is .Scatter || (c.kind is .Line && val_of(body, "marker") == "1")
     for k in (try children(body)).ok() ?? [] {
         if k.0 != "ser" || c.series.len() >= 64u64 { continue }
         let s = doc.Series { name: "", color: 0u32, values: [] }
+        if lines { s.width = 2.25; s.dot = if marked { [3u32, 2u32, 4u32, 1u32][c.series.len() % 4u64] } else { 9u32 } }
         for q in (try children(k.1)).ok() ?? [] {
             match q.0 {
                 "tx" => { let ps = points(q.1); if ps.is_empty() { s.name = text_in(part_of(q.1, "c:v")) }; for p in ps { s.name.push(p.1) } }
                 "cat" | "xVal" => if c.names.is_empty() { for p in points(q.1) { while c.names.len() <= p.0 { c.names.push("") }; c.names[p.0] = p.1.clone() } }
                 "val" | "yVal" => for p in points(q.1) { while s.values.len() <= p.0 { s.values.push(.None) }; let v: Option<f64> = (try std.num.parse_f64(p.1)).ok(); s.values[p.0] = v }
-                "spPr" => { let v = head_attr(part_of(q.1, "a:srgbClr"), "val"); if v.len() == 6u64 { s.color = color(.Some(v)) } }
+                "spPr" => if lines { let l = line_in(theme, q.1, 0u32, 2.25); s.color = l.0; s.width = l.1 } else { for f in ["solidFill", "gradFill", "pattFill"] { let x = kid(q.1, f); if !x.is_empty() { s.color = paint(theme, x) } } }
+                "marker" => {
+                    match val_of(q.1, "symbol") { "none" => s.dot = 9u32, "circle" | "dot" => s.dot = 1u32, "square" | "dash" => s.dot = 2u32, "diamond" => s.dot = 3u32, "triangle" => s.dot = 4u32, "" | "auto" => {}, _ => s.dot = 1u32 }
+                    if real_of(val_of(q.1, "size")) is .Some(v) { s.dot_size = std.num.clamp(v, 2.0, 72.0).to_f32() }
+                    s.dot_color = paint(theme, kid(kid(q.1, "spPr"), "solidFill"))
+                }
+                "dPt" => if real_of(val_of(q.1, "idx")) is .Some(i) { let x = paint(theme, kid(kid(q.1, "spPr"), "solidFill")); if x != 0u32 && i >= 0.0 && i < 4096.0 { s.spots.push((i.to_u64(), x)) } }
                 _ => {}
             }
         }
+        if s.color == 0u32 && s.dot_color != 0u32 { s.color = s.dot_color }
         c.series.push(move s)
     }
+    let form = text_in(part_of(part_of(body, "c:val"), "c:formatCode"))
+    let seen = false
+    for k in (try children(part_of(t, "c:plotArea"))).ok() ?? [] {
+        if k.0 == "catAx" || k.0 == "dateAx" { c.across = axis_in(theme, k.1, usual, "") } else if k.0 == "valAx" {
+            let low = val_of(k.1, "axPos") == "b" || val_of(k.1, "axPos") == "t"
+            if c.kind is .Scatter && low { c.across = axis_in(theme, k.1, usual, "") } else if !seen { c.up = axis_in(theme, k.1, usual, form); c.edge = val_of(k.1, "crossBetween") == "midCat"; seen = true }
+        }
+    }
     if c.series.is_empty() { .None } else { .Some(move c) }
+}
+
+test "a chart keeps its look when it is read, written and read again" {
+    let hue: fn(str) -> str = { c => "<a:solidFill><a:srgbClr val=\"$c\"/></a:solidFill>" }
+    let said: fn(str, str) -> str = { t, a => "<c:title><c:tx><c:rich><a:p><a:pPr><a:defRPr $a/></a:pPr><a:r><a:t>$t</a:t></a:r></a:p></c:rich></c:tx></c:title>" }
+    let t = "<c:chartSpace><c:chart>${said("Top", "sz=\"1600\" b=\"0\"")}<c:plotArea><c:lineChart><c:grouping val=\"standard\"/><c:ser><c:idx val=\"0\"/><c:spPr><a:ln w=\"50800\">${hue("5B6770")}</a:ln></c:spPr><c:marker><c:symbol val=\"circle\"/><c:size val=\"7\"/></c:marker><c:cat><c:strLit><c:pt idx=\"0\"><c:v>10</c:v></c:pt><c:pt idx=\"1\"><c:v>20</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:pt idx=\"0\"><c:v>1</c:v></c:pt><c:pt idx=\"1\"><c:v>5</c:v></c:pt></c:numLit></c:val></c:ser><c:marker val=\"1\"/></c:lineChart><c:catAx>${said("Items", "sz=\"1300\"")}<c:majorTickMark val=\"out\"/></c:catAx><c:valAx><c:scaling><c:max val=\"100\"/></c:scaling><c:axPos val=\"l\"/><c:majorGridlines/>${said("Checks", "sz=\"1300\"")}<c:majorTickMark val=\"out\"/><c:spPr><a:ln w=\"12700\">${hue("888888")}</a:ln></c:spPr><c:crossBetween val=\"between\"/><c:majorUnit val=\"20\"/></c:valAx></c:plotArea></c:chart><c:spPr><a:noFill/></c:spPr></c:chartSpace>"
+    let none = doc.Theme.none()
+    let c = read_chart(t, none) ?? { assert false; return }
+    assert c.title == "Top" && c.title_look.size == 16.0 && c.back == 1u32
+    assert c.across.title == "Items" && c.up.title == "Checks" && c.up.title_look.size == 13.0
+    assert c.up.high == .Some(100.0) && c.up.step == .Some(20.0) && c.up.ticks && c.up.line_w == 1.0 && c.up.line == (doc.COLOR_SET | 0x888888u32)
+    assert c.series[0u64].width == 4.0 && c.series[0u64].dot == 1u32 && c.series[0u64].dot_size == 7.0
+    let again = read_chart(chart_part(c, none), none) ?? { assert false; return }
+    assert again == c
+    // One made here has no marks, and its dots aren't joined.
+    let made = doc.Chart { kind: .Scatter, stacked: false, title: "", legend: 1u32, labels: false, names: ["1", "2"], series: [doc.Series { name: "a", color: 0u32, values: [.Some(1.0), .Some(2.0)] }], fresh: true }
+    assert (read_chart(chart_part(made, none), none) ?? { assert false; return }).series[0u64].width < 0.0
+    made.kind = .Line
+    assert (read_chart(chart_part(made, none), none) ?? { assert false; return }).series[0u64].dot == 9u32
 }
 
 /// The `c:chart` element inside the chart space.
@@ -85,18 +197,46 @@ pub fn spelled_out(t: str, place: str) -> str {
 /// A number without a needless `.0`.
 pub fn number_of(v: f64) -> str { let t = "$v"; if t.ends_with(".0") { t[0u64..t.len() - 2u64].clone() } else { t } }
 
+priv fn paint_xml(c: u32) -> str { "<a:solidFill><a:srgbClr val=\"${hex(c)}\"/></a:solidFill>" }
+
+/// A line's markup; nothing is said of one that is as usual.
+priv fn line_xml(color: u32, width: f32) -> str { if width < 0.0 { "<a:ln><a:noFill/></a:ln>" } else { "<a:ln${if width > 0.0 { " w=\"${(width * 12700.0).round().to_i64()}\"" } else { "" }}>${if color != 0u32 { paint_xml(color) } else { "" }}</a:ln>" } }
+
+/// The properties of words, as an element called `tag`.
+priv fn words_xml(l: doc.Lettering, tag: str, size: f32) -> str {
+    let z = if l.size > 0.0 { l.size } else { size }
+    "<a:$tag${if tag == "rPr" { " lang=\"en-US\"" } else { "" }}${if z > 0.0 { " sz=\"${(z * 100.0).round().to_i64()}\"" } else { "" }} b=\"${if l.bold { 1u32 } else { 0u32 }}\">${if l.color != 0u32 { paint_xml(l.color) } else { "" }}${if l.font.is_empty() { "" } else { "<a:latin typeface=\"${esc(l.font)}\"/>" }}</a:$tag>"
+}
+
+priv fn title_xml(t: str, l: doc.Lettering, size: f32, up: bool) -> str { if t.is_empty() { "" } else { "<c:title><c:tx><c:rich><a:bodyPr${if up { " rot=\"-5400000\" vert=\"horz\"" } else { "" }}/><a:p><a:pPr>${words_xml(l, "defRPr", size)}</a:pPr><a:r>${words_xml(l, "rPr", size)}<a:t>${esc(t)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title>" } }
+
+priv fn look_xml(l: doc.Lettering) -> str { if l == (doc.Lettering {}) { "" } else { "<c:txPr><a:bodyPr/><a:p><a:pPr>${words_xml(l, "defRPr", 0.0)}</a:pPr><a:endParaRPr lang=\"en-US\"/></a:p></c:txPr>" } }
+
+priv fn axis_xml(a: doc.Axis, tag: str, id: u32, other: u32, place: str, numbers: bool, edge: bool) -> str {
+    let end: fn(Option<f64>, str) -> str = { v, n => if v is .Some(x) { "<c:$n val=\"${number_of(x)}\"/>" } else { "" } }
+    let grid = if a.grid_w < 0.0 || (a.grid_w == 0.0 && !numbers) { "" } else { "<c:majorGridlines><c:spPr>${line_xml(if a.grid != 0u32 { a.grid } else { doc.COLOR_SET | 0xd9d9d9u32 }, if a.grid_w > 0.0 { a.grid_w } else { 0.5 })}</c:spPr></c:majorGridlines>" }
+    // As usual only the names have a line.
+    let line = if a.line_w == 0.0 { line_xml(doc.COLOR_SET | 0xa6a6a6u32, if numbers { -1.0 } else { 0.75 }) } else { line_xml(a.line, a.line_w) }
+    let form = if a.form.is_empty() { "General" } else { a.form.clone() }
+    "<c:$tag><c:axId val=\"$id\"/><c:scaling><c:orientation val=\"${if a.back { "maxMin" } else { "minMax" }}\"/>${end(a.high, "max")}${end(a.low, "min")}</c:scaling><c:delete val=\"0\"/><c:axPos val=\"$place\"/>$grid${title_xml(a.title, a.title_look, 10.0, place == "l")}<c:numFmt formatCode=\"${esc(form)}\" sourceLinked=\"0\"/><c:majorTickMark val=\"${if a.ticks { "out" } else { "none" }}\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"${if a.bare { "none" } else if numbers { "nextTo" } else { "low" }}\"/><c:spPr>$line</c:spPr>${look_xml(a.look)}<c:crossAx val=\"$other\"/><c:crosses val=\"autoZero\"/>${if tag == "valAx" { "<c:crossBetween val=\"${if edge { "midCat" } else { "between" }}\"/>${end(a.step, "majorUnit")}" } else { "" }}</c:$tag>"
+}
+
 pub fn chart_part(c: doc.Chart, theme: doc.Theme) -> str {
     let round = c.kind is .Pie | .Ring
     let rows = c.names.len()
     let sers = ""
-    let labels = "<c:dLbls><c:showLegendKey val=\"0\"/><c:showVal val=\"${if c.labels { 1u32 } else { 0u32 }}\"/><c:showCatName val=\"0\"/><c:showSerName val=\"0\"/><c:showPercent val=\"0\"/><c:showBubbleSize val=\"0\"/></c:dLbls>"
+    let labels = "<c:dLbls><c:showLegendKey val=\"0\"/><c:showVal val=\"${if c.labels && !c.share { 1u32 } else { 0u32 }}\"/><c:showCatName val=\"0\"/><c:showSerName val=\"0\"/><c:showPercent val=\"${if c.labels && c.share { 1u32 } else { 0u32 }}\"/><c:showBubbleSize val=\"0\"/></c:dLbls>"
     for i in 0..c.series.len() {
         let s: view doc.Series = c.series[i]
         let col = column_name(i + 1u64)
         let hue = hex(if s.color != 0u32 { s.color } else { doc.COLOR_SET | doc.accent(theme, i) })
         let paint = "<a:solidFill><a:srgbClr val=\"$hue\"/></a:solidFill>"
-        let look = match c.kind { .Line => "<c:spPr><a:ln w=\"28575\" cap=\"rnd\">$paint<a:round/></a:ln></c:spPr><c:marker><c:symbol val=\"none\"/></c:marker>", .Scatter => "<c:spPr><a:ln w=\"19050\"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val=\"circle\"/><c:size val=\"6\"/><c:spPr>$paint</c:spPr></c:marker>", _ => if round { "" } else { "<c:spPr>$paint</c:spPr>${if c.kind is .Area { "" } else { "<c:invertIfNegative val=\"0\"/>" }}" } }
-        if round { for k in 0..rows { look.push("<c:dPt><c:idx val=\"$k\"/><c:bubble3D val=\"0\"/><c:spPr><a:solidFill><a:srgbClr val=\"${hex(doc.COLOR_SET | doc.accent(theme, k))}\"/></a:solidFill></c:spPr></c:dPt>") } }
+        let wide = if s.width != 0.0 { s.width } else if c.kind is .Line { 2.25 } else { -1.0 }
+        let dot = match s.dot { 0u32 => if c.kind is .Scatter { "circle" } else { "none" }, 2u32 => "square", 3u32 => "diamond", 4u32 => "triangle", 9u32 => "none", _ => "circle" }
+        let mark = if dot == "none" { "<c:marker><c:symbol val=\"none\"/></c:marker>" } else { "<c:marker><c:symbol val=\"$dot\"/><c:size val=\"${s.dot_size.round().to_i64()}\"/>${if s.dot_color != 0u32 || wide < 0.0 { "<c:spPr>${if s.dot_color != 0u32 { paint_xml(s.dot_color) } else { paint.clone() }}</c:spPr>" } else { "" }}</c:marker>" }
+        let look = if c.kind is .Line | .Scatter { "<c:spPr>${line_xml(if s.color != 0u32 { s.color } else { doc.COLOR_SET | doc.accent(theme, i) }, wide)}</c:spPr>$mark" } else if round { "" } else { "<c:spPr>$paint</c:spPr>${if c.kind is .Area { "" } else { "<c:invertIfNegative val=\"0\"/>" }}" }
+        let own: fn(u64, u32) -> str = { k, x => "<c:dPt><c:idx val=\"$k\"/><c:bubble3D val=\"0\"/><c:spPr>${paint_xml(x)}</c:spPr></c:dPt>" }
+        if round { for k in 0..rows { look.push(own(k, doc.COLOR_SET | slice_color(s, theme, k))) } } else if c.kind is .Column | .Bar { for q in s.spots { look.push(own(q.0, q.1)) } }
         let (names, values) = ("", "")
         for k in 0..rows { names.push("<c:pt idx=\"$k\"><c:v>${esc(c.names[k])}</c:v></c:pt>") }
         for k in 0..s.values.len() { if s.values[k] is .Some(v) { values.push("<c:pt idx=\"$k\"><c:v>${number_of(v)}</c:v></c:pt>") } }
@@ -105,26 +245,25 @@ pub fn chart_part(c: doc.Chart, theme: doc.Theme) -> str {
         let val = "<c:numRef><c:f>Sheet1!${col}2:$col${rows + 1u64}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val=\"$rows\"/>$values</c:numCache></c:numRef>"
         sers.push("<c:ser><c:idx val=\"$i\"/><c:order val=\"$i\"/><c:tx><c:strRef><c:f>Sheet1!${col}1</c:f><c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>${esc(s.name)}</c:v></c:pt></c:strCache></c:strRef></c:tx>$look$labels${if numbers { "<c:xVal>$cat</c:xVal><c:yVal>$val</c:yVal><c:smooth val=\"0\"/>" } else { "<c:cat>$cat</c:cat><c:val>$val</c:val>${if c.kind is .Line { "<c:smooth val=\"0\"/>" } else { "" }}" }}</c:ser>")
     }
-    let group = if c.stacked { "stacked" } else { "standard" }
+    let group = if c.full { "percentStacked" } else if c.stacked { "stacked" } else { "standard" }
     let ax = "<c:axId val=\"111\"/><c:axId val=\"222\"/>"
     let plot = match c.kind {
-        .Column | .Bar => "<c:barChart><c:barDir val=\"${if c.kind is .Bar { "bar" } else { "col" }}\"/><c:grouping val=\"${if c.stacked { "stacked" } else { "clustered" }}\"/><c:varyColors val=\"0\"/>$sers$labels<c:gapWidth val=\"80\"/>${if c.stacked { "<c:overlap val=\"100\"/>" } else { "" }}$ax</c:barChart>"
+        .Column | .Bar => "<c:barChart><c:barDir val=\"${if c.kind is .Bar { "bar" } else { "col" }}\"/><c:grouping val=\"${if c.full { "percentStacked" } else if c.stacked { "stacked" } else { "clustered" }}\"/><c:varyColors val=\"0\"/>$sers$labels<c:gapWidth val=\"${(c.gap * 100.0).round().to_i64()}\"/>${if c.stacked { "<c:overlap val=\"100\"/>" } else if c.over != 0.0 { "<c:overlap val=\"${(c.over * 100.0).round().to_i64()}\"/>" } else { "" }}$ax</c:barChart>"
         .Line => "<c:lineChart><c:grouping val=\"$group\"/><c:varyColors val=\"0\"/>$sers$labels<c:marker val=\"1\"/>$ax</c:lineChart>"
         .Area => "<c:areaChart><c:grouping val=\"$group\"/><c:varyColors val=\"0\"/>$sers$labels$ax</c:areaChart>"
         .Pie => "<c:pieChart><c:varyColors val=\"1\"/>$sers$labels<c:firstSliceAng val=\"0\"/></c:pieChart>"
         .Ring => "<c:doughnutChart><c:varyColors val=\"1\"/>$sers$labels<c:firstSliceAng val=\"0\"/><c:holeSize val=\"55\"/></c:doughnutChart>"
         .Scatter => "<c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:varyColors val=\"0\"/>$sers$labels$ax</c:scatterChart>"
     }
-    let grid = "<c:majorGridlines><c:spPr><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"D9D9D9\"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"
     let (low, side) = if c.kind is .Bar { ("l", "b") } else { ("b", "l") }
-    let axes = if round { "" } else {
-        let first = if c.kind is .Scatter { "valAx" } else { "catAx" }
-        "<c:$first><c:axId val=\"111\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$low\"/><c:numFmt formatCode=\"General\" sourceLinked=\"1\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"low\"/><c:crossAx val=\"222\"/><c:crosses val=\"autoZero\"/></c:$first><c:valAx><c:axId val=\"222\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$side\"/>$grid<c:numFmt formatCode=\"General\" sourceLinked=\"1\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"111\"/><c:crosses val=\"autoZero\"/></c:valAx>"
-    }
-    let title = if c.title.is_empty() { "<c:autoTitleDeleted val=\"1\"/>" } else { "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz=\"1400\" b=\"0\"/></a:pPr><a:r><a:rPr lang=\"en-US\" sz=\"1400\" b=\"0\"/><a:t>${esc(c.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>" }
-    let legend = if c.legend == 0u32 { "" } else { "<c:legend><c:legendPos val=\"${match c.legend { 2u32 => "b", 3u32 => "t", 4u32 => "l", _ => "r" }}\"/><c:overlay val=\"0\"/></c:legend>" }
-    "$HEAD<c:chartSpace xmlns:c=\"$CH\" xmlns:a=\"$DML\" xmlns:r=\"$REL\"><c:roundedCorners val=\"0\"/><c:chart>$title<c:plotArea><c:layout/>$plot$axes</c:plotArea>$legend<c:plotVisOnly val=\"1\"/><c:dispBlanksAs val=\"gap\"/></c:chart><c:spPr><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr><c:externalData r:id=\"rId1\"><c:autoUpdate val=\"0\"/></c:externalData></c:chartSpace>"
+    let axes = if round { "" } else { "${axis_xml(c.across, if c.kind is .Scatter { "valAx" } else { "catAx" }, 111u32, 222u32, low, false, false)}${axis_xml(c.up, "valAx", 222u32, 111u32, side, true, c.edge)}" }
+    let title = if c.title.is_empty() { "<c:autoTitleDeleted val=\"1\"/>" } else { "${title_xml(c.title, c.title_look, 14.0, false)}<c:autoTitleDeleted val=\"0\"/>" }
+    let legend = if c.legend == 0u32 { "" } else { "<c:legend><c:legendPos val=\"${match c.legend { 2u32 => "b", 3u32 => "t", 4u32 => "l", _ => "r" }}\"/><c:overlay val=\"0\"/>${look_xml(c.key_look)}</c:legend>" }
+    "$HEAD<c:chartSpace xmlns:c=\"$CH\" xmlns:a=\"$DML\" xmlns:r=\"$REL\"><c:roundedCorners val=\"0\"/><c:chart>$title<c:plotArea><c:layout/>$plot$axes</c:plotArea>$legend<c:plotVisOnly val=\"1\"/><c:dispBlanksAs val=\"gap\"/></c:chart><c:spPr>${match c.back { 0u32 => paint_xml(0xffffffu32), 1u32 => "<a:noFill/>", x => paint_xml(x) }}<a:ln><a:noFill/></a:ln></c:spPr><c:externalData r:id=\"rId1\"><c:autoUpdate val=\"0\"/></c:externalData></c:chartSpace>"
 }
+
+/// The color of a slice: its own, or the theme's next one.
+pub fn slice_color(s: doc.Series, theme: doc.Theme, k: u64) -> u32 { for q in s.spots { if q.0 == k { return q.1 & 0xffffffu32 } }; doc.accent(theme, k) }
 
 /// A workbook with the chart's table in it, so its numbers can be edited elsewhere too.
 pub fn workbook(c: doc.Chart) -> Vec<u8> fails { Error } {
