@@ -5,9 +5,11 @@ pub enum Msg {
     /// Something round a spreadsheet's cells was pressed, and a press in the line above them.
     Book { what: str, n: u64 }
     Write { x: f32, drag: bool }
-    /// The strip of slides: 0 pressed, 1 dragged, 2 let go, 3 rolled, 4 the right button. And the show: 1 on, 2 back.
+    /// The strip of slides: 0 pressed, 1 dragged, 2 let go, 3 rolled, 4 the right button.
     Reel { what: u32, y: f32 }
-    Show { what: u32 }
+    /// The show's buttons, and the pointer on its slide in parts of its width and height.
+    Stage { act: u32, n: u64 }
+    Air { what: u32, x: f32, y: f32 }
     Ready
     Key { key: ui.KeyIn, mods: ui.Mods }
     Text { text: str }
@@ -142,6 +144,7 @@ pub struct State {
     pub kind_set: u32 = 0u32
     /// A presentation being shown, and its strip of slides.
     pub show: Option<Showing> = Option.None
+    pub stage: Stage
     pub reel: Reel = Reel {}
     pub small: Small
     pub scroll: f32
@@ -552,7 +555,7 @@ pub fn State.reveal(mut s: State) {
 pub fn rgb(c: u32) -> ui.Color { ui.Color.srgb(((c >> 16u32) & 255u32).to_u8(), ((c >> 8u32) & 255u32).to_u8(), (c & 255u32).to_u8(), 1.0) }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    if s.show is .Some(w) { show_view(s, mut v, w); return }
+    if s.show is .Some(w) { if s.stage.presents { speaker_view(s, mut v, w) } else { show_view(s, mut v, w, true) }; return }
     let root = v.style(ui.Style { bg: .Some(rgb(s.skin.desk)) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         // It folds away and comes back in a moment rather than at once.

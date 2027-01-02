@@ -1,0 +1,414 @@
+/// What a show looks like: the slide alone, as the audience has it, and the speaker's view with the
+/// notes, the time and what comes next.
+namespace app
+
+priv const GROUND: u32 = 0x17181bu32
+priv const CARD: u32 = 0x24262bu32
+priv const PALE: u32 = 0xf3f4f6u32
+priv const DIM: u32 = 0xa3a8b1u32
+priv const LIVE: u32 = 0x3b82f6u32
+
+/// Colors to draw with.
+pub const INKS: [u32; 6] = [0xe8212eu32, 0x1a73e8u32, 0x188038u32, 0xffc400u32, 0xffffffu32, 0x111111u32]
+
+priv fn white() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }
+
+/// Where things are in the speaker's view.
+pub struct Board { pub now: ui.Rect, pub next: ui.Rect, pub notes: ui.Rect, pub tools: f32 }
+
+priv const RIM: f32 = 24.0
+priv const HEAD: f32 = 60.0
+
+pub fn State.board(s: State) -> Board {
+    let g = s.sheet(0u64).geo
+    let ratio = g.page_h / std.num.max(g.page_w, 1.0)
+    let (room, tall) = (s.row.w, s.row.h)
+    let side = std.num.clamp(room * 0.34, 220.0, 680.0)
+    let left = std.num.max(room - side - RIM * 3.0, 120.0)
+    let high = std.num.max(tall - HEAD - 158.0, 80.0)
+    let w = std.num.min(left, high / ratio)
+    let nw = std.num.min(side, std.num.max(tall * 0.34, 60.0) / ratio)
+    let x = RIM * 2.0 + left
+    let below = HEAD + 26.0 + nw * ratio + 20.0
+    Board {
+        now: ui.Rect.new(RIM + std.f32.floor((left - w) / 2.0), HEAD, std.f32.floor(w), std.f32.floor(w * ratio))
+        next: ui.Rect.new(x, HEAD + 26.0, std.f32.floor(nw), std.f32.floor(nw * ratio))
+        notes: ui.Rect.new(x, below, side, std.num.max(tall - below - RIM, 40.0))
+        tools: HEAD + std.f32.floor(w * ratio) + 16.0
+    }
+}
+
+priv fn fill(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, color: ui.Color, radius: f32) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: color, radius }) }
+
+/// A picture with its corner anywhere, also to the left of or above what it is in.
+priv fn placed(mut v: ui.View<Msg>, key: str, id: ui.ImageId, x: f32, y: f32, w: f32, h: f32) {
+    if x + w <= 0.0 || y + h <= 0.0 { return }
+    let hold = v.open_row(key, ui.Box { align: .End, justify: .End, ..ui.Box.fixed(x + w, y + h) })
+    v.image("i", ui.Size { w, h }, id)
+    v.end(move hold)
+}
+
+/// The slide that is up, in a box of its shape, with what is drawn and pointed at on it.
+priv fn slide_art(s: State, mut v: ui.View<Msg>, w: Showing, pw: f32, ph: f32, kind: u32) {
+    let frame = v.style(ui.Style { clip_children: true })
+    let stage = v.open_stack("stage", ui.Box { style: frame, ..ui.Box.fixed(pw, ph) })
+    let u = s.show_part(w)
+    // Slowing down as it arrives.
+    let u = 1.0 - (1.0 - u) * (1.0 - u)
+    let whole = s.e.d.slides[s.e.slide_info(w.at)].enters.clone()
+    let way = if w.was is .None { "fade" } else { whole }
+    let new = s.plate(w.at, w.step, kind)
+    if u < 1.0 || new is .None {
+        let old = if w.was is .Some(p) { s.plate(p, w.old, kind) } else { s.plate(w.at, w.old, kind) }
+        if old is .Some(q) && way != "pull" { placed(mut v, "old", q.id, if way == "push" { 0.0 - u * pw } else { 0.0 }, 0.0, pw, ph) }
+    }
+    let rev: u64 = 0u64
+    if new is .Some(q) && (u > 0.0 || w.was is .None && w.old == w.step) {
+        rev = q.rev
+        if s.stage.close is .Some(c) {
+            let (a, b) = corner_of(c)
+            let sharp = if kind == 0u32 { s.plate(w.at, w.step, 3u32) ?? q } else { q }
+            placed(mut v, "close", if sharp.rev == q.rev { sharp.id } else { q.id }, 0.0 - a * CLOSE * pw, 0.0 - b * CLOSE * ph, pw * CLOSE, ph * CLOSE)
+        } else if u >= 1.0 { placed(mut v, "new", q.id, 0.0, 0.0, pw, ph) } else {
+            match way {
+                "push" | "cover" => placed(mut v, "new", q.id, pw * (1.0 - u), 0.0, pw, ph)
+                "pull" => {
+                    placed(mut v, "new", q.id, 0.0, 0.0, pw, ph)
+                    if w.was is .Some(p) { if s.plate(p, w.old, kind) is .Some(o) { placed(mut v, "old", o.id, 0.0 - u * pw, 0.0, pw, ph) } }
+                }
+                "wipe" => { let clip = v.style(ui.Style { clip_children: true }); let d = v.open_stack("door", ui.Box { style: clip, ..ui.Box.fixed(pw * u, ph) }); placed(mut v, "new", q.id, 0.0, 0.0, pw, ph); v.end(move d) }
+                "split" => {
+                    // Opens from the middle to both sides.
+                    let hold = v.open_row("hold", ui.Box { justify: .Center, ..ui.Box.fixed(pw, ph) })
+                    let clip = v.style(ui.Style { clip_children: true })
+                    let d = v.open_stack("door", ui.Box { style: clip, ..ui.Box.fixed(pw * u, ph) })
+                    placed(mut v, "new", q.id, 0.0 - pw * (1.0 - u) / 2.0, 0.0, pw, ph)
+                    v.end(move d)
+                    v.end(move hold)
+                }
+                _ => { let st = v.style(ui.Style { opacity: u }); let d = v.open_stack("door", ui.Box { style: st, ..ui.Box.fixed(pw, ph) }); placed(mut v, "new", q.id, 0.0, 0.0, pw, ph); v.end(move d) }
+            }
+        }
+    }
+    if !w.done && w.blank == 0u32 {
+        let over = v.open_stack("over", ui.Box.fixed(pw, ph))
+        for q in s.stage.scrawls { if q.page == w.at && q.born > rev { discs(s, mut v, q.line, q.w, q.color, q.alpha, pw, ph) } }
+        let (width, alpha, color) = s.stage_nib()
+        if s.stage.tool == PEN || s.stage.tool == MARKER { discs(s, mut v, s.stage.line, width, color, alpha, pw, ph) }
+        if s.stage.spot is .Some(p) {
+            let (x, y) = seen_at(s, p.0, p.1, pw, ph)
+            match s.stage.tool {
+                LASER => { let r = pw * 0.006; for q in [(3.4f32, 0.1f32), (2.5f32, 0.16f32), (1.7f32, 0.3f32)] { let z = r * q.0; fill(mut v, x - z, y - z, z * 2.0, z * 2.0, rgb(0xff2020u32).with_alpha(q.1), z) }; fill(mut v, x - r, y - r, r * 2.0, r * 2.0, rgb(0xff3b30u32), r); let t = r * 0.45; fill(mut v, x - t, y - t, t * 2.0, t * 2.0, rgb(0xffd9d6u32), t) }
+                PEN | MARKER => { let r = std.num.max(width * pw * (if s.stage.close is .Some(_) { CLOSE } else { 1.0 }) / 2.0, 2.0); fill(mut v, x - r, y - r, r * 2.0, r * 2.0, rgb(color), r) }
+                RUBBER => { let r = pw * 0.01; let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - r, y - r, r * 2.0, r * 2.0), fill: rgb(0xffffffu32).with_alpha(0.7), radius: r, border_w: 1.5, border_color: rgb(0x555555u32) }) }
+                _ => {}
+            }
+        }
+        v.end(move over)
+    }
+    v.end(move stage)
+}
+
+/// Where a place on the slide shows in its box.
+priv fn seen_at(s: State, x: f32, y: f32, pw: f32, ph: f32) -> (f32, f32) { if s.stage.close is .Some(c) { let (a, b) = corner_of(c); ((x - a) * CLOSE * pw, (y - b) * CLOSE * ph) } else { (x * pw, y * ph) } }
+
+/// A line as it is being drawn: discs laid along it.
+priv fn discs(s: State, mut v: ui.View<Msg>, line: Vec<(f32, f32)>, width: f32, color: u32, alpha: f32, pw: f32, ph: f32) {
+    let d = std.num.max(width * pw * (if s.stage.close is .Some(_) { CLOSE } else { 1.0 }), 1.0)
+    let ink = rgb(doc.mix(0xffffffu32, color, alpha))
+    let step = std.num.max(d * 0.3, 0.7)
+    let (left, count): (f32, u64) = (0.0, 0u64)
+    for i in 0..line.len() {
+        let (x, y) = seen_at(s, line[i].0, line[i].1, pw, ph)
+        let (px, py) = if i == 0u64 { (x, y) } else { seen_at(s, line[i - 1u64].0, line[i - 1u64].1, pw, ph) }
+        let long = std.f32.sqrt((x - px) * (x - px) + (y - py) * (y - py))
+        while left <= long {
+            if count > 9000u64 { return }
+            let u = if long > 0.0 { left / long } else { 0.0 }
+            fill(mut v, px + (x - px) * u - d / 2.0, py + (y - py) * u - d / 2.0, d, d, ink, d / 2.0)
+            count += 1u64
+            left += step
+        }
+        left -= long
+    }
+}
+
+/// What the audience sees. `main`: it is this program's own window, which also has the buttons.
+pub fn show_view(s: State, mut v: ui.View<Msg>, w: Showing, main: bool) {
+    let (room, tall) = (v.width(), v.height())
+    let t = s.sheet(w.at)
+    let k = std.num.min(room / std.num.max(t.w, 1.0), tall / std.num.max(t.h, 1.0))
+    let (pw, ph) = (std.f32.floor(t.w * k), std.f32.floor(t.h * k))
+    let (left, top) = (std.f32.floor((room - pw) / 2.0), std.f32.floor((tall - ph) / 2.0))
+    let g = v.open_stack("show", ui.Box.fill())
+    fill(mut v, 0.0, 0.0, room, tall, rgb(if w.blank == 2u32 { 0xffffffu32 } else { 0u32 }), 0.0)
+    if w.done { words(mut v, "The show is over. Click to go back", 0.0, tall / 2.0 - 14.0, room, 28.0, 16.0, rgb(0xb8b8b8u32), THIN, .Center) } else if w.blank == 0u32 {
+        let hold = at(mut v, "hold", left, top)
+        slide_art(s, mut v, w, pw, ph, 0u32)
+        v.end(move hold)
+    }
+    if main {
+        if s.stage.grid { grid_view(s, mut v, w) } else if s.stage.awake && s.stage.ask == 0u32 && !s.stage.down { hud(s, mut v, tall) }
+        if w.number > 0u64 { number_box(mut v, w.number, room / 2.0, tall - 70.0) }
+        if s.stage.help { keys_box(mut v, room, tall) }
+        if s.stage.ask != 0u32 { ask_box(s, mut v, room, tall) }
+    }
+    v.end(move g)
+    let busy = main && (s.stage.grid || s.stage.ask != 0u32)
+    v.on_input() { move e => input_of(move e, left, top, pw, ph, busy) }
+}
+
+priv fn input_of(move e: ui.InputEvent, left: f32, top: f32, pw: f32, ph: f32, busy: bool) -> ui.Reply<Msg> {
+    let (x, y) = ((e.x - left) / std.num.max(pw, 1.0), (e.y - top) / std.num.max(ph, 1.0))
+    match e.kind {
+        .Down { button: .Left, .. } if !busy => .Send(.Air { what: 1u32, x, y })
+        .Down { button: .Right, .. } if !busy => .Send(.Air { what: 4u32, x, y })
+        .Up { button: .Left } if !busy => .Send(.Air { what: 2u32, x, y })
+        .Cancel if !busy => .Send(.Air { what: 2u32, x, y })
+        .Move if !busy => .Send(.Air { what: 0u32, x, y })
+        .Leave if !busy => .Send(.Air { what: 3u32, x, y })
+        .Wheel { dy, .. } => .Send(if busy { .Stage { act: 30u32, n: (dy * 2.0 + 100000.0).to_u64() } } else { .Air { what: 5u32, x, y: dy } })
+        .Key { key, .. } => .Send(.Key { key, mods: e.mods })
+        .Text { text } => .Send(.Text { text: text.clone() })
+        _ => .Pass
+    }
+}
+
+/// A button with a sign and, below it, its name. Without an id for a sign, a dot in `dot`.
+priv fn press(s: State, mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, sign: str, label: str, on: bool, dot: u32, act: u32, n: u64) {
+    let h: f32 = if label.is_empty() { 40.0 } else { 54.0 }
+    let g = at(mut v, key, x, y)
+    let st = v.style(ui.Style { radius: 9.0, bg: if on { .Some(rgb(LIVE)) } else { .None }, hover_bg: .Some(if on { rgb(LIVE) } else { rgb(0xffffffu32).with_alpha(0.09) }), pressed_bg: .Some(rgb(0xffffffu32).with_alpha(0.16)) })
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, h) })
+    let (cx, cy) = (w / 2.0, if label.is_empty() { h / 2.0 } else { 20.0f32 })
+    if sign.is_empty() { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(cx - 8.0, cy - 8.0, 16.0, 16.0), fill: rgb(dot), radius: if act == 4u32 || act == 5u32 { 3.0 } else { 8.0 }, border_w: 1.5, border_color: rgb(0xffffffu32).with_alpha(0.55) }) } else { s.glyph(mut v, s.icon(sign), cx - 11.0, cy - 11.0, 22.0, white()) }
+    if !label.is_empty() { words(mut v, label, 0.0, 33.0, w, 16.0, 11.0, rgb(if on { 0xffffffu32 } else { DIM }), THIN, .Center) }
+    v.end(move b)
+    v.on_click(.Stage { act, n })
+    v.end(move g)
+}
+
+/// A button that is only words.
+priv fn says(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, t: str, strong: bool, act: u32) {
+    let g = at(mut v, key, x, y)
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(if strong { rgb(LIVE) } else { rgb(0xffffffu32).with_alpha(0.08) }), hover_bg: .Some(if strong { rgb(0x5b9bffu32) } else { rgb(0xffffffu32).with_alpha(0.15) }), pressed_bg: .Some(rgb(0xffffffu32).with_alpha(0.22)) })
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, 34.0) })
+    words(mut v, t, 0.0, 0.0, w, 34.0, 13.0, rgb(PALE), FIRM, .Center)
+    v.end(move b)
+    v.on_click(.Stage { act, n: 0u64 })
+    v.end(move g)
+}
+
+/// The colors to draw with, as dots.
+priv fn inks(s: State, mut v: ui.View<Msg>, x: f32, y: f32) {
+    for i in 0..INKS.len() {
+        let c = INKS[i]
+        let on = s.stage.color == c
+        let g = at(mut v, "ink$i", x + i.to_f64().to_f32() * 30.0, y)
+        let st = v.style(ui.Style { radius: 14.0, hover_bg: .Some(rgb(0xffffffu32).with_alpha(0.14)) })
+        let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(28.0, 28.0) })
+        let _ = v.paint_rect(ui.PaintRect { at: if on { ui.Rect.new(3.0, 3.0, 22.0, 22.0) } else { ui.Rect.new(6.0, 6.0, 16.0, 16.0) }, fill: rgb(c), radius: if on { 11.0 } else { 8.0 }, border_w: if on { 2.5 } else { 1.0 }, border_color: if on { white() } else { rgb(0xffffffu32).with_alpha(0.4) } })
+        v.end(move b)
+        v.on_click(.Stage { act: 17u32, n: c.to_u64() })
+        v.end(move g)
+    }
+}
+
+priv fn drawing(s: State) -> bool { s.stage.tool == PEN || s.stage.tool == MARKER }
+
+/// The buttons over a show in one window; they go when the pointer lies still.
+priv fn hud(s: State, mut v: ui.View<Msg>, tall: f32) {
+    let more: f32 = if drawing(s) { 192.0 } else { 0.0 }
+    let g = at(mut v, "hud", 20.0, tall - 64.0)
+    let st = v.style(ui.Style { radius: 12.0, bg: .Some(rgb(0x1d1e22u32).with_alpha(0.9)), border_w: 1.0, border: .Some(rgb(0xffffffu32).with_alpha(0.12)) })
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(514.0 + more, 48.0) })
+    let x: f32 = 6.0
+    for q in [("back", "slide.previous", 2u32, 0u64), ("on", "slide.next", 1u32, 0u64), ("laser", "", 8u32, 1u64), ("pen", "draw.pen", 8u32, 2u64), ("marker", "draw.highlighter", 8u32, 3u64), ("rubber", "draw.eraser", 8u32, 4u64), ("close", "view.zoomIn", 15u32, 0u64), ("grid", "view.multiplePages", 6u32, 0u64), ("black", "", 4u32, 0u64), ("speaker", "slide.notes", 25u32, 0u64), ("help", "?", 16u32, 0u64)] {
+        let on = (q.2 == 8u32 && s.stage.tool.to_u64() == q.3) || (q.2 == 15u32 && s.stage.close is .Some(_))
+        if q.1 == "?" { says(mut v, q.0, x + 2.0, 7.0, 36.0, "?", false, q.2) } else { press(s, mut v, q.0, x, 4.0, 40.0, q.1, "", on, if q.2 == 4u32 { 0u32 } else { 0xff3b30u32 }, q.2, q.3) }
+        x += 42.0
+    }
+    press(s, mut v, "end", x, 4.0, 40.0, "file.close", "", false, 0u32, 3u32, 0u64)
+    if more > 0.0 { inks(s, mut v, 516.0, 10.0) }
+    v.end(move b)
+    v.end(move g)
+}
+
+priv fn number_box(mut v: ui.View<Msg>, n: u64, x: f32, y: f32) {
+    let g = at(mut v, "number", x - 110.0, y)
+    let st = v.style(ui.Style { radius: 10.0, bg: .Some(rgb(0x1d1e22u32).with_alpha(0.92)) })
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(220.0, 40.0) })
+    words(mut v, "Enter goes to slide $n", 0.0, 0.0, 220.0, 40.0, 14.0, rgb(PALE), FIRM, .Center)
+    v.end(move b)
+    v.end(move g)
+}
+
+/// A card in the middle of everything, which nothing goes through.
+priv fn sheet_card(mut v: ui.View<Msg>, room: f32, tall: f32, w: f32, h: f32) -> (ui.Group, ui.Group, ui.Group) {
+    let shade = v.style(ui.Style { bg: .Some(rgb(0u32).with_alpha(0.55)) })
+    let a = v.open_stack("shade", ui.Box { w: .Fill, h: .Fill, style: shade })
+    let g = at(mut v, "card", std.num.max((room - w) / 2.0, 0.0), std.num.max((tall - h) / 2.0, 0.0))
+    let st = v.style(ui.Style { radius: 14.0, bg: .Some(rgb(CARD)), border_w: 1.0, border: .Some(rgb(0xffffffu32).with_alpha(0.14)) })
+    let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(w, h) })
+    (a, g, b)
+}
+
+priv const KEYS: [(str, str); 15] = [("Space, \u{2192}, N, click", "Next step or slide"), ("\u{2190}, P, right click", "Back"), ("Number, Enter", "Go to that slide"), ("Home, End", "First and last slide"), ("G", "All slides"), ("B, W", "Black or white screen"), ("Ctrl+L", "Laser pointer"), ("Ctrl+P, Ctrl+I", "Pen, highlighter"), ("Ctrl+E, E", "Eraser, clear the slide"), ("Z", "Look closer"), ("S, R", "Stop the time, start it over"), ("X", "Swap the screens"), ("Alt+F5", "Presenter view on or off"), ("Ctrl+A", "Plain pointer"), ("Esc", "End the show")]
+
+priv fn keys_box(mut v: ui.View<Msg>, room: f32, tall: f32) {
+    let (a, g, b) = sheet_card(mut v, room, tall, 460.0, 500.0)
+    words(mut v, "Keys during the show", 26.0, 18.0, 400.0, 28.0, 17.0, rgb(PALE), STRONG, .Left)
+    for i in 0..KEYS.len() {
+        let y = 58.0 + i.to_f64().to_f32() * 27.0
+        words(mut v, KEYS[i].0, 26.0, y, 190.0, 24.0, 13.0, rgb(PALE), FIRM, .Left)
+        words(mut v, KEYS[i].1, 220.0, y, 220.0, 24.0, 13.0, rgb(DIM), THIN, .Left)
+    }
+    v.end(move b)
+    v.end(move g)
+    v.end(move a)
+    v.on_click(.Stage { act: 16u32, n: 0u64 })
+}
+
+priv fn ask_box(s: State, mut v: ui.View<Msg>, room: f32, tall: f32) {
+    let (a, g, b) = sheet_card(mut v, room, tall, 440.0, 168.0)
+    let ink = s.stage.ask == 1u32
+    let total: f32 = 0.0
+    for i in 0..s.e.slide_count() { total += s.stage.times.lookup(i) ?? 0.0 }
+    words(mut v, if ink { "Keep what you drew?" } else { "Keep these times?" }, 26.0, 20.0, 390.0, 28.0, 18.0, rgb(PALE), STRONG, .Left)
+    words(mut v, if ink { "It can stay on the slides as ink, which you can edit or undo." } else { "The show took ${clock_text(total.to_u64())}. Slides can go on by themselves like that." }, 26.0, 54.0, 400.0, 24.0, 13.0, rgb(DIM), THIN, .Left)
+    says(mut v, "yes", 26.0, 108.0, 130.0, "Keep", true, 18u32)
+    says(mut v, "no", 168.0, 108.0, 130.0, "Don't keep", false, 19u32)
+    v.end(move b)
+    v.end(move g)
+    v.end(move a)
+}
+
+/// All slides, to go to one of them. The audience doesn't see this.
+priv fn grid_view(s: State, mut v: ui.View<Msg>, w: Showing) {
+    let back = v.style(ui.Style { bg: .Some(rgb(GROUND)), clip_children: true })
+    let g = v.open_stack("grid", ui.Box { w: .Fill, h: .Fill, style: back })
+    let (sw, sh) = s.small_size()
+    let (across, dx, left, dy) = s.grid_plan()
+    let (first, last) = s.grid_range()
+    let clip = v.style(ui.Style { clip_children: true })
+    let under = at(mut v, "under", 0.0, GRID_TOP)
+    let all = v.open_stack("all", ui.Box { style: clip, ..ui.Box.fixed(s.row.w, std.num.max(s.row.h - GRID_TOP, 1.0)) })
+    for i in first..last {
+        let (x, y) = (left + (i % across).to_f64().to_f32() * dx, (i / across).to_f64().to_f32() * dy - s.stage.grid_at + 6.0)
+        if y + dy <= 0.0 { continue }
+        let on = i == w.at
+        let picked = i == s.stage.pick
+        let off = s.e.d.slides[s.e.slide_info(i)].hidden
+        let hold = v.open_row_at("slot", i, ui.Box { align: .End, justify: .End, ..ui.Box.fixed(x + sw + 5.0, y + sh + 30.0) })
+        let st = v.style(ui.Style { radius: 8.0, hover_bg: .Some(rgb(0xffffffu32).with_alpha(0.1)) })
+        let b = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(sw + 10.0, sh + 35.0) })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(2.0, 2.0, sw + 6.0, sh + 6.0), fill: rgb(CARD), radius: 6.0, border_w: if on || picked { 3.0 } else { 0.0 }, border_color: rgb(if picked { LIVE } else { 0xf59e0bu32 }) })
+        words(mut v, if off { "${i + 1u64}  hidden" } else if on { "${i + 1u64}  on now" } else { "${i + 1u64}" }, 0.0, sh + 10.0, sw + 10.0, 20.0, 12.0, rgb(if on { PALE } else { DIM }), if on { FIRM } else { THIN }, .Center)
+        if s.small_shot(i) is .Some(id) { let dim = v.style(ui.Style { opacity: if off { 0.4 } else { 1.0 } }); let p = v.open_stack("p", ui.Box { style: dim, pad: ui.Insets { left: 5.0, top: 5.0 }, ..ui.Box.fixed(sw + 5.0, sh + 5.0) }); v.image("i", ui.Size { w: sw, h: sh }, id); v.end(move p) }
+        v.end(move b)
+        v.on_click(.Stage { act: 7u32, n: i })
+        v.end(move hold)
+    }
+    v.end(move all)
+    v.end(move under)
+    let top = v.open_stack("top", ui.Box { w: .Fill, h: .Fixed { pt: GRID_TOP } })
+    words(mut v, "All slides", left, 0.0, 300.0, GRID_TOP, 19.0, rgb(PALE), STRONG, .Left)
+    says(mut v, "shut", std.num.max(s.row.w - left - 90.0, 0.0), 16.0, 90.0, "Close", false, 6u32)
+    v.end(move top)
+    v.end(move g)
+}
+
+/// The speaker's view.
+pub fn speaker_view(s: State, mut v: ui.View<Msg>, w: Showing) {
+    let (room, tall) = (v.width(), v.height())
+    let p = s.board()
+    let g = v.open_stack("show", ui.Box.fill())
+    fill(mut v, 0.0, 0.0, room, tall, rgb(GROUND), 0.0)
+    // The time the show has gone on, and the time of day.
+    let now = s.stage.second
+    let time = clock_text(now)
+    words(mut v, time, RIM, 8.0, 150.0, 44.0, 28.0, rgb(if s.stage.stopped is .Some(_) { 0xf5b942u32 } else { PALE }), STRONG, .Left)
+    // What a group paints itself comes before what it holds.
+    words(mut v, s.stage.clock, room / 2.0 - 60.0, 8.0, 120.0, 44.0, 17.0, rgb(DIM), FIRM, .Center)
+    words(mut v, "Next", p.next.x, HEAD - 2.0, 200.0, 24.0, 13.0, rgb(DIM), FIRM, .Left)
+    let tw = std.num.max(v.measure_text(time, ui.Font.sized(28.0, STRONG)) + 18.0, 88.0)
+    says(mut v, "stop", RIM + tw, 13.0, 82.0, if s.stage.stopped is .Some(_) { "Go on" } else { "Stop" }, false, 10u32)
+    says(mut v, "anew", RIM + tw + 90.0, 13.0, 92.0, "Start over", false, 11u32)
+    let x = room - RIM - 104.0
+    says(mut v, "end", x, 13.0, 104.0, "End show", true, 3u32)
+    if s.stage.open && s.stage.screens > 1u64 { says(mut v, "swap", x - 126.0, 13.0, 118.0, "Swap screens", false, 14u32) } else if s.stage.screens < 2u64 { says(mut v, "window", x - 168.0, 13.0, 160.0, if s.stage.open { "Shut audience window" } else { "Open audience window" }, false, 20u32) }
+    // The slide as the audience has it.
+    let hold = at(mut v, "now", p.now.x, p.now.y)
+    let box = v.open_stack("box", ui.Box.fixed(p.now.w, p.now.h))
+    fill(mut v, 0.0, 0.0, p.now.w, p.now.h, rgb(0u32), 0.0)
+    if w.done { words(mut v, "The show is over. Go on once more to leave it", 0.0, p.now.h / 2.0 - 14.0, p.now.w, 28.0, 15.0, rgb(DIM), THIN, .Center) } else { slide_art(s, mut v, w, p.now.w, p.now.h, 1u32) }
+    if w.blank != 0u32 { let over = v.open_stack("blank", ui.Box.fixed(p.now.w, p.now.h)); fill(mut v, 0.0, 0.0, p.now.w, p.now.h, rgb(0u32).with_alpha(0.72), 0.0); words(mut v, if w.blank == 1u32 { "The audience sees a black screen" } else { "The audience sees a white screen" }, 0.0, p.now.h / 2.0 - 16.0, p.now.w, 32.0, 18.0, rgb(PALE), FIRM, .Center); v.end(move over) }
+    v.end(move box)
+    let (pw, ph) = (p.now.w, p.now.h)
+    v.on_input() { move e => input_of(move e, 0.0, 0.0, pw, ph, false) }
+    v.end(move hold)
+    // The tools, and how far along it is.
+    let low = at(mut v, "low", p.now.x, p.tools)
+    let bar = v.open_stack("bar", ui.Box.fixed(std.num.max(p.now.w, 420.0), 150.0))
+    let steps = s.steps(w.at)
+    words(mut v, if w.number > 0u64 { "Enter goes to slide ${w.number}" } else { "Slide ${w.at + 1u64} of ${s.e.slide_count()}${if steps > 0u64 { "   \u{b7}   step ${w.step} of $steps" } else { "" }}" }, 122.0, 70.0, 300.0, 40.0, 15.0, rgb(PALE), FIRM, .Left)
+    let n: f32 = 9.0
+    let bw = std.num.clamp(p.now.w / n, 44.0, 92.0)
+    let bx: f32 = 0.0
+    for q in [("laser", "", "Laser", 8u32, 1u64), ("pen", "draw.pen", "Pen", 8u32, 2u64), ("marker", "draw.highlighter", "Highlight", 8u32, 3u64), ("rubber", "draw.eraser", "Eraser", 8u32, 4u64), ("close", "view.zoomIn", "Closer", 15u32, 0u64), ("grid", "view.multiplePages", "All slides", 6u32, 0u64), ("black", "", "Black", 4u32, 0u64), ("white", "", "White", 5u32, 0u64)] {
+        let on = (q.3 == 8u32 && s.stage.tool.to_u64() == q.4) || (q.3 == 15u32 && s.stage.close is .Some(_)) || (q.3 == 4u32 && w.blank == 1u32) || (q.3 == 5u32 && w.blank == 2u32)
+        press(s, mut v, q.0, bx, 0.0, bw - 2.0, q.1, q.2, on, if q.3 == 4u32 { 0u32 } else if q.3 == 5u32 { 0xffffffu32 } else { 0xff3b30u32 }, q.3, q.4)
+        bx += bw
+    }
+    let hg = at(mut v, "help", bx, 0.0)
+    let hst = v.style(ui.Style { radius: 9.0, hover_bg: .Some(rgb(0xffffffu32).with_alpha(0.09)) })
+    let hb = v.open_stack("b", ui.Box { style: hst, ..ui.Box.fixed(bw - 2.0, 54.0) })
+    words(mut v, "?", 0.0, 6.0, bw - 2.0, 28.0, 20.0, rgb(PALE), FIRM, .Center)
+    words(mut v, "Keys", 0.0, 33.0, bw - 2.0, 16.0, 11.0, rgb(DIM), THIN, .Center)
+    v.end(move hb)
+    v.on_click(.Stage { act: 16u32, n: 0u64 })
+    v.end(move hg)
+    press(s, mut v, "back", 0.0, 70.0, 52.0, "slide.previous", "", false, 0u32, 2u32, 0u64)
+    press(s, mut v, "on", 56.0, 70.0, 52.0, "slide.next", "", false, 0u32, 1u32, 0u64)
+    if drawing(s) { if p.now.w < 560.0 { inks(s, mut v, 8.0, 118.0) } else { inks(s, mut v, p.now.w - 182.0, 76.0) } }
+    v.end(move bar)
+    v.end(move low)
+    // What comes next.
+    let then = s.after(w.at, w.step)
+    let ng = at(mut v, "next", p.next.x, p.next.y)
+    let st = v.style(ui.Style { bg: .Some(rgb(CARD)), clip_children: true })
+    let nb = v.open_stack("b", ui.Box { style: st, ..ui.Box.fixed(p.next.w, p.next.h) })
+    if then is .Some(t) { if s.plate(t.0, t.1, 2u32) is .Some(q) { placed(mut v, "i", q.id, 0.0, 0.0, p.next.w, p.next.h) } } else { words(mut v, "The end of the show", 0.0, p.next.h / 2.0 - 14.0, p.next.w, 28.0, 14.0, rgb(DIM), THIN, .Center) }
+    v.end(move nb)
+    v.on_click(.Stage { act: 1u32, n: 0u64 })
+    v.end(move ng)
+    // The notes.
+    let size = s.notes_size()
+    let notes = s.e.d.slides[s.e.slide_info(w.at)].notes.trim().clone()
+    let tg = at(mut v, "notes", p.notes.x, p.notes.y)
+    let paper = v.style(ui.Style { bg: .Some(rgb(CARD)), radius: 10.0, clip_children: true })
+    let tb = v.open_col("b", ui.Box { style: paper, pad: ui.Insets { left: 20.0, top: 10.0, right: 12.0, bottom: 12.0 }, gap: 6.0, ..ui.Box.fixed(p.notes.w, p.notes.h) })
+    let head = v.open_stack("head", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } })
+    words(mut v, "Notes", 0.0, 0.0, 120.0, 34.0, 13.0, rgb(DIM), FIRM, .Left)
+    says(mut v, "less", p.notes.w - 32.0 - 80.0, 0.0, 38.0, "A-", false, 13u32)
+    says(mut v, "more", p.notes.w - 32.0 - 38.0, 0.0, 38.0, "A+", false, 12u32)
+    v.end(move head)
+    let look = v.style(ui.Style { color: .Some(rgb(if notes.is_empty() { DIM } else { PALE })), font: ui.Font { line_height: size * 1.45, ..ui.Font.sized(size, THIN) } })
+    v.scroll("text${w.at}", ui.Box { w: .Fill, h: .Fill, gap: size * 0.5 }) { mut v =>
+        if notes.is_empty() { v.text_box("none", "This slide has no notes", .Fill, .Hug, look) }
+        let lines = notes.split("\n")
+        for i in 0..lines.len() { if !lines[i].trim().is_empty() { v.text_box("p$i", lines[i].trim(), .Fill, .Hug, look) } }
+    }
+    v.end(move tb)
+    v.end(move tg)
+    if s.stage.grid { grid_view(s, mut v, w) }
+    if s.stage.help { keys_box(mut v, room, tall) }
+    if s.stage.ask != 0u32 { ask_box(s, mut v, room, tall) }
+    v.end(move g)
+    v.on_input() { move e => match e.kind {
+        .Key { key, .. } => .Send(.Key { key, mods: e.mods })
+        .Text { text } => .Send(.Text { text: text.clone() })
+        .Wheel { dy, .. } => .Send(.Stage { act: 30u32, n: (dy * 2.0 + 100000.0).to_u64() })
+        _ => .Pass
+    } }
+}

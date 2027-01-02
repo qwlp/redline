@@ -8,6 +8,9 @@ file.newSheet|File|File|New spreadsheet||
 file.newSlides|File|File|New presentation||
 slide.show|Slides|Start|Show from the start|F5|
 slide.showHere|Slides|Start|Show from here|Shift+F5|
+slide.present|Slides|Start|Presenter view|Alt+F5|
+slide.rehearse|Slides|Start|Rehearse the times||
+slide.setUp|Slides|Start|Set up the show||presenter:Presenter view:c=with two screens/always/never:with two screens;loop:Start over at the end until Esc:b:no;timings:Slides go on by themselves after their time:b:yes
 file.open|File|File|Open|Ctrl+O|path:File:t:;password:Password, if it has one:t:
 file.save|File|File|Save|Ctrl+S|
 file.saveAs|File|File|Save as|F12|path:File:t:
@@ -230,8 +233,10 @@ pub fn State.use_pane(mut s: State, low: bool) {
 
 pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { ui.WindowHost, std.sys.Clock } {
     s.prefs.busy = std.sys.Clock.now()
+    // The pointer on a slide of the show is all over in a moment.
+    if m is .Air { what, x, y } { let now = s.prefs.busy; if s.air(what, x, y, now) is .Some(to) { s.want = .Some(("sheet.openLink", to)) }; if s.show is .None { cmds.focus(pages_id()) }; return }
     // Whatever else is done may change what the slides look like.
-    if !(m is .Wheel { .. } | .Reel { what: 1u32, .. } | .Reel { what: 3u32, .. } | .Over { .. } | .Near { .. } | .Hush { .. }) { s.small.sums = Map.new(); s.small.through = .None }
+    if !(m is .Wheel { .. } | .Reel { what: 1u32, .. } | .Reel { what: 3u32, .. } | .Over { .. } | .Near { .. } | .Hush { .. } | .Stage { .. }) { s.small.sums = Map.new(); s.small.through = .None }
     if s.bar.trying is .Some(_) && !only_looking(m) { s.end_trying() }
     let quiet = m_quiet(s)
     // Anything done elsewhere closes the menu.
@@ -304,7 +309,8 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
     match move m {
         .Book { .. } | .Write { .. } => {}
         .Reel { what, y } => { s.work_reel(what, y); if what == 0u32 || what == 4u32 { cmds.focus(pages_id()) } }
-        .Show { what } => { s.click_show(what == 2u32, host); cmds.focus(pages_id()) }
+        .Stage { act, n } => { s.work_stage(act, n); cmds.focus(if s.show is .Some(_) { ui.key("show") } else { pages_id() }) }
+        .Air { .. } => {}
         .Ready => {
             cmds.focus(pages_id())
             // The File page goes on listing them.
@@ -787,6 +793,9 @@ pub fn State.now(s: State, id: str, x: engine.Field) -> str {
         ("slide.notes", "text") => s.e.d.slides[s.e.slide_info(s.e.slide_here())].notes.clone()
         ("slide.transition", "kind") => { let t = s.e.d.slides[s.e.slide_info(s.e.slide_here())].enters.clone(); if t.is_empty() { "none" } else { t } }
         ("slide.transition", "after") => "${s.e.d.slides[s.e.slide_info(s.e.slide_here())].stays}"
+        ("slide.setUp", "presenter") => match s.prefs.get("show presenter") { "yes" => "always", "no" => "never", _ => "with two screens" }
+        ("slide.setUp", "loop") => if s.prefs.get("show loop") == "yes" { "yes" } else { "no" }
+        ("slide.setUp", "timings") => if s.prefs.get("show timings") == "no" { "no" } else { "yes" }
         ("slide.goTo", _) => "${s.e.slide_here() + 1u64}"
         ("format.size", _) => "${c.size.to_f64() / 2.0}"
         ("layout.margins", "top") => pts(g.top), ("layout.margins", "bottom") => pts(g.bottom), ("layout.margins", "left") => pts(g.left), ("layout.margins", "right") => pts(g.right)
@@ -855,8 +864,16 @@ pub fn State.perform(mut s: State, id: str, a: engine.Args, host: u64) -> Result
             s.want = .Some(("file.new", ""))
         }
         "file.newSlides" => { s.given = engine.Args.none(); s.want = .Some(("file.newSlides", "")) }
-        "slide.show" => return s.start_show(true, host)
-        "slide.showHere" => return s.start_show(false, host)
+        "slide.show" => return s.start_show(true, 0u32)
+        "slide.showHere" => return s.start_show(false, 0u32)
+        "slide.present" => return s.start_show(false, 1u32)
+        "slide.rehearse" => return s.start_show(true, 2u32)
+        "slide.setUp" => {
+            s.wishes.push(("show presenter", match a.text("presenter") { "always" => "yes", "never" => "no", _ => "" }))
+            s.wishes.push(("show loop", if a.yes("loop") { "yes" } else { "" }))
+            s.wishes.push(("show timings", if a.yes("timings") { "" } else { "no" }))
+            return .Ok("")
+        }
         "file.newSheet" => { s.given = engine.Args.none(); s.want = .Some(("file.newSheet", "")) }
         "edit.copy" | "edit.cut" => {
             if !s.e.has_selection() { return .Err("Select something first") }
@@ -936,7 +953,7 @@ priv fn choose(mut s: State, ix: u64, host: u64, mut cmds: ui.Cmds<Msg>) needs {
 
 /// Puts typed text in, unless it is for a chord.
 pub fn State.type_in(mut s: State, text: str, host: u64, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
-    if s.show is .Some(_) { if !text.is_empty() && text != " " && s.show_letter(std.text.scalar_at(text, 0u64)) { s.end_show(host) } else if text == " " { s.click_show(false, host) }; return }
+    if s.show is .Some(_) { if !text.is_empty() && text != " " && s.show_letter(std.text.scalar_at(text, 0u64)) { s.end_show() } else if text == " " { if s.step_show(1i64, .None) { s.end_show() } }; return }
     if s.emacs_text(text, host, mut cmds) { s.after_answer(host); return }
     if s.cells.on { s.touch.composing = ""; s.cells_text(text); return }
     if s.mode() is .Read { s.status = "Reading. Esc goes back to editing"; return }
@@ -959,7 +976,7 @@ pub fn clip_text(host: u64) -> str needs { ui.WindowHost } {
 }
 
 pub fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: ui.Cmds<Msg>) -> bool needs { ui.WindowHost } {
-    if s.show is .Some(_) { s.show_key(key, host); return true }
+    if s.show is .Some(_) { s.show_key(key, mods); return true }
     if s.reel.on && s.kind() == 2u32 && !mods.ctrl && !mods.cmd && !mods.opt && s.e.on_page() && !s.e.has_selection() {
         // The strip of slides is what was last pressed.
         if key is .Delete | .Backspace { s.status = match s.e.run("slide.delete", engine.Args.none()) { .Ok(m) => m, .Err(m) => m }; return true }

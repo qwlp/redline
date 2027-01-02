@@ -69,7 +69,7 @@ fn Whole.slip(w: Whole, i: u64) -> Slip {
     let extra = drawings_of(p, rels)
     let (enters, takes, stays) = entrance(raw)
     let (over, ground, bare) = (docx.part_of(raw, "a:overrideClrMapping"), docx.part_of(raw, "p:bg"), attr(docx.part_of(raw, "p:sld"), "showMasterSp") == "0")
-    let slide = doc.Slide { part: q.part.clone(), layout: layout.clone(), hidden: attr(docx.part_of(raw, "p:sld"), "show") == "0", notes: notes_of(p, q.part), enters, takes, stays }
+    let slide = doc.Slide { part: q.part.clone(), layout: layout.clone(), hidden: attr(docx.part_of(raw, "p:sld"), "show") == "0", notes: notes_of(p, q.part), enters, takes, stays, builds: builds_of(raw) }
     Slip { part: q.part.clone(), raw: move raw, layout: move layout, rels: move rels, extra: move extra, slide: move slide, over: move over, ground: move ground, bare }
 }
 

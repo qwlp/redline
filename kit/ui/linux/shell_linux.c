@@ -749,6 +749,8 @@ static uint64_t toggle_fullscreen(LinuxShell *s) {
     return 0;
 }
 
+#include "screens.h"
+
 static bool linux_cmdline_arg_complete(const char *buf, size_t n, size_t cap, const char *arg) {
     if (n + 1u < cap) return true;
     if (!buf || !arg || arg < buf) return false;

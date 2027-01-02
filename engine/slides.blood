@@ -19,7 +19,7 @@ pub fn Editor.slide_info(e: Editor, at: u64) -> u64 {
 }
 
 /// The same slide record, to change something in.
-fn another(s: doc.Slide) -> doc.Slide { doc.Slide { part: s.part.clone(), layout: s.layout.clone(), hidden: s.hidden, notes: s.notes.clone(), enters: s.enters.clone(), takes: s.takes, stays: s.stays, ground: s.ground, changed: true, mark: s.mark, model: s.model.clone() } }
+fn another(s: doc.Slide) -> doc.Slide { doc.Slide { part: s.part.clone(), layout: s.layout.clone(), hidden: s.hidden, notes: s.notes.clone(), enters: s.enters.clone(), takes: s.takes, stays: s.stays, builds: doc.copied_builds(s.builds), ground: s.ground, changed: true, mark: s.mark, model: s.model.clone() } }
 
 /// Gives a slide's paragraph a new record.
 fn Editor.with_slide(mut e: Editor, move p: doc.Para, move s: doc.Slide) -> doc.Para {
@@ -197,6 +197,16 @@ pub fn Editor.run_slides(mut e: Editor, id: str, a: Args) -> Result<str, str> {
         _ => return unknown(id)
     }
     done()
+}
+
+/// Lets slides go on by themselves after so many seconds, as one step back.
+pub fn Editor.keep_times(mut e: Editor, times: Vec<(u64, f32)>) {
+    for t in times {
+        let s = another(e.d.slides[e.slide_info(t.0)])
+        s.stays = std.num.clamp(std.f32.round(t.1 * 10.0) / 10.0, 0.1, 3600.0)
+        e.record(t.0, move s)
+    }
+    e.join_steps(times.len())
 }
 
 /// Puts a changed record in place of a slide's, leaving the caret as it is.

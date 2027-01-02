@@ -1,0 +1,665 @@
+/// The show of a presentation: what is up, the pictures it is shown with, and what is done to it. The
+/// audience's window and the speaker's both draw from here.
+namespace app
+
+/// The windows there can be: the one with the pages, and during a show the audience's.
+@derive(Copy, Eq, Show)
+pub enum Win { Pages, Stage }
+
+extern service Screens {
+    /// The number of a screen, or 0 past the last.
+    fn nth(host: u64, i: u32) -> u32 = "redline_screen"
+    /// The screen a window is on.
+    fn of(host: u64) -> u32 = "redline_screen_of"
+    /// The next window fills this screen from the start.
+    fn open_on(screen: u32) -> u32 = "redline_open_on"
+    fn fill(host: u64, screen: u32, on: u32) -> u32 = "redline_fill"
+    /// Whether a window fills its screen.
+    fn filled(host: u64) -> u32 = "redline_filled"
+    fn hide_pointer(host: u64, on: u32) -> u32 = "redline_hide_pointer"
+    /// Keeps the screens from going dark.
+    fn awake(host: u64, on: u32) -> u32 = "redline_awake"
+}
+
+/// A slide as it is after some of its steps, drawn by another core. `kind`: 0 for the audience, 1 the speaker's
+/// large one, 2 the small one of what comes next, 3 the audience's while it is looked at closely.
+@derive(Copy)
+pub struct Scene { pub page: u64, pub step: u64, pub rev: u64, pub kind: u32, pub w: u64, pub id: ui.ImageId, pub seen: u64 }
+
+/// A line drawn on a slide during the show, in parts of its width and height; `w` is a part of its width.
+pub struct Scrawl { pub page: u64, pub born: u64, pub color: u32, pub w: f32, pub alpha: f32, pub line: Vec<(f32, f32)> }
+
+/// A place on a slide that leads somewhere, in parts of its width and height.
+pub struct Way { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub to: str, pub page: Option<u64> }
+
+/// What of a slide isn't to be seen yet, or any more.
+pub struct Veil { pub objects: Vec<u32> = [], pub paras: Vec<(u32, u64, u64)> = [] }
+
+pub const HANDLE: u32 = 0u32
+pub const LASER: u32 = 1u32
+pub const PEN: u32 = 2u32
+pub const MARKER: u32 = 3u32
+pub const RUBBER: u32 = 4u32
+
+/// How much closer a slide is looked at.
+pub const CLOSE: f32 = 2.0
+
+pub struct Stage {
+    pub plates: Vec<Scene> = [], pub asked: bool = false, pub turn: u64 = 0u64
+    /// Photos the other core has, and pictures to let go of.
+    pub sent: Vec<str> = [], pub gone: Vec<(Win, ui.ImageId)> = []
+    pub veil: Veil = Veil {}
+    pub screens: u64 = 1u64
+    /// This window is the speaker's; the audience has one of its own, and whether that is there yet.
+    pub presents: bool = false, pub open: bool = false, pub up: bool = false
+    /// The screens are to change places.
+    pub swap: bool = false
+    /// The audience's window in points, and its dots to a point.
+    pub room: (f32, f32, f32)
+    pub tool: u32 = 0u32, pub color: u32 = 0xe8212eu32
+    pub scrawls: Vec<Scrawl> = [], pub revs: Map<u64, u64>, pub line: Vec<(f32, f32)> = [], pub down: bool = false
+    /// Where the pointer is on the slide, while it is there.
+    pub spot: Option<(f32, f32)> = Option.None
+    pub close: Option<(f32, f32)> = Option.None
+    pub grid: bool = false, pub grid_at: f32 = 0.0, pub pick: u64 = 0u64, pub help: bool = false
+    /// When the show began, how long it was stopped, and since when it is.
+    pub began: u64 = 0u64, pub rest: u64 = 0u64, pub stopped: Option<u64> = Option.None
+    /// When the pointer last moved, and whether that was a moment ago.
+    pub moved: u64 = 0u64, pub awake: bool = false
+    pub rolled: u64 = 0u64
+    /// Times are taken, since when this slide is up, and how long each was.
+    pub rehearse: bool = false, pub came: u64 = 0u64, pub times: Map<u64, f32>
+    /// What is asked at the end: 1 about the ink, 2 about the times.
+    pub ask: u32 = 0u32
+    pub over: bool = false
+    pub clock: str = ""
+    pub second: u64 = 0u64
+    pub ways: Vec<Way> = [], pub ways_of: Option<u64> = Option.None
+}
+
+pub fn Stage.new() -> Stage { Stage { room: (0.0f32, 0.0f32, 1.0f32), revs: Map.new(), times: Map.new() } }
+
+/// The next slide the show has from a place on, going either way.
+fn State.shown(s: State, from: i64, back: bool) -> Option<u64> {
+    let n = from
+    while n >= 0i64 && n < s.e.slide_count().to_i64() {
+        if !s.e.d.slides[s.e.slide_info(n.to_u64())].hidden { return .Some(n.to_u64()) }
+        n += if back { -1i64 } else { 1i64 }
+    }
+    .None
+}
+
+fn State.steps(s: State, page: u64) -> u64 { s.e.d.slides[s.e.slide_info(page)].builds.len() }
+
+/// Starts the show. `how`: 0 as it is set up, 1 with the speaker's view, 2 taking times.
+pub fn State.start_show(mut s: State, first: bool, how: u32) -> Result<str, str> {
+    if s.kind() != 2u32 { return .Err("This works on slides. Make or open a presentation first") }
+    if s.show is .Some(_) { return .Ok("") }
+    let at = s.shown(if first { 0i64 } else { s.e.slide_here().to_i64() }, false) ?? return .Err(if first { "Every slide is hidden" } else { "This slide and all after it are hidden" })
+    s.e.open_story(0u32)
+    let n = s.e.caret.para
+    s.e.to_slide(n)
+    s.hold()
+    let now = s.prefs.busy
+    let (screens, sent, gone) = (s.stage.screens, std.mem.take(mut s.stage.sent), std.mem.take(mut s.stage.gone))
+    s.stage = Stage { screens, sent: move sent, gone: move gone, began: now, came: now, moved: now, rehearse: how == 2u32, ..Stage.new() }
+    let want = s.prefs.get("show presenter")
+    s.stage.presents = how == 1u32 || (how == 2u32 && screens > 1u64) || want == "yes" || (want != "no" && screens > 1u64)
+    s.stage.open = s.stage.presents && screens > 1u64
+    s.show = .Some(Showing { at, since: now, zoom: s.zoom, scroll: s.scroll })
+    .Ok("")
+}
+
+/// Ends the show, unless something is to be asked first.
+pub fn State.end_show(mut s: State) {
+    let Some(w) = s.show else { return }
+    let at = w.at
+    s.took_time(at)
+    if s.stage.ask == 0u32 && !s.stage.scrawls.is_empty() { s.stage.ask = 1u32; s.quiet_stage(); return }
+    if s.stage.ask < 2u32 && s.stage.rehearse && s.stage.times.len() > 0u64 { s.stage.ask = 2u32; s.quiet_stage(); return }
+    let Some(w) = std.mem.replace(mut s.show, Option<Showing>.None) else { return }
+    s.drop_plates(.None)
+    s.stage.open = false
+    s.stage.veil = Veil {}
+    s.zoom = w.zoom
+    s.to_page(at)
+}
+
+priv fn State.quiet_stage(mut s: State) { s.stage.grid = false; s.stage.help = false; s.stage.tool = HANDLE; s.stage.close = .None; s.stage.line = []; s.stage.down = false }
+
+/// Lets go of the pictures, or only of those in the audience's window.
+fn State.drop_plates(mut s: State, only: Option<Win>) {
+    let kept: Vec<Scene> = []
+    for p in std.mem.take(mut s.stage.plates) { let home = s.home_of(p.kind); if only is .None || only == .Some(home) { s.stage.gone.push((home, p.id)) } else { kept.push(p) } }
+    s.stage.plates = move kept
+}
+
+fn State.home_of(s: State, kind: u32) -> Win { if (kind == 0u32 || kind == 3u32) && s.stage.open { .Stage } else { .Pages } }
+
+priv fn State.took_time(mut s: State, at: u64) {
+    let now = s.prefs.busy
+    if s.stage.rehearse && s.stage.stopped is .None && now > s.stage.came {
+        let was = s.stage.times.lookup(at) ?? 0.0
+        s.stage.times.insert(at, was + ((now - s.stage.came).to_f64() / 1.0e9).to_f32())
+    }
+    s.stage.came = now
+}
+
+fn State.show_now(s: State) -> Showing { if s.show is .Some(w) { Showing { at: w.at, was: w.was, since: w.since, back: w.back, done: w.done, blank: w.blank, number: w.number, step: w.step, old: w.old, zoom: w.zoom, scroll: w.scroll } } else { Showing { at: 0u64 } } }
+
+/// What the show has after this, or nothing at its end.
+pub fn State.after(s: State, at: u64, step: u64) -> Option<(u64, u64)> {
+    let n = s.steps(at)
+    if step < n {
+        // Steps that come by themselves are part of the one before.
+        let k = step + 1u64
+        while k < n && s.e.d.slides[s.e.slide_info(at)].builds[k].auto { k += 1u64 }
+        return .Some((at, k))
+    }
+    let next = s.shown(at.to_i64() + 1i64, false) ?? (if s.prefs.get("show loop") == "yes" { s.shown(0i64, false) ?? return .None } else { return .None })
+    .Some((next, s.opening_step(next)))
+}
+
+/// How far a slide gets by itself once it is up.
+priv fn State.opening_step(s: State, at: u64) -> u64 { let b: view Vec<doc.Build> = s.e.d.slides[s.e.slide_info(at)].builds; let k: u64 = 0u64; while k < b.len() && b[k].auto { k += 1u64 }; k }
+
+/// Goes on, back, or to a slide by its number. True if the show is over.
+pub fn State.step_show(mut s: State, by: i64, to: Option<u64>) -> bool {
+    let w = s.show_now()
+    if s.show is .None { return true }
+    let now = s.prefs.busy
+    s.stage.close = .None
+    s.stage.line = []
+    s.stage.down = false
+    if w.blank != 0u32 && to is .None { s.show = .Some(Showing { blank: 0u32, number: 0u64, was: .None, ..w }); return false }
+    if w.done && to is .None { if by < 0i64 { s.show = .Some(Showing { done: false, was: .None, ..w }); return false }; return true }
+    let n = s.steps(w.at)
+    if to is .None && by > 0i64 && w.step < n { s.show = .Some(Showing { old: w.step, step: w.step + 1u64, since: now, was: .None, back: false, number: 0u64, ..w }); return false }
+    if to is .None && by < 0i64 && w.step > s.opening_step(w.at) {
+        let k = w.step - 1u64
+        while k > 0u64 && s.e.d.slides[s.e.slide_info(w.at)].builds[k].auto { k -= 1u64 }
+        s.show = .Some(Showing { old: w.step, step: k, since: now, was: .None, back: true, number: 0u64, ..w })
+        return false
+    }
+    let next: Option<u64> = if to is .Some(p) { .Some(std.num.min(p, s.e.slide_count() - 1u64)) } else { s.shown(w.at.to_i64() + by, by < 0i64) }
+    if next is .None && by > 0i64 && s.prefs.get("show loop") == "yes" { next = s.shown(0i64, false) }
+    if next is .Some(p) {
+        s.took_time(w.at)
+        let k = if by < 0i64 && to is .None { s.steps(p) } else { 0u64 }
+        s.show = .Some(Showing { at: p, was: if p == w.at { .None } else { .Some(w.at) }, old: if p == w.at { k } else { w.step }, step: k, since: now, back: by < 0i64, number: 0u64, done: false, blank: 0u32, ..w })
+    } else if by > 0i64 { s.took_time(w.at); s.show = .Some(Showing { done: true, was: .None, since: now, ..w }) }
+    false
+}
+
+/// Keys while the show runs: everything is taken, and what means nothing does nothing.
+pub fn State.show_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
+    let word = mods.ctrl || mods.cmd
+    if s.stage.ask != 0u32 {
+        match key { .Enter => s.answer_stage(true), .Escape => s.answer_stage(false), .Char { ch } => { let _ = s.show_letter(ch) }, _ => {} }
+        return
+    }
+    if s.stage.help { s.stage.help = false; if key is .Escape | .F { .. } { return } }
+    if s.stage.grid {
+        let across = s.grid_plan().0
+        let last = s.e.slide_count() - 1u64
+        match key {
+            .Escape => s.stage.grid = false
+            .Right => s.stage.pick = std.num.min(s.stage.pick + 1u64, last)
+            .Left => s.stage.pick = if s.stage.pick > 0u64 { s.stage.pick - 1u64 } else { 0u64 }
+            .Down => s.stage.pick = std.num.min(s.stage.pick + across, last)
+            .Up => s.stage.pick = if s.stage.pick >= across { s.stage.pick - across } else { s.stage.pick }
+            .Home => s.stage.pick = 0u64
+            .End => s.stage.pick = last
+            .Enter | .Space => { let n = s.stage.pick; s.work_stage(7u32, n) }
+            _ => {}
+        }
+        s.seek_pick()
+        return
+    }
+    let over = match key {
+        .Escape => { if s.stage.close is .Some(_) { s.stage.close = .None; false } else if s.stage.tool != HANDLE { s.stage.tool = HANDLE; s.stage.line = []; false } else { true } }
+        .Char { ch } if word => {
+            match ch { 112u32 => s.take_tool(PEN), 108u32 => s.take_tool(LASER), 105u32 => s.take_tool(MARKER), 101u32 => s.take_tool(RUBBER), 97u32 => s.take_tool(HANDLE), _ => {} }
+            false
+        }
+        .F { n: 1u8 } => { s.stage.help = true; false }
+        .F { n: 5u8 } => { if mods.opt { s.work_stage(25u32, 0u64) }; false }
+        .Right | .Down | .PageDown | .Space => s.step_show(1i64, .None)
+        .Enter => { let n = s.show_now().number; if n > 0u64 { s.step_show(1i64, .Some(n - 1u64)) } else { s.step_show(1i64, .None) } }
+        .Left | .Up | .PageUp | .Backspace => s.step_show(-1i64, .None)
+        .Home => s.step_show(1i64, .Some(0u64))
+        .End => s.step_show(-1i64, .Some(s.e.slide_count() - 1u64))
+        .Char { ch } => s.show_letter(ch)
+        _ => false
+    }
+    if over { s.end_show() }
+}
+
+/// A tool taken again is put down.
+fn State.take_tool(mut s: State, t: u32) { s.stage.tool = if s.stage.tool == t { HANDLE } else { t }; s.stage.line = []; s.stage.down = false; s.stage.close = .None }
+
+pub fn State.show_letter(mut s: State, ch: u32) -> bool {
+    if s.stage.ask != 0u32 { match ch { 121u32 | 89u32 => s.answer_stage(true), 110u32 | 78u32 => s.answer_stage(false), _ => {} }; return false }
+    s.stage.help = false
+    let w = s.show_now()
+    match ch {
+        32u32 | 110u32 | 78u32 => return s.step_show(1i64, .None)
+        112u32 | 80u32 => return s.step_show(-1i64, .None)
+        98u32 | 66u32 | 46u32 => s.show = .Some(Showing { blank: if w.blank == 1u32 { 0u32 } else { 1u32 }, ..w })
+        119u32 | 87u32 | 44u32 => s.show = .Some(Showing { blank: if w.blank == 2u32 { 0u32 } else { 2u32 }, ..w })
+        103u32 | 71u32 | 45u32 => if ch == 45u32 && s.stage.close is .Some(_) { s.stage.close = .None } else { s.work_stage(6u32, 0u64) }
+        43u32 | 61u32 | 122u32 | 90u32 => s.work_stage(15u32, 0u64)
+        101u32 | 69u32 => s.work_stage(9u32, 0u64)
+        115u32 | 83u32 => s.work_stage(10u32, 0u64)
+        114u32 | 82u32 => s.work_stage(11u32, 0u64)
+        120u32 | 88u32 => s.work_stage(14u32, 0u64)
+        63u32 => s.stage.help = true
+        x if x >= 48u32 && x <= 57u32 => s.show = .Some(Showing { number: std.num.min(w.number * 10u64 + (x - 48u32).to_u64(), 99999u64), ..w })
+        _ => {}
+    }
+    false
+}
+
+/// The buttons of the show.
+pub fn State.work_stage(mut s: State, act: u32, n: u64) {
+    if s.show is .None { return }
+    let now = s.prefs.busy
+    let over = match act {
+        1u32 => s.step_show(1i64, .None)
+        2u32 => s.step_show(-1i64, .None)
+        3u32 => true
+        4u32 => s.show_letter(98u32)
+        5u32 => s.show_letter(119u32)
+        6u32 => { s.stage.grid = !s.stage.grid; s.stage.pick = s.show_now().at; if s.stage.grid { s.stage.grid_at = 0.0; s.seek_pick(); s.small.sums = Map.new() }; false }
+        7u32 => { s.stage.grid = false; s.step_show(1i64, .Some(n)) }
+        8u32 => { s.take_tool(n.to_u32()); false }
+        9u32 => { let at = s.show_now().at; s.stage.scrawls.retain() { q => q.page != at }; s.touch_ink(at); false }
+        10u32 => { if s.stage.stopped is .Some(t) { s.stage.rest += now - std.num.min(t, now); s.stage.stopped = .None; s.stage.came = now } else { let at = s.show_now().at; s.took_time(at); s.stage.stopped = .Some(now) }; false }
+        11u32 => { s.stage.began = now; s.stage.rest = 0u64; if s.stage.stopped is .Some(_) { s.stage.stopped = .Some(now) }; false }
+        12u32 | 13u32 => { let z = std.num.clamp(s.notes_size() * (if act == 12u32 { 1.15 } else { 1.0 / 1.15 }), 10.0, 64.0); s.wishes.push(("show notes", "${std.f32.round(z * 10.0) / 10.0}")); false }
+        14u32 => { if s.stage.open && s.stage.screens > 1u64 { s.stage.swap = true }; false }
+        15u32 => { s.stage.close = if s.stage.close is .Some(_) { .None } else { .Some(s.stage.spot ?? (0.5f32, 0.5f32)) }; s.stage.tool = HANDLE; false }
+        16u32 => { s.stage.help = !s.stage.help; false }
+        17u32 => { s.stage.color = n.to_u32(); if s.stage.tool != MARKER { s.stage.tool = PEN }; false }
+        18u32 => { s.answer_stage(true); false }
+        19u32 => { s.answer_stage(false); false }
+        20u32 => { s.drop_plates(.None); s.stage.open = !s.stage.open; s.stage.up = false; false }
+        // The wheel over all slides.
+        30u32 => { if s.stage.grid { s.stage.grid_at = std.num.clamp(s.stage.grid_at + (n.to_f64().to_f32() - 100000.0) / 2.0 * 2.0, 0.0, s.grid_most()) }; false }
+        25u32 => { s.drop_plates(.None); s.stage.presents = !s.stage.presents; s.stage.open = s.stage.presents && s.stage.screens > 1u64; s.stage.up = false; false }
+        _ => false
+    }
+    if over { s.end_show() }
+}
+
+priv fn State.answer_stage(mut s: State, yes: bool) {
+    if yes && s.stage.ask == 1u32 {
+        let all = std.mem.take(mut s.stage.scrawls)
+        let steps: u64 = 0u64
+        for q in all {
+            let g = s.sheet(q.page).geo
+            let line: Vec<(f32, f32)> = []
+            for p in q.line { line.push((p.0 * g.page_w, p.1 * g.page_h)) }
+            let before = s.e.undo.len()
+            if s.e.add_stroke(q.page, line, engine.Pen { color: q.color, width: q.w * g.page_w, alpha: q.alpha }) is .Err(m) { s.status = move m }
+            if s.e.undo.len() > before { steps += s.e.undo.len() - before }
+        }
+        s.e.join_steps(steps)
+    }
+    if yes && s.stage.ask == 2u32 { let all: Vec<(u64, f32)> = []; for i in 0..s.e.slide_count() { if s.stage.times.lookup(i) is .Some(t) { all.push((i, t)) } }; s.e.keep_times(all); s.status = "Each slide now goes on by itself after the time it took" }
+    s.stage.scrawls = []
+    s.end_show()
+}
+
+// --- The pointer over the slide ---------------------------------------------------------------
+
+/// The part of a slide a place on the screen shows, when it is looked at closely.
+fn State.through(s: State, x: f32, y: f32) -> (f32, f32) {
+    let .Some(c) = s.stage.close else { return (x, y) }
+    let (a, b) = corner_of(c)
+    (a + x / CLOSE, b + y / CLOSE)
+}
+
+/// The top left corner of what is seen closely, around a place but never past an edge.
+pub fn corner_of(c: (f32, f32)) -> (f32, f32) { let most = 1.0 - 1.0 / CLOSE; (std.num.clamp(c.0 - 0.5 / CLOSE, 0.0, most), std.num.clamp(c.1 - 0.5 / CLOSE, 0.0, most)) }
+
+/// The pointer on the slide: 0 moved, 1 pressed, 2 let go, 3 gone, 4 the right button, 5 the wheel. Returns an address to open.
+pub fn State.air(mut s: State, what: u32, x: f32, y: f32, now: u64) -> Option<str> {
+    let Some(w) = s.show else { return .None }
+    let (at, blank, done) = (w.at, w.blank, w.done)
+    if s.stage.ask != 0u32 { return .None }
+    s.stage.moved = now
+    s.stage.awake = true
+    if what == 3u32 { if !s.stage.down { s.stage.spot = .None }; return .None }
+    if what == 5u32 {
+        // One notch, or one sweep of the fingers, is one slide.
+        if now < s.stage.rolled + 220000000u64 || y == 0.0 { return .None }
+        s.stage.rolled = now
+        if s.step_show(if y > 0.0 { 1i64 } else { -1i64 }, .None) { s.end_show() }
+        return .None
+    }
+    let (px, py) = s.through(x, y)
+    let inside = px >= 0.0 && px <= 1.0 && py >= 0.0 && py <= 1.0
+    s.stage.spot = if inside || s.stage.down { .Some((px, py)) } else { .None }
+    match what {
+        1u32 => {
+            s.stage.help = false
+            if blank != 0u32 || done { if s.step_show(1i64, .None) { s.end_show() }; return .None }
+            if s.stage.tool == PEN || s.stage.tool == MARKER { s.stage.down = true; s.stage.line = [(px, py)]; return .None }
+            if s.stage.tool == RUBBER { s.stage.down = true; s.rub(at, px, py); return .None }
+            if s.stage.tool == LASER { return .None }
+            if s.stage.close is .Some(_) { s.stage.down = true; s.stage.line = [(x, y)]; return .None }
+            for q in s.stage.ways {
+                if px < q.x || px > q.x + q.w || py < q.y || py > q.y + q.h { continue }
+                if q.page is .Some(p) { if s.step_show(1i64, .Some(p)) { s.end_show() }; return .None }
+                return .Some(q.to.clone())
+            }
+            if s.step_show(1i64, .None) { s.end_show() }
+        }
+        0u32 if s.stage.down => {
+            if s.stage.tool == RUBBER { s.rub(at, px, py); return .None }
+            if s.stage.close is .Some(c) && s.stage.tool == HANDLE {
+                // What is seen closely is dragged about.
+                let o = s.stage.line[0u64]
+                let (a, b) = corner_of(c)
+                s.stage.close = .Some((a + 0.5 / CLOSE - (x - o.0) / CLOSE, b + 0.5 / CLOSE - (y - o.1) / CLOSE))
+                s.stage.line = [(x, y)]
+                return .None
+            }
+            let n = s.stage.line.len()
+            if n > 0u64 && n < 20000u64 { let q = s.stage.line[n - 1u64]; if std.f32.abs(q.0 - px) + std.f32.abs(q.1 - py) > 0.0008 { s.stage.line.push((px, py)) } }
+        }
+        2u32 if s.stage.down => {
+            s.stage.down = false
+            let line = std.mem.take(mut s.stage.line)
+            if (s.stage.tool == PEN || s.stage.tool == MARKER) && !line.is_empty() {
+                if line.len() == 1u64 { line.push((line[0u64].0 + 0.0005, line[0u64].1)) }
+                let born = (s.stage.revs.lookup(at) ?? 0u64) + 1u64
+                let (width, alpha, color) = s.stage_nib()
+                s.stage.scrawls.push(Scrawl { page: at, born, color, w: width, alpha, line: move line })
+                s.touch_ink(at)
+            }
+        }
+        4u32 => { if s.stage.tool != HANDLE || s.stage.close is .Some(_) { s.stage.tool = HANDLE; s.stage.close = .None } else { let _ = s.step_show(-1i64, .None) } }
+        _ => {}
+    }
+    .None
+}
+
+/// Width, how solid, and color of what is being drawn with.
+pub fn State.stage_nib(s: State) -> (f32, f32, u32) { if s.stage.tool == MARKER { (0.018f32, 0.4f32, if s.stage.color == 0xe8212eu32 { 0xffe600u32 } else { s.stage.color }) } else { (0.0032f32, 1.0f32, s.stage.color) } }
+
+priv fn State.touch_ink(mut s: State, at: u64) { let r = (s.stage.revs.lookup(at) ?? 0u64) + 1u64; s.stage.revs.insert(at, r) }
+
+/// Takes away the lines under the eraser.
+priv fn State.rub(mut s: State, at: u64, x: f32, y: f32) {
+    let g = s.sheet(at).geo
+    let ratio = g.page_h / std.num.max(g.page_w, 1.0)
+    let n = s.stage.scrawls.len()
+    s.stage.scrawls.retain() { q => q.page != at || !near_line(q, x, y * ratio, ratio) }
+    if s.stage.scrawls.len() != n { s.touch_ink(at) }
+}
+
+priv fn near_line(q: Scrawl, x: f32, y: f32, ratio: f32) -> bool {
+    for i in 1..q.line.len() { if off_line((q.line[i - 1u64].0, q.line[i - 1u64].1 * ratio), (q.line[i].0, q.line[i].1 * ratio), x, y) < 0.01 + q.w / 2.0 { return true } }
+    false
+}
+
+/// The places on the slide that is up that lead somewhere.
+pub fn State.find_ways(mut s: State) {
+    let Some(w) = s.show else { return }
+    let at = w.at
+    if s.stage.ways_of == .Some(at) { return }
+    s.stage.ways_of = .Some(at)
+    let leaf = s.page_alone(at)
+    let (lw, lh) = (leaf.w * paper.SCALE, leaf.h * paper.SCALE)
+    let out: Vec<Way> = []
+    for h in leaf.ink.hot {
+        let (to, page): (str, Option<u64>) = ("", .None)
+        if h.object == 0u32 { page = .Some(h.para) } else {
+            let o: view doc.Object = s.e.d.objects[h.object.to_u64()]
+            if o.kind is .Field { continue }
+            if o.label.starts_with("#") { let marks = s.e.places().marks; page = if o.label == "#_top" { .Some(0u64) } else { marks.lookup(o.label[1u64..o.label.len()].clone()) }; if page is .None { continue } } else { to = o.label.clone() }
+        }
+        if to.is_empty() && page is .None { continue }
+        out.push(Way { x: (h.x - leaf.left) / lw, y: (h.y - leaf.top) / lh, w: h.w / lw, h: h.h / lh, to: move to, page })
+    }
+    s.stage.ways = move out
+}
+
+/// Whether the pointer is over something that leads somewhere.
+pub fn State.on_way(s: State) -> bool {
+    let .Some(p) = s.stage.spot else { return false }
+    if s.stage.tool != HANDLE || s.stage.close is .Some(_) { return false }
+    for q in s.stage.ways { if p.0 >= q.x && p.0 <= q.x + q.w && p.1 >= q.y && p.1 <= q.y + q.h { return true } }
+    false
+}
+
+// --- Steps ------------------------------------------------------------------------------------
+
+/// The objects and paragraphs of a slide that aren't there after some of its steps.
+pub fn State.veil_at(s: State, page: u64, step: u64) -> Veil {
+    let out = Veil {}
+    let b: view Vec<doc.Build> = s.e.d.slides[s.e.slide_info(page)].builds
+    if b.is_empty() { return out }
+    // Each thing starts hidden if the first that happens to it is that it comes.
+    let known: Vec<(str, u64, u64, bool)> = []
+    for i in 0..b.len() { for a in b[i].acts {
+        let k: Option<u64> = .None
+        for j in 0..known.len() { if known[j].0 == a.shape && known[j].1 == a.from && known[j].2 == a.to { k = .Some(j) } }
+        if k is .None { known.push((a.shape.clone(), a.from, a.to, a.comes)); k = .Some(known.len() - 1u64) }
+        if i < step { if k is .Some(j) { known[j].3 = !a.comes } }
+    } }
+    let all: Vec<u32> = []
+    for q in s.e.d.paras[page].spans { let o = s.e.d.formats[q.format.to_u64()].object; if o != 0u32 { all.push(o); let g = s.e.d.objects[o.to_u64()].group; if g != 0u32 { for m in s.e.d.groups[g.to_u64()] { all.push(m.object) } } } }
+    for o in all {
+        let x: view doc.Object = s.e.d.objects[o.to_u64()]
+        let id = docx.head_attr(docx.part_of(s.e.d.origins[x.origin.to_u64()].raw, "p:cNvPr"), "id")
+        if id.is_empty() { continue }
+        for k in known {
+            if k.0 != id || !k.3 { continue }
+            if k.2 == 0u64 { out.objects.push(o) } else if x.drawing != 0u32 { let t = s.e.shows(s.e.d.drawings[x.drawing.to_u64()]).0; if t != 0u32 { out.paras.push((t, k.1, k.2)) } }
+        }
+    }
+    out
+}
+
+pub fn State.veiled(s: State, story: u32, para: u64) -> bool {
+    for q in s.stage.veil.paras { if q.0 == story && para >= q.1 && para < q.2 { return true } }
+    false
+}
+
+// --- Pictures ---------------------------------------------------------------------------------
+
+/// The newest picture there is of a slide: the one asked for, or as it was before the last line was drawn.
+pub fn State.plate(s: State, page: u64, step: u64, kind: u32) -> Option<Scene> {
+    let best: Option<Scene> = .None
+    for p in s.stage.plates { if p.page == page && p.step == step && p.kind == kind { let newer = match best { .Some(q) => p.rev > q.rev || (p.rev == q.rev && p.seen >= q.seen), .None => true }; if newer { best = .Some(p) } } }
+    best
+}
+
+/// How many dots wide each kind of picture is: as wide as it shows.
+priv fn State.plate_w(s: State, kind: u32) -> f32 {
+    let g = s.sheet(0u64).geo
+    let ratio = g.page_h / std.num.max(g.page_w, 1.0)
+    let most: fn(f32, f32, f32) -> f32 = { w, h, r => std.num.min(w, h / r) }
+    match kind {
+        1u32 => s.board().now.w * s.fine / s.size
+        2u32 => s.board().next.w * s.fine / s.size
+        _ => { let (w, h, k) = if s.stage.open { s.stage.room } else { (s.row.w, s.row.h, s.fine / s.size) }; most(w, h, ratio) * k * (if kind == 3u32 { CLOSE } else { 1.0 }) }
+    }
+}
+
+/// The next picture to draw: what is up first, then what may come after it.
+pub fn State.next_plate(mut s: State) -> Option<SmallJob> needs { std.sys.Fs } {
+    if s.show is .None || s.stage.asked || s.row.w < 10.0 { return .None }
+    let w = s.show_now()
+    let wants: Vec<(u64, u64, u32)> = []
+    let now = (w.at, w.step)
+    let then = s.after(w.at, w.step)
+    let audience = s.stage.open && s.stage.up && s.stage.room.0 > 10.0
+    let big = audience || !s.stage.presents
+    if big { wants.push((now.0, now.1, 0u32)); if s.stage.close is .Some(_) { wants.push((now.0, now.1, 3u32)) } }
+    if s.stage.presents { wants.push((now.0, now.1, 1u32)) }
+    if then is .Some(t) { if s.stage.presents { wants.push((t.0, t.1, 2u32)) } }
+    // The very next step, which may be one on the way to what the next click ends at.
+    let next: Option<(u64, u64)> = if w.step < s.steps(w.at) { .Some((w.at, w.step + 1u64)) } else { match s.after(w.at, w.step) { .Some(t) => .Some((t.0, 0u64)), .None => Option<(u64, u64)>.None } }
+    if next is .Some(t) { if big { wants.push((t.0, t.1, 0u32)) }; if s.stage.presents { wants.push((t.0, t.1, 1u32)) } }
+    if then is .Some(t) { if s.after(t.0, t.1) is .Some(u) { if s.stage.presents { wants.push((u.0, u.1, 2u32)) } else { wants.push((u.0, u.1, 0u32)) } } }
+    if s.shown(w.at.to_i64() - 1i64, true) is .Some(p) { let k = s.steps(p); if big { wants.push((p, k, 0u32)) }; if s.stage.presents { wants.push((p, k, 1u32)) } }
+    s.stage.turn += 1u64
+    let turn = s.stage.turn
+    for q in mut s.stage.plates { for t in wants { if t.0 == q.page && t.1 == q.step && t.2 == q.kind { q.seen = turn } } }
+    for t in wants {
+        let wide = std.num.clamp(s.plate_w(t.2), 16.0, 7680.0).round().to_u64()
+        let rev = s.stage.revs.lookup(t.0) ?? 0u64
+        let there = false
+        for q in s.stage.plates { if q.page == t.0 && q.step == t.1 && q.kind == t.2 && q.rev == rev && q.w == wide { there = true } }
+        if there { continue }
+        s.stage.veil = s.veil_at(t.0, t.1)
+        let leaf = s.page_alone(t.0)
+        s.stage.veil = Veil {}
+        s.add_scrawls(mut leaf, t.0)
+        let high = std.f32.round(wide.to_f64().to_f32() * leaf.h / std.num.max(leaf.w, 1.0)).to_u64()
+        let job = s.small_job(t.0, rev, move leaf, wide, std.num.max(high, 1u64), true)
+        job.step = t.1
+        job.kind = t.2
+        s.stage.asked = true
+        return .Some(move job)
+    }
+    .None
+}
+
+/// Puts what was drawn on a slide over it.
+priv fn State.add_scrawls(s: State, mut leaf: paper.Leaf, page: u64) {
+    let (w, h) = (leaf.w * paper.SCALE, leaf.h * paper.SCALE)
+    let paths: Vec<paper.Path> = []
+    for q in s.stage.scrawls {
+        if q.page != page { continue }
+        let p = paper.Path.new(paper.NO_INK, q.color, q.w * w)
+        p.closed = false
+        p.alpha = q.alpha
+        for i in 0..q.line.len() { if i == 0u64 { p.start(q.line[0u64].0 * w, q.line[0u64].1 * h) } else { p.to(q.line[i].0 * w, q.line[i].1 * h) } }
+        paths.push(move p)
+    }
+    if paths.is_empty() { return }
+    leaf.ink.go(.Front)
+    leaf.ink.art(paper.Art { x: leaf.left, y: leaf.top, w, h, paths: move paths })
+}
+
+/// Keeps a picture that is ready, and lets go of those not looked at for the longest.
+pub fn State.keep_scene(mut s: State, x: SmallReply, id: ui.ImageId) {
+    let (page, step, kind) = (x.page, x.step, x.kind)
+    let turn = s.stage.turn + 1u64
+    // Older ones of the same are done with.
+    let kept: Vec<Scene> = []
+    for p in std.mem.take(mut s.stage.plates) { if p.page == page && p.step == step && p.kind == kind { s.stage.gone.push((s.home_of(kind), p.id)) } else { kept.push(p) } }
+    kept.push(Scene { page, step, rev: x.sum, kind, w: x.pixels.w.to_u64(), id, seen: turn })
+    while kept.len() > 16u64 {
+        let k: u64 = 0u64
+        for i in 0..kept.len() { if kept[i].seen < kept[k].seen { k = i } }
+        let p = kept.remove(k) catch { _ => break }
+        s.stage.gone.push((s.home_of(p.kind), p.id))
+    }
+    s.stage.plates = move kept
+}
+
+// --- Time -------------------------------------------------------------------------------------
+
+/// Whether what is up, or what it takes the place of, can be seen in every window that shows it.
+priv fn State.stage_ready(s: State, page: u64, step: u64) -> bool {
+    let big = (s.stage.open && s.stage.up) || !s.stage.presents
+    (!big || s.plate(page, step, 0u32) is .Some(_)) && (!s.stage.presents || s.plate(page, step, 1u32) is .Some(_))
+}
+
+/// How far the slide, or the step, that comes in has come, from 0 to 1.
+pub fn State.show_part(s: State, w: Showing) -> f32 {
+    if w.was is .None && w.old == w.step { return 1.0 }
+    if !s.stage_ready(w.at, w.step) { return 0.0 }
+    let x: view doc.Slide = s.e.d.slides[s.e.slide_info(w.at)]
+    if w.back || s.still { return 1.0 }
+    let takes = if w.was is .Some(_) { if x.enters.is_empty() || x.enters == "cut" { return 1.0 }; x.takes } else { if w.step == 0u64 || w.step > x.builds.len() { return 1.0 }; x.builds[w.step - 1u64].takes }
+    if takes <= 0.02 { return 1.0 }
+    std.num.clamp((s.glided - std.num.min(s.glided, w.since)).to_f64().to_f32() / 1.0e9 / takes, 0.0, 1.0)
+}
+
+/// Whether the show needs another frame: it goes on by itself where a slide says so.
+pub fn State.run_show(mut s: State, now: u64) -> bool {
+    if s.show is .None { return false }
+    s.glided = std.num.max(now, s.glided)
+    let w = s.show_now()
+    let changed = false
+    let awake = now < s.stage.moved + 2500000000u64
+    if s.stage.awake && !awake && !s.stage.over { s.stage.awake = false; changed = true }
+    let second = s.show_time(now) / 1000000000u64
+    if second != s.stage.second { s.stage.second = second; if s.stage.presents { changed = true } }
+    if w.done || w.blank != 0u32 || s.stage.ask != 0u32 { return changed }
+    if !s.stage_ready(w.at, w.step) { s.show = .Some(Showing { since: now, ..w }); return changed }
+    let part = s.show_part(w)
+    if part < 1.0 { return true }
+    let gone = (now - std.num.min(now, w.since)).to_f64() / 1.0e9
+    let x: view doc.Slide = s.e.d.slides[s.e.slide_info(w.at)]
+    let (stays, enters, n) = (x.stays.to_f64(), if x.enters.is_empty() || w.was is .None { 0.0f64 } else { x.takes.to_f64() }, x.builds.len())
+    if w.step < n && !w.back {
+        if x.builds[w.step].auto {
+            let wait = x.builds[w.step].wait.to_f64() + (if w.step == 0u64 { enters } else { x.builds[w.step - 1u64].takes.to_f64() })
+            if gone >= wait { s.show = .Some(Showing { old: w.step, step: w.step + 1u64, since: now, was: .None, ..w }); return true }
+        }
+        return changed
+    }
+    if w.step >= n && stays > 0.0 && !s.stage.rehearse && s.stage.stopped is .None && s.prefs.get("show timings") != "no" && gone > stays {
+        let _ = s.step_show(1i64, .None)
+        return true
+    }
+    changed
+}
+
+/// How long the show has gone on, without the time it was stopped.
+pub fn State.show_time(s: State, now: u64) -> u64 { let end = s.stage.stopped ?? now; let from = s.stage.began + s.stage.rest; if end > from { end - from } else { 0u64 } }
+
+/// Hours only once there are any.
+pub fn clock_text(seconds: u64) -> str {
+    let two: fn(u64) -> str = { n => if n < 10u64 { "0$n" } else { "$n" } }
+    let (h, m, sec) = (seconds / 3600u64, seconds / 60u64 % 60u64, seconds % 60u64)
+    if h > 0u64 { "$h:${two(m)}:${two(sec)}" } else { "$m:${two(sec)}" }
+}
+
+pub fn State.notes_size(s: State) -> f32 { ((try std.num.parse_f64(s.prefs.get("show notes"))).ok() ?? 19.0).to_f32() }
+
+// --- All slides -------------------------------------------------------------------------------
+
+/// How many small slides stand beside each other, how far apart, how far from the left, and how high one is with its room.
+pub fn State.grid_plan(s: State) -> (u64, f32, f32, f32) {
+    let (w, h) = s.small_size()
+    let room = s.row.w - 64.0
+    let n = std.num.max(((room + 22.0) / (w + 22.0)).to_u64(), 1u64)
+    let wide = n.to_f64().to_f32() * (w + 22.0) - 22.0
+    (n, w + 22.0, (s.row.w - wide) / 2.0, h + 40.0)
+}
+
+pub const GRID_TOP: f32 = 66.0
+
+pub fn State.grid_range(s: State) -> (u64, u64) {
+    let (n, _, _, step) = s.grid_plan()
+    let first = (std.num.max(s.stage.grid_at, 0.0) / step).to_u64() * n
+    (std.num.min(first, s.page_count()), std.num.min(first + (((s.row.h - GRID_TOP) / step).to_u64() + 2u64) * n, s.page_count()))
+}
+
+pub fn State.grid_most(s: State) -> f32 { let (n, _, _, step) = s.grid_plan(); std.num.max(((s.page_count() + n - 1u64) / n).to_f64().to_f32() * step + 24.0 - (s.row.h - GRID_TOP), 0.0) }
+
+/// Brings the chosen small slide into view.
+priv fn State.seek_pick(mut s: State) {
+    let (n, _, _, step) = s.grid_plan()
+    let top = (s.stage.pick / n).to_f64().to_f32() * step
+    let room = s.row.h - GRID_TOP
+    if top < s.stage.grid_at { s.stage.grid_at = top } else if top + step > s.stage.grid_at + room { s.stage.grid_at = top + step - room }
+    s.stage.grid_at = std.num.clamp(s.stage.grid_at, 0.0, s.grid_most())
+}
+
+test "the time of a show reads as a clock does" {
+    assert clock_text(0u64) == "0:00" && clock_text(65u64) == "1:05" && clock_text(3723u64) == "1:02:03"
+}
+
+test "what is looked at closely never goes past an edge" {
+    assert corner_of((0.5, 0.5)) == (0.25, 0.25) && corner_of((0.0, 1.0)) == (0.0, 0.5) && corner_of((0.3, 0.9)) == (0.05 + 0.0, 0.5) || std.f32.abs(corner_of((0.3, 0.9)).0 - 0.05) < 0.0001
+}

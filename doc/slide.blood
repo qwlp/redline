@@ -12,6 +12,8 @@ pub struct Slide {
     pub enters: str = ""
     pub takes: f32 = 0.7
     pub stays: f32 = 0.0
+    /// What happens on it while it is shown, step by step.
+    pub builds: Vec<Build> = []
     /// Its own background, or 0 for the layout's.
     pub ground: u32 = 0u32
     /// Differs from what is in the file.
@@ -20,6 +22,19 @@ pub struct Slide {
     pub mark: u64 = 0u64
     /// The slide this one was made from as a copy, whose pictures and links it names.
     pub model: str = ""
+}
+
+/// One step of a slide in a show: what comes or goes. It waits for a click, or with `auto` only `wait` seconds.
+pub struct Build { pub auto: bool = false, pub wait: f32 = 0.0, pub takes: f32 = 0.0, pub acts: Vec<Act> = [] }
+
+/// A shape, by its number in the file, or its paragraphs `[from, to)`, coming in or going away. `to` 0 is all of it.
+pub struct Act { pub shape: str, pub from: u64 = 0u64, pub to: u64 = 0u64, pub comes: bool = true }
+
+/// The same steps again.
+pub fn copied_builds(b: Vec<Build>) -> Vec<Build> {
+    let out: Vec<Build> = []
+    for x in b { let acts: Vec<Act> = []; for a in x.acts { acts.push(Act { shape: a.shape.clone(), from: a.from, to: a.to, comes: a.comes }) }; out.push(Build { auto: x.auto, wait: x.wait, takes: x.takes, acts: move acts }) }
+    out
 }
 
 /// One of the ways a new slide can start: a layout, with the empty places it has.

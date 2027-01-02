@@ -696,7 +696,13 @@ static bool apply_cursor(LinuxShell *s, uint32_t kind) {
         [UI_CURSOR_RESIZE_EW] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE,
         [UI_CURSOR_RESIZE_NS] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE,
     };
-    if (!s->cur_mgr || !s->wl_ptr || !s->ptr_inside) return true;
+    if (!s->wl_ptr || !s->ptr_inside) return true;
+    if (s->no_pointer) {
+        wl_pointer_set_cursor(s->wl_ptr, s->ptr_serial, NULL, 0, 0);
+        if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return false; }
+        return true;
+    }
+    if (!s->cur_mgr) return true;
     if (!s->cur_dev) {
         s->cur_dev = wp_cursor_shape_manager_v1_get_pointer(s->cur_mgr, s->wl_ptr);
         if (!s->cur_dev) return false;
@@ -705,6 +711,8 @@ static bool apply_cursor(LinuxShell *s, uint32_t kind) {
     if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return false; }
     return true;
 }
+
+UI_LINUX_INTERNAL bool apply_cursor_of(LinuxShell *s) { return apply_cursor(s, s->cur_kind); }
 
 UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
     if (!s || !s->cur_mgr || !s->wl_dpy || !apply_cursor(s, kind)) return 0uLL;
@@ -1189,6 +1197,9 @@ static void destroy_toplevel(LinuxShell *s) {
     s->acked_full = false;
 }
 
+// The screen the next window fills.
+uint32_t g_open_on;
+
 // Gives the surface its xdg-shell window; the caller commits. On false, destroy_toplevel cleans up.
 static bool create_toplevel(LinuxShell *s, const char *app_id) {
     s->xdg_surf = xdg_wm_base_get_xdg_surface(s->xdg_base, s->wl_surf);
@@ -1200,7 +1211,10 @@ static bool create_toplevel(LinuxShell *s, const char *app_id) {
     xdg_toplevel_set_title(s->xdg_top, s->title);
     xdg_toplevel_set_app_id(s->xdg_top, app_id);
     toplevel_min_size(s);
-    if (s->fullscreen) xdg_toplevel_set_fullscreen(s->xdg_top, NULL);
+    if (g_open_on) {
+        for (uint32_t i = 0; i < s->out_n; i++) if (s->wl_out[i] && s->out_name[i] == g_open_on) { s->fullscreen = true; xdg_toplevel_set_fullscreen(s->xdg_top, s->wl_out[i]); }
+        g_open_on = 0u;
+    } else if (s->fullscreen) xdg_toplevel_set_fullscreen(s->xdg_top, NULL);
     if (s->deco_mgr) {
         s->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(s->deco_mgr, s->xdg_top);
         if (s->deco) {

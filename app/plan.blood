@@ -128,7 +128,8 @@ Insert|Symbols|5|insert.symbol!|
 Slides|Slides|9|slide.new! slide.layout! slide.duplicate slide.delete slide.hide|Slides/Slides
 Slides|Order|7|slide.moveUp slide.moveDown slide.move|
 Slides|Look|8|slide.background! slide.transition!|Slides/Look
-Show|Start|9|slide.show! slide.showHere!|
+Show|Start|9|slide.show! slide.showHere! slide.present!|
+Show|Set up|6|slide.setUp! slide.rehearse!|
 Show|Slides|7|slide.notes! slide.transition! slide.hide|Slides/Show
 Draw|Tools|8|draw.select! draw.pen! draw.pencil! draw.highlighter! draw.eraser! draw.lasso! draw.addPen|Draw/Tools
 Draw|Turn into|5|draw.inkToShape draw.inkToMath|Draw/Turn_into

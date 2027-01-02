@@ -67,6 +67,7 @@ pub fn State.time_travel(mut s: State, a: engine.Args) -> Result<str, str> needs
         s.close_beside()
         if s.cells.on && !s.end_typing(false) { return .Err(s.status.clone()) }
         s.show = .None
+        s.stage = Stage { screens: s.stage.screens, gone: std.mem.take(mut s.stage.gone), ..Stage.new() }
         s.e.open_story(0u32)
         let at = all.len() - 1u64
         s.past = Past { on: true, at, all: move all, scroll: s.scroll, media: s.e.d.media.len(), quiet: s.quiet_notes, ..Past.new() }

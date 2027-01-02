@@ -1,0 +1,77 @@
+/// What comes and goes on a slide while it is shown.
+namespace pptx
+
+/// The steps of a slide, from its timing. What only moves, grows or changes color stays as it is.
+pub fn builds_of(raw: str) -> Vec<doc.Build> {
+    let out: Vec<doc.Build> = []
+    let t = docx.part_of(raw, "p:timing")
+    if t.is_empty() { return out }
+    for seq in kids(below(docx.part_of(t, "p:cTn"))) {
+        if seq.0 != "seq" { continue }
+        let main = docx.part_of(seq.1, "p:cTn")
+        // Others belong to shapes that are clicked themselves.
+        if attr(main, "nodeType") != "mainSeq" { continue }
+        for click in kids(below(main)) {
+            if click.0 != "par" { continue }
+            let first = true
+            // When the last of it was through, in seconds since the click.
+            let over: f32 = 0.0
+            for group in kids(below(docx.part_of(click.1, "p:cTn"))) {
+                if group.0 != "par" { continue }
+                let g = docx.part_of(group.1, "p:cTn")
+                let b = doc.Build {}
+                let starts = seconds(delay_of(g))
+                let (kind, lead): (str, f32) = ("", -1.0)
+                for one in kids(below(g)) {
+                    if one.0 != "par" { continue }
+                    let e = docx.part_of(one.1, "p:cTn")
+                    if kind.is_empty() { kind = attr(e, "nodeType") }
+                    let class = attr(e, "presetClass")
+                    if class != "entr" && class != "exit" { continue }
+                    let late = seconds(delay_of(e))
+                    if lead < 0.0 || late < lead { lead = late }
+                    let long: f32 = 0.0
+                    for x in kids(below(e)) { if x.0 != "set" { long = std.num.max(long, seconds(attr(docx.part_of(x.1, "p:cTn"), "dur"))) } }
+                    b.takes = std.num.max(b.takes, late + long)
+                    let to = docx.part_of(e, "p:spTgt")
+                    let id = attr(to, "spid")
+                    if id.is_empty() { continue }
+                    let range = docx.part_of(to, "p:pRg")
+                    let a = doc.Act { shape: move id, comes: class == "entr" }
+                    if !range.is_empty() { a.from = whole(attr(range, "st")).to_u64(); a.to = whole(attr(range, "end")).to_u64() + 1u64 }
+                    b.acts.push(move a)
+                }
+                if b.acts.is_empty() { continue }
+                let lead = std.num.max(lead, 0.0)
+                b.auto = !first || (kind != "clickEffect" && !kind.is_empty())
+                b.wait = std.num.max(starts + lead - over, 0.0)
+                b.takes = std.num.clamp(b.takes - lead, 0.0, 5.0)
+                over = starts + lead + b.takes
+                first = false
+                out.push(move b)
+            }
+        }
+    }
+    out
+}
+
+/// What is in a piece of time.
+priv fn below(raw: str) -> str { for k in kids(raw) { if k.0 == "childTnLst" { return k.1.clone() } }; "" }
+
+priv fn delay_of(raw: str) -> str { for k in kids(raw) { if k.0 == "stCondLst" { return attr(docx.part_of(k.1, "p:cond"), "delay") } }; "" }
+
+priv fn seconds(t: str) -> f32 { if t.is_empty() || t == "indefinite" { 0.0 } else { (real(t) / 1000.0).to_f32() } }
+
+test "a slide's steps are read from its timing" {
+    let one: fn(str, str, str, str) -> str = { kind, class, shape, more => "<p:par><p:cTn id=\"5\" presetID=\"10\" presetClass=\"$class\" nodeType=\"$kind\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id=\"6\" dur=\"1\"/><p:tgtEl><p:spTgt spid=\"$shape\">$more</p:spTgt></p:tgtEl></p:cBhvr></p:set><p:animEffect transition=\"in\" filter=\"fade\"><p:cBhvr><p:cTn id=\"7\" dur=\"500\"/><p:tgtEl><p:spTgt spid=\"$shape\">$more</p:spTgt></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>" }
+    let group: fn(str, str) -> str = { delay, inside => "<p:par><p:cTn id=\"4\" fill=\"hold\"><p:stCondLst><p:cond delay=\"$delay\"/></p:stCondLst><p:childTnLst>$inside</p:childTnLst></p:cTn></p:par>" }
+    let click: fn(str) -> str = { inside => "<p:par><p:cTn id=\"3\" fill=\"hold\"><p:stCondLst><p:cond delay=\"indefinite\"/></p:stCondLst><p:childTnLst>$inside</p:childTnLst></p:cTn></p:par>" }
+    let text = "<p:txEl><p:pRg st=\"1\" end=\"2\"/></p:txEl>"
+    let a = click("${group("0", one("clickEffect", "entr", "4", text))}${group("500", one("afterEffect", "exit", "7", ""))}")
+    let raw = "<p:sld xmlns:p=\"x\"><p:timing><p:tnLst><p:par><p:cTn id=\"1\" nodeType=\"tmRoot\"><p:childTnLst><p:seq><p:cTn id=\"2\" nodeType=\"mainSeq\"><p:childTnLst>$a${click(group("0", one("clickEffect", "emph", "4", "")))}</p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing></p:sld>"
+    let b = builds_of(raw)
+    assert b.len() == 2u64
+    assert !b[0u64].auto && b[0u64].takes == 0.5 && b[0u64].acts[0u64].shape == "4" && b[0u64].acts[0u64].from == 1u64 && b[0u64].acts[0u64].to == 3u64 && b[0u64].acts[0u64].comes
+    assert b[1u64].auto && b[1u64].wait == 0.0 && b[1u64].acts[0u64].shape == "7" && !b[1u64].acts[0u64].comes && b[1u64].acts[0u64].to == 0u64
+    assert builds_of("<p:sld/>").is_empty()
+}

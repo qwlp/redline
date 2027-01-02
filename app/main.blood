@@ -2,33 +2,39 @@
 namespace app
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, Screens, std.tasks.PoolTasks } {
         let jobs = std.sync.Channel.new<Request>(1u64)
         let replies = std.sync.Channel.new<Reply>(1u64)
         let errands = std.sync.Channel.new<Errand>(1u64)
         let slides = std.sync.Channel.new<SmallJob>(1u64)
         let shots = std.sync.Channel.new<SmallReply>(1u64)
+        let scenes = std.sync.Channel.new<SmallJob>(1u64)
+        let plates = std.sync.Channel.new<SmallReply>(1u64)
         let fetched = std.sync.Channel.new<Fetched>(1u64)
         let asks = std.sync.Channel.new<FaceAsk>(ASKED)
         let faces = std.sync.Channel.new<FaceReply>(ASKED)
         let code = scope {
             let worker = fork { render_loop(jobs, replies) }
             let painter = fork { small_loop(slides, shots) }
+            let stager = fork { small_loop(scenes, plates) }
             let porter = fork { fetch_loop(errands, fetched) }
             let scribe = fork { face_loop(asks, faces) }
-            let result = start(jobs, replies, errands, fetched, slides, shots, asks, faces)
+            let result = start(jobs, replies, errands, fetched, slides, shots, scenes, plates, asks, faces)
             let _ = Early.settle()
             std.sync.Channel.close(jobs)
             std.sync.Channel.close(replies)
             std.sync.Channel.close(errands)
             std.sync.Channel.close(slides)
             std.sync.Channel.close(shots)
+            std.sync.Channel.close(scenes)
+            std.sync.Channel.close(plates)
             std.sync.Channel.close(fetched)
             std.sync.Channel.close(asks)
             std.sync.Channel.close(faces)
             std.tasks.Task.join_ok(move worker)
             std.tasks.Task.join_ok(move porter)
             std.tasks.Task.join_ok(move painter)
+            std.tasks.Task.join_ok(move stager)
             std.tasks.Task.join_ok(move scribe)
             result
         }
@@ -37,6 +43,8 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move errands)
         std.sync.Channel.release(move slides)
         std.sync.Channel.release(move shots)
+        std.sync.Channel.release(move scenes)
+        std.sync.Channel.release(move plates)
         std.sync.Channel.release(move fetched)
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move faces)
@@ -129,7 +137,7 @@ pub fn sealed(d: doc.Document, move plain: Vec<u8>) -> Vec<u8> needs { std.sys.R
     box.lock(plain, d.secret, r)
 }
 
-priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>, errands: std.sync.Channel<Errand>, fetched: std.sync.Channel<Fetched>, slides: std.sync.Channel<SmallJob>, shots: std.sync.Channel<SmallReply>, letters: std.sync.Channel<FaceAsk>, written: std.sync.Channel<FaceReply>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, std.tasks.Tasks } {
+priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>, errands: std.sync.Channel<Errand>, fetched: std.sync.Channel<Fetched>, slides: std.sync.Channel<SmallJob>, shots: std.sync.Channel<SmallReply>, scenes: std.sync.Channel<SmallJob>, plates: std.sync.Channel<SmallReply>, letters: std.sync.Channel<FaceAsk>, written: std.sync.Channel<FaceReply>) -> u8 needs { std.sys.Host, std.os.Libc, ui.WindowHost, Mouse, Keys, Early, Drops, Screens, std.tasks.Tasks } {
     let args = std.os.args()
     if about_itself(args) is .Some(code) { return code }
     if args.len() == 3u64 && args[0u64] == "--resave" { return resave(args[1u64], args[2u64]) }
@@ -207,13 +215,14 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
     let old = left_behind().len()
     s.tally.left = old
     let fonts = s.e.d.fonts.len()
-    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     for i in 0..files.len() { if !files[i].is_empty() { r.font((SLOT_BASE + i.to_u32()).to_u8(), files[i]) } }
     if icon_font() is .Some(f) { r.font(ICONS, f) }
     for x in window_fonts() { r.font(x.0, x.1) }
     let spec = ui.app.WindowSpec { theme: .Light, capacity: 512u64, ..ui.app.WindowSpec.standard(1200.0, 800.0) }
     let first = true
+    let staged = Staged {}
     // The size the window was last drawn at.
     let sized: f32 = 1.0
     let shoot_at: u64 = 0u64
@@ -238,10 +247,10 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
     loop {
         s.settle_row()
         s.settle_kind()
-        let host = r.window_handle(ui.app.MAIN)
-        if r.window(ui.app.MAIN) is .Some(info) {
+        let host = r.window_handle(Win.Pages)
+        if r.window(Win.Pages) is .Some(info) {
             if info.focused && !front { in_front() }
-            if sized != s.size { sized = s.size; let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_ui_scale((sized * 1000.0 + 0.5).to_u64()) }; r.invalidate(ui.app.MAIN) }
+            if sized != s.size { sized = s.size; let _ = r.with_window(Win.Pages) { mut w => let _ = w.set_ui_scale((sized * 1000.0 + 0.5).to_u64()) }; r.invalidate(Win.Pages) }
             front = info.focused
             s.row.w = info.w
             s.row.h = info.h
@@ -249,15 +258,21 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             s.measure(info.w, info.h)
             s.fine = std.num.clamp(info.scale * s.size, 1.0, 6.0)
             s.settle_cells()
-            if s.settle_hits() { r.invalidate(ui.app.MAIN) }
+            if s.settle_hits() { r.invalidate(Win.Pages) }
             // What was drawn for the window's old size is wrong now.
-            if was != (s.view_w, s.view_h, s.fine) { r.invalidate(ui.app.MAIN) }
+            if was != (s.view_w, s.view_h, s.fine) { r.invalidate(Win.Pages) }
         }
         let calm = match s.prefs.get("motion") { "none" => ui.MotionPref.Instant, "less" => ui.MotionPref.Reduced, _ => ui.MotionPref.Full }
         s.listen()
+        // The audience's window fills the screen this one isn't on.
+        s.stage.screens = count_screens(host)
+        let stage = s.show is .Some(_) && s.stage.open
+        if stage && !r.is_open(Win.Stage) { let _ = Screens.open_on(other_screen(host, Screens.of(host))) }
+        // Shutting it ends the show, or on one screen only the window.
+        let shuts = if s.stage.screens > 1u64 { 3u32 } else { 20u32 }
         let more = r.next(mut s,
-            { _, mut sh => { sh.window_with(ui.app.MAIN, "Redline", ui.app.WindowSpec { motion: calm, ..spec }); sh.on_close(.Leave); sh.on_quit(.Leave) } },
-            { _, st, mut v => draw(st, mut v) },
+            { _, mut sh => { sh.window_with(Win.Pages, "Redline", ui.app.WindowSpec { motion: calm, ..spec }); sh.on_close(.Leave); sh.on_quit(.Leave); if stage { sh.window_with(Win.Stage, "Slide show", ui.app.WindowSpec { motion: calm, capacity: 256u64, ..ui.app.WindowSpec.standard(960.0, 540.0) }); sh.on_close(.Stage { act: shuts, n: 0u64 }) } } },
+            { id, st, mut v => if id == Win.Stage { if st.show is .Some(w) { show_view(st, mut v, w, false) } } else { draw(st, mut v) } },
             { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) },
         )
         if s.no != seen {
@@ -269,7 +284,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             // What a new font covers in one document, the next may lack.
             fonts = s.e.d.fonts.len()
             sums = s.e.d.sums.len()
-            r.invalidate(ui.app.MAIN)
+            r.invalidate(Win.Pages)
         }
         if door is .Some(d) {
             let knocked = false
@@ -281,14 +296,14 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
         }
         let (dropped, other) = take_drops()
         for f in dropped { s.row.queue.push(f.clone()) }
-        if other && dropped.is_empty() { s.status = "Only files on this computer can be dropped here"; r.invalidate(ui.app.MAIN) }
+        if other && dropped.is_empty() { s.status = "Only files on this computer can be dropped here"; r.invalidate(Win.Pages) }
         if !s.opening.is_empty() && ready is .None { if fetched.try_recv() is .Ok(x) { ready = .Some(move x) } }
         if ready is .Some(x) { if s.want is .None && !s.leaving && !s.asking { s.page.part = ""; s.given = engine.Args.none(); s.want = .Some(("file.open", x.path.clone())) } }
         if !s.row.queue.is_empty() && s.opening.is_empty() && s.want is .None && !s.leaving && !s.asking {
             let f = s.row.queue.remove(0u64) catch { _ => "" }
             if !f.is_empty() { s.page.part = ""; s.given = engine.Args.none(); s.want = .Some(("file.open", move f)) }
         }
-        if !s.e.spell.tried && !first && s.e.spell.on { load_dictionaries(mut s.e); s.check_words(); r.invalidate(ui.app.MAIN) }
+        if !s.e.spell.tried && !first && s.e.spell.on { load_dictionaries(mut s.e); s.check_words(); r.invalidate(Win.Pages) }
         s.prefs.keep_words(s.e)
         // Unsaved work is put by while nothing is being typed.
         let now = std.sys.Clock.now()
@@ -308,28 +323,28 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
                 break
             } } }
         }
-        if s.bar.marked != s.fine && r.window(ui.app.MAIN) is .Some(_) {
+        if s.bar.marked != s.fine && r.window(Win.Pages) is .Some(_) {
             s.bar.marked = s.fine
             let old = std.mem.take(mut s.bar.marks)
             let all = marks_for(s.fine)
             let ids: Vec<ui.ImageId> = []
-            let _ = r.with_window(ui.app.MAIN) { mut w => { for x in old { w.release_image(x) }; for p in all { ids.push(w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())) } } }
+            let _ = r.with_window(Win.Pages) { mut w => { for x in old { w.release_image(x) }; for p in all { ids.push(w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())) } } }
             s.bar.marks = move ids
-            r.invalidate(ui.app.MAIN)
+            r.invalidate(Win.Pages)
         }
-        if !s.page.part.is_empty() && s.page.stale { s.look_round(); r.invalidate(ui.app.MAIN) }
+        if !s.page.part.is_empty() && s.page.stale { s.look_round(); r.invalidate(Win.Pages) }
         if !s.finder.id.is_empty() {
             if s.finder.stale {
                 s.look_into()
-                for q in std.mem.take(mut s.finder.shots) { if !q.1.is_none() { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(q.1) } } }
-                r.invalidate(ui.app.MAIN)
+                for q in std.mem.take(mut s.finder.shots) { if !q.1.is_none() { let _ = r.with_window(Win.Pages) { mut w => w.release_image(q.1) } } }
+                r.invalidate(Win.Pages)
             } else if s.unshot() is .Some(path) {
                 // One at a time, so that the window keeps answering.
                 let id = ui.ImageId.none()
                 let (w0, h0) = (1.0f32, 1.0f32)
-                if small_picture(path) is .Some(p) { w0 = p.w.to_f32(); h0 = p.h.to_f32(); let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) } }
+                if small_picture(path) is .Some(p) { w0 = p.w.to_f32(); h0 = p.h.to_f32(); let _ = r.with_window(Win.Pages) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) } }
                 s.finder.shots.push((path, id, w0, h0))
-                r.invalidate(ui.app.MAIN)
+                r.invalidate(Win.Pages)
             }
         }
         if s.page.part == "Print" && s.page.shot_of != .Some(s.page.sheet) {
@@ -337,9 +352,9 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             s.page.shot_of = .Some(n)
             let old = std.mem.replace(mut s.page.shot, ui.ImageId.none())
             let id = ui.ImageId.none()
-            if pictures_of(mut s, std.num.min(110.0 * s.fine, 200.0), .Some(n)) is .Ok(all) { if all.len() > 0u64 { let _ = r.with_window(ui.app.MAIN) { mut w => { if !old.is_none() { w.release_image(old) }; id = w.upload_image(all[0u64].pixels.view_of(), all[0u64].w.to_u64(), all[0u64].h.to_u64()) } } } }
+            if pictures_of(mut s, std.num.min(110.0 * s.fine, 200.0), .Some(n)) is .Ok(all) { if all.len() > 0u64 { let _ = r.with_window(Win.Pages) { mut w => { if !old.is_none() { w.release_image(old) }; id = w.upload_image(all[0u64].pixels.view_of(), all[0u64].w.to_u64(), all[0u64].h.to_u64()) } } } }
             s.page.shot = id
-            r.invalidate(ui.app.MAIN)
+            r.invalidate(Win.Pages)
         }
         if s.touch.shape != pointer { pointer = s.touch.shape; show_pointer(host, pointer) } else if pointer == 0u32 { show_pointer(host, 0u32) }
         // A picture as it would be is made from a small copy, quick enough for every frame.
@@ -349,17 +364,17 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             let has = if s.retouch.small is .Some(q) { q.0 == m } else { false }
             if !has { s.retouch.small = if picture(s.e.d, m) is .Some(raw) { .Some((m, small_of(move raw, 700u32))) } else { .None } }
             let id = ui.ImageId.none()
-            if s.retouch.small is .Some(q) { let px = finished(q.1, t.1, ow, oh, 700.0); let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(px.pixels.view_of(), px.w.to_u64(), px.h.to_u64()) } }
+            if s.retouch.small is .Some(q) { let px = finished(q.1, t.1, ow, oh, 700.0); let _ = r.with_window(Win.Pages) { mut w => id = w.upload_image(px.pixels.view_of(), px.w.to_u64(), px.h.to_u64()) } }
             let old = std.mem.replace(mut s.retouch.shot, id)
-            if !old.is_none() { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(old) } }
+            if !old.is_none() { let _ = r.with_window(Win.Pages) { mut w => w.release_image(old) } }
             s.retouch.made = .Some(t)
-            r.invalidate(ui.app.MAIN)
+            r.invalidate(Win.Pages)
         }
         if !s.wishes.is_empty() {
             for x in std.mem.take(mut s.wishes) { s.prefs.set(x.0, x.1) }
             s.adopt_prefs()
             s.check_words()
-            r.invalidate(ui.app.MAIN)
+            r.invalidate(Win.Pages)
         }
         // The desktop's theme may change while this is open.
         if s.prefs.get("theme") == "desktop" && now > looked + 1500000000u64 {
@@ -367,30 +382,30 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             s.desktop = desktop_skin()
             s.take_skin(false)
         }
-        if s.skin_u < 1.0 { s.fade_skin(now); r.invalidate(ui.app.MAIN) }
-        if !s.moving() && !s.pressed && now > s.prefs.busy + 150000000u64 { if s.tally_up() { r.invalidate(ui.app.MAIN) } }
+        if s.skin_u < 1.0 { s.fade_skin(now); r.invalidate(Win.Pages) }
+        if !s.moving() && !s.pressed && now > s.prefs.busy + 150000000u64 { if s.tally_up() { r.invalidate(Win.Pages) } }
         if s.spare && !first && s.opening.is_empty() && !pending && !painting && !s.moving() && !s.pressed && now > s.prefs.busy + 700000000u64 {
             s.spare = false
             let old = s.unused_pictures()
-            if !old.is_empty() { let _ = r.with_window(ui.app.MAIN) { mut w => for x in old { w.release_image(x) } }; r.invalidate(ui.app.MAIN) }
+            if !old.is_empty() { let _ = r.with_window(Win.Pages) { mut w => for x in old { w.release_image(x) } }; r.invalidate(Win.Pages) }
             let _ = Early.give_back()
         }
         // A turn of the wheel glides to its end, a step for every frame.
-        if s.keep_tab() { r.invalidate(ui.app.MAIN) }
+        if s.keep_tab() { r.invalidate(Win.Pages) }
         let going = s.moving()
         if going {
             // Frames come evenly, but the clock is read at odd moments; the average is what is seen.
             let gone = std.num.clamp((now - std.num.min(s.glided, now)).to_f32() / 1000000.0, 0.5, 40.0)
             s.beat = if s.was_moving { s.beat * 0.75 + gone * 0.25 } else { std.num.min(gone, 6.0) }
             s.move_on(s.beat)
-            r.invalidate(ui.app.MAIN)
+            r.invalidate(Win.Pages)
         }
         s.was_moving = going
         if going { s.stirred = now }
         let here = (s.scroll, s.zoom, s.page_count())
         let rest = !s.moving() && s.ready != here && !s.mode().seamless()
         let quill = s.quill_step(now)
-        if quill.0 { r.invalidate(ui.app.MAIN) }
+        if quill.0 { r.invalidate(Win.Pages) }
         s.glided = now
         // The screen itself holds each frame back until its turn.
         let wait = if s.moving() { 0u64 } else if s.skin_u < 1.0 { 1u64 } else if now < s.prefs.busy + 160000000u64 { 170u64 } else if rest { 30u64 } else if s.prefs.get("theme") == "desktop" { 1600u64 } else if waits_too { 700u64 } else if s.e.changed { 5000u64 } else { 60000u64 }
@@ -400,7 +415,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             fonts = s.e.d.fonts.len()
             s.e.relayout()
-            r.invalidate(ui.app.MAIN)
+            r.invalidate(Win.Pages)
         }
         while sums < s.e.d.sums.len() { s.typed.push(s.e.d.sums[sums].node.drawn()); sums += 1u64 }
         // Characters no loaded font has: find one that does, then lay out again.
@@ -408,10 +423,23 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             let t = std.mem.take(mut s.typed)
             let n = s.e.faces.spare.len()
             for x in cover(mut s.e.book, mut s.e.faces, mut known, mut s.hopeless, t) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
-            if s.e.faces.spare.len() > n { s.e.relayout(); r.invalidate(ui.app.MAIN) }
+            if s.e.faces.spare.len() > n { s.e.relayout(); r.invalidate(Win.Pages) }
         }
-        if s.run_show(now) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(1u64) }
-        if s.move_desk(now) { r.invalidate(ui.app.MAIN); r.set_idle_wait_ms(0u64) }
+        tend_show(mut s, mut r, mut staged, now)
+        if s.stage.asked && plates.try_recv() is .Ok(x) {
+            s.stage.asked = false
+            if x.no == s.no && s.show is .Some(_) {
+                let home = s.home_of(x.kind)
+                let id = ui.ImageId.none()
+                let _ = r.with_window(home) { mut w => id = w.upload_image(x.pixels.pixels.view_of(), x.pixels.w.to_u64(), x.pixels.h.to_u64()) }
+                if !id.is_none() { s.keep_scene(x, id) }
+                r.invalidate_all()
+            }
+        }
+        if move s.next_plate() is .Some(job) { s.stage.asked = scenes.send(move job) is .Ok(()) }
+        if s.show is .Some(_) { r.set_idle_wait_ms(if s.stage.asked { 3u64 } else { 90u64 }) }
+        if s.run_show(now) { s.stage.clock = clock_now(); r.invalidate_all(); r.set_idle_wait_ms(if s.show_part(s.show_now()) < 1.0 { 1u64 } else { 30u64 }) }
+        if s.move_desk(now) { r.invalidate(Win.Pages); r.set_idle_wait_ms(0u64) }
         let redraw = s.beside_due()
         if redraw { beside_waiting = true }
         if pending && replies.try_recv() is .Ok(reply) {
@@ -439,45 +467,45 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
         // The fonts there are, and their names in their own letters, made on another core.
         if !listed && !first { listed = letters.send(FaceAsk {}) is .Ok(()) }
         while written.try_recv() is .Ok(x) {
-            if x.key.is_empty() { s.bar.families = x.all.clone(); if s.in_box() == 1u32 { r.invalidate(ui.app.MAIN) }; continue }
+            if x.key.is_empty() { s.bar.families = x.all.clone(); if s.in_box() == 1u32 { r.invalidate(Win.Pages) }; continue }
             let (id, w): (Option<ui.ImageId>, f32) = (.None, 0.0)
-            if x.drawn is .Some(p) { let _ = r.with_window(ui.app.MAIN) { mut w => id = .Some(w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())) }; w = p.w.to_f32() / s.fine }
-            if s.keep_name(x.key, id, w) is .Some(old) { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(old) } }
-            if s.in_box() == 1u32 { r.invalidate(ui.app.MAIN) }
+            if x.drawn is .Some(p) { let _ = r.with_window(Win.Pages) { mut w => id = .Some(w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())) }; w = p.w.to_f32() / s.fine }
+            if s.keep_name(x.key, id, w) is .Some(old) { let _ = r.with_window(Win.Pages) { mut w => w.release_image(old) } }
+            if s.in_box() == 1u32 { r.invalidate(Win.Pages) }
         }
         while s.bar.asked.len() < ASKED { if move s.next_name() is .Some(q) { let _ = letters.send(move q) } else { break } }
         if painting && shots.try_recv() is .Ok(x) {
             painting = false
             let id = ui.ImageId.none()
-            let _ = r.with_window(ui.app.MAIN) { mut w => { id = w.upload_image(x.pixels.pixels.view_of(), x.pixels.w.to_u64(), x.pixels.h.to_u64()); if s.keep_shot(x.no, x.page, x.sum, id) is .Some(old) { if !old.is_none() { w.release_image(old) } } } }
-            r.invalidate(ui.app.MAIN)
+            let _ = r.with_window(Win.Pages) { mut w => { id = w.upload_image(x.pixels.pixels.view_of(), x.pixels.w.to_u64(), x.pixels.h.to_u64()); if s.keep_shot(x.no, x.page, x.sum, id) is .Some(old) { if !old.is_none() { w.release_image(old) } } } }
+            r.invalidate(Win.Pages)
         }
         if !painting { if move s.next_small(now) is .Some(job) { painting = slides.send(move job) is .Ok(()) } }
         if !s.reveals.is_empty() {
             while !s.reveals.is_empty() && now >= s.reveals[0u64].1 + REVEAL_NS { let _ = s.reveals.remove(0u64) catch { _ => break } }
-            r.invalidate(ui.app.MAIN)
+            r.invalidate(Win.Pages)
             r.set_idle_wait_ms(1u64)
         } else if (pending || painting || !s.bar.asked.is_empty() || (listed && s.bar.families.is_empty() && s.in_box() == 1u32)) && !s.moving() { r.set_idle_wait_ms(if s.in_box() == 1u32 { 2u64 } else { 6u64 }) }
-        if redraw { s.ink_beside(); r.invalidate(ui.app.MAIN) }
+        if redraw { s.ink_beside(); r.invalidate(Win.Pages) }
         // A picture of the screen waits until this window's own dialog is off it.
         let waits = if s.want is .Some(q) { q.0 == "insert.screenshot" && (shoot_at == 0u64 || now < shoot_at) } else { false }
-        if waits { if shoot_at == 0u64 { shoot_at = now + 400000000u64 }; r.set_idle_wait_ms(20u64); r.invalidate(ui.app.MAIN) } else { shoot_at = 0u64 }
+        if waits { if shoot_at == 0u64 { shoot_at = now + 400000000u64 }; r.set_idle_wait_ms(20u64); r.invalidate(Win.Pages) } else { shoot_at = 0u64 }
         if s.want is .Some(_) && !waits {
             let .Some(w) = std.mem.replace(mut s.want, .None) else { continue }
             if w.0 == "page.save" {
                 s.save_typed()
-                if s.page.part.is_empty() { let _ = r.send(mut s, ui.app.MAIN, .Back, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
-                r.invalidate(ui.app.MAIN)
+                if s.page.part.is_empty() { let _ = r.send(mut s, Win.Pages, .Back, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
+                r.invalidate(Win.Pages)
             } else if w.0 == "page.go" {
                 let to = s.typed_path()
-                let kind = std.sys.Fs.stat(to) catch { std.sys.IoError { .. } => { s.page.note = "There is no file or folder with that name"; r.invalidate(ui.app.MAIN); continue } }
-                if kind.kind is .Dir { s.page.dir = move to; s.page.name = ui.TextField {}; s.page.stale = true } else { let _ = r.send(mut s, ui.app.MAIN, .File { path: move to }, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
+                let kind = std.sys.Fs.stat(to) catch { std.sys.IoError { .. } => { s.page.note = "There is no file or folder with that name"; r.invalidate(Win.Pages); continue } }
+                if kind.kind is .Dir { s.page.dir = move to; s.page.name = ui.TextField {}; s.page.stale = true } else { let _ = r.send(mut s, Win.Pages, .File { path: move to }, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
             } else if is_pen(w.0) {
                 let given = std.mem.replace(mut s.given, engine.Args.none())
                 s.status = match s.pen_command(w.0, given) { .Ok(m) => m, .Err(m) => m }
-                if s.hand.until is .Some(_) { let _ = r.send(mut s, ui.app.MAIN, .Replay, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
+                if s.hand.until is .Some(_) { let _ = r.send(mut s, Win.Pages, .Replay, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
             } else if w.0 == "window.close" {
-                let _ = r.send(mut s, ui.app.MAIN, .Leave, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) })
+                let _ = r.send(mut s, Win.Pages, .Leave, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) })
             } else if is_desk(w.0) {
                 let given = std.mem.replace(mut s.given, engine.Args.none())
                 let no = s.no
@@ -514,7 +542,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
                 if w.0 == "file.open" { for n in s.row.order.clone() { if s.editor_of(n).path == w.1 { s.pick_tab(n); there = true; break } } }
                 if there {
                     if ready is .Some(x) { if x.path == w.1 { ready = .None; s.opening = "" } }
-                    r.invalidate(ui.app.MAIN)
+                    r.invalidate(Win.Pages)
                     continue
                 }
                 let back = if ready is .Some(x) { w.0 == "file.open" && x.path == w.1 } else { false }
@@ -526,7 +554,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
                         s.status = "Opening ${docx.leaf(w.1)}…"
                         let _ = errands.send(Errand { path: w.1.clone(), password: given.text("password") })
                         r.set_idle_wait_ms(15u64)
-                        r.invalidate(ui.app.MAIN)
+                        r.invalidate(Win.Pages)
                         continue
                     }
                 }
@@ -609,12 +637,12 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
                 let wrong = if s.cells.on { save_book(mut s.cells.e.c, s.e.path) } else { save_as(mut s.e, s.e.path) }
                 s.status = if wrong is .Some(m) { "Not saved: $m" } else { s.e.changed = false; remember_file(s.e.path); "Saved ${s.e.path}.${if s.cells.on { left_out_cells(s.cells.e.c.b, s.e.path) } else { left_out(s.e.path) }}" }
                 if story != 0u32 { s.e.open_story(story); s.e.anchor = anchor; s.e.caret = caret }
-                if s.going { s.going = false; if !s.e.changed { let _ = r.send(mut s, ui.app.MAIN, .Leave, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) } }
+                if s.going { s.going = false; if !s.e.changed { let _ = r.send(mut s, Win.Pages, .Leave, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) } }
             }
-            if !s.orders.is_empty() && s.opening.is_empty() { let _ = r.send(mut s, ui.app.MAIN, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
+            if !s.orders.is_empty() && s.opening.is_empty() { let _ = r.send(mut s, Win.Pages, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
             // What was said just now goes away by itself too.
-            if s.status != s.tally.said { let _ = r.send(mut s, ui.app.MAIN, .Hush { turn: 0u64 }, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
-            r.invalidate(ui.app.MAIN)
+            if s.status != s.tally.said { let _ = r.send(mut s, Win.Pages, .Hush { turn: 0u64 }, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }) }
+            r.invalidate(Win.Pages)
         }
         if !more {
             shut_door()
@@ -633,22 +661,87 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
         if first {
             first = false
             close_door(std.mem.replace(mut door, open_door()))
-            if door is .Some(d) { let fd = d.borrow().raw_fd(); let _ = r.with_window(ui.app.MAIN) { mut w => bell = w.watch_fd(fd) } }
+            if door is .Some(d) { let fd = d.borrow().raw_fd(); let _ = r.with_window(Win.Pages) { mut w => bell = w.watch_fd(fd) } }
             if front { in_front() }
-            if !r.is_open(ui.app.MAIN) { std.sys.Stdio.eprintln("Can't open a window"); close_door(move door); return 2u8 }
+            if !r.is_open(Win.Pages) { std.sys.Stdio.eprintln("Can't open a window"); close_door(move door); return 2u8 }
             if s.e.spell.on { load_dictionaries(mut s.e); s.check_words(); s.tally.mark = 0u64 }
-            let _ = r.send(mut s, ui.app.MAIN, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) })
+            let _ = r.send(mut s, Win.Pages, .Ready, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) })
         }
     }
 }
 
-priv fn request_visible(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, jobs: std.sync.Channel<Request>) -> bool needs { std.sys.Host, ui.WindowHost } {
+/// What was last done to the windows for a show.
+priv struct Staged { on: bool = false, was_full: bool = false, hidden: bool = false, hidden_there: bool = false, up: bool = false, shape: u32 = 0u32 }
+
+priv fn count_screens(host: u64) -> u64 needs { Screens } { let n = 0u32; while n < 8u32 && Screens.nth(host, n) != 0u32 { n += 1u32 }; std.num.max(n.to_u64(), 1u64) }
+
+/// A screen besides this one, or 0.
+priv fn other_screen(host: u64, here: u32) -> u32 needs { Screens } { for i in 0..8u32 { let n = Screens.nth(host, i); if n != 0u32 && n != here { return n } }; 0u32 }
+
+priv fn clock_now() -> str needs { std.sys.Clock } { let t = today(); "${t.hour}:${if t.minute < 10i64 { "0" } else { "" }}${t.minute}" }
+
+/// Keeps the windows as the show wants them: which fill which screen, where the pointer hides, and who has the keys.
+priv fn tend_show(mut s: State, mut r: ui.app.Runner<Win, Msg>, mut g: Staged, now: u64) needs { std.sys.Host, ui.WindowHost, Screens } {
+    let runs = s.show is .Some(_)
+    let host = r.window_handle(Win.Pages)
+    if runs != g.on {
+        g.on = runs
+        if runs {
+            g.was_full = Screens.filled(host) != 0u32
+            s.stage.clock = clock_now()
+            if !g.was_full { let _ = Screens.fill(host, 0u32, 1u32) }
+        } else {
+            if !g.was_full { let _ = Screens.fill(host, 0u32, 0u32) }
+            // The keys come back to the pages, whichever window had them.
+            let _ = r.send(mut s, Win.Pages, .Stage { act: 0u32, n: 0u64 }, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) })
+        }
+        let _ = Screens.awake(host, if runs { 1u32 } else { 0u32 })
+        r.invalidate_all()
+    }
+    let up = r.is_open(Win.Stage)
+    // On one screen the two stand side by side: one that fills it would hide the other.
+    if up && !g.up && s.stage.screens < 2u64 { let _ = Screens.fill(host, 0u32, 0u32) }
+    if up && !g.up { let _ = r.send(mut s, Win.Stage, .Stage { act: 0u32, n: 0u64 }, { mut st, move m, mut cmds => on(mut st, move m, mut cmds, host) }); r.invalidate_all() }
+    if !up && g.up { s.drop_plates(.Some(Win.Stage)); s.stage.gone.retain() { q => q.0 != Win.Stage }; g.hidden_there = false }
+    g.up = up
+    s.stage.up = up
+    for q in std.mem.take(mut s.stage.gone) { if !q.1.is_none() { let _ = r.with_window(q.0) { mut w => w.release_image(q.1) } } }
+    if r.window(Win.Stage) is .Some(i) { if s.stage.room != (i.w, i.h, i.scale) { s.stage.room = (i.w, i.h, i.scale); r.invalidate(Win.Stage) } }
+    if s.stage.swap {
+        s.stage.swap = false
+        if up {
+            let here = Screens.of(host)
+            let there = Screens.of(r.window_handle(Win.Stage))
+            if here != there && here != 0u32 && there != 0u32 { let _ = Screens.fill(r.window_handle(Win.Stage), here, 1u32); let _ = Screens.fill(host, there, 1u32) }
+        }
+    }
+    if runs { s.find_ways() }
+    // It hides where it would be in the way: while it lies still, and under what it draws with.
+    let tool = runs && s.stage.tool != HANDLE && s.stage.spot is .Some(_) && !s.stage.grid && s.stage.ask == 0u32
+    let still = runs && !s.stage.awake && s.stage.ask == 0u32 && !s.stage.grid
+    let want = (if s.stage.presents { tool } else { tool || still }, runs && (tool || still))
+    if want.0 != g.hidden { let _ = Screens.hide_pointer(host, if want.0 { 1u32 } else { 0u32 }) }
+    if up && want.1 != g.hidden_there { let _ = Screens.hide_pointer(r.window_handle(Win.Stage), if want.1 { 1u32 } else { 0u32 }); g.hidden_there = want.1 }
+    g.hidden = want.0
+    let shape = if runs && s.on_way() { 1u32 } else { 0u32 }
+    if runs && shape != g.shape {
+        let c = if shape == 1u32 { ui.PointerCursor.Pointer } else { ui.PointerCursor.Default }
+        let _ = ui.WindowHost.set_cursor(host, c.raw())
+        if up { let _ = ui.WindowHost.set_cursor(r.window_handle(Win.Stage), c.raw()) }
+    }
+    g.shape = shape
+    let _ = now
+}
+
+priv fn request_visible(mut s: State, mut r: ui.app.Runner<Win, Msg>, jobs: std.sync.Channel<Request>) -> bool needs { std.sys.Host, ui.WindowHost } {
     // Going through a large file for every frame would slow down rolling it.
     let anew = s.small.through != .Some(s.no)
     if anew { s.small.through = .Some(s.no); s.small.stretched = s.stretches() }
     let stretched = s.small.stretched
-    if stretched { let w = view_ink(s).wants; if s.fetch(w) { r.invalidate(ui.app.MAIN) } }
+    if stretched { let w = view_ink(s).wants; if s.fetch(w) { r.invalidate(Win.Pages) } }
     if anew && (s.e.d.drawings.len() > 1u64 || stretched) { s.load_outlines() }
+    // A show has pictures of whole slides, drawn on another core.
+    if s.show is .Some(_) { return false }
     if move s.next_image(stretched) is .Some(job) { return jobs.send(move job) is .Ok(()) }
     // Once the pages stand still, what has become larger than it was made for is made again.
     let here = Stand { scroll: s.scroll, zoom: s.zoom, fine: s.fine, edits: s.e.edits(), no: s.no }
@@ -660,10 +753,10 @@ priv fn request_visible(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, jo
 }
 
 /// The window owns the textures. A reply can only update its originating document.
-priv fn upload(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, reply: Reply) needs { ui.WindowHost } {
+priv fn upload(mut s: State, mut r: ui.app.Runner<Win, Msg>, reply: Reply) needs { ui.WindowHost } {
     let id = ui.ImageId.none()
     if reply.pixels is .Some(p) {
-        let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
+        let _ = r.with_window(Win.Pages) { mut w => id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()) }
     }
     match reply.target {
         .Drawing { key, tag } => {
@@ -686,17 +779,17 @@ priv fn upload(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, reply: Repl
             if pic.finish != 0u32 && !id.is_none() { s.looks.insert(pic.media.to_u64(), id) }
         }
     }
-    r.invalidate(ui.app.MAIN)
+    r.invalidate(Win.Pages)
 }
 
 /// Keep the pages on screen intact when retiring old zoom sizes.
-priv fn trim_plates(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost } {
+priv fn trim_plates(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
     let old = std.mem.replace(mut s.plates, Map.new())
     let previous = std.mem.replace(mut s.lasts, Map.new())
     s.keep_layer_plates(old, previous, view_ink(s))
     if s.beside.on { s.keep_layer_plates(old, previous, s.beside.ink) }
     for ink in s.small_pages() { s.keep_layer_plates(old, previous, ink) }
-    let _ = r.with_window(ui.app.MAIN) { mut w => for k in old.keys_view() {
+    let _ = r.with_window(Win.Pages) { mut w => for k in old.keys_view() {
         if s.plates.lookup(k) is .None && old.lookup(k) is .Some(id) { if !id.is_none() { w.release_image(id) } }
     } }
 }
@@ -950,7 +1043,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        emacs: Emacs.new(), story_page: 0u64, small: Small.new(), pics: Map.new(), uploaded: [], sharp: Stand {}, hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), row: Strip.new(), no: 0u32, count: 0u32, cells: Cells.new(), asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, pieces: [], put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
+        emacs: Emacs.new(), story_page: 0u64, small: Small.new(), stage: Stage.new(), pics: Map.new(), uploaded: [], sharp: Stand {}, hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), row: Strip.new(), no: 0u32, count: 0u32, cells: Cells.new(), asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, pieces: [], put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
         ready: (0.0, 0.0, 0u64), scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), tints: read_tints(), plan: plan_of(all_commands()) }, page: Page.new(), quill: Quill.new(), finder: Finder.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, jump: Jump.new(), past: Past.new(), marks: false, dark: false
         skin: skin_of(false, 0xf5f5f5u32, 0x242424u32, 0x185abdu32), skin_from: skin_of(false, 0xf5f5f5u32, 0x242424u32, 0x185abdu32), skin_to: skin_of(false, 0xf5f5f5u32, 0x242424u32, 0x185abdu32), wishes: [], setup: Setup.new(), tally: Tally.new()

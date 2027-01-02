@@ -13,7 +13,9 @@ pub struct Brush { pub k: f32, number: i32, pages: u64, numbers: doc.NumFormat, 
     /// Quarters the page's text is turned.
     turn: u32 = 0u32
     /// Only lines between these heights show.
-    pub part: (f32, f32) = WHOLE }
+    pub part: (f32, f32) = WHOLE
+    /// The text box being drawn.
+    pub story: u32 = 0u32 }
 
 priv const WHOLE: (f32, f32) = (0.0f32, 1.0e9f32)
 
@@ -351,6 +353,7 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
         let ox = margin + (sl.px + sl.x) * k
         let oy = flat + sl.py * k
         let para = sl.para.to_u64()
+        if b.story != 0u32 && s.veiled(b.story, para) { continue }
         let b = Brush { whole: b.whole || sl.turn != 0u32, far: steady && (para < near.0 || para > near.1), ..b }
         let mark = v.mark()
         let q: view layout.Lines = l.lines[para]
@@ -408,7 +411,7 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
                     v.shape(paper.Shape { x: c.x, y: c.y, w: c.w, h: c.h, fill: s.toned(readable(s.skin.accent, 0xffffffu32, 4.5)) })
                 }
             } }
-            if !s.window {
+            if !s.window || v.plain {
                 for h in hot_in(s.e.d, paras[para]) {
                     if h.1 <= ln.from.to_u64() || h.0 >= ln.to.to_u64() { continue }
                     let (xa, xb) = (l.x_within(s.e.d, s.e.book, paras[para], para, li.to_u64(), std.num.max(h.0, ln.from.to_u64())), if h.1 >= ln.to.to_u64() { ln.x + ln.width } else { l.x_within(s.e.d, s.e.book, paras[para], para, li.to_u64(), h.1) })
