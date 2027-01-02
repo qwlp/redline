@@ -404,8 +404,8 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
                 } else if lo < ln.to.to_u64() || li.to_u64() + 1u64 == q.lines.len() {
                     // As the caret is drawn, but without the glide.
                     let size = s.e.d.resolve_text(paras[para].format_at(lo), paras[para]).size.to_f32() / 2.0
-                    let h = std.num.max(size * 1.22 * k, 4.0)
-                    v.shape(paper.Shape { x: s.snap(ox + xa * k), y: s.snap(top + (ln.base - size * 0.93) * k), w: s.snap(std.num.clamp(h * 0.07, 1.5, 3.0)), h, radius: 0.8, fill: s.toned(readable(s.skin.accent, 0xffffffu32, 4.5)) })
+                    let c = s.stem(ox + xa * k, top + ln.base * k, size * k, tall_script(paras[para].text, lo))
+                    v.shape(paper.Shape { x: c.x, y: c.y, w: c.w, h: c.h, fill: s.toned(readable(s.skin.accent, 0xffffffu32, 4.5)) })
                 }
             } }
             if !s.window {

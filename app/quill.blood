@@ -61,8 +61,35 @@ priv fn State.nib(s: State) -> layout.Rect {
     let size = s.e.chars_here().size.to_f32() / 2.0
     if size < 1.0 || q.turned { return c }
     let k = s.k()
-    // As far above the capitals as below the line they stand on.
-    layout.Rect { x: s.snap(c.x), y: s.snap(c.y + (ln.base - ln.skip - size * 0.93) * k), w: c.w, h: std.num.max(size * 1.22 * k, 4.0) }
+    let t = s.stem(c.x, c.y + (ln.base - ln.skip) * k, size * k, tall_script(s.e.d.paras[s.e.caret.para].text, s.e.caret.at))
+    layout.Rect { x: t.x, y: t.y, w: c.w, h: t.h }
+}
+
+/// A caret between two letters that meet at `x` and stand on `base`: from a little above the tall ones to a
+/// little below the deep ones, in the middle of the gap, and in whole pixels so that its ends are sharp.
+pub fn State.stem(s: State, x: f32, base: f32, size: f32, tall: bool) -> layout.Rect {
+    let w = s.stem_width(size)
+    let (up, down) = if tall { (0.93f32, 0.29f32) } else { (0.79f32, 0.25f32) }
+    let y = s.snap(base - size * up)
+    layout.Rect { x: s.snap(x - w / 2.0), y, w, h: std.num.max(s.snap(base + size * down) - y, 4.0) }
+}
+
+/// One pixel for text of a usual size, more for large letters.
+priv fn State.stem_width(s: State, size: f32) -> f32 { std.num.max(std.f32.round(std.num.min(size * 0.055, 3.0) * s.fine), 1.0) / s.fine }
+
+/// Whether a letter beside this place is of a script that is written higher and deeper than Latin, such as Khmer.
+pub fn tall_script(t: str, at: u64) -> bool {
+    for i in [at, at - std.num.min(at, 3u64)] {
+        if i + 1u64 >= t.len() { continue }
+        let (a, b) = (t.byte(i), t.byte(i + 1u64))
+        if a == 0xe0u8 && b >= 0xa4u8 || a == 0xe1u8 && b < 0xb4u8 || a >= 0xe3u8 && a < 0xeeu8 { return true }
+    }
+    false
+}
+
+test "the caret is taller beside Khmer letters, and not beside quotes" {
+    assert tall_script("ក", 0u64) && tall_script("ក", 3u64) && tall_script("aក", 1u64)
+    assert !tall_script("blank", 1u64) && !tall_script("’", 3u64) && !tall_script("ệ", 0u64) && !tall_script("", 0u64)
 }
 
 /// Moves the caret on. Returns whether to draw again, and in how many milliseconds to ask next.
@@ -127,9 +154,10 @@ priv fn ease(p: u64) -> f32 { let u = p.to_f32() / FADE.to_f32(); u * u * (3.0 -
 pub fn State.quill_ink(s: State, mut out: Vec<paper.Shape>) {
     let c = s.caret_rect().1
     if !s.window { out.push(paper.Shape { x: std.f32.floor(c.x), y: c.y, w: std.num.max(c.w, 1.5), h: std.num.max(c.h, 1.5), fill: 0x111111u32 }); return }
+    let edge = c.x
     let c = s.nib()
     let q: view Quill = s.quill
-    s.veil(c, mut out)
+    s.veil(layout.Rect { x: s.snap(edge), ..c }, mut out)
     if q.shown <= 0.01 { return }
     let color = s.toned(readable(s.skin.accent, 0xffffffu32, 4.5))
     let o = s.corner_of()
@@ -138,7 +166,7 @@ pub fn State.quill_ink(s: State, mut out: Vec<paper.Shape>) {
     let (x, y, h) = if resized || c.w > 2.0 { (c.x, c.y, c.h) } else { (q.x - o.0, q.y - o.1, q.h) }
     let back = if resized { x } else { q.tail - o.0 }
     if std.f32.abs(back - x) > 3.0 && std.f32.abs(q.y - q.to.1) < 1.0 { out.push(paper.Shape { x: std.num.min(back, x), y: y + 1.0, w: std.f32.abs(back - x), h: std.num.max(h - 2.0, 1.0), radius: 3.0, fill: color, alpha: 0.16 }) }
-    out.push(paper.Shape { x: if q.going { x } else { s.snap(x) }, y, w: std.num.max(c.w, s.snap(std.num.clamp(h * 0.07, 1.5, 3.0))), h: std.num.max(h, 2.0), radius: 0.8, fill: color, alpha: std.num.min(q.shown, 0.99) })
+    out.push(paper.Shape { x: if q.going { x } else { s.snap(x) }, y, w: if c.w > 2.0 { c.w } else { s.stem_width(h / 1.04) }, h: std.num.max(h, 2.0), fill: color, alpha: std.num.min(q.shown, 0.99) })
 }
 
 priv fn State.veil(s: State, c: layout.Rect, mut out: Vec<paper.Shape>) {
