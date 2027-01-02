@@ -280,7 +280,7 @@ pub fn Reader.read_shape(mut r: Reader, mut o: doc.Object, shape: str) fails { E
     a.width = if head_attr(ln, "w").is_empty() { 1.0 } else { std.num.clamp(own_int(ln, "w").to_f32() / 12700.0, 0.0, 200.0) }
     a.dash = match head_attr(child(ln, "prstDash")?, "val") { "dot" | "sysDot" => 1u32, "dash" | "sysDash" | "dashDot" => 2u32, "lgDash" | "lgDashDot" => 3u32, _ => 0u32 }
     let (head, tail) = (head_attr(child(ln, "headEnd")?, "type"), head_attr(child(ln, "tailEnd")?, "type"))
-    a.arrows = if !tail.is_empty() && tail != "none" { if !head.is_empty() && head != "none" { 2u32 } else { 1u32 } } else { 0u32 }
+    a.arrows = if !tail.is_empty() && tail != "none" { if !head.is_empty() && head != "none" { 2u32 } else { 1u32 } } else if !head.is_empty() && head != "none" { 3u32 } else { 0u32 }
     a.shadow = look.contains("<a:outerShdw")
     if a.shadow {
         let t = part_of(look, "a:outerShdw")
@@ -463,7 +463,7 @@ pub fn shape_graphic(a: doc.Drawing, w: f32, h: f32, n: u64) -> str {
     let letters = a.kind is .Letters
     let line = if a.line & doc.COLOR_SET == 0u32 || letters { "<a:ln><a:noFill/></a:ln>" } else {
         let dash = match a.dash { 1u32 => "<a:prstDash val=\"sysDot\"/>", 2u32 => "<a:prstDash val=\"dash\"/>", 3u32 => "<a:prstDash val=\"lgDash\"/>", _ => "" }
-        "<a:ln w=\"${emu_of(a.width)}\"${if a.kind is .Pen { " cap=\"rnd\"" } else { "" }}>${fill_xml(a.line, if a.fill == 0u32 { a.alpha } else { 1.0 })}$dash${if a.arrows == 2u32 { "<a:headEnd type=\"triangle\"/>" } else { "" }}${if a.arrows > 0u32 { "<a:tailEnd type=\"triangle\"/>" } else { "" }}</a:ln>"
+        "<a:ln w=\"${emu_of(a.width)}\"${if a.kind is .Pen { " cap=\"rnd\"" } else { "" }}>${fill_xml(a.line, if a.fill == 0u32 { a.alpha } else { 1.0 })}$dash${if a.arrows >= 2u32 { "<a:headEnd type=\"triangle\"/>" } else { "" }}${if a.arrows == 1u32 || a.arrows == 2u32 { "<a:tailEnd type=\"triangle\"/>" } else { "" }}</a:ln>"
     }
     let text = ""
     if a.story == 0u32 && a.chain != 0u32 { text = "<wps:linkedTxbx id=\"${a.chain}\" seq=\"${a.seq}\"/>" } else if a.story != 0u32 { text = "<wps:txbx${if a.chain != 0u32 { " id=\"${a.chain}\"" } else { "" }}><w:txbxContent></w:txbxContent></wps:txbx>" } else if letters {

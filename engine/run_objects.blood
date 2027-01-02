@@ -375,6 +375,26 @@ pub fn Editor.find_object(e: Editor, o: u32) -> Option<doc.Pos> {
 /// Moves an object by `dx`, `dy` points and scales it, as one step. `x`, `y` is where it was on its page.
 pub fn Editor.shift_object(mut e: Editor, at: doc.Pos, ix: u32, dx: f32, dy: f32, kx: f32, ky: f32, x: f32, y: f32) {
     let o = copy(e.d.objects[ix.to_u64()])
+    e.carry(mut o, dx, dy, x, y)
+    if kx != 1.0 || ky != 1.0 { let (w, h) = (o.w * kx, std.num.max(o.h, 1.0) * ky); e.resize(at, move o, w, h) } else { e.change_object(at, move o) }
+}
+
+/// Gives a line other ends: how far its box moves, its new size, and whether it runs to the left and up.
+pub fn Editor.lay_line(mut e: Editor, at: doc.Pos, ix: u32, dx: f32, dy: f32, w: f32, h: f32, left: bool, up: bool, x: f32, y: f32) {
+    let o = copy(e.d.objects[ix.to_u64()])
+    e.carry(mut o, dx, dy, x, y)
+    o.w = std.num.clamp(w, 1.0, 1584.0)
+    o.h = std.num.clamp(h, 1.0, 1584.0)
+    let g = e.d.drawings[o.drawing.to_u64()].clone()
+    g.turn = 0.0
+    // One that is level runs neither up nor down.
+    g.flip_h = left && w > 1.0
+    g.flip_v = up && h > 1.0
+    o.drawing = e.d.add_drawing(move g)
+    e.change_object(at, move o)
+}
+
+priv fn Editor.carry(mut e: Editor, mut o: doc.Object, dx: f32, dy: f32, x: f32, y: f32) {
     if o.place != 0u32 && (dx != 0.0 || dy != 0.0) {
         let p = e.d.places[o.place.to_u64()]
         let far: f32 = 31680.0
@@ -383,7 +403,6 @@ pub fn Editor.shift_object(mut e: Editor, at: doc.Pos, ix: u32, dx: f32, dy: f32
         if p.snap_y is .None { p.y = std.num.clamp(p.y.to_f32() + dy * 20.0, 0.0 - far, far).to_i32() } else if dy != 0.0 { p.snap_y = .None; p.down = .Page; p.y = std.num.clamp((y + dy) * 20.0, 0.0 - far, far).to_i32() }
         o.place = e.d.add_place(p)
     }
-    if kx != 1.0 || ky != 1.0 { let (w, h) = (o.w * kx, std.num.max(o.h, 1.0) * ky); e.resize(at, move o, w, h) } else { e.change_object(at, move o) }
 }
 
 /// Puts another picture in the chosen one's place, as wide, with its look kept.

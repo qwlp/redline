@@ -188,3 +188,20 @@ test "a deeper point on a slide has smaller letters, unless they were given a si
     assert e.d.paras[0u64].text == "Point" && size(e) == less
     assert does(mut e, "para.outdent") && size(e) == was
 }
+
+test "a line's end can be put anywhere, and undone" {
+    let e = deck()
+    assert does(mut e, "slide.new", "layout", "Blank") && does(mut e, "insert.shape", "kind", "line with arrow")
+    let ix = e.chosen_object() ?? { assert false; return }
+    let at = e.find_object(ix) ?? { assert false; return }
+    let was = e.d.places[e.d.objects[ix.to_u64()].place.to_u64()]
+    // To the left and up, which a box alone can't say.
+    e.lay_line(at, ix, -40.0, -30.0, 40.0, 30.0, true, true, 0.0, 0.0)
+    let now = e.chosen_object() ?? { assert false; return }
+    let look: fn(doc.Document, u32) -> (f32, f32, bool, bool, u32) = { d, i => let o: view doc.Object = d.objects[i.to_u64()]; let g: view doc.Drawing = d.drawings[o.drawing.to_u64()]; (o.w, o.h, g.flip_h, g.flip_v, g.arrows) }
+    let t = look(e.d, now)
+    assert t.0 == 40.0 && t.1 == 30.0 && t.2 && t.3 && t.4 == 1u32
+    e.undo_once()
+    let b = e.chosen_object() ?? ix
+    assert !look(e.d, b).2 && e.d.places[e.d.objects[b.to_u64()].place.to_u64()].x == was.x
+}

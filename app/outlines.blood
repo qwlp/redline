@@ -64,7 +64,7 @@ pub fn outline_of(preset: str, w: f32, h: f32) -> paper.Path {
         "octagon" => { let d = m * 0.29289; p.start(d, 0.0); p.to(w - d, 0.0); p.to(w, d); p.to(w, h - d); p.to(w - d, h); p.to(d, h); p.to(0.0, h - d); p.to(0.0, d) }
         "decagon" => regular(mut p, w, h, 10u32, 0.314159)
         "dodecagon" => regular(mut p, w, h, 12u32, 0.261799)
-        "star4" => star(mut p, w, h, 4u32, 0.38)
+        "star4" => star(mut p, w, h, 4u32, 0.25)
         "star5" => star(mut p, w, h, 5u32, 0.382)
         "star6" => star(mut p, w, h, 6u32, 0.577)
         "star7" => star(mut p, w, h, 7u32, 0.69)
@@ -74,19 +74,20 @@ pub fn outline_of(preset: str, w: f32, h: f32) -> paper.Path {
         "star16" => star(mut p, w, h, 16u32, 0.75)
         "star24" => star(mut p, w, h, 24u32, 0.75)
         "star32" => star(mut p, w, h, 32u32, 0.75)
-        "irregularSeal1" => star(mut p, w, h, 11u32, 0.6)
-        "irregularSeal2" => star(mut p, w, h, 14u32, 0.62)
-        "plus" | "mathPlus" => { let d = m * 0.25; p.start(d, 0.0); p.to(w - d, 0.0); p.to(w - d, d); p.to(w, d); p.to(w, h - d); p.to(w - d, h - d); p.to(w - d, h); p.to(d, h); p.to(d, h - d); p.to(0.0, h - d); p.to(0.0, d); p.to(d, d) }
+        "irregularSeal1" => corners(mut p, w, h, [0.5000, 0.2685, 0.6723, 0.0000, 0.6553, 0.2465, 0.8509, 0.2063, 0.7732, 0.3387, 0.9767, 0.3767, 0.8151, 0.4850, 1.0000, 0.6153, 0.7795, 0.5992, 0.8400, 0.8377, 0.6491, 0.6693, 0.6133, 0.9137, 0.4876, 0.6914, 0.3928, 1.0000, 0.3572, 0.7235, 0.2205, 0.8156, 0.2624, 0.6452, 0.0063, 0.6753, 0.1723, 0.5451, 0.0000, 0.3988, 0.2142, 0.3526, 0.0171, 0.1062, 0.3385, 0.2926, 0.3867, 0.1062])
+        "irregularSeal2" => corners(mut p, w, h, [0.5306, 0.2010, 0.6847, 0.0000, 0.6725, 0.2675, 0.8337, 0.1469, 0.7583, 0.3024, 1.0000, 0.3076, 0.7863, 0.4353, 0.8458, 0.5227, 0.7583, 0.5699, 0.8739, 0.7237, 0.6778, 0.6644, 0.6918, 0.8042, 0.5639, 0.7377, 0.5376, 0.8723, 0.4570, 0.8042, 0.4028, 0.9126, 0.3485, 0.8391, 0.2276, 1.0000, 0.2225, 0.8444, 0.0595, 0.8252, 0.1542, 0.7116, 0.0000, 0.5962, 0.1822, 0.5367, 0.0543, 0.3829, 0.2487, 0.3619, 0.2084, 0.1678, 0.3958, 0.2955, 0.4501, 0.0874])
+        "mathPlus" => { let (d, cx, cy) = (m * 0.1176, w / 2.0, h / 2.0); let (x, y) = (w * 0.3675, h * 0.3675); p.start(cx - d, cy - y); p.to(cx + d, cy - y); p.to(cx + d, cy - d); p.to(cx + x, cy - d); p.to(cx + x, cy + d); p.to(cx + d, cy + d); p.to(cx + d, cy + y); p.to(cx - d, cy + y); p.to(cx - d, cy + d); p.to(cx - x, cy + d); p.to(cx - x, cy - d); p.to(cx - d, cy - d) }
+        "plus" => { let d = m * 0.25; p.start(d, 0.0); p.to(w - d, 0.0); p.to(w - d, d); p.to(w, d); p.to(w, h - d); p.to(w - d, h - d); p.to(w - d, h); p.to(d, h); p.to(d, h - d); p.to(0.0, h - d); p.to(0.0, d); p.to(d, d) }
         "mathMinus" => p.box(w * 0.13, h * 0.38, w * 0.74, h * 0.24)
         "mathEqual" => { p.box(w * 0.13, h * 0.2, w * 0.74, h * 0.23); p.box(w * 0.13, h * 0.57, w * 0.74, h * 0.23) }
-        "rightArrow" => { let d = std.num.min(h * 0.5, w); p.start(0.0, h * 0.25); p.to(w - d, h * 0.25); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(w - d, h * 0.75); p.to(0.0, h * 0.75) }
-        "leftArrow" => { let d = std.num.min(h * 0.5, w); p.start(w, h * 0.25); p.to(d, h * 0.25); p.to(d, 0.0); p.to(0.0, h / 2.0); p.to(d, h); p.to(d, h * 0.75); p.to(w, h * 0.75) }
-        "downArrow" => { let d = std.num.min(w * 0.5, h); p.start(w * 0.25, 0.0); p.to(w * 0.25, h - d); p.to(0.0, h - d); p.to(w / 2.0, h); p.to(w, h - d); p.to(w * 0.75, h - d); p.to(w * 0.75, 0.0) }
-        "upArrow" => { let d = std.num.min(w * 0.5, h); p.start(w * 0.25, h); p.to(w * 0.25, d); p.to(0.0, d); p.to(w / 2.0, 0.0); p.to(w, d); p.to(w * 0.75, d); p.to(w * 0.75, h) }
-        "leftRightArrow" => { let d = std.num.min(h * 0.5, w / 2.0); p.start(0.0, h / 2.0); p.to(d, 0.0); p.to(d, h * 0.25); p.to(w - d, h * 0.25); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(w - d, h * 0.75); p.to(d, h * 0.75); p.to(d, h) }
-        "upDownArrow" => { let d = std.num.min(w * 0.5, h / 2.0); p.start(w / 2.0, 0.0); p.to(w, d); p.to(w * 0.75, d); p.to(w * 0.75, h - d); p.to(w, h - d); p.to(w / 2.0, h); p.to(0.0, h - d); p.to(w * 0.25, h - d); p.to(w * 0.25, d); p.to(0.0, d) }
-        "homePlate" => { let d = std.num.min(h * 0.5, w); p.start(0.0, 0.0); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(0.0, h) }
-        "chevron" => { let d = std.num.min(h * 0.5, w / 2.0); p.start(0.0, 0.0); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(0.0, h); p.to(d, h / 2.0) }
+        "rightArrow" => { let d = m * 0.5; p.start(0.0, h * 0.25); p.to(w - d, h * 0.25); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(w - d, h * 0.75); p.to(0.0, h * 0.75) }
+        "leftArrow" => { let d = m * 0.5; p.start(w, h * 0.25); p.to(d, h * 0.25); p.to(d, 0.0); p.to(0.0, h / 2.0); p.to(d, h); p.to(d, h * 0.75); p.to(w, h * 0.75) }
+        "downArrow" => { let d = m * 0.5; p.start(w * 0.25, 0.0); p.to(w * 0.25, h - d); p.to(0.0, h - d); p.to(w / 2.0, h); p.to(w, h - d); p.to(w * 0.75, h - d); p.to(w * 0.75, 0.0) }
+        "upArrow" => { let d = m * 0.5; p.start(w * 0.25, h); p.to(w * 0.25, d); p.to(0.0, d); p.to(w / 2.0, 0.0); p.to(w, d); p.to(w * 0.75, d); p.to(w * 0.75, h) }
+        "leftRightArrow" => { let d = std.num.min(m * 0.5, w / 2.0); p.start(0.0, h / 2.0); p.to(d, 0.0); p.to(d, h * 0.25); p.to(w - d, h * 0.25); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(w - d, h * 0.75); p.to(d, h * 0.75); p.to(d, h) }
+        "upDownArrow" => { let d = std.num.min(m * 0.5, h / 2.0); p.start(w / 2.0, 0.0); p.to(w, d); p.to(w * 0.75, d); p.to(w * 0.75, h - d); p.to(w, h - d); p.to(w / 2.0, h); p.to(0.0, h - d); p.to(w * 0.25, h - d); p.to(w * 0.25, d); p.to(0.0, d) }
+        "homePlate" => { let d = m * 0.5; p.start(0.0, 0.0); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(0.0, h) }
+        "chevron" => { let d = std.num.min(m * 0.5, w / 2.0); p.start(0.0, 0.0); p.to(w - d, 0.0); p.to(w, h / 2.0); p.to(w - d, h); p.to(0.0, h); p.to(d, h / 2.0) }
         "lightningBolt" => corners(mut p, w, h, [0.39, 0.0, 0.6, 0.28, 0.51, 0.32, 0.77, 0.55, 0.67, 0.59, 1.0, 1.0, 0.46, 0.68, 0.57, 0.63, 0.23, 0.45, 0.35, 0.38, 0.0, 0.18])
         "heart" => { p.start(w / 2.0, h * 0.25); p.curve(w * 0.62, 0.0 - h * 0.08, w * 1.08, 0.0 - h * 0.02, w, h * 0.32); p.curve(w * 0.95, h * 0.58, w * 0.68, h * 0.78, w / 2.0, h); p.curve(w * 0.32, h * 0.78, w * 0.05, h * 0.58, 0.0, h * 0.32); p.curve(0.0 - w * 0.08, 0.0 - h * 0.02, w * 0.38, 0.0 - h * 0.08, w / 2.0, h * 0.25) }
         "cloud" | "cloudCallout" => {
@@ -101,7 +102,13 @@ pub fn outline_of(preset: str, w: f32, h: f32) -> paper.Path {
                 p.curve(x0 + w * 0.17 * std.f32.cos(c), y0 + h * 0.19 * std.f32.sin(c), x1 + w * 0.17 * std.f32.cos(c), y1 + h * 0.19 * std.f32.sin(c), x1, y1)
             }
         }
-        "sun" => { star(mut p, w, h, 8u32, 0.72); p.start(w * 0.75, h / 2.0) }
+        "sun" => {
+            p.oval(w * 0.25, h * 0.25, w * 0.5, h * 0.5)
+            for i in 0..8u32 {
+                let a = i.to_f32() * 0.78539816
+                for j in 0..3u32 { let (r, b): (f32, f32) = match j { 0u32 => (0.5, 0.0), 1u32 => (0.325, 0.27), _ => (0.325, -0.27) }; let (x, y) = (w * (0.5 + r * std.f32.cos(a + b)), h * (0.5 + r * std.f32.sin(a + b))); if j == 0u32 { p.start(x, y) } else { p.to(x, y) } }
+            }
+        }
         "moon" => { p.start(w, 0.0); p.curve(0.0 - w * 0.33, h * 0.06, 0.0 - w * 0.33, h * 0.94, w, h); p.curve(w * 0.4, h * 0.75, w * 0.4, h * 0.25, w, 0.0) }
         "donut" => { p.oval(0.0, 0.0, w, h); let d = m * 0.25; p.start(w - d, h / 2.0); p.arc(w / 2.0, h / 2.0, w / 2.0 - d, h / 2.0 - d, 0.0, -360.0) }
         "frame" => { p.box(0.0, 0.0, w, h); let d = m * 0.125; p.start(d, d); p.to(d, h - d); p.to(w - d, h - d); p.to(w - d, d) }
@@ -116,21 +123,63 @@ pub fn outline_of(preset: str, w: f32, h: f32) -> paper.Path {
         "chord" => { p.start(w * 0.854, h * 0.854); p.arc(w / 2.0, h / 2.0, w / 2.0, h / 2.0, 45.0, 225.0) }
         "teardrop" => { p.start(w, h / 2.0); p.arc(w / 2.0, h / 2.0, w / 2.0, h / 2.0, 0.0, 270.0); p.to(w, 0.0) }
         "arc" => { p.closed = false; p.start(w / 2.0, 0.0); p.arc(w / 2.0, h / 2.0, w / 2.0, h / 2.0, -90.0, 90.0) }
-        "leftBracket" => { p.closed = false; p.start(w, 0.0); p.curve(0.0, 0.0, 0.0, 0.0, 0.0, h * 0.08); p.to(0.0, h * 0.92); p.curve(0.0, h, 0.0, h, w, h) }
-        "rightBracket" => { p.closed = false; p.start(0.0, 0.0); p.curve(w, 0.0, w, 0.0, w, h * 0.08); p.to(w, h * 0.92); p.curve(w, h, w, h, 0.0, h) }
-        "leftBrace" => { p.closed = false; let x = w / 2.0; p.start(w, 0.0); p.curve(x, 0.0, x, 0.0, x, h * 0.08); p.to(x, h * 0.42); p.curve(x, h / 2.0, x, h / 2.0, 0.0, h / 2.0); p.curve(x, h / 2.0, x, h / 2.0, x, h * 0.58); p.to(x, h * 0.92); p.curve(x, h, x, h, w, h) }
-        "rightBrace" => { p.closed = false; let x = w / 2.0; p.start(0.0, 0.0); p.curve(x, 0.0, x, 0.0, x, h * 0.08); p.to(x, h * 0.42); p.curve(x, h / 2.0, x, h / 2.0, w, h / 2.0); p.curve(x, h / 2.0, x, h / 2.0, x, h * 0.58); p.to(x, h * 0.92); p.curve(x, h, x, h, 0.0, h) }
+        "leftBracket" | "rightBracket" => {
+            p.closed = false
+            let d = m * 0.0833
+            // `x` is the open side, and `o` the other.
+            let (x, o): (f32, f32) = if preset == "leftBracket" { (w, 0.0) } else { (0.0, w) }
+            let c = x + (o - x) * 0.5523
+            p.start(x, 0.0); p.curve(c, 0.0, o, d * 0.4477, o, d); p.to(o, h - d); p.curve(o, h - d * 0.4477, c, h, x, h)
+        }
+        "leftBrace" | "rightBrace" => {
+            p.closed = false
+            let (d, n, mid) = (m * 0.0833, w / 2.0, h / 2.0)
+            let (x, o): (f32, f32) = if preset == "leftBrace" { (w, 0.0) } else { (0.0, w) }
+            let (c, t) = (x + (n - x) * 0.5523, o + (n - o) * 0.4477)
+            p.start(x, 0.0); p.curve(c, 0.0, n, d * 0.4477, n, d); p.to(n, mid - d)
+            p.curve(n, mid - d * 0.4477, t, mid, o, mid); p.curve(t, mid, n, mid + d * 0.4477, n, mid + d)
+            p.to(n, h - d); p.curve(n, h - d * 0.4477, c, h, x, h)
+        }
         "snip1Rect" => { let d = m * 0.16667; p.start(0.0, 0.0); p.to(w - d, 0.0); p.to(w, d); p.to(w, h); p.to(0.0, h) }
         "snip2SameRect" => { let d = m * 0.16667; p.start(d, 0.0); p.to(w - d, 0.0); p.to(w, d); p.to(w, h); p.to(0.0, h); p.to(0.0, d) }
         "round1Rect" => { let d = m * 0.16667; p.start(0.0, 0.0); p.to(w - d, 0.0); p.arc(w - d, d, d, d, -90.0, 90.0); p.to(w, h); p.to(0.0, h) }
         "round2SameRect" => { let d = m * 0.16667; p.start(0.0, h); p.arc(d, d, d, d, 180.0, 90.0); p.arc(w - d, d, d, d, -90.0, 90.0); p.to(w, h) }
         "foldedCorner" => { let d = m * 0.16667; p.start(0.0, 0.0); p.to(w, 0.0); p.to(w, h - d); p.to(w - d, h); p.to(0.0, h); p.start(w - d, h); p.to(w - d * 0.8, h - d * 0.8); p.to(w, h - d); p.to(w - d * 0.8, h - d * 0.8) }
-        "flowChartDocument" | "wave" => { p.start(0.0, 0.0); p.to(w, 0.0); p.to(w, h * 0.83); p.curve(w * 0.6, h * 0.7, w * 0.45, h * 1.12, 0.0, h * 0.93) }
+        "wave" => { let d = h * 0.125; p.start(0.0, d); p.curve(w / 3.0, 0.0 - d * 2.3, w * 2.0 / 3.0, d * 4.3, w, d); p.to(w, h - d); p.curve(w * 2.0 / 3.0, h + d * 2.3, w / 3.0, h - d * 4.3, 0.0, h - d) }
+        "flowChartDocument" => { p.start(0.0, 0.0); p.to(w, 0.0); p.to(w, h * 0.83); p.curve(w * 0.6, h * 0.7, w * 0.45, h * 1.12, 0.0, h * 0.93) }
         "flowChartPredefinedProcess" => { p.box(0.0, 0.0, w, h); p.start(w * 0.125, 0.0); p.to(w * 0.125, h); p.start(w * 0.875, 0.0); p.to(w * 0.875, h) }
         "flowChartDelay" => { p.start(0.0, 0.0); p.to(w / 2.0, 0.0); p.arc(w / 2.0, h / 2.0, w / 2.0, h / 2.0, -90.0, 180.0); p.to(0.0, h) }
-        "ribbon2" | "ribbon" => corners(mut p, w, h, [0.0, 0.15, 0.25, 0.15, 0.25, 0.0, 0.75, 0.0, 0.75, 0.15, 1.0, 0.15, 0.9, 0.55, 1.0, 1.0, 0.65, 1.0, 0.65, 0.85, 0.35, 0.85, 0.35, 1.0, 0.0, 1.0, 0.1, 0.55])
-        "smileyFace" => { p.oval(0.0, 0.0, w, h); p.start(w * 0.3, h * 0.33); p.arc(w * 0.33, h * 0.34, w * 0.05, h * 0.05, 0.0, 360.0); p.start(w * 0.7, h * 0.33); p.arc(w * 0.67, h * 0.34, w * 0.05, h * 0.05, 0.0, 360.0); p.start(w * 0.24, h * 0.66); p.curve(w * 0.38, h * 0.83, w * 0.62, h * 0.83, w * 0.76, h * 0.66); p.curve(w * 0.62, h * 0.88, w * 0.38, h * 0.88, w * 0.24, h * 0.66) }
+        "ribbon2" | "ribbon" => {
+            // A band in front of its two tails, which are higher or lower than it.
+            let y: fn(f32, f32, bool) -> f32 = { f, h, up => if up { h * f } else { h * (1.0 - f) } }
+            let up = preset == "ribbon2"
+            p.box(w * 0.25, if up { 0.0 } else { h * 0.167 }, w * 0.5, h * 0.833)
+            for i in 0..2u32 {
+                let tail: [(f32, f32); 7] = [(0.25, 0.167), (0.0, 0.167), (0.125, 0.583), (0.0, 1.0), (0.375, 1.0), (0.375, 0.833), (0.25, 0.833)]
+                for q in tail {
+                    let (fx, fy) = q
+                    let x = if i == 0u32 { w * fx } else { w * (1.0 - fx) }
+                    if fx == 0.25 && fy < 0.5 { p.start(x, y(fy, h, up)) } else { p.to(x, y(fy, h, up)) }
+                }
+            }
+        }
+        "smileyFace" => {
+            p.oval(0.0, 0.0, w, h)
+            p.oval(w * 0.28, h * 0.29, w * 0.1, h * 0.1)
+            p.oval(w * 0.62, h * 0.29, w * 0.1, h * 0.1)
+            // The mouth goes there and back, so that it is a line.
+            p.start(w * 0.24, h * 0.72)
+            p.curve(w * 0.38, h * 0.84, w * 0.62, h * 0.84, w * 0.76, h * 0.72)
+            p.curve(w * 0.62, h * 0.84, w * 0.38, h * 0.84, w * 0.24, h * 0.72)
+        }
         _ => p.box(0.0, 0.0, w, h)
+    }
+    // A thought comes up in bubbles.
+    if preset == "cloudCallout" { let bubbles: [(f32, f32, f32); 2] = [(0.32, 1.07, 0.05), (0.29, 1.16, 0.03)]; for q in bubbles { let (x, y, r) = q; p.oval(w * x - m * r, h * y - m * r, m * r * 2.0, m * r * 2.0) } }
+    // Those with a point at the top only are stretched to reach every side.
+    if preset is "pentagon" | "heptagon" | "decagon" | "dodecagon" | "star5" | "star6" | "star7" | "star10" && w > 0.0 && h > 0.0 {
+        let (l, t, r, b) = p.extent()
+        if r > l && b > t { for q in mut p.pieces { for z in mut q { z.x = (z.x - l) * w / (r - l); z.y = (z.y - t) * h / (b - t) } } }
     }
     p
 }

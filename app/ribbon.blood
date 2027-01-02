@@ -993,7 +993,7 @@ pub fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, host: u64, mut cmds: u
     if key is .Escape && s.grab is .Some(g) {
         // Puts back what is being dragged.
         if g.handle >= CROP && s.retouch.cut is .Some(c) { s.retouch.cut = .Some(Cut { left: g.now.x, top: g.now.y, right: g.now.w, bottom: g.now.h, ..c }) }
-        s.grab = .None; s.pressed = false; s.retouch.guides.clear(); s.retouch.trial = .None; s.retouch.turned = .None
+        s.grab = .None; s.pressed = false; s.retouch.guides.clear(); s.retouch.trial = .None; s.retouch.turned = .None; s.retouch.ends = .None
         return true
     }
     if s.retouch.cut is .Some(_) { match key { .Enter => { s.end_cut(true); return true }, .Escape => { s.end_cut(false); return true }, _ => s.end_cut(true) } }

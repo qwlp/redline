@@ -49,9 +49,11 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
     // The two panes share a drawing cache. Object numbers alone are local to a document.
     v.tag = (s.no.to_u64() << 44u64) | ((ix.to_u64() + 1u64) * 4096u64)
     if s.window { v.spots.push(paper.Spot { object: ix, x, y, w, h, page: b.page, floats: o.place != 0u32 }) }
+    // What is dragged shows where it would be. Pictures are seen to in `retouch_ink`.
+    let (x, y, w, h) = if o.media == 0u32 && s.window && s.grab is .Some(g) { if g.handle <= BODY && g.from.object == ix && g.from.page == b.page { (g.now.x, g.now.y, g.now.w, g.now.h) } else { (x, y, w, h) } } else { (x, y, w, h) }
     if o.drawing != 0u32 {
         let g: view doc.Drawing = s.e.d.drawings[o.drawing.to_u64()]
-        let a = if s.retouch.turned is .Some(t) && s.window { let q: doc.Drawing = s.e.d.drawings[o.drawing.to_u64()].clone(); if t.0 == ix { q.turn = t.1 }; art_of(s, q, w, h, k) } else { art_of(s, g, w, h, k) }
+        let a = if s.retouch.turned is .Some(t) && s.window { let q: doc.Drawing = s.e.d.drawings[o.drawing.to_u64()].clone(); if t.0 == ix { q.turn = t.1 }; art_of(s, q, w, h, k) } else if s.retouch.ends is .Some(t) && s.window { let q: doc.Drawing = s.e.d.drawings[o.drawing.to_u64()].clone(); if t.0 == ix { q.turn = 0.0; q.flip_h = t.1; q.flip_v = t.2 }; art_of(s, q, w, h, k) } else { art_of(s, g, w, h, k) }
         a.x += x
         a.y += y
         if !a.paths.is_empty() { v.art(move a) }
@@ -72,7 +74,7 @@ pub fn paint_object(s: State, mut v: paper.Ink, ix: u32, x: f32, y: f32, w: f32,
     }
     if o.group != 0u32 {
         let n = v.spots.len()
-        for m in s.e.d.groups[o.group.to_u64()] { let q: view doc.Object = s.e.d.objects[m.object.to_u64()]; paint_object(s, mut v, m.object, x + m.x * k, y + m.y * k, q.w * k, q.h * k, b) }
+        for m in s.e.d.groups[o.group.to_u64()] { let q: view doc.Object = s.e.d.objects[m.object.to_u64()]; paint_object(s, mut v, m.object, x + m.x * w / o.w, y + m.y * h / std.num.max(o.h, 1.0), q.w * w / o.w, q.h * h / std.num.max(o.h, 1.0), b) }
         // The group is what a click takes hold of, not what is in it.
         v.spots.truncate(n)
         return
@@ -154,6 +156,7 @@ priv fn paint_box(s: State, mut v: paper.Ink, story: u32, part: (f32, f32), x: f
 
 /// A drawing at a size in window points, trimmed to what it covers once turned.
 pub fn art_of(s: State, a: doc.Drawing, w: f32, h: f32, k: f32) -> paper.Art {
+    let (w, h) = if is_line(a.preset) { level(w, h, k) } else { (w, h) }
     let out = paper.Art { x: 0.0, y: 0.0, w, h, paths: [] }
     let p = match a.kind { .Letters => letters(s, a, w, h), _ => if a.strokes.is_empty() { shape_of(a, w, h, k) } else { drawn(a, k) } }
     if p.pieces.is_empty() { return out }
@@ -223,16 +226,17 @@ priv fn shape_of(a: doc.Drawing, w: f32, h: f32, k: f32) -> paper.Path {
         round_box(mut p, 0.0, 0.0, w, h, std.num.min(w, h) * a.corner)
         return p
     }
-    // No box is thinner than a point, but a level line is to be level.
-    if is_line(a.preset) { return outline_of(a.preset, if w <= k * 1.001 { 0.0 } else { w }, if h <= k * 1.001 { 0.0 } else { h }) }
     outline_of(a.preset, w, h)
 }
+
+/// The size of a line's box. No box is thinner than a point, but a level line is to be level.
+pub fn level(w: f32, h: f32, k: f32) -> (f32, f32) { (if w <= k * 1.001 { 0.0 } else { w }, if h <= k * 1.001 { 0.0 } else { h }) }
 
 /// Arrowheads for a line's ends. The line is cut to end inside them, or it would stick out at the tip.
 priv fn heads(mut out: Vec<paper.Path>, mut p: paper.Path, ends: u32, k: f32) {
     if p.pieces.is_empty() { return }
     let z = std.num.max(p.width * 3.0, 4.0 * k)
-    for e in 0..ends {
+    for e in (if ends == 3u32 { 1u32 } else { 0u32 })..std.num.min(ends, 2u32) {
         let (n, last) = (p.pieces.len(), e == 0u32)
         let q = std.mem.take(mut p.pieces[if last { n - 1u64 } else { 0u64 }])
         if !last { q.reverse() }
@@ -297,8 +301,7 @@ test "a box has the corners it asks for, and a level line is level" {
     let a = doc.Drawing.new(.Shape, "roundRect")
     a.corner = 0.1
     assert shape_of(a, 200.0, 100.0, 1.0).pieces[0u64][0u64] == paper.Pt { x: 10.0, y: 0.0 }
-    let (_, t, _, b) = shape_of(doc.Drawing.new(.Shape, "line"), 90.0, 2.0, 2.0).extent()
-    assert t == 0.0 && b == 0.0
+    assert level(90.0, 2.0, 2.0) == (90.0, 0.0) && level(1.0, 40.0, 1.0) == (0.0, 40.0)
 }
 
 /// Reads the font files that lettered drawings need.

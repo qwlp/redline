@@ -772,15 +772,14 @@ priv fn State.click_object(mut s: State, x: f32, y: f32, clicks: u32) -> bool {
         if part is .Some(i) { if i != BODY { s.e.leave_box(); s.grab = .Some(Grab { handle: i, x, y, from: p, now: p }); return true } }
         if clicks == 2u32 && part is .Some(_) && s.e.d.objects[p.object.to_u64()].media != 0u32 { if s.start_cut() is .None { return true } }
         // Its edge moves it, a little way outside too.
-        let within = x > p.x + 5.0 && x < p.x + p.w - 5.0 && y > p.y + 5.0 && y < p.y + p.h - 5.0
+        let (lx, ly) = around(p, 0.0 - s.lean(p.object), x, y)
+        let within = lx > p.x + 5.0 && lx < p.x + p.w - 5.0 && ly > p.y + 5.0 && ly < p.y + p.h - 5.0
         if part is .Some(_) && !within && p.floats && clicks == 1u32 { s.e.leave_box(); s.grab = .Some(Grab { handle: BODY, x, y, from: p, now: p }); return true }
     }
     let best: Option<paper.Spot> = .None
     let z: i32 = -1i32
     for p in ink.spots {
-        // Thin lines need some room to be hit.
-        let (mx, my): (f32, f32) = (std.num.max(5.0 - p.w / 2.0, 0.0), std.num.max(5.0 - p.h / 2.0, 0.0))
-        if x < p.x - mx || x > p.x + p.w + mx || y < p.y - my || y > p.y + p.h + my { continue }
+        if !s.is_on(p, x, y, 0.0) { continue }
         let place = s.e.d.places[s.e.d.objects[p.object.to_u64()].place.to_u64()]
         // What lies behind the text is reached with the command for the next object.
         if p.floats && place.wrap is .Behind { continue }
@@ -829,22 +828,37 @@ pub fn drag(mut s: State, x: f32, y: f32, free: bool) {
     if g.handle >= CROP { s.cut_to(g, x, y); return }
     let (dx, dy) = (x - g.x, y - g.y)
     let p = g.from
+    if g.handle != BODY && s.has_ends(p.object) {
+        // One end follows the mouse. Nearly level or upright is made so, unless Shift is held.
+        let e = s.ends_at(p, false)
+        let (i, o) = if g.handle == 4u32 { (1u64, 0u64) } else { (0u64, 1u64) }
+        let (ex, ey) = (e[i].0 + dx, e[i].1 + dy)
+        if !free { if std.f32.abs(ey - e[o].1) < 5.0 { ey = e[o].1 } else if std.f32.abs(ex - e[o].0) < 5.0 { ex = e[o].0 } }
+        e[i] = (ex, ey)
+        let (a, b) = (e[0u64], e[1u64])
+        s.retouch.ends = .Some((p.object, b.0 < a.0, b.1 < a.1))
+        s.grab = .Some(Grab { now: paper.Spot { x: std.num.min(a.0, b.0), y: std.num.min(a.1, b.1), w: std.f32.abs(b.0 - a.0), h: std.f32.abs(b.1 - a.1), ..p }, ..g })
+        return
+    }
+    let lean = if g.handle == BODY { 0.0 } else { s.lean(p.object) }
+    let (dx, dy) = { let z = around(paper.Spot { x: 0.0, y: 0.0, w: 0.0, h: 0.0, ..p }, 0.0 - lean, dx, dy); z }
     if g.handle == BODY { p.x += dx; p.y += dy; if !free { s.line_up(mut p) } } else {
         let (left, right) = (g.handle == 0u32 || g.handle >= 6u32, g.handle >= 2u32 && g.handle <= 4u32)
         let (up, down) = (g.handle <= 2u32, g.handle >= 4u32 && g.handle <= 6u32)
         if left { p.w = std.num.max(p.w - dx, 4.0) } else if right { p.w = std.num.max(p.w + dx, 4.0) }
         if up { p.h = std.num.max(p.h - dy, 4.0) } else if down { p.h = std.num.max(p.h + dy, 4.0) }
-        let w = if left || right { s.fit_width(p, p.w) } else { p.w }
+        let w = if (left || right) && lean == 0.0 { s.fit_width(p, p.w) } else { p.w }
         let pulled = w != p.w
         p.w = w
-        // Corners keep a picture's proportions, unless Shift is held.
-        if !free && g.handle % 2u32 == 0u32 && s.e.d.objects[p.object.to_u64()].media != 0u32 {
+        // Corners keep a picture's proportions, unless Shift is held; those of a shape do when it is.
+        if g.handle % 2u32 == 0u32 && (s.e.d.objects[p.object.to_u64()].media != 0u32) != free {
             let r = if pulled { p.w / g.from.w } else { std.num.max(p.w / g.from.w, p.h / std.num.max(g.from.h, 1.0)) }
             p.w = g.from.w * r
             p.h = g.from.h * r
         }
         if left { p.x = g.from.x + g.from.w - p.w }
         if up { p.y = g.from.y + g.from.h - p.h }
+        if lean != 0.0 { p = stretched(g.from, p, lean) }
     }
     s.grab = .Some(Grab { now: p, ..g })
 }
@@ -861,9 +875,11 @@ pub fn drop_object(mut s: State) {
         return
     }
     let (a, b) = (g.from, g.now)
+    let ends = std.mem.replace(mut s.retouch.ends, .None)
     if std.f32.abs(a.x - b.x) + std.f32.abs(a.y - b.y) + std.f32.abs(a.w - b.w) + std.f32.abs(a.h - b.h) < 2.0 { return }
     let k = s.k()
     let at = s.e.find_object(a.object) ?? return
+    if ends is .Some(t) { s.e.lay_line(at, a.object, (b.x - a.x) / k, (b.y - a.y) / k, b.w / k, b.h / k, t.1, t.2, a.x / k - s.sheet(a.page).x / k, a.y / k - s.sheet(a.page).y / k); return }
     s.e.shift_object(at, a.object, (b.x - a.x) / k, (b.y - a.y) / k, b.w / a.w, b.h / std.num.max(a.h, 1.0), a.x / k - s.sheet(a.page).x / k, a.y / k - s.sheet(a.page).y / k)
 }
 

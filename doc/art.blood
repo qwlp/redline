@@ -98,7 +98,7 @@ pub struct Drawing {
     pub anchor: u32
     /// Room between edge and text in points: left, top, right, bottom.
     pub inset: [f32; 4]
-    /// Arrowheads on a line: 1 at its end, 2 at both.
+    /// Arrowheads on a line: 1 at its end, 2 at both, 3 at its start.
     pub arrows: u32
     pub shadow: bool
     /// Where the shadow falls in points, how soft its edge is, and how dark it is.
