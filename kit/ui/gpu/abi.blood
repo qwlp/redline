@@ -27,13 +27,23 @@ pub fn linear_to_srgb_u8(v: f32) -> u8 {
     color.to_srgb_u8(clamp01(v))
 }
 
+/// What each sRGB byte is in linear light, worked out once while compiling: colors are made by the
+/// hundred for every frame.
+priv const LINEAR: [f32; 256] = linear_table()
+
+priv fn linear_table() -> [f32; 256] {
+    let out: [f32; 256] = [0.0f32; 256]
+    for i in 0u64..256u64 { out[i] = color.from_srgb_u8(i.to_u8()) }
+    out
+}
+
 /// Convenience sRGB constructor (0..255, alpha 0..1) storing linear sRGB floats.
 @budget(max_heap_allocs: 0)
 pub fn Color.srgb(r: u8, g: u8, b: u8, a: f32) -> ui.Color {
     ui.Color {
-        r: color.from_srgb_u8(r),
-        g: color.from_srgb_u8(g),
-        b: color.from_srgb_u8(b),
+        r: LINEAR[r.to_u64()],
+        g: LINEAR[g.to_u64()],
+        b: LINEAR[b.to_u64()],
         a,
     }
 }
@@ -48,9 +58,9 @@ pub fn rgb_bytes(rgb: u32) -> [u8; 3] {
 @budget(max_heap_allocs: 0)
 pub fn Color.from_rgb(rgb: u32, a: f32) -> ui.Color {
     ui.Color {
-        r: color.from_srgb_u8(((rgb >> 16) & 255u32).to_u8()),
-        g: color.from_srgb_u8(((rgb >> 8) & 255u32).to_u8()),
-        b: color.from_srgb_u8((rgb & 255u32).to_u8()),
+        r: LINEAR[((rgb >> 16) & 255u32).to_u64()],
+        g: LINEAR[((rgb >> 8) & 255u32).to_u64()],
+        b: LINEAR[(rgb & 255u32).to_u64()],
         a,
     }
 }
