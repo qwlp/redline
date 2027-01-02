@@ -208,7 +208,7 @@ pub fn drop_box(s: State, mut v: ui.View<Msg>) {
     } else { for i in from..from + n { one_line(s, mut v, all[i], i, across - 16.0, left) } }
     v.end(move b)
     let (boxed, last) = (s.in_box() != 0u32, n)
-    v.on_input() { move e => match e.kind { .Move if boxed => if e.y >= 6.0 && e.y < 6.0 + last.to_f32() * LINE_H { .Send(.Aim { ix: from + ((e.y - 6.0) / LINE_H).to_u64() }) } else { .Pass }, .Wheel { dy, .. } => .Send(.Slide { by: if dy > 0.0 { 3i64 } else { -3i64 } }), .Down { .. } => .Take, _ => .Pass } }
+    v.on_input() { move e => match e.kind { .Move if boxed => if e.y >= 6.0 && e.y < 6.0 + last.to_f32() * LINE_H { .Send(.Aim { ix: from + ((e.y - 6.0) / LINE_H).to_u64() }) } else { .Pass }, .Wheel { .. } => .Send(.Creep { t: spin_of(e), lines: 3.0 }), .Down { .. } => .Take, _ => .Pass } }
     v.end(move h)
     v.end(move g)
 }
@@ -309,7 +309,7 @@ pub fn palette(s: State, mut v: ui.View<Msg>) {
     v.text_field("text", "Type what you want to do", s.hunt, .{ style: own }, { move e => .Hunt { edit: move e } })
     v.end(move top)
     let line = v.style(ui.Style { bg: .Some(s.hair()) })
-    v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
+    v.rect("rule", ui.Box { h: .Fixed { pt: s.thin() }, style: line })
     let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(11.0, FIRM), pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 4.0 } })
     v.text("what", if !typed { "Used lately and often" } else if all.is_empty() { "Nothing has that name. Try another word" } else if all.len() == 1u64 { "1 command" } else { "${all.len()} commands" }, small)
     for i in from..from + n {
@@ -327,7 +327,7 @@ pub fn palette(s: State, mut v: ui.View<Msg>) {
         v.describe(if on { 1u8 } else { 0u8 }, if c.key.is_empty() { c.label.clone() } else { "${c.label} (${c.key})" })
     }
     v.end(move b)
-    v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.Slide { by: if dy > 0.0 { 2i64 } else { -2i64 } }), _ => .Pass } }
+    v.on_input() { move e => match e.kind { .Wheel { .. } => .Send(.Creep { t: spin_of(e), lines: 2.0 }), _ => .Pass } }
     v.end(move h)
     v.end(move g)
 }

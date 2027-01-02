@@ -34,6 +34,8 @@ pub struct Bar {
     /// The line of the open list or palette the keys are on, and the first one in view.
     pub on: Option<u64> = Option.None
     pub first: u64 = 0u64
+    /// Less than a line that fingers have rolled a list so far.
+    pub crept: f32 = 0.0
     /// Rows and columns under the pointer while a table is chosen.
     pub rows: u64 = 0u64
     pub cols: u64 = 0u64
@@ -498,7 +500,7 @@ priv fn one_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: do
     if s.tall() { tall_part(s, mut v, p, c, q, last); return }
     let g = at(mut v, p.name, p.x, INTO)
     let b = v.open_stack("tools", ui.Box.fixed(p.w + GAPS, TOOL))
-    if !last { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w + GAPS / 2.0 - 0.5, 4.0, 1.0, TOOL - 8.0), fill: s.hair() }) }
+    if !last { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w + GAPS / 2.0 - 0.5, 4.0, s.thin(), TOOL - 8.0), fill: s.hair() }) }
     for t in p.tools { one_tool(s, mut v, p, t, c, q) }
     if p.more {
         // The arrow opens everything else the group has.

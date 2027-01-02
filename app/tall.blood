@@ -114,7 +114,7 @@ fn State.fit_tall(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
 fn tall_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: doc.ParaProps, last: bool) {
     let g = at(mut v, p.name, p.x, INTO)
     let b = v.open_stack("tools", ui.Box.fixed(p.w + GAPS, DEEP + 20.0))
-    if !last { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w + 8.0, -1.0, 1.0, DEEP + 19.0), fill: s.film(s.skin.ink, 0.24) }) }
+    if !last { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w + 8.0, -1.0, s.thin(), DEEP + 19.0), fill: s.film(s.skin.ink, 0.24) }) }
     // The name is under the buttons, and in the corner what opens everything else the group has.
     // A folded group says it on its button.
     let folded = p.level >= 3u32
@@ -123,7 +123,7 @@ fn tall_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: doc.Pa
         let look = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(s.film(s.skin.ink, 0.18)) })
         let f = at(mut v, "frame", 0.0, TILE_TOP)
         let k = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(p.w, TILE_H) })
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w - TILE_ARROW, 1.0, 1.0, TILE_H - 2.0), fill: s.film(s.skin.ink, 0.18) })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w - TILE_ARROW, 1.0, s.thin(), TILE_H - 2.0), fill: s.film(s.skin.ink, 0.18) })
         v.end(move k)
         v.end(move f)
         let st = s.plain_button(mut v)

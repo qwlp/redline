@@ -8,7 +8,9 @@ pub const LARGEST: f32 = 20.0
 /// A change of size under way: where it ends, and the place that stays put meanwhile, on its page in
 /// points (`off` is for the gap below a page) and in the window.
 @derive(Copy)
-pub struct Turn { pub to: f32, pub page: u64, pub fx: f32, pub fy: f32, pub off: f32, pub px: f32, pub py: f32 }
+pub struct Turn { pub to: f32, pub page: u64, pub fx: f32, pub fy: f32, pub off: f32, pub px: f32, pub py: f32
+    /// Fingers on a touchpad do it: it keeps up with them, and ends only once they have been still for `rest`.
+    pub quick: bool = false, pub rest: f32 = 0.0 }
 
 /// Keep fractional positions while scaling. Align the settled page to physical pixels.
 pub fn State.snap(s: State, v: f32) -> f32 { s.snap_in(v, false) }
@@ -41,18 +43,20 @@ pub fn State.move_pages(mut s: State, ms: f32) {
     if s.pan_left != 0.0 {
         let (left, speed) = spring(s.pan_left, s.pan_speed, s.pull, ms)
         if std.f32.abs(left) < 0.4 && std.f32.abs(speed) < 0.03 { left = 0.0; speed = 0.0 }
-        s.pan = std.num.clamp(s.pan + s.pan_left - left, 0.0, s.max_pan())
-        s.pan_left = left
-        s.pan_speed = speed
+        let to = s.pan + s.pan_left - left
+        s.pan = std.num.clamp(to, 0.0, s.max_pan())
+        s.pan_left = if s.pan == to { left } else { 0.0 }
+        s.pan_speed = if s.pan == to { speed } else { 0.0 }
     }
     if s.turn is .Some(t) {
         // Sizes change by equal shares, which looks even to the eye.
         let far = std.f32.ln(t.to / s.zoom)
         // Finish within a fraction of a display pixel, even on large monitors.
         let near = std.f32.abs(far) * std.num.max(s.view_w, s.view_h) * s.fine < 0.45
-        s.zoom = if near { t.to } else { s.zoom * std.f32.exp(far * (1.0 - std.f32.exp(0.0 - ms / 37.0))) }
+        s.zoom = if near { t.to } else { s.zoom * std.f32.exp(far * (1.0 - std.f32.exp(0.0 - ms / (if t.quick { 9.0 } else { 37.0 })))) }
         s.pin(t)
-        if near { s.turn = .None }
+        let rest = t.rest - ms
+        s.turn = if near && rest <= 0.0 { .None } else { .Some(Turn { rest, ..t }) }
     }
 }
 
@@ -115,8 +119,8 @@ pub fn State.zoom_at(mut s: State, z: f32, px: f32, py: f32) {
 priv fn State.zoom_to(mut s: State, z: f32, at: Turn) {
     let to = std.num.clamp(z, SMALLEST, LARGEST)
     s.hold()
-    if s.panes.split { s.panes.other *= to / s.zoom }
-    let t = Turn { to, ..at }
+    if s.panes.split { s.panes.other *= to / s.aim() }
+    let t = Turn { to, rest: if at.quick { LINGERS } else { 0.0 }, ..at }
     // Text that follows the window's width is laid out anew for each size, so there it jumps.
     if s.window && !s.still && !s.mode().seamless() && !(s.mode() is .Read) { s.turn = .Some(t); return }
     s.turn = .None
@@ -157,17 +161,63 @@ pub fn State.step_zoom(mut s: State, up: bool) {
 /// The size the pages have or are getting.
 pub fn State.aim(s: State) -> f32 { if s.turn is .Some(t) { t.to } else { s.zoom } }
 
-/// A turn of the wheel. A notch is 36; anything else comes from a touchpad, which is followed closely.
-pub fn State.wheel(mut s: State, dy: f32, zoom: bool, aside: bool, x: f32, y: f32) {
-    let notch = (dy / 36.0).round() == dy / 36.0
-    if zoom {
-        s.zoom_at(s.aim() * std.f32.exp(0.0 - dy * (if notch { 0.0048 } else { 0.008 })), x, y)
+/// A turn of the wheel, whose notch is 36, or a move of fingers on a touchpad, in points (`fine`). It comes
+/// with what it is for: zooming (Ctrl, or a pinch) or going sideways (Shift).
+@derive(Copy)
+pub struct Spin { pub dx: f32 = 0.0, pub dy: f32 = 0.0, pub fine: bool = false, pub zoom: bool = false, pub aside: bool = false, pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+pub fn spin_of(e: ui.InputEvent) -> Spin {
+    match e.kind {
+        .Wheel { dx, dy, precise, .. } => Spin { dx, dy, fine: precise, zoom: e.mods.cmd || e.mods.ctrl, aside: e.mods.shift, x: e.x, y: e.y }
+        _ => Spin {}
+    }
+}
+
+/// How far sideways and down it goes.
+pub fn Spin.way(t: Spin) -> (f32, f32) { if t.aside { (t.dx + t.dy, 0.0) } else { (t.dx, t.dy) } }
+
+/// How many times larger it makes things. With fingers, 125 points are one e, which the window counts on
+/// to turn a pinch into exactly as much.
+pub fn Spin.grows(t: Spin) -> f32 { std.f32.exp(0.0 - t.dy * (if t.fine { 0.008 } else { 0.0048 })) }
+
+/// How many whole lines a list rolls by: `lines` for a notch of the wheel, or as far as fingers go.
+pub fn State.creep(mut s: State, t: Spin, lines: f32) -> i64 {
+    if t.zoom { return 0i64 }
+    let by = s.bar.crept + (if t.fine { t.dy / 31.0 } else { lines * t.dy / 36.0 })
+    let whole = std.f32.trunc(by)
+    s.bar.crept = by - whole
+    whole.to_i64()
+}
+
+/// Fingers are followed at once, only evened out from frame to frame; a notch of the wheel glides.
+pub const CLOSELY: f32 = 0.25
+/// How long a zoom with fingers waits for more of it before the pages settle, in milliseconds.
+priv const LINGERS: f32 = 140.0
+
+pub fn State.wheel(mut s: State, t: Spin) {
+    if t.zoom {
+        if t.dy == 0.0 { return }
+        let to = s.aim() * t.grows()
+        if !t.fine { s.zoom_at(to, t.x, t.y); return }
+        // The place first taken hold of is kept for as long as the fingers go on.
+        if s.turn is .Some(q) { if q.quick { s.zoom_to(to, q); return } }
+        s.zoom_to(to, Turn { quick: true, ..s.place_at(t.x, t.y) })
         return
     }
+    let (dx, dy) = t.way()
+    if dx == 0.0 && dy == 0.0 { return }
+    if s.turn is .Some(q) {
+        // Two fingers that pinch also take the page along.
+        if q.quick && t.fine && !s.panes.sideways { s.turn = .Some(Turn { px: q.px - dx, py: q.py - dy, ..q }); return }
+    }
     s.turn = .None
-    s.pull = if notch { 0.021 } else { 0.06 }
-    let by = if notch { dy * 2.6 } else { dy }
-    if aside && s.max_pan() > 0.0 { s.pan_left += by } else { s.glide += by }
+    s.pull = if t.fine { CLOSELY } else { 0.021 }
+    let by = if t.fine { 1.0 } else { 2.6 }
+    if s.panes.sideways { s.glide += (dx + dy) * by } else {
+        s.glide += dy * by
+        // What doesn't fit across is gone over sideways; without that, Shift goes down as ever.
+        if s.max_pan() > 0.0 { s.pan_left += dx * by } else if t.aside { s.glide += dx * by }
+    }
     s.move_pages(4.0)
 }
 

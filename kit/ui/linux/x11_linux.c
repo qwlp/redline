@@ -1466,7 +1466,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 if (x11_button_code(bp->detail, &btn)) {
                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state) | (btn << UI_BUTTON_SHIFT),
                         bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
-                } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
+                } else if (type == XCB_BUTTON_PRESS && bp->detail >= 4 && bp->detail <= 7) {
                     // EV_SCROLL carries no point; emit EV_MOVE first with the same timestamp so
                     // the wheel hits the event's logical position with no tick in between.
                     uint32_t mods = x11_pointer_mods(s, bp->state);
@@ -1476,7 +1476,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                                                   .a = clamp_fp16(bp->event_x / es),
                                                   .b = clamp_fp16(bp->event_y / es), .t_ns = ts });
                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods,
-                                                  .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = ts });
+                                                  .a = bp->detail == 6 ? 36 * 16 : bp->detail == 7 ? -36 * 16 : 0,
+                                                  .b = bp->detail == 4 ? 36 * 16 : bp->detail == 5 ? -36 * 16 : 0, .t_ns = ts });
                 }
             }
         } else if (type == XCB_SELECTION_CLEAR) {

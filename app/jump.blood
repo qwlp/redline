@@ -210,7 +210,7 @@ pub fn jump_box(s: State, mut v: ui.View<Msg>) {
     v.text_field("text", "Go to a heading, words, a comment or a document", s.hunt, .{ style: own }, { move e => .Hunt { edit: move e } })
     v.end(move top)
     let line = v.style(ui.Style { bg: .Some(s.hair()) })
-    v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
+    v.rect("rule", ui.Box { h: .Fixed { pt: s.thin() }, style: line })
     let small = v.style(ui.Style { color: .Some(s.quiet()), font: ui.Font.sized(11.0, FIRM), pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 4.0 } })
     let typed = !s.hunt.value.trim().is_empty()
     v.text("what", if all.is_empty() { if typed { "Nothing here has these words" } else { "No headings yet. Type words to look for" } } else if !typed { "Headings" } else if all.len() == 1u64 { "1 place" } else { "${all.len()}${if s.jump.more { "+" } else { "" }} places" }, small)
@@ -240,7 +240,7 @@ pub fn jump_box(s: State, mut v: ui.View<Msg>) {
         v.describe(if on { 1u8 } else { 0u8 }, "${f.text}. $note")
     }
     v.end(move b)
-    v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.Slide { by: if dy > 0.0 { 2i64 } else { -2i64 } }), _ => .Pass } }
+    v.on_input() { move e => match e.kind { .Wheel { .. } => .Send(.Creep { t: spin_of(e), lines: 2.0 }), _ => .Pass } }
     v.end(move h)
     v.end(move g)
 }

@@ -5,7 +5,7 @@ pub enum Msg {
     /// Something round a spreadsheet's cells was pressed, and a press in the line above them.
     Book { what: str, n: u64 }
     Write { x: f32, drag: bool }
-    /// The strip of slides: 0 pressed, 1 dragged, 2 let go, 3 rolled, 4 the right button.
+    /// The strip of slides: 0 pressed, 1 dragged, 2 let go, 3 rolled, 4 the right button, 5 rolled with fingers.
     Reel { what: u32, y: f32 }
     /// The show's buttons, and the pointer on its slide in parts of its width and height.
     Stage { act: u32, n: u64 }
@@ -25,7 +25,7 @@ pub enum Msg {
     Grip { table: u32, page: u64, rows: bool, at: u64, x: f32, y: f32, more: bool }
     Tug { x: f32, y: f32, done: bool }
     Whole { table: u32, page: u64 }
-    Wheel { dy: f32, zoom: bool, aside: bool, low: bool, x: f32, y: f32 }
+    Wheel { t: Spin, low: bool }
     /// The zoom slider is dragged to a size, or let go.
     Zoom { to: f32, held: bool }
     /// Puts the caret at a heading.
@@ -49,6 +49,8 @@ pub enum Msg {
     Drop { what: str }
     Take { ix: u64 }
     Slide { by: i64 }
+    /// The wheel over a list whose lines are shown from one of them on.
+    Creep { t: Spin, lines: f32 }
     /// The font and size boxes: what is typed, a key, the line pointed at, and the time to show it.
     Face { edit: ui.FieldChange }
     Notch { what: u32 }
@@ -84,7 +86,7 @@ pub enum Msg {
     Close
     CloseReport
     /// The wheel over the document beside.
-    Roll { dy: f32, zoom: bool, aside: bool, x: f32, y: f32 }
+    Roll { t: Spin }
     /// Shows the next line of a replay.
     Replay
     /// Opens a pane at the side, or closes it when empty.
@@ -641,7 +643,7 @@ priv fn route(e: ui.InputEvent, pressed: bool, low: bool, shape: u32, want: u32)
         .Up { button: .Left } => .Send(.Up { copy: e.mods.ctrl || e.mods.cmd })
         .Cancel => .Send(.Up { copy: false })
         .Composing { text, .. } => .Send(.Compose { text: text.clone() })
-        .Wheel { dy, .. } => .Send(.Wheel { dy, zoom: e.mods.cmd || e.mods.ctrl, aside: e.mods.shift, low, x: e.x, y: e.y })
+        .Wheel { .. } => .Send(.Wheel { t: spin_of(e), low })
         .Key { key, .. } => .Send(.Key { key, mods: e.mods })
         // Alt with a letter comes as the letter it would type.
         .Text { text } if e.mods.opt => {

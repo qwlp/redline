@@ -13,6 +13,8 @@ pub fn State.ink(s: State) -> ui.Color { rgb(s.skin.ink) }
 pub fn State.quiet(s: State) -> ui.Color { rgb(s.skin.quiet) }
 /// Fine lines, and what is behind things pointed at, are see-through, as they lie on glass.
 pub fn State.hair(s: State) -> ui.Color { s.film(s.skin.ink, if s.plain() { 0.34 } else { 0.14 }) }
+/// How thick a fine line is: about a point, and always whole pixels, so that all of them look the same.
+pub fn State.thin(s: State) -> f32 { std.num.max(std.f32.round(s.fine), 1.0) / s.fine }
 pub fn State.accent(s: State) -> ui.Color { rgb(s.skin.accent) }
 /// Behind what is switched on, pointed at and pressed.
 pub fn State.tint(s: State) -> ui.Color { s.film(s.skin.accent, if s.dark { 0.14 } else { 0.1 }) }
@@ -183,7 +185,7 @@ pub fn State.dialog(s: State, mut v: ui.View<Msg>, key: str, title: str, move ou
                         body(mut v)
                     }
                     let line = v.style(ui.Style { bg: .Some(s.hair()) })
-                    v.rect("line", ui.Box { style: line, w: .Fill, h: .Fixed { pt: 1.0 } })
+                    v.rect("line", ui.Box { style: line, w: .Fill, h: .Fixed { pt: s.thin() } })
                     let band = v.style(ui.Style { bg: .Some(s.chrome()) })
                     v.row("foot", ui.Box { style: band, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(24.0, 16.0) }) { mut v => foot(mut v) }
                 }

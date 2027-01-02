@@ -119,7 +119,7 @@ pub fn reel(s: State, mut v: ui.View<Msg>, room: f32, tall: f32) {
         .Down { button: .Right, .. } => .Send(.Reel { what: 4u32, y: e.y })
         .Move => if held { .Send(.Reel { what: 1u32, y: e.y }) } else { .Pass }
         .Up { button: .Left } => .Send(.Reel { what: 2u32, y: e.y })
-        .Wheel { dy, .. } => .Send(.Reel { what: 3u32, y: dy })
+        .Wheel { dy, precise, .. } => if dy != 0.0 { .Send(.Reel { what: if precise { 5u32 } else { 3u32 }, y: dy }) } else { .Pass }
         _ => .Pass
     } }
 }
@@ -132,8 +132,8 @@ pub fn State.work_reel(mut s: State, what: u32, y: f32) {
         1u32 => s.reel.over = n
         2u32 => if s.reel.held is .Some(from) { s.reel.held = .None; if n != from { let r = s.e.run("slide.move", engine.Args.none().with("to", "${n + 1u64}")); s.status = match r { .Ok(m) => m, .Err(m) => m }; s.to_page(n) } }
         _ => {
-            let notch = (y / 36.0).round() == y / 36.0
-            s.reel.pull = if notch { 0.021 } else { 0.06 }
+            let notch = what == 3u32
+            s.reel.pull = if notch { 0.021 } else { CLOSELY }
             s.reel.glide += if notch { y * 2.6 } else { y }
             s.move_reel(4.0)
         }

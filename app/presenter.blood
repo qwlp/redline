@@ -167,7 +167,7 @@ priv fn input_of(move e: ui.InputEvent, left: f32, top: f32, pw: f32, ph: f32, b
         .Cancel if !busy => .Send(.Air { what: 2u32, x, y })
         .Move if !busy => .Send(.Air { what: 0u32, x, y })
         .Leave if !busy => .Send(.Air { what: 3u32, x, y })
-        .Wheel { dy, .. } => .Send(if busy { .Stage { act: 30u32, n: (dy * 2.0 + 100000.0).to_u64() } } else { .Air { what: 5u32, x, y: dy } })
+        .Wheel { dy, precise, momentum, .. } => if dy == 0.0 { .Pass } else if busy { .Send(.Stage { act: 30u32, n: (dy * 16.0 + 1000000.0).to_u64() }) } else if momentum { .Pass } else { .Send(.Air { what: if precise { 6u32 } else { 5u32 }, x, y: dy }) }
         .Key { key, .. } => .Send(.Key { key, mods: e.mods })
         .Text { text } => .Send(.Text { text: text.clone() })
         _ => .Pass
@@ -408,7 +408,7 @@ pub fn speaker_view(s: State, mut v: ui.View<Msg>, w: Showing) {
     v.on_input() { move e => match e.kind {
         .Key { key, .. } => .Send(.Key { key, mods: e.mods })
         .Text { text } => .Send(.Text { text: text.clone() })
-        .Wheel { dy, .. } => .Send(.Stage { act: 30u32, n: (dy * 2.0 + 100000.0).to_u64() })
+        .Wheel { dy, .. } => .Send(.Stage { act: 30u32, n: (dy * 16.0 + 1000000.0).to_u64() })
         _ => .Pass
     } }
 }

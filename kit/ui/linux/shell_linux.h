@@ -11,6 +11,9 @@
 #include "third_party/xdg-shell-client-protocol.h"
 #include "third_party/xdg-decoration-unstable-v1-client-protocol.h"
 #include "third_party/cursor-shape-v1-client-protocol.h"
+#include "third_party/fractional-scale-v1-client-protocol.h"
+#include "third_party/viewporter-client-protocol.h"
+#include "third_party/pointer-gestures-unstable-v1-client-protocol.h"
 #if UI_LINUX_HAS_TEXT_INPUT
 #include "third_party/text-input-unstable-v3-client-protocol.h"
 #endif
@@ -68,6 +71,8 @@
 #define MAX_OUTPUTS 8u
 #define TICK_NS     8333333uLL
 #define WL_FRAME_WAIT_NS 100000000uLL
+// The least time between two steps of pages that roll on. Mostly the screen sets the pace.
+#define ROLL_STEP_NS 3000000uLL
 
 #define EV_TICK   1u
 #define EV_RESIZE 2u
@@ -100,6 +105,28 @@ typedef struct LinuxPosts {
     uint32_t  quit_pending_mods;
     uint64_t  quit_pending_ns;
 } LinuxPosts;
+
+// Fingers on a touchpad: what they scroll, and how the pages roll on once they are lifted.
+#define TRAIL_MAX 16u
+typedef struct {
+    double   dx, dy;             // gathered until the frame ends, in points
+    uint32_t time;               // of the last of them, in the compositor's milliseconds
+    bool     moved, stopped;
+    bool     on;                 // fingers are scrolling
+    uint32_t began;
+    double   lean_x, lean_y;     // how much each way lately, to keep a scroll straight
+    double   left_x, left_y;     // less than a sixteenth of a point, for the next event
+    struct { double dx, dy; uint32_t time; } trail[TRAIL_MAX];
+    uint32_t trail_n;
+    bool     rolling;
+    double   vx, vy;             // points in a millisecond when they were lifted
+    uint64_t roll_ns, roll_last_ns;
+    int64_t  rolled_x, rolled_y; // sixteenths told so far
+    uint32_t roll_mods;
+    double   kept_vx, kept_vy;   // speed it still had when it was touched again
+    double   roam;               // how far the pointer went meanwhile
+    int64_t  pinched;            // sixteenths told of a pinch so far
+} TouchPad;
 
 typedef struct LinuxShell {
     UiSurfaceKind kind;
@@ -190,6 +217,17 @@ typedef struct LinuxShell {
     bool                  acked_full; // the last acked configure was fullscreen
     double                ptr_x, ptr_y;
     bool                  axis_fine;
+    bool                  axis_finger;
+    TouchPad              pad;
+    struct zwp_pointer_gestures_v1       *ges_mgr;
+    struct zwp_pointer_gesture_pinch_v1  *ges_pinch;
+    struct zwp_pointer_gesture_hold_v1   *ges_hold;
+    // With both, the window is drawn in exactly the screen's pixels at any scale, 1.25 or 1.5 too.
+    struct wp_fractional_scale_manager_v1 *frac_mgr;
+    struct wp_viewporter                  *view_mgr;
+    struct wp_fractional_scale_v1         *frac;
+    struct wp_viewport                    *viewport;
+    int32_t               view_w, view_h;
 
     // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
     struct xkb_context   *xkb_ctx;
@@ -326,6 +364,8 @@ UI_LINUX_INTERNAL void     teardown_wayland(LinuxShell *s);
 UI_LINUX_INTERNAL bool     open_wayland(LinuxShell *s);
 UI_LINUX_INTERNAL bool     wayland_wait(LinuxShell *s, uint64_t host, int timeout);
 UI_LINUX_INTERNAL void     wayland_dispatch_pending(LinuxShell *s);
+UI_LINUX_INTERNAL void     wayland_roll(LinuxShell *s, uint64_t now);
+UI_LINUX_INTERNAL void     wayland_stop_rolling(LinuxShell *s);
 UI_LINUX_INTERNAL void     wayland_request_frame(LinuxShell *s);
 UI_LINUX_INTERNAL void     wayland_drop_frame(LinuxShell *s);
 UI_LINUX_INTERNAL bool     wayland_frame_ready(LinuxShell *s);

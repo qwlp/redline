@@ -496,13 +496,13 @@ pub fn State.ink_beside(mut s: State) {
 }
 
 /// A turn of the wheel over the second pane, which does there what it does in the pane with the caret.
-pub fn State.roll_beside(mut s: State, dy: f32, zoom: bool, aside: bool, x: f32, y: f32) {
+pub fn State.roll_beside(mut s: State, w: Spin) {
     s.as_beside() { mut t =>
-        if t.cells.on { t.wheel_cells(dy, zoom, aside, x, y); return }
+        if t.cells.on { t.wheel_cells(w); return }
         let (was, from) = (t.zoom, t.scroll)
-        t.wheel(dy, zoom, aside, x, y)
+        t.wheel(w)
         // Text that follows the pane's width has no pages to hold on to.
-        if zoom && !(t.mode() is .Print) { t.scroll = from * t.zoom / was }
+        if w.zoom && !(t.mode() is .Print) { t.scroll = from * t.zoom / was }
     }
 }
 

@@ -78,7 +78,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
     let g = v.open_stack("foot", ui.Box { h: .Fixed { pt: FOOT } })
     let k = v.open_stack("glass", ui.Box { w: .Fill, h: .Fill })
     let b = v.open_stack("b", ui.Box { style: look, ..ui.Box.fill() })
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, room, 1.0), fill: s.hair() })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, room, s.thin()), fill: s.hair() })
     v.end(move b)
     v.end(move k)
     let above = v.style(ui.Style { overlay: true, blocks_input: false })

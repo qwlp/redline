@@ -451,8 +451,20 @@ static void compute_wayland_gpu_dims(
 
 static void wayland_gpu_dims(LinuxShell *s, float es, uint32_t *gw_out, uint32_t *gh_out, float *es_out) {
     int32_t want_bs = 1;
-    compute_wayland_gpu_dims(s->w_pt, s->h_pt, es, s->wl_comp_ver, s->scale, ui_gpu_max_dim(s->gpu), gw_out, gh_out, es_out, &want_bs);
-    ui_gpu_set_exact(s->gpu, s->win_w * (uint32_t)want_bs, s->win_h * (uint32_t)want_bs);
+    compute_wayland_gpu_dims(s->w_pt, s->h_pt, es, s->wl_comp_ver, s->viewport ? 1.0f : s->scale, ui_gpu_max_dim(s->gpu), gw_out, gh_out, es_out, &want_bs);
+    if (s->viewport) {
+        // The buffer has as many pixels as the window covers on the screen, and is said to be the window's size.
+        int32_t w = s->win_w ? (int32_t)s->win_w : (int32_t)lroundf((float)s->w_pt * ui_scale_of(s));
+        int32_t h = s->win_h ? (int32_t)s->win_h : (int32_t)lroundf((float)s->h_pt * ui_scale_of(s));
+        if (w < 1) w = 1;
+        if (h < 1) h = 1;
+        ui_gpu_set_exact(s->gpu, (uint32_t)lround((double)w * (double)s->scale), (uint32_t)lround((double)h * (double)s->scale));
+        if (w != s->view_w || h != s->view_h) {
+            wp_viewport_set_destination(s->viewport, w, h);
+            s->view_w = w;
+            s->view_h = h;
+        }
+    } else ui_gpu_set_exact(s->gpu, s->win_w * (uint32_t)want_bs, s->win_h * (uint32_t)want_bs);
     if (s->wl_surf && s->wl_comp_ver >= 3u && s->wl_buffer_scale != want_bs) {
         wl_surface_set_buffer_scale(s->wl_surf, want_bs);
         s->wl_buffer_scale = want_bs;
@@ -1261,6 +1273,10 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
             int t = ms_until(s->rep_next_ns, now);
             if (t < timeout) timeout = t;
         }
+        if (s->pad.rolling) {
+            int t = ms_until(s->pad.roll_last_ns + ROLL_STEP_NS, now);
+            if (t < timeout) timeout = t;
+        }
         if (s->dead) {
             // Its fd would report hangup at once on every read: sleep out the wait, never spin.
             (void)ui_linux_poll_fds(s, host, NULL, timeout);
@@ -1290,6 +1306,7 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
             s->rep_next_ns = now + 1000000000uLL / (uint64_t)s->rep_rate;
         }
     }
+    if (s->pad.rolling && inbox_empty) wayland_roll(s, now);
     if (drive_ticks && now >= s->next_tick_ns) {
         push(s, (HostEvent){ .kind = EV_TICK, .t_ns = now });
         s->next_tick_ns = now + TICK_NS;

@@ -236,7 +236,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
     // The pointer on a slide of the show is all over in a moment.
     if m is .Air { what, x, y } { let now = s.prefs.busy; if s.air(what, x, y, now) is .Some(to) { s.want = .Some(("sheet.openLink", to)) }; if s.show is .None { cmds.focus(pages_id()) }; return }
     // Whatever else is done may change what the slides look like.
-    if !(m is .Wheel { .. } | .Roll { .. } | .Reel { what: 1u32, .. } | .Reel { what: 3u32, .. } | .Over { .. } | .Near { .. } | .Hush { .. } | .Stage { .. }) { s.small.sums = Map.new(); s.small.through = .None }
+    if !(m is .Wheel { .. } | .Roll { .. } | .Reel { what: 1u32, .. } | .Reel { what: 3u32, .. } | .Reel { what: 5u32, .. } | .Over { .. } | .Near { .. } | .Hush { .. } | .Stage { .. }) { s.small.sums = Map.new(); s.small.through = .None }
     if s.bar.trying is .Some(_) && !only_looking(m) { s.end_trying() }
     let quiet = m_quiet(s)
     // Anything done elsewhere closes the menu.
@@ -349,7 +349,7 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             if how == "drop" { s.e.changed = false; s.leave(mut cmds) }
             if how == "stay" { s.shut = false; cmds.focus(pages_id()) }
         }
-        .Roll { dy, zoom, aside, x, y } => { s.roll_beside(dy, zoom, aside, x, y); if s.beside.sync && !zoom && !aside { s.wheel(dy, false, false, 0.0, 0.0) } }
+        .Roll { t } => { s.roll_beside(t); if s.beside.sync && !t.zoom && !t.aside { s.wheel(Spin { dx: 0.0, ..t }) } }
         .TabTo { no } => { s.pick_tab(no); cmds.focus(pages_id()) }
         .TabShut { no } => {
             // One with changes comes to the front, so that it is seen what is asked about.
@@ -487,10 +487,10 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
         }
         .Compose { text } => s.touch.composing = if s.mode() is .Read || s.e.locked("text.insert") is .Some(_) { "" } else { s.typed.push(text); move text }
         .Settle => { s.touch.told = (-1.0, -1.0, -1.0) }
-        .Wheel { dy, zoom, aside, low, x, y } => {
-            if s.panes.split && low != s.panes.low && !zoom { let was = std.mem.replace(mut s.scroll, s.panes.other); s.panes.other = std.num.clamp(s.scroll + dy * 2.0, 0.0, s.max_scroll()); s.scroll = was } else {
-                s.wheel(dy, zoom, aside, x, y)
-                if s.beside.sync && !zoom && !aside { s.roll_beside(dy, false, false, 0.0, 0.0) }
+        .Wheel { t, low } => {
+            if s.panes.split && low != s.panes.low && !t.zoom { let was = std.mem.replace(mut s.scroll, s.panes.other); s.panes.other = std.num.clamp(s.scroll + t.dy * (if t.fine { 1.0 } else { 2.0 }), 0.0, s.max_scroll()); s.scroll = was } else {
+                s.wheel(t)
+                if s.beside.sync && !t.zoom && !t.aside { s.roll_beside(Spin { dx: 0.0, ..t }) }
             }
         }
         .Zoom { to, held } => { s.sliding = held; if held { s.set_zoom(to) } }
@@ -538,6 +538,10 @@ priv fn handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) nee
             match s.key_box(2u32, mut cmds) { .Some(i) => take_line(mut s, i, host, mut cmds), .None => { s.bar.drop = ""; cmds.focus(pages_id()) } }
         }
         .Take { ix } => take_line(mut s, ix, host, mut cmds)
+        .Creep { t, lines } => {
+            let by = s.creep(t, lines)
+            if by != 0i64 { handle(mut s, .Slide { by }, mut cmds, host) }
+        }
         .Slide { by } => { let n = if s.hunting && s.jump.on { s.jump.all.len() } else if s.hunting { s.found().len() } else { s.lines().len() }; s.bar.first = std.num.clamp(s.bar.first.to_i64() + by, 0i64, std.num.max(n.to_i64() - (if s.hunting { MOST_FOUND.to_i64() } else { 5i64 }), 0i64)).to_u64() }
         .Past { what, at } => { s.past_done(what, at); cmds.focus(pages_id()) }
         .Snip { ix } => { let _ = s.put_snip(ix); cmds.focus(pages_id()) }

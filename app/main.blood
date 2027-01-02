@@ -1167,7 +1167,7 @@ test "zooming over the pane without the caret keeps the place under the pointer 
     let front = (s.zoom, s.scroll, s.pan)
     let at = Turn { to: 0.0, page: 0u64, fx: 0.0, fy: 0.0, off: 0.0, px: 0.0, py: 0.0 }
     s.as_beside() { mut t => at = t.place_at(300.0, 210.0) }
-    s.roll_beside(-72.0, true, false, 300.0, 210.0)
+    s.roll_beside(Spin { dy: -72.0, zoom: true, x: 300.0, y: 210.0 })
     assert s.others[0u64].zoom == 1.0 && s.turn is .None
     let was: f32 = 1.0
     for _ in 0..80u64 {
@@ -1183,6 +1183,36 @@ test "zooming over the pane without the caret keeps the place under the pointer 
     }
     assert std.f32.abs(was - std.f32.exp(0.3456)) < 0.001 && !s.move_beside(8.0)
     assert s.zoom == front.0 && s.scroll == front.1 && s.pan == front.2 && !s.moving()
+}
+
+test "fingers on a touchpad move the pages exactly as far as they go, both ways, and hold on to a place while they zoom" {
+    let book = font.Book.new()
+    book.faces.push(font.Face.fixed(1000u32, 500u32, 800i32, 200i32))
+    let s = new_state(engine.Editor.new(doc.Document.blank(), move book, layout.Faces.new()))
+    s.e.relayout()
+    s.fine = 1.875
+    s.view_w = 500.0
+    s.view_h = 400.0
+    for _ in 0..10u64 { s.wheel(Spin { dx: 3.3, dy: 7.7, fine: true }); s.move_on(8.0) }
+    for _ in 0..40u64 { s.move_on(8.0) }
+    assert !s.moving() && std.f32.abs(s.scroll - 77.0) < 0.05 && std.f32.abs(s.pan - 33.0) < 0.05
+    // A notch, sent by fingers that happen to go as far, is no notch.
+    s.wheel(Spin { dy: 36.0, fine: true })
+    for _ in 0..40u64 { s.move_on(8.0) }
+    assert std.f32.abs(s.scroll - 113.0) < 0.05
+    // 125 points are one e, whichever way they are cut up, and the place under the fingers stays.
+    let at = s.place_at(250.0, 200.0)
+    for _ in 0..20u64 { s.wheel(Spin { dy: -3.125, fine: true, zoom: true, x: 250.0, y: 200.0 }); s.move_on(5.0) }
+    assert s.sizing()
+    for _ in 0..40u64 { s.move_on(8.0) }
+    assert !s.moving() && std.f32.abs(s.zoom - std.f32.exp(0.5)) < 0.001
+    let p = s.sheet(at.page)
+    assert std.f32.abs(p.x + at.fx * s.k() - 250.0) < 0.6 && std.f32.abs(p.y + at.fy * s.k() - 200.0) < 0.6
+    // Lists of lines creep along instead of leaping at every event.
+    let n = 0i64
+    for _ in 0..31u64 { n += s.creep(Spin { dy: 4.0, fine: true }, 3.0) }
+    assert n == 4i64 || n == 3i64
+    assert s.creep(Spin { dy: 4.0, fine: true, zoom: true }, 3.0) == 0i64
 }
 
 test "the strip of slides rolls the way the wheel turns, glides to its end and stays within it" {

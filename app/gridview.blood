@@ -312,8 +312,8 @@ pub fn cells_view(s: State, mut v: ui.View<Msg>) {
     }
     let over = v.open_stack("over cells", ui.Box { w: .Fill, h: .Fill })
     // Lines where the cells that stay end.
-    if t.frozen.0 > 0u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(side, hy - 1.0, w, 1.0), fill: s.quiet().with_alpha(0.6) }) }
-    if t.frozen.1 > 0u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(hx - 1.0, HEADS, 1.0, h), fill: s.quiet().with_alpha(0.6) }) }
+    if t.frozen.0 > 0u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(side, hy - s.thin(), w, s.thin()), fill: s.quiet().with_alpha(0.6) }) }
+    if t.frozen.1 > 0u32 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(hx - s.thin(), HEADS, s.thin(), h), fill: s.quiet().with_alpha(0.6) }) }
     let blue = s.accent()
     let typing = s.cells.typing is .Some(_)
     let front = s.cells.e.front()
@@ -416,8 +416,8 @@ fn cells_heads(s: State, mut v: ui.View<Msg>, side: f32) {
         }
     }
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, side, HEADS), fill: back })
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(side - 1.0, 0.0, 1.0, h), fill: s.hair() })
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, HEADS - 1.0, w, 1.0), fill: s.hair() })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(side - s.thin(), 0.0, s.thin(), h), fill: s.hair() })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, HEADS - s.thin(), w, s.thin()), fill: s.hair() })
     for i in 0..8u32 { let u = i.to_f32(); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(side - 6.0 - u, HEADS - 13.0 + u, u + 1.0, 1.0), fill: s.quiet().with_alpha(0.55) }) }
     // The size a column or row would get.
     match s.cells.tow {
@@ -604,7 +604,7 @@ fn cells_list(s: State, mut v: ui.View<Msg>) {
         let all = true
         for i in m.items { if !i.1 { all = false } }
         rows.push((if all { "=check" } else { "" }, "All", 0u64, 14.0 + 2.0 * line, "every"))
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(12.0, 10.0 + 2.0 * line, w - 24.0, 1.0), fill: s.hair() })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(12.0, 10.0 + 2.0 * line, w - 24.0, s.thin()), fill: s.hair() })
     }
     for i in m.first..m.first + seen { rows.push((if m.items[i].1 { "=check" } else { "" }, if m.items[i].0.is_empty() { "(empty)" } else { m.items[i].0.clone() }, i, top + line * (i - m.first).to_f32(), "item")) }
     if m.items.is_empty() { words(mut v, "Nothing to choose from", 14.0, top, w - 20.0, line, 12.5, s.quiet(), THIN, .Left) }
@@ -657,7 +657,7 @@ pub fn type_bar(s: State, mut v: ui.View<Msg>) {
     let w = s.cells.w
     let mid = TYPE_BAR - 1.0
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, TYPE_BAR), fill: s.surface() })
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid, w, 1.0), fill: s.hair() })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid, w, s.thin()), fill: s.hair() })
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(104.0, 7.0, 1.0, TYPE_BAR - 14.0), fill: s.hair() })
     let a = s.cells.e.area()
     let name = if s.cells.tow is .Choose && (a.r1 > a.r0 || a.c1 > a.c0) { "${a.r1 - a.r0 + 1u32} × ${a.c1 - a.c0 + 1u32}" } else if s.cells.typing is .Some(t) { calc.address(t.row, t.col) } else { calc.address(s.cells.e.row, s.cells.e.col) }
@@ -714,7 +714,7 @@ pub fn sheet_bar(s: State, mut v: ui.View<Msg>) {
     let g = v.open_stack("sheet bar", ui.Box { h: .Fixed { pt: SHEET_BAR } })
     let w = s.cells.w
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, SHEET_BAR), fill: s.chrome() })
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, 1.0), fill: s.hair() })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, s.thin()), fill: s.hair() })
     let b: view calc.Book = s.cells.e.c.b
     let size = 12.5f32
     let need: f32 = 0.0

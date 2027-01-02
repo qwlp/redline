@@ -195,7 +195,7 @@ pub fn State.font_lately(mut s: State, name: str) {
 }
 
 /// What may go on while the selection only looks changed.
-pub fn only_looking(m: Msg) -> bool { m is .Aim { .. } | .Try { .. } | .Face { .. } | .Notch { .. } | .Slide { .. } | .Near { .. } | .Rest { .. } | .Over { .. } | .Hush { .. } | .Settle }
+pub fn only_looking(m: Msg) -> bool { m is .Aim { .. } | .Try { .. } | .Face { .. } | .Notch { .. } | .Slide { .. } | .Creep { .. } | .Near { .. } | .Rest { .. } | .Over { .. } | .Hush { .. } | .Settle }
 
 test "what is typed finds fonts by any of their words, and sizes in any way they are written" {
     assert fit_of("Times New Roman", "times new roman") == .Some(0u32)

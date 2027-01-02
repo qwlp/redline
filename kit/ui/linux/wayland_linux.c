@@ -652,6 +652,7 @@ static void kbd_key(void *d, struct wl_keyboard *k, uint32_t ser, uint32_t t, ui
     uint32_t kc = key + 8u;
     if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
         wl_clip_set_serial(s, ser);
+        wayland_stop_rolling(s);
         key_down(s, kc);
         if (s->xkb_map && s->rep_rate > 0 && xkb_keymap_key_repeats(s->xkb_map, kc)) {
             s->rep_active = true;
@@ -737,6 +738,8 @@ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
 // not while the button is down, when the move would drag what it holds there.
 static void pointer_left(LinuxShell *s) {
     bool dragging = s->ptr_buttons != 0u;
+    wayland_stop_rolling(s);
+    s->pad = (TouchPad){ 0 };
     s->ptr_inside = false;
     s->ptr_buttons = 0u;
     if (!dragging) push_point(s, EV_MOVE, xkb_mods(s->xkb_st), -1.0, -1.0);
@@ -750,9 +753,11 @@ static void ptr_leave(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
 static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
     (void)p; (void)t;
     LinuxShell *s = d;
-    double us = (double)ui_scale_of(s);
-    s->ptr_x = wl_fixed_to_double(x) / us;
-    s->ptr_y = wl_fixed_to_double(y) / us;
+    double us = (double)ui_scale_of(s), nx = wl_fixed_to_double(x) / us, ny = wl_fixed_to_double(y) / us;
+    // Pages that roll on go on over a nudge, but not once the pointer is off to something else.
+    if (s->pad.rolling && (s->pad.roam += hypot(nx - s->ptr_x, ny - s->ptr_y)) > 24.0) wayland_stop_rolling(s);
+    s->ptr_x = nx;
+    s->ptr_y = ny;
     push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
 }
 static inline bool wayland_button_code(uint32_t button, uint32_t *out) {
@@ -767,7 +772,7 @@ static inline bool wayland_button_code(uint32_t button, uint32_t *out) {
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, uint32_t button, uint32_t state) {
     (void)p; (void)t;
     LinuxShell *s = d;
-    if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) { wl_clip_set_serial(s, ser); wayland_stop_rolling(s); }
     uint32_t btn = 0u;
     if (wayland_button_code(button, &btn)) {
         bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
@@ -776,21 +781,216 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, 
         push_point(s, pressed ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st) | (btn << UI_BUTTON_SHIFT), s->ptr_x, s->ptr_y);
     }
 }
-// Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
-static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
-    (void)p; (void)t;
-    LinuxShell *s = d;
-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
-    double dy = -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4);
-    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = xkb_mods(s->xkb_st), .b = clamp_fp16(dy), .t_ns = mono_ns() });
+// Wayland scrolls down and right by positive points; the Mac's deltas run the other way, a wheel notch at 36.
+#define ROLL_TAU 325.0 /* milliseconds in which the speed of rolling pages falls to a third */
+
+static void push_scroll(LinuxShell *s, uint32_t mods, int64_t dx16, int64_t dy16, uint32_t phase, uint32_t momentum, bool fine) {
+    if (dx16 > INT32_MAX / 2) dx16 = INT32_MAX / 2;
+    if (dx16 < -(INT32_MAX / 2)) dx16 = -(INT32_MAX / 2);
+    if (dy16 > INT32_MAX / 2) dy16 = INT32_MAX / 2;
+    if (dy16 < -(INT32_MAX / 2)) dy16 = -(INT32_MAX / 2);
+    mods |= phase << UI_WHEEL_PHASE_SHIFT | momentum << UI_WHEEL_MOMENTUM_SHIFT | (fine ? UI_WHEEL_PRECISE : 0u);
+    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods, .a = (int32_t)-dx16, .b = (int32_t)-dy16, .t_ns = mono_ns() });
 }
-static void ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
+
+static void roll_speed(const TouchPad *p, uint64_t now, double *vx, double *vy) {
+    double fade = p->rolling ? exp(-(double)(now - p->roll_ns) / 1e6 / ROLL_TAU) : 0.0;
+    *vx = p->vx * fade;
+    *vy = p->vy * fade;
+}
+
+UI_LINUX_INTERNAL void wayland_stop_rolling(LinuxShell *s) {
+    TouchPad *p = &s->pad;
+    if (!p->rolling) return;
+    p->rolling = false;
+    push_scroll(s, p->roll_mods, 0, 0, UI_WHEEL_PHASE_NONE, UI_WHEEL_PHASE_ENDED, true);
+}
+
+// One step of rolling on, from the time since the fingers were lifted, so that uneven steps don't show.
+UI_LINUX_INTERNAL void wayland_roll(LinuxShell *s, uint64_t now) {
+    TouchPad *p = &s->pad;
+    if (!p->rolling || now < p->roll_last_ns + ROLL_STEP_NS) return;
+    // What is held down now would make something else of it, such as a zoom.
+    if (xkb_mods(s->xkb_st) != p->roll_mods) { wayland_stop_rolling(s); return; }
+    double gone = ROLL_TAU * (1.0 - exp(-(double)(now - p->roll_ns) / 1e6 / ROLL_TAU)), vx, vy;
+    roll_speed(p, now, &vx, &vy);
+    int64_t x = llround(p->vx * gone * 16.0), y = llround(p->vy * gone * 16.0);
+    p->roll_last_ns = now;
+    if (x != p->rolled_x || y != p->rolled_y)
+        push_scroll(s, p->roll_mods, x - p->rolled_x, y - p->rolled_y, UI_WHEEL_PHASE_NONE, UI_WHEEL_PHASE_CHANGED, true);
+    p->rolled_x = x;
+    p->rolled_y = y;
+    if (hypot(vx, vy) < 0.015) wayland_stop_rolling(s);
+}
+
+// Fingers are down again: whatever rolls stops under them. A quick flick that follows adds to its speed.
+static void pad_touched(LinuxShell *s) {
+    TouchPad *p = &s->pad;
+    if (!p->rolling) return;
+    uint64_t now = mono_ns();
+    roll_speed(p, now, &p->kept_vx, &p->kept_vy);
+    // Hardly begun: one way was told to have stopped before the other, and the fingers never left.
+    if (now - p->roll_ns < 40000000uLL) p->kept_vx = p->kept_vy = 0.0;
+    wayland_stop_rolling(s);
+}
+
+static void pad_lifted(LinuxShell *s, uint32_t time) {
+    TouchPad *p = &s->pad;
+    uint32_t mods = xkb_mods(s->xkb_st);
+    double kx = p->kept_vx, ky = p->kept_vy;
+    p->kept_vx = p->kept_vy = 0.0;
+    bool was = p->on;
+    p->on = false;
+    if (!was) return;
+    push_scroll(s, mods, 0, 0, UI_WHEEL_PHASE_ENDED, UI_WHEEL_PHASE_NONE, true);
+    // Fingers that rested before they were lifted leave the page where it is. Zooming never rolls on.
+    if (p->trail_n < 2u || (mods & (MOD_PRIMARY | MOD_SUPER))) return;
+    uint32_t last = p->trail[p->trail_n - 1u].time;
+    if ((int32_t)(time - last) > 45) return;
+    double x = 0.0, y = 0.0;
+    uint32_t i = p->trail_n - 1u;
+    while (i > 0u && last - p->trail[i - 1u].time <= 90u) { x += p->trail[i].dx; y += p->trail[i].dy; i--; }
+    double ms = (double)(last - p->trail[i].time);
+    if (ms < 4.0) return;
+    double vx = x / ms, vy = y / ms;
+    if (time - p->began < 300u) {
+        if (kx * vx > 0.0) vx += kx * 0.7;
+        if (ky * vy > 0.0) vy += ky * 0.7;
+    }
+    double v = hypot(vx, vy);
+    if (v < 0.12) return;
+    if (v > 12.0) { vx *= 12.0 / v; vy *= 12.0 / v; }
+    p->vx = vx;
+    p->vy = vy;
+    p->roll_ns = p->roll_last_ns = mono_ns();
+    p->rolled_x = p->rolled_y = 0;
+    p->roll_mods = mods;
+    p->roam = 0.0;
+    p->rolling = true;
+}
+
+static void axis_done(LinuxShell *s) {
+    TouchPad *p = &s->pad;
+    if (p->moved) {
+        double dx = p->dx, dy = p->dy;
+        uint32_t mods = xkb_mods(s->xkb_st);
+        if (!s->axis_fine) {
+            pad_touched(s);
+            p->kept_vx = p->kept_vy = 0.0;
+            push_scroll(s, mods, llround(dx * 16.0), llround(dy * 16.0), UI_WHEEL_PHASE_NONE, UI_WHEEL_PHASE_NONE, false);
+        } else {
+            pad_touched(s);
+            bool first = !p->on;
+            if (first) {
+                p->on = s->axis_finger;
+                p->began = p->time;
+                p->trail_n = 0u;
+                p->lean_x = p->lean_y = p->left_x = p->left_y = 0.0;
+            }
+            // Nobody's fingers go quite straight: a scroll that is mostly one way is that way only.
+            p->lean_x = p->lean_x * 0.86 + fabs(dx);
+            p->lean_y = p->lean_y * 0.86 + fabs(dy);
+            if (p->lean_y > p->lean_x * 2.0) dx = 0.0;
+            else if (p->lean_x > p->lean_y * 2.0) dy = 0.0;
+            if (p->trail_n == TRAIL_MAX) { memmove(p->trail, p->trail + 1, sizeof(p->trail[0]) * (TRAIL_MAX - 1u)); p->trail_n--; }
+            p->trail[p->trail_n].dx = dx;
+            p->trail[p->trail_n].dy = dy;
+            p->trail[p->trail_n++].time = p->time;
+            double x = dx * 16.0 + p->left_x, y = dy * 16.0 + p->left_y;
+            int64_t x16 = llround(x), y16 = llround(y);
+            p->left_x = x - (double)x16;
+            p->left_y = y - (double)y16;
+            uint32_t phase = !s->axis_finger ? UI_WHEEL_PHASE_NONE : first ? UI_WHEEL_PHASE_BEGAN : UI_WHEEL_PHASE_CHANGED;
+            if (x16 || y16 || first) push_scroll(s, mods, x16, y16, phase, UI_WHEEL_PHASE_NONE, true);
+        }
+    }
+    if (p->stopped) pad_lifted(s, p->time);
+    p->moved = p->stopped = false;
+    p->dx = p->dy = 0.0;
+}
+
+static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
+    LinuxShell *s = d;
+    // Some say with an empty move that fingers were lifted. The stop that follows tells it.
+    if (v == 0) return;
+    // Fingers move the page as far as they go, whatever size the interface has.
+    double by = wl_fixed_to_double(v) * (s->axis_fine ? 1.0 / (double)ui_scale_of(s) : 2.4);
+    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) s->pad.dy += by; else s->pad.dx += by;
+    s->pad.time = t;
+    s->pad.moved = true;
+    if (wl_pointer_get_version(p) < WL_POINTER_FRAME_SINCE_VERSION) axis_done(s);
+}
+static void ptr_frame(void *d, struct wl_pointer *p) { (void)p; axis_done(d); }
 static void ptr_source(void *d, struct wl_pointer *p, uint32_t source) {
     (void)p;
-    ((LinuxShell *)d)->axis_fine = source == WL_POINTER_AXIS_SOURCE_FINGER || source == WL_POINTER_AXIS_SOURCE_CONTINUOUS;
+    LinuxShell *s = d;
+    s->axis_finger = source == WL_POINTER_AXIS_SOURCE_FINGER;
+    s->axis_fine = s->axis_finger || source == WL_POINTER_AXIS_SOURCE_CONTINUOUS;
 }
-static void ptr_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis) { (void)d; (void)p; (void)t; (void)axis; }
+static void ptr_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis) {
+    (void)p; (void)axis;
+    LinuxShell *s = d;
+    s->pad.time = t;
+    s->pad.stopped = true;
+}
 static void ptr_discrete(void *d, struct wl_pointer *p, uint32_t axis, int32_t v) { (void)d; (void)p; (void)axis; (void)v; }
+
+// A pinch is told as a scroll with Ctrl held, as browsers do it: whatever zooms with the wheel zooms
+// with two fingers. A sixteenth point is 1/2000 of a size, as `State.wheel` and `wheel_cells` read it.
+#define PINCH_POINTS 125.0 /* 1 / 0.008 */
+static void pinch_begin(void *d, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t ser, uint32_t t, struct wl_surface *sf, uint32_t fingers) {
+    (void)g; (void)ser; (void)t; (void)sf; (void)fingers;
+    LinuxShell *s = d;
+    pad_touched(s);
+    s->pad.kept_vx = s->pad.kept_vy = 0.0;
+    s->pad.pinched = 0;
+    s->pad.left_x = s->pad.left_y = 0.0;
+}
+static void pinch_update(void *d, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t t, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t scale, wl_fixed_t turn) {
+    (void)g; (void)t; (void)turn;
+    LinuxShell *s = d;
+    TouchPad *p = &s->pad;
+    double sc = wl_fixed_to_double(scale);
+    if (sc > 0.01) {
+        int64_t at = llround(-log(sc) * PINCH_POINTS * 16.0), by = at - p->pinched;
+        p->pinched = at;
+        if (by) push_scroll(s, MOD_PRIMARY, 0, by, UI_WHEEL_PHASE_CHANGED, UI_WHEEL_PHASE_NONE, true);
+    }
+    // The page also goes along with both fingers.
+    double us = (double)ui_scale_of(s);
+    double x = -wl_fixed_to_double(dx) / us * 16.0 + p->left_x, y = -wl_fixed_to_double(dy) / us * 16.0 + p->left_y;
+    int64_t x16 = llround(x), y16 = llround(y);
+    p->left_x = x - (double)x16;
+    p->left_y = y - (double)y16;
+    if (x16 || y16) push_scroll(s, 0u, x16, y16, UI_WHEEL_PHASE_CHANGED, UI_WHEEL_PHASE_NONE, true);
+}
+static void pinch_end(void *d, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t ser, uint32_t t, int32_t cancelled) {
+    (void)g; (void)ser; (void)t; (void)cancelled;
+    push_scroll(d, MOD_PRIMARY, 0, 0, UI_WHEEL_PHASE_ENDED, UI_WHEEL_PHASE_NONE, true);
+}
+static const struct zwp_pointer_gesture_pinch_v1_listener pinch_l = { .begin = pinch_begin, .update = pinch_update, .end = pinch_end };
+static void hold_begin(void *d, struct zwp_pointer_gesture_hold_v1 *g, uint32_t ser, uint32_t t, struct wl_surface *sf, uint32_t fingers) {
+    (void)g; (void)ser; (void)t; (void)sf; (void)fingers;
+    pad_touched(d);
+}
+static void hold_end(void *d, struct zwp_pointer_gesture_hold_v1 *g, uint32_t ser, uint32_t t, int32_t cancelled) {
+    (void)g; (void)ser; (void)t;
+    // Lifted without a scroll: nothing is left to add to.
+    if (!cancelled) ((LinuxShell *)d)->pad.kept_vx = ((LinuxShell *)d)->pad.kept_vy = 0.0;
+}
+static const struct zwp_pointer_gesture_hold_v1_listener hold_l = { .begin = hold_begin, .end = hold_end };
+
+static void listen_gestures(LinuxShell *s) {
+    if (!s->ges_mgr || !s->wl_ptr) return;
+    if (!s->ges_pinch) {
+        s->ges_pinch = zwp_pointer_gestures_v1_get_pinch_gesture(s->ges_mgr, s->wl_ptr);
+        if (s->ges_pinch) zwp_pointer_gesture_pinch_v1_add_listener(s->ges_pinch, &pinch_l, s);
+    }
+    if (!s->ges_hold && zwp_pointer_gestures_v1_get_version(s->ges_mgr) >= ZWP_POINTER_GESTURES_V1_GET_HOLD_GESTURE_SINCE_VERSION) {
+        s->ges_hold = zwp_pointer_gestures_v1_get_hold_gesture(s->ges_mgr, s->wl_ptr);
+        if (s->ges_hold) zwp_pointer_gesture_hold_v1_add_listener(s->ges_hold, &hold_l, s);
+    }
+}
 static const struct wl_pointer_listener ptr_l = {
     .enter = ptr_enter, .leave = ptr_leave, .motion = ptr_motion, .button = ptr_button, .axis = ptr_axis,
     .frame = ptr_frame, .axis_source = ptr_source, .axis_stop = ptr_stop, .axis_discrete = ptr_discrete,
@@ -808,6 +1008,8 @@ static void release_wl_pointer(LinuxShell *s) {
     // An unplugged mouse sends no leave.
     if (s->ptr_inside) pointer_left(s);
     if (s->cur_dev) { wp_cursor_shape_device_v1_destroy(s->cur_dev); s->cur_dev = NULL; }
+    if (s->ges_pinch) { zwp_pointer_gesture_pinch_v1_destroy(s->ges_pinch); s->ges_pinch = NULL; }
+    if (s->ges_hold) { zwp_pointer_gesture_hold_v1_destroy(s->ges_hold); s->ges_hold = NULL; }
     if (!s->wl_ptr) return;
     if (s->wl_seat_ver >= 3u) wl_pointer_release(s->wl_ptr);
     else wl_pointer_destroy(s->wl_ptr);
@@ -828,6 +1030,7 @@ static void seat_caps(void *d, struct wl_seat *seat, uint32_t caps) {
         if (!s->wl_ptr) {
             s->wl_ptr = wl_seat_get_pointer(seat);
             if (s->wl_ptr) wl_pointer_add_listener(s->wl_ptr, &ptr_l, s);
+            listen_gestures(s);
         }
     } else if (s->wl_ptr) {
         release_wl_pointer(s);
@@ -859,7 +1062,8 @@ static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w, in
 }
 // As sharp as the sharpest output the window is on; on none, it keeps the scale it has.
 static void follow_output_scale(LinuxShell *s) {
-    if (s->wl_comp_ver < 3u) return;
+    // The compositor names the exact scale itself.
+    if (s->viewport || s->wl_comp_ver < 3u) return;
     int32_t sc = 0;
     for (uint32_t i = 0; i < s->out_n; i++) if (s->out_shows[i] && s->out_scale[i] > sc) sc = s->out_scale[i];
     if (sc > 4) sc = 4;
@@ -869,6 +1073,19 @@ static void follow_output_scale(LinuxShell *s) {
     resize_gpu_for_shell(s);
     ui_linux_request_repaint(s);
 }
+static void frac_scale(void *d, struct wp_fractional_scale_v1 *f, uint32_t in_120) {
+    (void)f;
+    LinuxShell *s = d;
+    float sc = (float)in_120 / 120.0f;
+    if (sc < 1.0f) sc = 1.0f;
+    if (sc > 6.0f) sc = 6.0f;
+    if (sc == s->scale) return;
+    s->scale = sc;
+    if (!s->gpu) return;
+    resize_gpu_for_shell(s);
+    ui_linux_request_repaint(s);
+}
+static const struct wp_fractional_scale_v1_listener frac_l = { .preferred_scale = frac_scale };
 static void out_done(void *d, struct wl_output *o) { (void)o; follow_output_scale(d); }
 static void out_scale(void *d, struct wl_output *o, int32_t factor) {
     LinuxShell *s = d;
@@ -1110,6 +1327,13 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
         s->deco_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0 && !s->cur_mgr) {
         s->cur_mgr = wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1);
+    } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0 && !s->frac_mgr) {
+        s->frac_mgr = wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1);
+    } else if (strcmp(iface, wp_viewporter_interface.name) == 0 && !s->view_mgr) {
+        s->view_mgr = wl_registry_bind(reg, name, &wp_viewporter_interface, 1);
+    } else if (strcmp(iface, zwp_pointer_gestures_v1_interface.name) == 0 && !s->ges_mgr) {
+        s->ges_mgr = wl_registry_bind(reg, name, &zwp_pointer_gestures_v1_interface, ver < 3u ? ver : 3u);
+        listen_gestures(s);
     } else if (has_backdrop && !s->is_panel && !state->shm && strcmp(iface, wl_shm_interface.name) == 0) {
         state->shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
 #if UI_LINUX_HAS_TEXT_INPUT
@@ -1245,10 +1469,20 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
     if (reg && reg->shm) { wl_shm_destroy(reg->shm); reg->shm = NULL; }
     destroy_toplevel(s);
     wayland_drop_frame(s);
+    if (s->frac) { wp_fractional_scale_v1_destroy(s->frac); s->frac = NULL; }
+    if (s->viewport) { wp_viewport_destroy(s->viewport); s->viewport = NULL; }
+    if (s->frac_mgr) { wp_fractional_scale_manager_v1_destroy(s->frac_mgr); s->frac_mgr = NULL; }
+    if (s->view_mgr) { wp_viewporter_destroy(s->view_mgr); s->view_mgr = NULL; }
+    s->view_w = s->view_h = 0;
     if (s->wl_surf) { wl_surface_destroy(s->wl_surf); s->wl_surf = NULL; }
     release_wl_keyboard(s);
     release_wl_pointer(s);
     if (s->cur_mgr) { wp_cursor_shape_manager_v1_destroy(s->cur_mgr); s->cur_mgr = NULL; }
+    if (s->ges_mgr) {
+        if (zwp_pointer_gestures_v1_get_version(s->ges_mgr) >= ZWP_POINTER_GESTURES_V1_RELEASE_SINCE_VERSION) zwp_pointer_gestures_v1_release(s->ges_mgr);
+        else zwp_pointer_gestures_v1_destroy(s->ges_mgr);
+        s->ges_mgr = NULL;
+    }
     s->cur_kind = UI_CURSOR_DEFAULT;
     s->ptr_serial = 0u;
     if (s->wl_seat) {
@@ -1360,7 +1594,13 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
     s->wl_surf = wl_compositor_create_surface(s->wl_comp);
     if (!s->wl_surf) goto fail;
     wl_surface_add_listener(s->wl_surf, &wl_surf_l, s);
-    if (s->wl_comp_ver >= 3u) {
+    if (s->frac_mgr && s->view_mgr) {
+        s->frac = wp_fractional_scale_manager_v1_get_fractional_scale(s->frac_mgr, s->wl_surf);
+        s->viewport = s->frac ? wp_viewporter_get_viewport(s->view_mgr, s->wl_surf) : NULL;
+        if (s->viewport) wp_fractional_scale_v1_add_listener(s->frac, &frac_l, s);
+        else if (s->frac) { wp_fractional_scale_v1_destroy(s->frac); s->frac = NULL; }
+    }
+    if (!s->viewport && s->wl_comp_ver >= 3u) {
         wl_surface_set_buffer_scale(s->wl_surf, sc);
         s->wl_buffer_scale = sc;
     }
@@ -1415,6 +1655,8 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
         ui_linux_wayland_gpu_dims(s, es2, &gw2, &gh2, &es2);
         if (gw2 != gw || gh2 != gh || es2 != es) ui_gpu_resize(s->gpu, gw2, gh2, es2);
     }
+    // Only now is it known to the card how many pixels the window covers.
+    if (s->viewport) resize_gpu_for_shell(s);
     return true;
 fail:
     teardown_wayland(s);
@@ -1599,7 +1841,7 @@ UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMe
         w_px = h_px;
         h_px = tmp;
     }
-    float sc = s->out_scale[idx] > 0 ? (float)s->out_scale[idx] : 1.0f;
+    float sc = s->viewport ? s->scale : s->out_scale[idx] > 0 ? (float)s->out_scale[idx] : 1.0f;
     float w_pt = (float)w_px / sc;
     float h_pt = (float)h_px / sc;
     memset(out, 0, sizeof(*out));

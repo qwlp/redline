@@ -178,7 +178,7 @@ pub fn State.next_then(mut s: State) {
 
 /// The mouse while an old workbook is in front: cells can be chosen, and nothing else done to them.
 pub fn State.then_first(mut s: State, m: Msg) -> bool {
-    if !s.cells.on { return match m { .Reel { what, y } => { if what == 0u32 || what == 3u32 { s.work_reel(what, y); s.reel.held = .None }; true }, _ => false } }
+    if !s.cells.on { return match m { .Reel { what, y } => { if what == 0u32 || what == 3u32 || what == 5u32 { s.work_reel(what, y); s.reel.held = .None }; true }, _ => false } }
     match m {
         .Down { x, y, shift, follow, .. } => {
             s.pressed = true

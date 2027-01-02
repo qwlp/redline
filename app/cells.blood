@@ -964,9 +964,9 @@ pub fn State.cells_first(mut s: State, m: Msg, host: u64, mut cmds: ui.Cmds<Msg>
             cmds.after(std.time.millis(16i64), .Pull)
         }
         .Up { copy } => { s.pressed = false; s.touch.pulling = false; s.cells_up(copy) }
-        .Wheel { dy, zoom, aside, x, y, .. } => {
-            if s.cells.menu is .Some(_) { let _ = s.book_press("roll", if dy > 0.0 { 102u64 } else { 98u64 }); return true }
-            s.wheel_cells(dy, zoom, aside, x, y)
+        .Wheel { t, .. } => {
+            if s.cells.menu is .Some(_) { let by = s.creep(t, 2.0); if by != 0i64 { let _ = s.book_press("roll", (std.num.clamp(by, -100i64, 100i64) + 100i64).to_u64()) }; return true }
+            s.wheel_cells(t)
         }
         .Rail { which, what, at } => s.slide(which, what, at)
         .Menu { x, y } => { if !s.end_typing(false) { return true }; s.pressed = false; s.cells.menu = .None; s.cells_menu(x, y); cmds.focus(pages_id()) }
@@ -1140,17 +1140,19 @@ fn State.about_book(s: State) -> str {
 }
 
 /// A turn of the wheel over the cells.
-pub fn State.wheel_cells(mut s: State, dy: f32, zoom: bool, aside: bool, x: f32, y: f32) {
-    if zoom {
+pub fn State.wheel_cells(mut s: State, t: Spin) {
+    if t.zoom {
         // The place under the pointer stays there.
-        let (c, r) = ((x - s.side_w()) / s.k(), (y - HEADS) / s.k())
+        let (c, r) = ((t.x - s.side_w()) / s.k(), (t.y - HEADS) / s.k())
         s.turn = .None
-        s.zoom = std.num.clamp(s.zoom * std.f32.exp(0.0 - dy * (if (dy / 36.0).round() == dy / 36.0 { 0.0048 } else { 0.008 })), SMALLEST, LARGEST)
-        s.cells.x = std.num.max(s.cells.x + c - (x - s.side_w()) / s.k(), 0.0)
-        s.cells.y = std.num.max(s.cells.y + r - (y - HEADS) / s.k(), 0.0)
+        s.zoom = std.num.clamp(s.zoom * t.grows(), SMALLEST, LARGEST)
+        s.cells.x = std.num.max(s.cells.x + c - (t.x - s.side_w()) / s.k(), 0.0)
+        s.cells.y = std.num.max(s.cells.y + r - (t.y - HEADS) / s.k(), 0.0)
         return
     }
     let (mx, my) = s.most_cells()
-    let by = dy * (if (dy / 36.0).round() == dy / 36.0 { 1.7 } else { 1.0 }) / s.k()
-    if aside { s.cells.x = std.num.clamp(s.cells.x + by, 0.0, mx) } else { s.cells.y = std.num.clamp(s.cells.y + by, 0.0, my) }
+    let (dx, dy) = t.way()
+    let by = (if t.fine { 1.0 } else { 1.7 }) / s.k()
+    if dx != 0.0 { s.cells.x = std.num.clamp(s.cells.x + dx * by, 0.0, mx) }
+    if dy != 0.0 { s.cells.y = std.num.clamp(s.cells.y + dy * by, 0.0, my) }
 }

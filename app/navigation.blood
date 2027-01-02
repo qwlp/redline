@@ -169,7 +169,7 @@ pub fn nav_pane(s: State, mut v: ui.View<Msg>, clear: ui.Insets) {
     }
     v.end(move pane)
     let rule = v.style(ui.Style { bg: .Some(s.hair()) })
-    v.rect("divider", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: rule })
+    v.rect("divider", ui.Box { w: .Fixed { pt: s.thin() }, h: .Fill, style: rule })
     v.end(move room)
     v.end(move reveal)
 }
