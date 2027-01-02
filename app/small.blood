@@ -73,9 +73,14 @@ pub fn small_loop(jobs: std.sync.Channel<SmallJob>, replies: std.sync.Channel<Sm
 priv fn State.small_name(s: State, page: u64) -> u64 { s.no.to_u64() * 1000000u64 + page }
 
 /// The small picture of a page: as it is, or as it was while a newer one is being made.
-pub fn State.small_shot(s: State, page: u64) -> Option<ui.ImageId> {
-    if s.small.sums.lookup(page) is .Some(sum) { for x in s.small.shots { if x.sum == sum { return .Some(x.id) } } }
-    let old = s.small.lasts.lookup(s.small_name(page)) ?? return .None
+pub fn State.small_shot(s: State, page: u64) -> Option<ui.ImageId> { s.shot_of(s.small.sums, s.no, page) }
+
+/// The same for the second pane.
+pub fn State.beside_shot(s: State, page: u64) -> Option<ui.ImageId> { s.shot_of(s.beside.sums, s.beside.no, page) }
+
+priv fn State.shot_of(s: State, sums: Map<u64, u64>, no: u32, page: u64) -> Option<ui.ImageId> {
+    if sums.lookup(page) is .Some(sum) { for x in s.small.shots { if x.sum == sum { return .Some(x.id) } } }
+    let old = s.small.lasts.lookup(no.to_u64() * 1000000u64 + page) ?? return .None
     for x in s.small.shots { if x.sum == old { return .Some(x.id) } }
     .None
 }
@@ -83,8 +88,6 @@ pub fn State.small_shot(s: State, page: u64) -> Option<ui.ImageId> {
 /// Whether a slide of the big view shows so small that its kept picture is as good as drawing it. While
 /// the size changes larger ones do, too.
 pub fn State.tiny(s: State, n: u64) -> bool {
-    // The second pane has no kept pictures to show instead.
-    if s.beside.working { return false }
     if s.kind() != 2u32 || !s.window || s.show is .Some(_) || (s.e.active != 0u32 && n == s.e.slide_here()) { return false }
     let most = s.small_size().0 * (if s.fine < 1.6 { 1.6 } else { 1.15 })
     let w = s.sheet(n).w
@@ -138,10 +141,13 @@ pub fn State.next_small(mut s: State, now: u64) -> Option<SmallJob> needs { std.
     let grid = s.show is .Some(_) && s.stage.grid
     if s.kind() != 2u32 || (s.show is .Some(_) && !grid) || s.unfolding() || s.turn is .Some(_) { return .None }
     let (c, d) = s.tiny_range()
+    // The strip shows the document in front, not the second pane's.
+    let strip = !s.beside.working
+    if !strip && c == d { return .None }
     if !grid && c == d && ((s.nav_width() == 0.0 && now < s.prefs.busy + RESTS) || s.panes.section is .Results) { return .None }
     let of = "${s.no} ${s.fine} ${s.night} ${s.panes.tone} ${s.page_count()} ${s.e.edits()} $grid"
     if s.small.of != of { s.small.of = move of; s.small.sums = Map.new() }
-    let (a, b) = if grid { s.grid_range() } else { s.reel_range() }
+    let (a, b) = if grid { s.grid_range() } else if strip { s.reel_range() } else { (c, c) }
     let pages: Vec<u64> = []
     for i in a..b { pages.push(i) }
     for i in c..d { if i < a || i >= b { pages.push(i) } }
@@ -154,7 +160,7 @@ pub fn State.next_small(mut s: State, now: u64) -> Option<SmallJob> needs { std.
         if s.small.lasts.lookup(s.small_name(i)) is .Some(q) { seen.insert(q, true) }
     }
     for x in mut s.small.shots { if seen.lookup(x.sum) is .Some(_) { x.seen = s.small.turn } }
-    if !s.moving() && s.nav_width() > 0.0 { for k in 0..(b - a) * 3u64 { if b + k < s.page_count() { pages.push(b + k) }; if a >= k + 1u64 { pages.push(a - k - 1u64) } } }
+    if strip && !s.moving() && s.nav_width() > 0.0 { for k in 0..(b - a) * 3u64 { if b + k < s.page_count() { pages.push(b + k) }; if a >= k + 1u64 { pages.push(a - k - 1u64) } } }
     let calm = !s.pressed && now > s.prefs.busy + RESTS
     for n in pages {
         if s.small.sums.lookup(n) is .Some(sum) { if s.has_shot(sum) { continue } }

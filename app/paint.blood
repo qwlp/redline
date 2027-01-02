@@ -136,6 +136,7 @@ pub fn paint_other(s: State, mut v: ui.View<Msg>) {
 pub fn paint_beside(s: State, mut v: ui.View<Msg>) {
     let ink: view paper.Ink = s.beside.ink
     show_ops(s, mut v, ink, ink.sheet, true)
+    for p in s.beside.tiny { if s.beside_shot(p.0) is .Some(id) { show_image(s, mut v, 90000000u64 + p.0, p.1, p.2, p.3, p.4, id) } }
     for i in 0..ink.behind.len() { show_layer(s, mut v, ink, ink.behind[i], i + 1u64, true) }
     show_layer(s, mut v, ink, ink.body, 0u64, true)
     for i in 0..ink.front.len() { show_layer(s, mut v, ink, ink.front[i], 1000u64 + i, true) }

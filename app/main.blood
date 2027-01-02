@@ -412,7 +412,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
         // The screen itself holds each frame back until its turn.
         let wait = if s.moving() { 0u64 } else if s.skin_u < 1.0 { 1u64 } else if now < s.prefs.busy + 160000000u64 { 170u64 } else if rest { 30u64 } else if s.prefs.get("theme") == "desktop" { 1600u64 } else if waits_too { 700u64 } else if s.e.changed { 5000u64 } else { 60000u64 }
         r.set_idle_wait_ms(std.num.min(if s.opening.is_empty() { wait } else { std.num.min(wait, 15u64) }, quill.1))
-        if s.refont { s.refont = false; s.small.through = .None; s.small.sums = Map.new(); s.small.letters = Map.new(); fonts = 1u64; s.typed.push(if s.cells.on { book_text(s.cells.e.c.b) } else { all_text(s.e.d) }); s.settle_cells(); s.e.relayout() }
+        if s.refont { s.refont = false; s.small.through = .None; s.small.sums = Map.new(); s.beside.sums = Map.new(); s.beside.through = .None; s.small.letters = Map.new(); fonts = 1u64; s.typed.push(if s.cells.on { book_text(s.cells.e.c.b) } else { all_text(s.e.d) }); s.settle_cells(); s.e.relayout() }
         if s.e.d.fonts.len() > fonts {
             for x in add_fonts(mut s.e.book, mut s.e.faces, mut known, s.e.d, fonts) { r.font((SLOT_BASE + x.0).to_u8(), x.1) }
             fonts = s.e.d.fonts.len()
@@ -451,17 +451,20 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             if reply.target is .Drawing { .. } && (s.plates_hold + more > PLATE_BYTES || (s.plates.len() >= PLATE_LIMIT && !s.sizing() && !s.sizing_in(true))) { trim_plates(mut s, mut r) }
             if reply.no == s.no { upload(mut s, mut r, reply) }
             else if s.beside.on && reply.no == s.beside.no {
+                // A shape is looked for when the pane is painted; only a photo changes what is on its pages.
+                if reply.target is .Photo { .. } { redraw = true }
                 s.as_beside() { mut t => upload(mut t, mut r, reply) }
-                redraw = true
+                beside_waiting = true
             }
         }
         if !pending {
             pending = request_visible(mut s, mut r, jobs)
             if !pending && beside_waiting {
                 beside_waiting = false
+                let read = s.files.len()
                 s.as_beside() { mut t => pending = request_visible(mut t, mut r, jobs) }
                 beside_waiting = pending
-                redraw = true
+                if s.files.len() != read { redraw = true }
             }
             if !pending && rest && now - std.num.min(s.stirred, now) > 80000000u64 {
                 if move s.ahead() is .Some(job) { pending = jobs.send(move job) is .Ok(()) }
@@ -485,6 +488,9 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
             r.invalidate(Win.Pages)
         }
         if !painting { if move s.next_small(now) is .Some(job) { painting = slides.send(move job) is .Ok(()) } }
+        if !painting && !s.beside.tiny.is_empty() {
+            s.as_beside() { mut t => if move t.next_small(now) is .Some(job) { painting = slides.send(move job) is .Ok(()) } }
+        }
         if !s.reveals.is_empty() {
             while !s.reveals.is_empty() && now >= s.reveals[0u64].1 + REVEAL_NS { let _ = s.reveals.remove(0u64) catch { _ => break } }
             r.invalidate(Win.Pages)

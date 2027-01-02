@@ -236,7 +236,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, host: u64) needs { 
     // The pointer on a slide of the show is all over in a moment.
     if m is .Air { what, x, y } { let now = s.prefs.busy; if s.air(what, x, y, now) is .Some(to) { s.want = .Some(("sheet.openLink", to)) }; if s.show is .None { cmds.focus(pages_id()) }; return }
     // Whatever else is done may change what the slides look like.
-    if !(m is .Wheel { .. } | .Reel { what: 1u32, .. } | .Reel { what: 3u32, .. } | .Over { .. } | .Near { .. } | .Hush { .. } | .Stage { .. }) { s.small.sums = Map.new(); s.small.through = .None }
+    if !(m is .Wheel { .. } | .Roll { .. } | .Reel { what: 1u32, .. } | .Reel { what: 3u32, .. } | .Over { .. } | .Near { .. } | .Hush { .. } | .Stage { .. }) { s.small.sums = Map.new(); s.small.through = .None }
     if s.bar.trying is .Some(_) && !only_looking(m) { s.end_trying() }
     let quiet = m_quiet(s)
     // Anything done elsewhere closes the menu.

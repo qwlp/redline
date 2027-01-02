@@ -39,13 +39,18 @@ pub struct Beside {
     pub turn: Option<Turn> = Option.None
     /// Its document is in front for a moment, to be worked on.
     pub working: bool = false
+    /// Its slides so small that a kept picture of each is shown, where they are, and what `Small` knows of them.
+    pub tiny: Vec<(u64, f32, f32, f32, f32)>
+    pub sums: Map<u64, u64>
+    pub of: str = ""
+    pub through: Option<u32> = Option.None, pub stretched: bool = false
     pub ink: paper.Ink
     pub drawn: ((u32, u64), (f32, f32, f32, bool), (f32, f32, f32))
 }
 
 pub const SEAM: f32 = 7.0
 
-pub fn Beside.new() -> Beside { Beside { back: [], sizes: (1.0, 1.0), ink: paper.Ink.new(), drawn: ((0u32, 0u64), (0.0, 0.0, 0.0, false), (0.0, 0.0, 0.0)) } }
+pub fn Beside.new() -> Beside { Beside { tiny: [], sums: Map.new(), back: [], sizes: (1.0, 1.0), ink: paper.Ink.new(), drawn: ((0u32, 0u64), (0.0, 0.0, 0.0, false), (0.0, 0.0, 0.0)) } }
 
 /// A tab being dragged. `to` is where it would go: 0 along the row, 1 the left pane, 2 the right
 /// one, 3 a window of its own.
@@ -267,6 +272,9 @@ pub fn State.put_beside(mut s: State, no: u32, left: bool) {
     if s.others.is_empty() { s.status = "Open a second document to show two side by side"; return }
     if s.beside.ghost { s.settle_open() }
     s.hold_beside()
+    s.beside.sums = Map.new()
+    s.beside.of = ""
+    s.beside.through = .None
     let fresh = !s.shows_beside()
     if no == s.no {
         if fresh { s.beside.no = s.neighbor(false) }
@@ -409,6 +417,7 @@ pub fn State.go_beside(mut s: State) {
     s.beside.turn = .None
     s.beside.pan_left = 0.0
     s.take_up(i)
+    s.trade_sums()
     s.beside.no = old
     s.beside.left = !s.beside.left
     s.beside.glide = 0.0
@@ -428,6 +437,13 @@ priv fn State.beside_look(s: State, i: u64) -> ((u32, u64), (f32, f32, f32, bool
 
 pub fn State.beside_due(s: State) -> bool { if s.beside_ix() is .Some(i) { !s.panes.focus && s.beside_look(i) != s.beside.drawn } else { false } }
 
+priv fn State.trade_sums(mut s: State) {
+    std.mem.swap(mut s.small.sums, mut s.beside.sums)
+    std.mem.swap(mut s.small.of, mut s.beside.of)
+    std.mem.swap(mut s.small.through, mut s.beside.through)
+    std.mem.swap(mut s.small.stretched, mut s.beside.stretched)
+}
+
 /// Has `work` done with the document of the second pane as if it were being edited.
 pub fn State.as_beside(mut s: State, work: |mut State| -> ()) {
     let Some(i) = s.beside_ix() else { return }
@@ -435,6 +451,7 @@ pub fn State.as_beside(mut s: State, work: |mut State| -> ()) {
     let motion = (s.glide, s.speed, s.pull, s.pan_left, s.pan_speed)
     s.beside.working = true
     s.trade(i)
+    s.trade_sums()
     s.glide = s.beside.glide; s.speed = s.beside.speed; s.pull = s.beside.pull; s.pan_left = s.beside.pan_left; s.pan_speed = s.beside.pan_speed
     s.view_w = s.beside.w
     s.view_h = s.beside.h
@@ -449,6 +466,7 @@ pub fn State.as_beside(mut s: State, work: |mut State| -> ()) {
     s.scroll = std.num.clamp(s.scroll, 0.0, s.max_scroll())
     work(mut s)
     s.trade(i)
+    s.trade_sums()
     s.beside.glide = s.glide; s.beside.speed = s.speed; s.beside.pull = s.pull; s.beside.pan_left = s.pan_left; s.beside.pan_speed = s.pan_speed
     s.beside.turn = s.turn
     s.beside.working = false
@@ -464,7 +482,14 @@ pub fn State.as_beside(mut s: State, work: |mut State| -> ()) {
 pub fn State.ink_beside(mut s: State) {
     let got: Option<paper.Ink> = .None
     let most: f32 = 0.0
-    s.as_beside() { mut t => { got = .Some(view_ink(t)); most = t.max_scroll() } }
+    let tiny: Vec<(u64, f32, f32, f32, f32)> = []
+    s.as_beside() { mut t =>
+        got = .Some(view_ink(t))
+        most = t.max_scroll()
+        let (a, b) = t.tiny_range()
+        for n in a..b { let p = t.sheet(n); tiny.push((n, p.x, p.y, p.w, p.h)) }
+    }
+    s.beside.tiny = move tiny
     s.beside.most = most
     if move got is .Some(k) { s.beside.ink = move k }
     if s.beside_ix() is .Some(i) { s.beside.drawn = s.beside_look(i) }
