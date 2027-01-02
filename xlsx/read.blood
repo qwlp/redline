@@ -145,9 +145,19 @@ fn Opening.close(o: Opening, move data: Vec<u8>, raws: Vec<str>, move leaves: Ve
     .Ok(Opened { b: move b, due: move due })
 }
 
+/// How many `<c` tags there are.
+fn cells_in(raw: str) -> u64 {
+    let b: [u8] = raw
+    let n: u64 = 0u64
+    for i in 2u64..std.num.max(b.len(), 2u64) { if b[i - 1u64] == 99u8 && b[i - 2u64] == 60u8 && (b[i] == 32u8 || b[i] == 62u8 || b[i] == 47u8) { n += 1u64 } }
+    n
+}
+
 fn read_sheet(z: zip.Archive, raw: str, n: u32, strings: Vec<str>, styles: Styles, days: f64, mut s: calc.Sheet, mut tables: Vec<calc.Table>, mut due: Vec<(u32, u64)>) {
     let rels = relations(z, s.part)
     let shared: Map<str, (u32, u32, str)> = Map.new()
+    // Room for all the cells at once: growing to it would take it several times over.
+    s.cells.reserve(cells_in(raw))
     let c = docx.Cursor.open(std.bytes.of_str(raw))
     let inside = false
     let row: u32 = 0u32

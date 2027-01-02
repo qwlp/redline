@@ -58,6 +58,7 @@ pub fn Calc.new_wide(move b: Book, due: Vec<(u32, u64)>, now: f64) -> Calc needs
     let names = c.b.sheet_names()
     let found = c.formulas()
     let read = std.tasks.par_map_dynamic(found.view_of(), 512u64) { f => c.b.learnt(f, names) }
+    c.code.reserve(read.len())
     for x in move read { c.note(move x) }
     c.start(due)
     c
@@ -146,7 +147,7 @@ fn Book.reads(b: Book, e: Expr, k: u64, mut out: Vec<Area>, mut restless: bool, 
     match e {
         .Ref(a) => out.push(a)
         .Name(n) => if deep < 20u64 { for m in b.names { if m.name.lower() == n { b.reads(m.expr, k, mut out, mut restless, deep + 1u64) } }; for t in b.tables { if t.name.lower() == n { out.push(t.area) } } }
-        .Table { name, .. } => { let (s, r, c) = split_key(k); for t in b.tables { if t.name.lower() == name || (name.is_empty() && t.area.sheet == s && t.area.has(r, c)) { out.push(t.area) } } }
+        .Table(q) => { let name: view str = q[0u64].name; let (s, r, c) = split_key(k); for t in b.tables { if t.name.lower() == name || (name.is_empty() && t.area.sheet == s && t.area.has(r, c)) { out.push(t.area) } } }
         .Minus(x) | .Percent(x) | .One(x) => b.reads(x[0u64], k, mut out, mut restless, deep)
         .Spilled(x) => { b.reads(x[0u64], k, mut out, mut restless, deep); restless = true }
         .Two { args, .. } => { b.reads(args[0u64], k, mut out, mut restless, deep); b.reads(args[1u64], k, mut out, mut restless, deep) }

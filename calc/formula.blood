@@ -4,6 +4,10 @@ namespace calc
 @derive(Copy, Eq, Show)
 pub enum Op { Add, Sub, Mul, Div, Pow, Join, Eq, Ne, Lt, Gt, Le, Ge, Range, Cross }
 
+/// Columns of a table, as a formula names them.
+@derive(Show)
+pub struct Columns { pub name: str, pub rows: str, pub from: str, pub to: str }
+
 /// What a formula is made of once read.
 @derive(Show)
 pub enum Expr {
@@ -17,7 +21,8 @@ pub enum Expr {
     Name(str)
     /// Columns of a table: its name ("" for the one the formula is in), which rows, and from which
     /// column to which ("" for all).
-    Table { name: str, rows: str, from: str, to: str }
+    /// Kept aside because it is rare and big, and every other part of a formula would be as big.
+    Table(Vec<Columns>)
     Minus(Vec<Expr>)
     Percent(Vec<Expr>)
     /// `@`: the one cell in line with the formula.
@@ -153,6 +158,9 @@ fn op_of(k: Kind, t: str) -> Option<(Op, u64)> {
     .Some(match t { "+" => (.Add, 30u64), "-" => (.Sub, 30u64), "*" => (.Mul, 40u64), "/" => (.Div, 40u64), "^" => (.Pow, 50u64), "&" => (.Join, 20u64), "=" => (.Eq, 10u64), "<>" => (.Ne, 10u64), "<" => (.Lt, 10u64), ">" => (.Gt, 10u64), "<=" => (.Le, 10u64), ">=" => (.Ge, 10u64), ":" => (.Range, 90u64), _ => return .None })
 }
 
+/// A list of one, with room for no more: a big workbook has hundreds of thousands of these.
+fn just<T>(move x: T) -> Vec<T> { let out: Vec<T> = Vec.with_capacity(1u64); out.push(move x); out }
+
 fn Reading.expr(mut r: Reading, least: u64) -> Result<Expr, str> {
     r.deep += 1u64
     if r.deep > 120u64 { return .Err("That formula has too much inside other things") }
@@ -160,14 +168,17 @@ fn Reading.expr(mut r: Reading, least: u64) -> Result<Expr, str> {
     let (marks, long) = (0u64, 0u64)
     loop {
         let w = r.word()
-        if r.kind() is .Op && w == "%" { if 70u64 < least { break }; r.at += 1u64; left = .Percent([move left]); marks += 1u64; if marks > 60u64 { return .Err("That formula has too much inside other things") }; continue }
-        if r.kind() is .Op && w == "#" { r.at += 1u64; left = .Spilled([move left]); continue }
-        if r.kind() is .Open && (left is .Call { .. } || left is .Invoke { .. }) { r.at += 1u64; let args = r.args()?; left = .Invoke { f: [move left], args: move args }; marks += 1u64; if marks > 60u64 { return .Err("That formula has too much inside other things") }; continue }
+        if r.kind() is .Op && w == "%" { if 70u64 < least { break }; r.at += 1u64; left = .Percent(just(move left)); marks += 1u64; if marks > 60u64 { return .Err("That formula has too much inside other things") }; continue }
+        if r.kind() is .Op && w == "#" { r.at += 1u64; left = .Spilled(just(move left)); continue }
+        if r.kind() is .Open && (left is .Call { .. } || left is .Invoke { .. }) { r.at += 1u64; let args = r.args()?; left = .Invoke { f: just(move left), args: move args }; marks += 1u64; if marks > 60u64 { return .Err("That formula has too much inside other things") }; continue }
         let (op, power) = op_of(r.kind(), w) ?? break
         if power < least { break }
         r.at += 1u64
         let right = r.expr(power + 1u64)?
-        left = .Two { op, args: [move left, move right] }
+        let args: Vec<Expr> = Vec.with_capacity(2u64)
+        args.push(move left)
+        args.push(move right)
+        left = .Two { op, args: move args }
         long += 1u64
         if long > 1500u64 { return .Err("That formula has too many steps in a row") }
     }
@@ -187,7 +198,9 @@ fn Reading.args(mut r: Reading) -> Result<Vec<Expr>, str> {
         if k is .Close { break }
     }
     if out.len() > 255u64 { return .Err("A function takes 255 values at most") }
-    .Ok(move out)
+    let fit: Vec<Expr> = Vec.with_capacity(out.len())
+    for x in move out { fit.push(move x) }
+    .Ok(move fit)
 }
 
 fn unquoted(t: str, q: str) -> str { let body = t[1u64..t.len() - 1u64].clone(); body.replace("$q$q", q) }
@@ -207,9 +220,9 @@ fn Reading.first(mut r: Reading) -> Result<Expr, str> {
         .Text => .Ok(.Text(unquoted(w, "\"")))
         .Fault => .Ok(.Bad(fault_of(w) ?? .Ref))
         .Op => match w {
-            "-" => { let x = r.expr(60u64)?; .Ok(if x is .Num(n) { .Num(0.0 - n) } else { .Minus([move x]) }) }
+            "-" => { let x = r.expr(60u64)?; .Ok(if x is .Num(n) { .Num(0.0 - n) } else { .Minus(just(move x)) }) }
             "+" => r.expr(60u64)
-            "@" => { let x = r.expr(95u64)?; .Ok(.One([move x])) }
+            "@" => { let x = r.expr(95u64)?; .Ok(.One(just(move x))) }
             _ => .Err("Something is missing before \"$w\"")
         }
         .Open => {
@@ -307,7 +320,7 @@ fn read_columns(w: str) -> Result<Expr, str> {
     if body.starts_with("@") { rows = "this row"; body = body[1u64..body.len()].trim().clone() }
     if !body.contains("[") {
         if body.starts_with("#") { rows = body[1u64..body.len()].lower() } else { from = body.replace("'", ""); to = from.clone() }
-        return .Ok(.Table { name, rows, from, to })
+        return .Ok(.Table(just(Columns { name, rows, from, to })))
     }
     let i: u64 = 0u64
     let second = false
@@ -322,7 +335,7 @@ fn read_columns(w: str) -> Result<Expr, str> {
         if item.starts_with("#") { let x = item[1u64..item.len()].lower(); rows = if rows.is_empty() { move x } else { "$rows $x" } } else if second { to = item.replace("'", "") } else { from = item.replace("'", ""); to = from.clone() }
         i = end + 1u64
     }
-    .Ok(.Table { name, rows, from, to })
+    .Ok(.Table(just(Columns { name, rows, from, to })))
 }
 
 /// A reference as it stands in a formula's text: where, on which sheet ("" when none is named),

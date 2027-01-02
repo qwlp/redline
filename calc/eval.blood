@@ -98,7 +98,7 @@ pub fn eval(e: Expr, b: Book, mut x: Work) -> Value {
         .Missing => .Empty
         .Ref(a) => .Area(a)
         .Name(n) => x.named(n, b)
-        .Table { name, rows, from, to } => x.columns(name, rows, from, to, b)
+        .Table(t) => x.columns(t[0u64].name, t[0u64].rows, t[0u64].from, t[0u64].to, b)
         .Minus(y) => { let v = eval(y[0u64], b, mut x); x.two(.Sub, .Num(0.0), move v, b) }
         .Percent(y) => { let v = eval(y[0u64], b, mut x); x.two(.Div, move v, .Num(100.0), b) }
         .One(y) => { let v = eval(y[0u64], b, mut x); x.one(v, b) }

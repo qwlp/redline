@@ -10,7 +10,7 @@ fn full(e: Expr) -> str {
         .Missing => "_"
         .Ref(a) => "${a.sheet}!${a.text()}"
         .Name(n) => n.clone()
-        .Table { name, rows, from, to } => "$name[$rows|$from|$to]"
+        .Table(t) => "${t[0u64].name}[${t[0u64].rows}|${t[0u64].from}|${t[0u64].to}]"
         .Minus(x) => "-(${full(x[0u64])})"
         .Percent(x) => "(${full(x[0u64])})%"
         .One(x) => "@${full(x[0u64])}"

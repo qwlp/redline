@@ -611,7 +611,7 @@ pub fn Work.whole(mut x: Work, name: str, a: Vec<Value>, args: Vec<Expr>, b: Boo
         }
         "INDIRECT" => {
             let t = x.at(a, 0u64, b).words()?
-            match read_formula(t, b.sheet_names(), x.sheet) { .Ok(e) => { if !(e is .Ref(_) | .Name(_) | .Table { .. }) { return .Err(.Ref) }; let v = eval(e, b, mut x); if v is .Area(_) { .Ok(move v) } else { .Err(.Ref) } }, .Err(_) => .Err(.Ref) }
+            match read_formula(t, b.sheet_names(), x.sheet) { .Ok(e) => { if !(e is .Ref(_) | .Name(_) | .Table(_)) { return .Err(.Ref) }; let v = eval(e, b, mut x); if v is .Area(_) { .Ok(move v) } else { .Err(.Ref) } }, .Err(_) => .Err(.Ref) }
         }
         "TRANSPOSE" => .Ok(.Grid(turned(x.grid(a[0u64], b))))
         "SHEET" => { if a.is_empty() { return good(x.sheet.to_f64() + 1.0) }; if a[0u64] is .Area(r) { return good(r.sheet.to_f64() + 1.0) }; good((b.find_sheet(x.at(a, 0u64, b).words()?) ?? return .Err(.NA)).to_f64() + 1.0) }
