@@ -242,6 +242,8 @@ pub struct State {
     pub drawable: Vec<u32>
     /// Drawings turned into pixels and uploaded, by `paper.Art.key`.
     pub plates: Map<u64, ui.ImageId>
+    /// How many bytes each of those takes, and all of them.
+    pub plate_sizes: Map<u64, u64>, pub plates_hold: u64
     /// The latest picture of each shape at any size, for while the size changes.
     pub lasts: Map<u64, u64>
     /// Font files whose outlines drawings use, by face slot.

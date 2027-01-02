@@ -5,6 +5,19 @@ namespace app
 pub const REVEAL_NS: u64 = 110000000u64
 pub const PLATE_LIMIT: u64 = 300u64
 
+/// How many bytes of drawings the graphics card keeps besides what is in view. Zooming in makes each of
+/// them large, and a card that is full stops the whole program.
+pub const PLATE_BYTES: u64 = 201326592u64
+
+/// The most dots one drawing is made of; larger than that it is stretched.
+priv const MOST_DOTS: f32 = 12000000.0
+
+/// How finely a drawing is made that should have `scale` dots to a point.
+fn fineness(w: f32, h: f32, scale: f32) -> f32 {
+    let (w, h) = (std.num.max(w, 1.0), std.num.max(h, 1.0))
+    std.num.min(std.num.min(scale, 6000.0 / std.num.max(w, h)), std.f32.sqrt(MOST_DOTS / w / h))
+}
+
 @derive(Copy)
 pub enum Target {
     Photo { pic: paper.Pic }
@@ -70,7 +83,7 @@ pub fn render_image(job: Request) -> Option<(image.Image, u32)> {
             fitting(bytes.view_of(), most)
         }
         .Raster { art, scale } => {
-            let fine = std.num.min(scale, 6000.0 / std.num.max(std.num.max(art.w, art.h), 1.0))
+            let fine = fineness(art.w, art.h, scale)
             let (w, h) = ((art.w * fine).to_u64(), (art.h * fine).to_u64())
             if w == 0u64 || h == 0u64 { return .None }
             .Some((image.Image { w: w.to_u32(), h: h.to_u32(), pixels: paper.raster(art, fine, w, h) }, std.u32.MAX))
@@ -134,7 +147,7 @@ pub fn State.unused_pictures(mut s: State) -> Vec<ui.ImageId> {
 
 /// Only build the page display list once when both edits and drawings need checking.
 pub fn State.next_image(s: State, stretched: bool, preload: bool = false) -> Option<Request> {
-    let drawings = (stretched || (s.cells.on && !s.cells.e.sheet().figures.is_empty()) || s.e.d.drawings.len() > 1u64) && (!preload || s.plates.len() < PLATE_LIMIT)
+    let drawings = (stretched || (s.cells.on && !s.cells.e.sheet().figures.is_empty()) || s.e.d.drawings.len() > 1u64) && (!preload || (s.plates.len() < PLATE_LIMIT && s.plates_hold < PLATE_BYTES / 2u64))
     if drawings || s.e.d.finishes.len() > 1u64 {
         let ink = view_ink(s)
         for n in 0..2u64 + ink.behind.len() + ink.front.len() {
@@ -206,4 +219,12 @@ test "a photo is made no larger than it is shown, and whole when it is small" {
     }
     assert rung_of(10.0) == 512u32 && rung_of(513.0) == 724u32 && rung_of(1000.0) == 1024u32 && rung_of(1025.0) == 1448u32 && rung_of(4000.0) == 4096u32
     assert fitting([1u8, 2u8, 3u8], 512u32) is .None
+}
+
+test "a drawing seen closely never takes more than its share of the graphics card" {
+    for q in [(100.0f32, 50.0f32), (19200.0f32, 10800.0f32), (9000.0f32, 3.0f32), (40000.0f32, 40000.0f32)] {
+        let f = fineness(q.0, q.1, 2.0)
+        assert f <= 2.0 && q.0 * f <= 6001.0 && q.1 * f <= 6001.0 && q.0 * f * q.1 * f <= 12010000.0
+    }
+    assert fineness(100.0, 50.0, 2.0) == 2.0
 }

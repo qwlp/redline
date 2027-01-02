@@ -1188,12 +1188,17 @@ static uint32_t image_index(uint32_t id) {
     return id && id <= MAX_IMAGES ? id - 1 : UINT32_MAX;
 }
 
-// Copies tight RGBA rows into a w by h texture, through as many staging buffers as the device's
-// largest one calls for. False, with nothing submitted, when there is no memory for them.
+// How much of a picture is on its way to the card at a time. Many cards let all programs together map
+// only 256 MiB, and a driver that finds no room there stops the program for seconds or for good.
+#define UPLOAD_PIECE (16u * 1024u * 1024u)
+
+// Copies tight RGBA rows into a w by h texture, piece by piece, each waiting for the one before it.
+// False when there is no memory for one: the texture is then only partly filled.
 static bool fill_texture(UiGpu *g, WGPUTexture tex, const uint8_t *rgba, uint32_t w, uint32_t h) {
     size_t row = (size_t)w * 4u;
     uint32_t bpr = copy_row_bytes(w), step = copy_rows(g, bpr, h);
     if (step == 0u) return false;
+    if (step > UPLOAD_PIECE / bpr) step = UPLOAD_PIECE / bpr ? UPLOAD_PIECE / bpr : 1u;
     WGPUCommandEncoder enc = create_encoder_checked(g);
     if (!enc) return false;
     bool failed = false;
@@ -1215,9 +1220,20 @@ static bool fill_texture(UiGpu *g, WGPUTexture tex, const uint8_t *rgba, uint32_
         WGPUExtent3D ext = { w, rows, 1 };
         wgpuCommandEncoderCopyBufferToTexture(enc, &src, &dst, &ext);
         wgpuBufferRelease(staging);
+        if (h - y <= rows) break;
+        WGPUCommandBuffer part = is_device_lost(g) ? NULL : wgpuCommandEncoderFinish(enc, NULL);
+        wgpuCommandEncoderRelease(enc);
+        enc = NULL;
+        if (part && !is_device_lost(g)) {
+            wgpuQueueSubmit(g->queue, 1, &part);
+            wgpuDevicePoll(g->device, true, NULL);
+            enc = is_device_lost(g) ? NULL : wgpuDeviceCreateCommandEncoder(g->device, NULL);
+        }
+        if (part) wgpuCommandBufferRelease(part);
+        if (!enc) { failed = true; break; }
     }
     WGPUCommandBuffer cb = (failed || is_device_lost(g)) ? NULL : wgpuCommandEncoderFinish(enc, NULL);
-    wgpuCommandEncoderRelease(enc);
+    if (enc) wgpuCommandEncoderRelease(enc);
     pop_scopes(g, &failed);
     bool ok = cb && !failed && !is_device_lost(g);
     // Submitting now, not with the next frame, also frees what finished uploads held while a covered

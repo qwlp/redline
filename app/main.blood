@@ -444,7 +444,9 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
         if redraw { beside_waiting = true }
         if pending && replies.try_recv() is .Ok(reply) {
             pending = false
-            if reply.target is .Drawing { .. } && s.plates.len() >= PLATE_LIMIT && !s.sizing() { trim_plates(mut s, mut r) }
+            // Before there is no room, also in the middle of a zoom: what is in view stays.
+            let more = if reply.pixels is .Some(p) { p.w.to_u64() * p.h.to_u64() * 4u64 } else { 0u64 }
+            if reply.target is .Drawing { .. } && (s.plates_hold + more > PLATE_BYTES || (s.plates.len() >= PLATE_LIMIT && !s.sizing())) { trim_plates(mut s, mut r) }
             if reply.no == s.no { upload(mut s, mut r, reply) }
             else if s.beside.on && reply.no == s.beside.no {
                 s.as_beside() { mut t => upload(mut t, mut r, reply) }
@@ -761,6 +763,7 @@ priv fn upload(mut s: State, mut r: ui.app.Runner<Win, Msg>, reply: Reply) needs
     match reply.target {
         .Drawing { key, tag } => {
             s.plates.insert(key, id)
+            if reply.pixels is .Some(p) { if !id.is_none() { let n = p.w.to_u64() * p.h.to_u64() * 4u64; s.plate_sizes.insert(key, n); s.plates_hold += n } }
             if tag != 0u64 && !id.is_none() { s.lasts.insert(tag, key) }
         }
         .Photo { pic } => {
@@ -789,6 +792,9 @@ priv fn trim_plates(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.Win
     s.keep_layer_plates(old, previous, view_ink(s))
     if s.beside.on { s.keep_layer_plates(old, previous, s.beside.ink) }
     for ink in s.small_pages() { s.keep_layer_plates(old, previous, ink) }
+    let sizes = std.mem.replace(mut s.plate_sizes, Map.new())
+    s.plates_hold = 0u64
+    for k in s.plates.keys_view() { if sizes.lookup(k) is .Some(n) { s.plate_sizes.insert(k, n); s.plates_hold += n } }
     let _ = r.with_window(Win.Pages) { mut w => for k in old.keys_view() {
         if s.plates.lookup(k) is .None && old.lookup(k) is .Some(id) { if !id.is_none() { w.release_image(id) } }
     } }
@@ -1043,7 +1049,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        emacs: Emacs.new(), story_page: 0u64, small: Small.new(), stage: Stage.new(), pics: Map.new(), uploaded: [], sharp: Stand {}, hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), row: Strip.new(), no: 0u32, count: 0u32, cells: Cells.new(), asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, pieces: [], put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
+        emacs: Emacs.new(), story_page: 0u64, small: Small.new(), stage: Stage.new(), pics: Map.new(), uploaded: [], sharp: Stand {}, hopeless: [], drawable: [], plates: Map.new(), plate_sizes: Map.new(), plates_hold: 0u64, lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), row: Strip.new(), no: 0u32, count: 0u32, cells: Cells.new(), asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, pieces: [], put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
         ready: (0.0, 0.0, 0u64), scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), tints: read_tints(), plan: plan_of(all_commands()) }, page: Page.new(), quill: Quill.new(), finder: Finder.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, jump: Jump.new(), past: Past.new(), marks: false, dark: false
         skin: skin_of(false, 0xf5f5f5u32, 0x242424u32, 0x185abdu32), skin_from: skin_of(false, 0xf5f5f5u32, 0x242424u32, 0x185abdu32), skin_to: skin_of(false, 0xf5f5f5u32, 0x242424u32, 0x185abdu32), wishes: [], setup: Setup.new(), tally: Tally.new()
