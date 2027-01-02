@@ -7,6 +7,8 @@ extern service Early {
     fn warm() -> u32 = "redline_warm"
     /// Waits for it and closes it again, if no window came to use it. Leaving meanwhile isn't safe.
     fn settle() -> u32 = "redline_settle"
+    /// Gives the system back the memory that opening a file needed and that isn't used any more.
+    fn give_back() -> u32 = "redline_give_back"
     /// The bars' color, the color under them, and how high the bars are.
     fn backdrop(top: u32, rest: u32, height: u32) -> u32 = "redline_backdrop"
 }

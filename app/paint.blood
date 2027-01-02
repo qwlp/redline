@@ -192,10 +192,10 @@ priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64, secon
 priv fn State.image_of(s: State, p: paper.Pic, second: bool) -> Option<ui.ImageId> {
     if second {
         let i = s.at_no(s.beside.no) ?? return .None
-        if s.others[i].pics.lookup(p.key()) is .Some(id) { return .Some(id) }
+        if s.others[i].pics.lookup(p.key()) is .Some(x) { return .Some(x.id) }
         return s.others[i].looks.lookup(p.media.to_u64())
     }
-    if s.pics.lookup(p.key()) is .Some(id) { return .Some(id) }
+    if s.pics.lookup(p.key()) is .Some(x) { return .Some(x.id) }
     s.looks.lookup(p.media.to_u64())
 }
 

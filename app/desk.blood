@@ -3,7 +3,7 @@ namespace app
 
 /// A document that is open but not the one being edited. Its fonts are with the one that is.
 /// `mark` is how far a copy of its unsaved changes has been put by.
-pub struct Shelved { pub e: engine.Editor, pub cells: Cells, pub scroll: f32, pub zoom: f32, pub pan: f32, pub pics: Map<u64, ui.ImageId>, pub looks: Map<u64, ui.ImageId>, pub drawable: Vec<u32>, pub no: u32, pub mark: u64 }
+pub struct Shelved { pub e: engine.Editor, pub cells: Cells, pub scroll: f32, pub zoom: f32, pub pan: f32, pub pics: Map<u64, Plate>, pub looks: Map<u64, ui.ImageId>, pub drawable: Vec<u32>, pub no: u32, pub mark: u64 }
 
 /// The second pane: whose document it shows, on which side, and how wide it is. It is drawn from
 /// `ink`, made again whenever what `drawn` holds has changed.

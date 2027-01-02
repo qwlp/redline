@@ -369,6 +369,12 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
         }
         if s.skin_u < 1.0 { s.fade_skin(now); r.invalidate(ui.app.MAIN) }
         if !s.moving() && !s.pressed && now > s.prefs.busy + 150000000u64 { if s.tally_up() { r.invalidate(ui.app.MAIN) } }
+        if s.spare && !first && s.opening.is_empty() && !pending && !painting && !s.moving() && !s.pressed && now > s.prefs.busy + 700000000u64 {
+            s.spare = false
+            let old = s.unused_pictures()
+            if !old.is_empty() { let _ = r.with_window(ui.app.MAIN) { mut w => for x in old { w.release_image(x) } }; r.invalidate(ui.app.MAIN) }
+            let _ = Early.give_back()
+        }
         // A turn of the wheel glides to its end, a step for every frame.
         if s.keep_tab() { r.invalidate(ui.app.MAIN) }
         let going = s.moving()
@@ -477,6 +483,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
                 let no = s.no
                 s.status = match s.desk_command(w.0, given) { .Ok(m) => m, .Err(m) => m }
                 if w.0 == "file.close" { let_go(no) }
+                s.spare = true
             } else if needs_store(w.0) {
                 let given = std.mem.replace(mut s.given, engine.Args.none())
                 match store_command(mut s.prefs, mut s.e, w.0, given) {
@@ -546,6 +553,7 @@ priv fn start(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>,
                         s.cells = Cells.new()
                         if move sheet is .Some(c) { s.take_book(move c) }
                         s.settle_kind()
+                        s.spare = true
                         s.tally.mark = 0u64
                         sums = s.e.d.sums.len()
                         s.e.path = if w.0 == "file.open" { w.1.clone() } else { "" }
@@ -642,6 +650,12 @@ priv fn request_visible(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, jo
     if stretched { let w = view_ink(s).wants; if s.fetch(w) { r.invalidate(ui.app.MAIN) } }
     if anew && (s.e.d.drawings.len() > 1u64 || stretched) { s.load_outlines() }
     if move s.next_image(stretched) is .Some(job) { return jobs.send(move job) is .Ok(()) }
+    // Once the pages stand still, what has become larger than it was made for is made again.
+    let here = Stand { scroll: s.scroll, zoom: s.zoom, fine: s.fine, edits: s.e.edits(), no: s.no }
+    if s.sharp != here && !s.moving() && !s.sizing() {
+        if move s.next_sharper() is .Some(job) { return jobs.send(move job) is .Ok(()) }
+        s.sharp = here
+    }
     false
 }
 
@@ -657,9 +671,18 @@ priv fn upload(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, reply: Repl
             if tag != 0u64 && !id.is_none() { s.lasts.insert(tag, key) }
         }
         .Photo { pic } => {
-            if pic.finish == 0u32 && !id.is_none() { s.drawable.push(pic.media) }
-            if !id.is_none() && !s.still && s.prefs.get("motion") != "less" { s.reveals.push((id, s.glided)) }
-            s.pics.insert(pic.key(), id)
+            let had = s.pics.lookup(pic.key())
+            if had is .Some(old) {
+                // A sharper one takes the place of what is there, without coming in anew.
+                if !old.id.is_none() {
+                    if id.is_none() { s.pics.insert(pic.key(), Plate { id: old.id, most: std.u32.MAX }); return }
+                    s.spare = true
+                }
+            }
+            if !id.is_none() { s.uploaded.push(id) }
+            if pic.finish == 0u32 && !id.is_none() && !s.drawable.contains(pic.media) { s.drawable.push(pic.media) }
+            if had is .None && !id.is_none() && !s.still && s.prefs.get("motion") != "less" { s.reveals.push((id, s.glided)) }
+            s.pics.insert(pic.key(), Plate { id, most: reply.most })
             if pic.finish != 0u32 && !id.is_none() { s.looks.insert(pic.media.to_u64(), id) }
         }
     }
@@ -911,7 +934,7 @@ pub fn picture(d: doc.Document, m: u32) -> Option<image.Image> {
 
 priv fn new_state(move e: engine.Editor) -> State {
     State {
-        emacs: Emacs.new(), story_page: 0u64, small: Small.new(), pics: Map.new(), hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), row: Strip.new(), no: 0u32, count: 0u32, cells: Cells.new(), asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, pieces: [], put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
+        emacs: Emacs.new(), story_page: 0u64, small: Small.new(), pics: Map.new(), uploaded: [], sharp: Stand {}, hopeless: [], drawable: [], plates: Map.new(), lasts: Map.new(), looks: Map.new(), retouch: Retouch.new(), grid: Grid {}, files: Map.new(), fine: 1.0, window: true, panes: Panes.new(), hand: Hand.new(), blocking: false, others: [], beside: Beside.new(), row: Strip.new(), no: 0u32, count: 0u32, cells: Cells.new(), asks: "", side: "", clips: [], painter: 0u32, quiet_notes: false, prefs: Prefs { all: [], words: 0u64, pieces: [], put_by: 0u64, busy: 0u64, mark: 0u64 }, report: "", orders: [], typed: "", leads: Map.new(), touch: Touch.new(), e: move e
         ready: (0.0, 0.0, 0u64), scroll: 0.0, zoom: 1.0, view_w: 1200.0, view_h: 800.0 - BAR - FOOT, status: "", pressed: false, grab: .None, want: .None, given: engine.Args.none()
         commands: all_commands(), keys: Map.new(), tab: "Home", bar: Bar { art: read_icons(), tints: read_tints(), plan: plan_of(all_commands()) }, page: Page.new(), quill: Quill.new(), finder: Finder.new(), form: no_form(), asking: false, hunt: ui.TextField {}, hunting: false, jump: Jump.new(), past: Past.new(), marks: false, dark: false
         skin: skin_of(false, 0xf5f5f5u32, 0x242424u32, 0x185abdu32), skin_from: skin_of(false, 0xf5f5f5u32, 0x242424u32, 0x185abdu32), skin_to: skin_of(false, 0xf5f5f5u32, 0x242424u32, 0x185abdu32), wishes: [], setup: Setup.new(), tally: Tally.new()

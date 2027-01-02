@@ -12,27 +12,68 @@ pub enum Target {
 }
 
 pub enum Pixels {
-    Decode { bytes: Vec<u8>, finish: doc.Finish }
+    /// `most` is how many pixels its longer side needs.
+    Decode { bytes: Vec<u8>, finish: doc.Finish, most: u32 }
     Raster { art: paper.Art, scale: f32 }
 }
 
 pub struct Request { pub no: u32, pub target: Target, pub source: Pixels }
-pub struct Reply { pub no: u32, pub target: Target, pub pixels: Option<image.Image> }
+pub struct Reply { pub no: u32, pub target: Target, pub pixels: Option<image.Image>, pub most: u32 = 0xffffffffu32 }
 
-pub fn render_image(job: Request) -> Option<image.Image> {
+/// A picture in the graphics card's memory, and how many pixels were asked for along its longer side: the
+/// largest number when that is all its file has.
+@derive(Copy)
+pub struct Plate { pub id: ui.ImageId, pub most: u32 }
+
+/// Sizes pictures are made in, each about 1.4 times the one before, so that zooming a little needs no new one.
+fn rung_of(px: f32) -> u32 {
+    for n in [512u32, 724u32, 1024u32, 1448u32, 2048u32, 2896u32, 4096u32, 5792u32, 8192u32] { if px <= n.to_f32() { return n } }
+    16384u32
+}
+
+/// Decodes a picture at about the size it is shown. A photo of 12 million pixels takes 48 MB on the graphics
+/// card, and shrinking it there for every frame looks rough.
+fn fitting(bytes: [u8], most: u32) -> Option<(image.Image, u32)> {
+    let caps = image.Caps.default()
+    let head = image.probe(bytes, caps) ?? return .None
+    let big = std.num.max(head.w, head.h)
+    if most == 0u32 || big <= most { return .Some((image.decode(bytes, caps) catch { _ => return .None }, std.u32.MAX)) }
+    // A JPEG can be read at an eighth, a quarter or half of its size, which is quicker too.
+    let part = 8u32
+    if head.format is .Jpeg { while part > 1u32 && big.to_u64() * (part / 2u32).to_u64() >= most.to_u64() * 8u64 { part /= 2u32 } }
+    let small = if part < 8u32 { (try image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale: part })).ok() } else { Option<image.Image>.None }
+    let p = if move small is .Some(q) { move q } else { image.decode(bytes, caps) catch { _ => return .None } }
+    .Some((lessened(move p, most), most))
+}
+
+/// The same picture no larger than about `most` pixels.
+fn lessened(move p: image.Image, most: u32) -> image.Image {
+    let big = std.num.max(p.w, p.h)
+    if most == 0u32 || big.to_u64() * 2u64 <= most.to_u64() * 3u64 { return p }
+    shrunk(p, 0u32, 0u32, p.w, p.h, side_of(p.w, most, big), side_of(p.h, most, big))
+}
+
+fn side_of(n: u32, most: u32, big: u32) -> u32 { std.num.max((n.to_u64() * most.to_u64() / big.to_u64()).to_u32(), 1u32) }
+
+/// The pixels asked for, and how sharp they are, as in `Plate.most`.
+pub fn render_image(job: Request) -> Option<(image.Image, u32)> {
     match job.source {
-        .Decode { bytes, finish } => {
-            let p = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => return .None }
+        .Decode { bytes, finish, most } => {
             if job.target is .Photo { pic } {
-                if pic.finish != 0u32 { return .Some(finished(p, finish, pic.own_w, pic.own_h)) }
+                if pic.finish != 0u32 {
+                    let p = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => return .None }
+                    let q = finished(p, finish, pic.own_w, pic.own_h)
+                    let all = std.num.max(q.w, q.h) <= most
+                    return .Some((lessened(move q, most), if all { std.u32.MAX } else { most }))
+                }
             }
-            .Some(move p)
+            fitting(bytes.view_of(), most)
         }
         .Raster { art, scale } => {
             let fine = std.num.min(scale, 6000.0 / std.num.max(std.num.max(art.w, art.h), 1.0))
             let (w, h) = ((art.w * fine).to_u64(), (art.h * fine).to_u64())
             if w == 0u64 || h == 0u64 { return .None }
-            .Some(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: paper.raster(art, fine, w, h) })
+            .Some((image.Image { w: w.to_u32(), h: h.to_u32(), pixels: paper.raster(art, fine, w, h) }, std.u32.MAX))
         }
     }
 }
@@ -40,12 +81,13 @@ pub fn render_image(job: Request) -> Option<image.Image> {
 pub fn render_loop(jobs: std.sync.Channel<Request>, replies: std.sync.Channel<Reply>) {
     loop {
         let job = jobs.recv() catch { _ => return }
-        let result = Reply { no: job.no, target: job.target, pixels: render_image(job) }
+        let result = Reply { no: job.no, target: job.target, pixels: .None }
+        if move render_image(job) is .Some(x) { let (p, most) = move x; result.pixels = .Some(move p); result.most = most }
         let _ = replies.send(move result)
     }
 }
 
-priv fn compressed(d: doc.Document, m: u32) -> Vec<u8> {
+fn compressed(d: doc.Document, m: u32) -> Vec<u8> {
     let x: view doc.Media = d.media[m.to_u64()]
     if !x.bytes.is_empty() { return x.bytes.clone() }
     let z = zip.Archive.from_bytes(d.source.view_of()) catch { _ => return [] }
@@ -53,7 +95,41 @@ priv fn compressed(d: doc.Document, m: u32) -> Vec<u8> {
 }
 
 priv fn State.photo_job(s: State, p: paper.Pic) -> Request {
-    Request { no: s.no, target: .Photo { pic: p }, source: .Decode { bytes: compressed(s.e.d, p.media), finish: if p.finish == 0u32 { doc.Finish {} } else { s.e.d.finishes[p.finish.to_u64()] } } }
+    Request { no: s.no, target: .Photo { pic: p }, source: .Decode { bytes: compressed(s.e.d, p.media), finish: if p.finish == 0u32 { doc.Finish {} } else { s.e.d.finishes[p.finish.to_u64()] }, most: s.pixels_for(p) } }
+}
+
+/// How many pixels a picture needs along its longer side, from where it is drawn or from its size in the
+/// document. Slides have enough to fill a large screen in a show.
+priv fn State.pixels_for(s: State, p: paper.Pic) -> u32 {
+    let need = std.num.max(p.w, p.h) * s.fine
+    let scale = s.k() * s.fine
+    if s.e.d.is_deck() && s.page_count() > 0u64 { scale = std.num.max(scale, 3840.0 / std.num.max(s.sheet(0u64).w / std.num.max(s.k(), 0.01), 1.0)) }
+    for o in s.e.d.objects { if o.media == p.media { need = std.num.max(need, std.num.max(o.w, o.h) * scale) } }
+    // One whose size isn't known is made as large as the window.
+    rung_of(if need > 0.0 { need } else { std.num.max(s.view_w, s.view_h) * s.fine })
+}
+
+/// A picture in view that is drawn larger than it was made for, to be made again.
+pub fn State.next_sharper(s: State) -> Option<Request> {
+    if s.pics.is_empty() { return .None }
+    let ink = view_ink(s)
+    for n in 0..2u64 + ink.behind.len() + ink.front.len() { for p in ink.layer(n).pics {
+        if s.pics.lookup(p.key()) is .Some(had) { if !had.id.is_none() && had.most < rung_of(std.num.max(p.w, p.h) * s.fine) { return .Some(s.photo_job(p)) } }
+    } }
+    .None
+}
+
+/// Uploaded pictures that no open document, pane or earlier version shows any more, taken off the list.
+pub fn State.unused_pictures(mut s: State) -> Vec<ui.ImageId> {
+    let live: Vec<ui.ImageId> = []
+    for x in s.pics.values_view() { live.push(x.id) }
+    for x in s.looks.values_view() { live.push(x) }
+    for o in s.others { for x in o.pics.values_view() { live.push(x.id) }; for x in o.looks.values_view() { live.push(x) } }
+    if s.past.aside.tab is .Some(o) { for x in o.pics.values_view() { live.push(x.id) }; for x in o.looks.values_view() { live.push(x) } }
+    let (kept, out): (Vec<ui.ImageId>, Vec<ui.ImageId>) = ([], [])
+    for x in std.mem.take(mut s.uploaded) { if live.contains(x) { kept.push(x) } else { out.push(x) } }
+    s.uploaded = move kept
+    out
 }
 
 /// Only build the page display list once when both edits and drawings need checking.
@@ -99,7 +175,7 @@ test "the image worker preserves the document and target and survives a bad imag
         scope {
             let worker = fork { render_loop(jobs, replies) }
             let pic = paper.Pic { media: 1u32, x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
-            let _ = jobs.send(Request { no: 7u32, target: .Photo { pic }, source: .Decode { bytes: [], finish: doc.Finish {} } })
+            let _ = jobs.send(Request { no: 7u32, target: .Photo { pic }, source: .Decode { bytes: [], finish: doc.Finish {}, most: 512u32 } })
             let bad = (try replies.recv()).ok()
             assert if bad is .Some(b) { b.no == 7u32 && b.pixels is .None } else { false }
             let art = paper.Art { x: 0.0, y: 0.0, w: 3.0, h: 5.0, paths: [] }
@@ -114,4 +190,20 @@ test "the image worker preserves the document and target and survives a bad imag
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move replies)
     }
+}
+
+test "a photo is made no larger than it is shown, and whole when it is small" {
+    let px: Vec<u8> = []
+    for i in 0..1600u64 * 1200u64 { px.push((i % 1600u64 / 7u64).to_u8()); px.push((i / 1600u64 / 5u64).to_u8()); px.push(60u8); px.push(255u8) }
+    let whole = image.Image { w: 1600u32, h: 1200u32, pixels: move px }
+    for file in [image.jpeg_encode(whole.clone(), 90u32)?, image.png_encode(whole.clone())?] {
+        for most in [150u32, 200u32, 201u32, 300u32, 400u32, 512u32, 724u32, 800u32, 1024u32, 1448u32] {
+            let x = fitting(file.view_of(), most)
+            assert if x is .Some(q) { let big = std.num.max(q.0.w, q.0.h); q.1 == most && big >= most && big * 2u32 <= most * 3u32 && q.0.pixels.len() == q.0.w.to_u64() * q.0.h.to_u64() * 4u64 && q.0.h * 4u32 <= q.0.w * 3u32 + 8u32 && q.0.w * 3u32 <= q.0.h * 4u32 + 8u32 } else { false }
+        }
+        let x = fitting(file.view_of(), 2048u32)
+        assert if x is .Some(q) { q.0.w == 1600u32 && q.1 == std.u32.MAX } else { false }
+    }
+    assert rung_of(10.0) == 512u32 && rung_of(513.0) == 724u32 && rung_of(1000.0) == 1024u32 && rung_of(1025.0) == 1448u32 && rung_of(4000.0) == 4096u32
+    assert fitting([1u8, 2u8, 3u8], 512u32) is .None
 }

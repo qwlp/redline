@@ -131,6 +131,9 @@ pub enum Msg {
 @derive(Copy)
 pub struct Grab { pub handle: u32, pub x: f32, pub y: f32, pub from: paper.Spot, pub now: paper.Spot }
 
+@derive(Copy, Eq)
+pub struct Stand { pub scroll: f32 = -1.0, pub zoom: f32 = 0.0, pub fine: f32 = 0.0, pub edits: u64 = 0u64, pub no: u32 = 0u32 }
+
 pub struct State {
     pub e: engine.Editor
     /// The spreadsheet, if this tab has one; then `e` is empty and only lends its fonts and its file's name.
@@ -224,7 +227,13 @@ pub struct State {
     /// The story that was open after the last command.
     pub story_was: u32 = 0u32
     /// Uploaded pictures, by `paper.Pic.key`; 0 marks one that can't be shown.
-    pub pics: Map<u64, ui.ImageId>
+    pub pics: Map<u64, Plate>
+    /// Every picture uploaded that wasn't released yet.
+    pub uploaded: Vec<ui.ImageId>
+    /// Memory may be given back once nothing is going on.
+    pub spare: bool = true
+    /// Where the pages stood when every picture in view was sharp enough: scroll, zoom, pixels, edits and document.
+    pub sharp: Stand
     pub hopeless: Vec<u32>
     /// Pictures that decoded, by index in `Document.media`.
     pub drawable: Vec<u32>
