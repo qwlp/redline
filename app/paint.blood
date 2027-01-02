@@ -179,7 +179,7 @@ fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) {
 priv fn show_images(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64, second: bool = false) {
     for i in 0..l.arts.len() {
         let a: view paper.Art = l.arts[i]
-        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + i, a.x, a.y, a.w * a.shown, a.h * a.shown, id) }
+        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + i, s.snap(a.x), s.snap(a.y), s.dots(a.w * a.shown), s.dots(a.h * a.shown), id) }
     }
     for i in 0..l.pics.len() {
         let p = l.pics[i]
@@ -202,7 +202,7 @@ priv fn State.image_of(s: State, p: paper.Pic, second: bool) -> Option<ui.ImageI
 priv fn show_late(s: State, mut v: ui.View<Msg>, l: paper.Layer, n: u64) {
     for i in 0..l.late.len() {
         let a: view paper.Art = l.late[i]
-        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + 8000u64 + i, a.x, a.y, a.w * a.shown, a.h * a.shown, id) }
+        if s.plate_of(a) is .Some(id) { show_image(s, mut v, n * 10000u64 + 8000u64 + i, s.snap(a.x), s.snap(a.y), s.dots(a.w * a.shown), s.dots(a.h * a.shown), id) }
     }
 }
 
@@ -221,6 +221,9 @@ priv fn show_image(s: State, mut v: ui.View<Msg>, n: u64, x: f32, y: f32, w: f32
     v.image("i", ui.Size { w, h }, id)
     v.end(move g)
 }
+
+/// A drawing's side as its picture has it, in whole pixels: any other size would blur every edge.
+priv fn State.dots(s: State, v: f32) -> f32 { if s.window && !s.sizing() && v * s.fine >= 1.0 { std.f32.floor(v * s.fine) / s.fine } else { v } }
 
 /// The picture of a shape; one of another size will do while the size changes.
 priv fn State.plate_of(s: State, a: paper.Art) -> Option<ui.ImageId> {

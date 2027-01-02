@@ -155,7 +155,7 @@ priv fn paint_box(s: State, mut v: paper.Ink, story: u32, part: (f32, f32), x: f
 /// A drawing at a size in window points, trimmed to what it covers once turned.
 pub fn art_of(s: State, a: doc.Drawing, w: f32, h: f32, k: f32) -> paper.Art {
     let out = paper.Art { x: 0.0, y: 0.0, w, h, paths: [] }
-    let p = match a.kind { .Letters => letters(s, a, w, h), _ => if a.strokes.is_empty() { outline_of(a.preset, w, h) } else { drawn(a, k) } }
+    let p = match a.kind { .Letters => letters(s, a, w, h), _ => if a.strokes.is_empty() { shape_of(a, w, h, k) } else { drawn(a, k) } }
     if p.pieces.is_empty() { return out }
     p.alpha = a.alpha
     p.fill = ink_of(a.fill)
@@ -163,7 +163,8 @@ pub fn art_of(s: State, a: doc.Drawing, w: f32, h: f32, k: f32) -> paper.Art {
     p.stroke = ink_of(a.line)
     p.width = a.width * k
     let extra: Vec<paper.Path> = []
-    if a.arrows > 0u32 && !p.closed { heads(mut extra, p, a.arrows, k) }
+    if a.arrows > 0u32 && !p.closed { heads(mut extra, mut p, a.arrows, k) }
+    let cast: Vec<paper.Path> = if a.shadow { extra.clone() } else { [] }
     if a.dash > 0u32 && p.stroke != paper.NO_INK {
         // Dashes go over the plain area, which is drawn without its line.
         let d = p.clone()
@@ -175,16 +176,17 @@ pub fn art_of(s: State, a: doc.Drawing, w: f32, h: f32, k: f32) -> paper.Art {
     if a.shadow {
         // A soft edge is a few of them over one another, each a little narrower.
         let layers: u32 = if a.cast[2u64] * k < 1.0 { 1u32 } else { 5u32 }
-        for i in 0..layers {
-            let d = p.clone()
+        cast.push(p.clone())
+        for i in 0..layers { for o in cast {
+            let d = o.clone()
             d.shift(a.cast[0u64] * k, a.cast[1u64] * k)
             d.blend = .None
             d.alpha = 1.0 - std.f32.pow(1.0 - std.num.clamp(a.cast[3u64], 0.02, 0.95), 1.0 / layers.to_f32())
             let soft = a.cast[2u64] * k * (layers - 1u32 - i).to_f32() / layers.to_f32()
             if d.fill != paper.NO_INK { d.fill = 0u32 }
-            if d.stroke != paper.NO_INK || soft > 0.0 { d.stroke = 0u32; d.width = (if p.stroke != paper.NO_INK { p.width } else { 0.0 }) + soft }
+            if d.stroke != paper.NO_INK || soft > 0.0 { d.stroke = 0u32; d.width = (if o.stroke != paper.NO_INK { o.width } else { 0.0 }) + soft }
             out.paths.push(move d)
-        }
+        } }
     }
     out.paths.push(move p)
     for q in move extra { out.paths.push(move q) }
@@ -214,24 +216,89 @@ priv fn drawn(a: doc.Drawing, k: f32) -> paper.Path {
     p
 }
 
-/// Arrowheads for a line's ends.
-priv fn heads(mut out: Vec<paper.Path>, p: paper.Path, ends: u32, k: f32) {
-    let q: view Vec<paper.Pt> = p.pieces[p.pieces.len() - 1u64]
-    let n = q.len()
-    if n < 2u64 { return }
-    for e in 0..ends {
-        let (tip, back) = if e == 0u32 { (q[n - 1u64], q[n - 2u64]) } else { (q[0u64], q[1u64]) }
-        let (dx, dy) = (tip.x - back.x, tip.y - back.y)
-        let len = std.f32.sqrt(dx * dx + dy * dy)
-        if len < 0.01 { continue }
-        let z = std.num.max(p.width * 3.0, 4.0 * k)
-        let (ux, uy) = (dx / len * z, dy / len * z)
-        let t = paper.Path.new(p.stroke, paper.NO_INK, 0.0)
-        t.start(tip.x + ux * 0.2, tip.y + uy * 0.2)
-        t.to(tip.x - ux - uy * 0.5, tip.y - uy + ux * 0.5)
-        t.to(tip.x - ux + uy * 0.5, tip.y - uy - ux * 0.5)
-        out.push(move t)
+/// The outline of a named shape in a box.
+priv fn shape_of(a: doc.Drawing, w: f32, h: f32, k: f32) -> paper.Path {
+    if a.preset == "roundRect" {
+        let p = paper.Path.new(0u32, 0u32, 0.0)
+        round_box(mut p, 0.0, 0.0, w, h, std.num.min(w, h) * a.corner)
+        return p
     }
+    // No box is thinner than a point, but a level line is to be level.
+    if is_line(a.preset) { return outline_of(a.preset, if w <= k * 1.001 { 0.0 } else { w }, if h <= k * 1.001 { 0.0 } else { h }) }
+    outline_of(a.preset, w, h)
+}
+
+/// Arrowheads for a line's ends. The line is cut to end inside them, or it would stick out at the tip.
+priv fn heads(mut out: Vec<paper.Path>, mut p: paper.Path, ends: u32, k: f32) {
+    if p.pieces.is_empty() { return }
+    let z = std.num.max(p.width * 3.0, 4.0 * k)
+    for e in 0..ends {
+        let (n, last) = (p.pieces.len(), e == 0u32)
+        let q = std.mem.take(mut p.pieces[if last { n - 1u64 } else { 0u64 }])
+        if !last { q.reverse() }
+        if q.len() > 1u64 {
+            let tip = q[q.len() - 1u64]
+            let back = shorten(mut q, z * 0.75)
+            let (dx, dy) = (tip.x - back.x, tip.y - back.y)
+            let len = std.f32.sqrt(dx * dx + dy * dy)
+            if len >= 0.01 {
+                let (ux, uy) = (dx / len * z, dy / len * z)
+                let t = paper.Path.new(p.stroke, paper.NO_INK, 0.0)
+                t.alpha = p.alpha
+                t.start(tip.x, tip.y)
+                t.to(tip.x - ux - uy * 0.5, tip.y - uy + ux * 0.5)
+                t.to(tip.x - ux + uy * 0.5, tip.y - uy - ux * 0.5)
+                out.push(move t)
+            }
+        }
+        if !last { q.reverse() }
+        p.pieces[if last { n - 1u64 } else { 0u64 }] = move q
+    }
+}
+
+/// Takes `by` off the end of a line, and returns where it ends now. Something is always left.
+priv fn shorten(mut q: Vec<paper.Pt>, by: f32) -> paper.Pt {
+    let left = by
+    while q.len() > 1u64 {
+        let n = q.len()
+        let (a, b) = (q[n - 2u64], q[n - 1u64])
+        let len = std.f32.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+        if len > left { let u = left / len; q[n - 1u64] = paper.Pt { x: b.x + (a.x - b.x) * u, y: b.y + (a.y - b.y) * u }; break }
+        left -= len
+        q.truncate(n - 1u64)
+    }
+    q[q.len() - 1u64]
+}
+
+test "a line ends inside its arrowheads, whose tips are where it ended" {
+    let p = paper.Path.new(paper.NO_INK, 0u32, 3.0)
+    p.closed = false
+    p.start(0.0, 0.0)
+    p.to(60.0, 0.0)
+    p.to(100.0, 0.0)
+    let out: Vec<paper.Path> = []
+    heads(mut out, mut p, 2u32, 1.0)
+    assert out.len() == 2u64
+    assert out[0u64].pieces[0u64][0u64] == paper.Pt { x: 100.0, y: 0.0 } && out[1u64].pieces[0u64][0u64] == paper.Pt { x: 0.0, y: 0.0 }
+    // With its round ends it stays clear of both tips.
+    let (l, _, r, _) = p.extent()
+    assert l - 1.5 > 0.0 && r + 1.5 < 100.0 && r - l > 80.0
+    // One shorter than its head keeps a point.
+    let s = paper.Path.new(paper.NO_INK, 0u32, 3.0)
+    s.closed = false
+    s.start(0.0, 0.0)
+    s.to(2.0, 0.0)
+    let few: Vec<paper.Path> = []
+    heads(mut few, mut s, 1u32, 1.0)
+    assert few.len() == 1u64 && s.pieces[0u64].len() == 1u64
+}
+
+test "a box has the corners it asks for, and a level line is level" {
+    let a = doc.Drawing.new(.Shape, "roundRect")
+    a.corner = 0.1
+    assert shape_of(a, 200.0, 100.0, 1.0).pieces[0u64][0u64] == paper.Pt { x: 10.0, y: 0.0 }
+    let (_, t, _, b) = shape_of(doc.Drawing.new(.Shape, "line"), 90.0, 2.0, 2.0).extent()
+    assert t == 0.0 && b == 0.0
 }
 
 /// Reads the font files that lettered drawings need.

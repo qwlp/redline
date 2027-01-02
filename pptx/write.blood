@@ -267,7 +267,7 @@ fn Deck.mended(mut s: Deck, d: doc.Document, o: doc.Object, g: doc.Origin, n: u6
     let look = ""
     let pick: fn(str, str, bool, [str]) -> str = { old, now, fresh, names => for k in kids(if fresh { now } else { old }) { for n in names { if k.0 == n { return k.1.clone() } } }; "" }
     look.push(pick(old, now, moved, ["xfrm"]))
-    look.push(pick(old, now, a.preset != b.preset || f.edge != e.edge || a.strokes.len() != b.strokes.len(), ["prstGeom", "custGeom"]))
+    look.push(pick(old, now, a.preset != b.preset || a.corner != b.corner || f.edge != e.edge || a.strokes.len() != b.strokes.len(), ["prstGeom", "custGeom"]))
     look.push(pick(old, now, a.fill != b.fill || a.alpha != b.alpha, ["noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"]))
     let lined = a.line != b.line || a.width != b.width || a.dash != b.dash || a.arrows != b.arrows || f.line != e.line || f.width != e.width
     let edge = pick(old, now, lined, ["ln"])

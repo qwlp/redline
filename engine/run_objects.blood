@@ -312,7 +312,7 @@ priv fn Editor.restyle(mut e: Editor, id: str, a: Args, at: doc.Pos, move o: doc
         "shape.textDirection" => { if g.story == 0u32 { return .Err("This shape has no text") }; g.text_turn = turn_named(a.text("direction")) }
         "shape.effects" => g.shadow = a.yes("shadow")
         "shape.alignText" => g.anchor = match a.text("place") { "middle" => 1u32, "bottom" => 2u32, _ => 0u32 }
-        "shape.change" => { for s in SHAPES { if s.0 == a.text("kind") { g.preset = s.1.clone(); g.strokes = [] } } }
+        "shape.change" => { for s in SHAPES { if s.0 == a.text("kind") { g.preset = s.1.clone(); g.corner = doc.ROUND; g.strokes = [] } } }
         "wordArt.style" => {
             let (fill, line, width): (u32, u32, f32) = match a.text("style") { "outline" => (doc.COLOR_SET | 0xffffffu32, doc.COLOR_SET | 0x2e5fa3u32, 1.25), "orange" => (doc.COLOR_SET | 0xe07b2au32, 0u32, 1.0), "dark with light edge" => (doc.COLOR_SET | 0x2b2b2bu32, doc.COLOR_SET | 0xc9a227u32, 1.0), _ => (doc.COLOR_SET | 0x2e5fa3u32, 0u32, 1.0) }
             g.fill = fill; g.line = line; g.width = width

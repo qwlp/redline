@@ -67,6 +67,9 @@ pub struct Blend { pub stops: Vec<(f32, u32, f32)>, pub angle: f32, pub round: b
     /// The one color given for all of them. Once the shape has another, this is over.
     pub of: u32 }
 
+/// How round corners are when a file doesn't say.
+pub const ROUND: f32 = 0.16667
+
 pub struct Drawing {
     pub kind: DrawKind
     /// The outline's name in the file format, such as `ellipse`.
@@ -74,6 +77,8 @@ pub struct Drawing {
     /// `COLOR_SET` and a color, or 0 for none.
     pub fill: u32
     pub line: u32
+    /// How round the corners of a `roundRect` are, as a part of its shorter side.
+    pub corner: f32 = ROUND
     /// Points.
     pub width: f32
     /// 0 solid, 1 dots, 2 dashes, 3 long dashes.

@@ -259,6 +259,10 @@ pub fn Reader.read_shape(mut r: Reader, mut o: doc.Object, shape: str) fails { E
     a.flip_v = head_attr(form, "flipV") == "1"
     let set = head_attr(child(look, "prstGeom")?, "prst")
     if !set.is_empty() { a.preset = move set }
+    if a.preset == "roundRect" {
+        let f = head_attr(part_of(child(look, "prstGeom")?, "a:gd"), "fmla")
+        if f.starts_with("val ") { if (try std.num.parse_f64(f[4u64..f.len()])).ok() is .Some(v) { a.corner = std.num.clamp(v / 100000.0, 0.0, 0.5).to_f32() } }
+    }
     let custom = child(look, "custGeom")?
     if !custom.is_empty() { a.preset = "custom"; a.strokes = read_outline(custom, o.w, o.h)? }
     let filled = false
@@ -446,7 +450,7 @@ pub fn object_xml(d: doc.Document, o: doc.Object, n: u64) -> str {
 }
 
 pub fn shape_graphic(a: doc.Drawing, w: f32, h: f32, n: u64) -> str {
-    let geom = if a.strokes.is_empty() { "<a:prstGeom prst=\"${if a.kind is .Letters { "rect" } else { a.preset.clone() }}\"><a:avLst/></a:prstGeom>" } else {
+    let geom = if a.strokes.is_empty() { "<a:prstGeom prst=\"${if a.kind is .Letters { "rect" } else { a.preset.clone() }}\">${if a.preset == "roundRect" && a.corner != doc.ROUND { "<a:avLst><a:gd name=\"adj\" fmla=\"val ${(a.corner * 100000.0).round().to_i64()}\"/></a:avLst>" } else { "<a:avLst/>" }}</a:prstGeom>" } else {
         let pts = ""
         for s in a.strokes {
             for i in 0..s.len() { let p = "<a:pt x=\"${emu_of(s[i].0)}\" y=\"${emu_of(s[i].1)}\"/>"; pts.push(if i == 0u64 { "<a:moveTo>$p</a:moveTo>" } else { "<a:lnTo>$p</a:lnTo>" }) }
