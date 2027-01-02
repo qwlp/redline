@@ -146,15 +146,18 @@ priv fn State.place_on(s: State, para: u64, leaf_of: Vec<u64>) -> (u64, f32) {
     (if page < leaf_of.len() { leaf_of[page] } else { 0u64 }, s.e.l.pages[page].top + at.y)
 }
 
+/// A picture as a PDF holds it: a photo nobody changed just as its file is.
+priv fn packed_pic(d: doc.Document, q: paper.Pic) -> Option<paper.Packed> {
+    let bytes = compressed(d, q.media)
+    if q.finish == 0u32 && paper.plain_jpeg(bytes.view_of()) is .Some(_) { return paper.whole_jpeg(move bytes) }
+    let raw = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => return .None }
+    let x = if q.finish == 0u32 { move raw } else { finished(raw, d.finishes[q.finish.to_u64()], q.own_w, q.own_h) }
+    .Some(paper.pack(paper.Photo { w: x.w, h: x.h, pixels: move x.pixels }))
+}
+
 priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs, std.tasks.Tasks } {
-    let photos: Map<u64, paper.Photo> = Map.new()
     let kept = s.drawable.clone()
-    for m in 1..s.e.d.media.len() {
-        if picture(s.e.d, m.to_u32()) is .Some(p) {
-            photos.insert(m, paper.Photo { w: p.w, h: p.h, pixels: p.pixels.clone() })
-            if !s.drawable.contains(m.to_u32()) { s.drawable.push(m.to_u32()) }
-        }
-    }
+    for m in 1..s.e.d.media.len() { if !s.drawable.contains(m.to_u32()) { s.drawable.push(m.to_u32()) } }
     s.load_outlines()
     let w = s.e.places()
     s.leads = move w.lists
@@ -162,11 +165,18 @@ priv fn make_pdf(mut s: State) -> paper.Pdf needs { std.sys.Fs, std.tasks.Tasks 
     let wants: Vec<u32> = []
     for p in pages { for w in p.ink.wants { if !wants.contains(w) { wants.push(w) } } }
     if s.fetch(wants) { pages = leaves(mut s, .None) }
+    // Each is read and packed in one go, so that only a few are ever there as pixels.
+    let (seen, each): (Set<u64>, Vec<paper.Pic>) = (Set.new(), [])
+    for p in pages { for n in 0..2u64 + p.ink.behind.len() + p.ink.front.len() { for q in p.ink.layer(n).pics { if seen.insert(q.key()) { each.push(q) } } } }
+    let d: view doc.Document = s.e.d
+    let packed = std.tasks.par_map_dynamic(each.view_of(), 1u64) { q => packed_pic(d, q) }
+    let photos: Map<u64, paper.Packed> = Map.new()
+    let bad: Vec<u32> = []
+    let i: u64 = 0u64
+    for x in move packed { if move x is .Some(z) { photos.insert(each[i].key(), move z) } else if !bad.contains(each[i].media) { bad.push(each[i].media) }; i += 1u64 }
+    // What can't be shown leaves its place to what the document has for it.
+    if !bad.is_empty() { s.drawable.retain() { m => !bad.contains(m) }; pages = leaves(mut s, .None) }
     s.drawable = move kept
-    for p in pages { for n in 0..2u64 + p.ink.behind.len() + p.ink.front.len() { for q in p.ink.layer(n).pics {
-        if q.finish == 0u32 || photos.lookup(q.key()) is .Some(_) { continue }
-        if picture(s.e.d, q.media) is .Some(raw) { let x = finished(raw, s.e.d.finishes[q.finish.to_u64()], q.own_w, q.own_h); photos.insert(q.key(), paper.Photo { w: x.w, h: x.h, pixels: move x.pixels }) }
-    } } }
     let need: Vec<bool> = []
     for _ in s.e.book.faces { need.push(false) }
     for p in pages { for n in 0..2u64 + p.ink.behind.len() + p.ink.front.len() { for op in p.ink.layer(n).ops { if op is .Run(r) { need[if r.face == paper.PLAIN { 0u64 } else { r.face.to_u64() }] = true } } } }

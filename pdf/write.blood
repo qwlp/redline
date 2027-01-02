@@ -69,9 +69,11 @@ priv fn Out.object(mut o: Out, body: str) -> u64 {
 priv fn Out.stream(mut o: Out, dict: str, data: [u8]) -> u64 { o.packed(dict, std.compress.deflate.deflate_zlib(data).view_of()) }
 
 /// A stream that is packed already, as most are on other cores.
-priv fn Out.packed(mut o: Out, dict: str, z: [u8]) -> u64 {
+priv fn Out.packed(mut o: Out, dict: str, z: [u8]) -> u64 { o.filtered(dict, "FlateDecode", z) }
+
+priv fn Out.filtered(mut o: Out, dict: str, how: str, z: [u8]) -> u64 {
     o.at.push(o.b.len())
-    o.b.push_str("${o.at.len()} 0 obj\n<<$dict /Filter /FlateDecode /Length ${z.len()}>>\nstream\n")
+    o.b.push_str("${o.at.len()} 0 obj\n<<$dict /Filter /$how /Length ${z.len()}>>\nstream\n")
     o.b.push_bytes(z)
     o.b.push_str("\nendstream\nendobj\n")
     o.at.len()
@@ -84,6 +86,33 @@ priv fn num(v: f32) -> str {
     let part = n % 100u64
     let sign = if neg && n > 0u64 { "-" } else { "" }
     if part == 0u64 { "$sign${n / 100u64}" } else if part < 10u64 { "$sign${n / 100u64}.0$part" } else { "$sign${n / 100u64}.$part" }
+}
+
+/// Writes a number as `num` does, without making a text of it first.
+priv fn put(mut c: std.bytes.Bytes, v: f32) {
+    let neg = v < 0.0
+    let n = ((if neg { 0.0 - v } else { v }) * 100.0 + 0.5).to_u64()
+    let part = n % 100u64
+    if neg && n > 0u64 { c.push_byte(45u8) }
+    c.push_u64(n / 100u64)
+    if part == 0u64 { return }
+    c.push_byte(46u8)
+    c.push_byte(48u8 + (part / 10u64).to_u8())
+    c.push_byte(48u8 + (part % 10u64).to_u8())
+}
+
+priv const HEX: [u8; 16] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 65u8, 66u8, 67u8, 68u8, 69u8, 70u8]
+
+/// Writes a glyph's number as `hex4` does.
+priv fn put_hex4(mut c: std.bytes.Bytes, n: u32) { for i in 0..4u32 { c.push_byte(HEX[((n >> (12u32 - i * 4u32)) & 15u32).to_u64()]) } }
+
+test "numbers written straight into a page are those written as text" {
+    for v in [0.0f32, 0.004, 0.005, 0.01, 0.1, 0.99, 0.999, 1.0, 1.05, 12.34, 595.28, 841.89, 100000.5, -0.001, -0.01, -3.5, -72.07] {
+        let c = std.bytes.Bytes.new()
+        put(mut c, v)
+        assert c.to_str()? == num(v)
+    }
+    for n in [0u32, 9u32, 10u32, 255u32, 0xabcdu32, 0xffffu32] { let c = std.bytes.Bytes.new(); put_hex4(mut c, n); assert c.to_str()? == hex4(n) }
 }
 
 priv fn part(n: u32) -> f32 { (n & 255u32).to_f32() / 255.0 }
@@ -109,7 +138,7 @@ pub struct Pdf { pub bytes: Vec<u8>
     /// Some font couldn't be embedded, so its text is missing.
     pub lost: bool }
 
-pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: Map<u64, Photo>, title: str, marks: Vec<Heading>) -> Pdf needs { std.tasks.Tasks } {
+pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: Map<u64, Packed>, title: str, marks: Vec<Heading>) -> Pdf needs { std.tasks.Tasks } {
     let out = Out { b: std.bytes.Bytes.new(), at: [] }
     let lost = false
     out.b.push_str("%PDF-1.7\n%\u{e2}\u{e3}\u{cf}\u{d3}\n")
@@ -123,15 +152,13 @@ pub fn write(leaves: Vec<Leaf>, book: font.Book, sources: Vec<Source>, photos: M
     let known: Set<u64> = Set.new()
     let each: Vec<u64> = []
     for m in wanted { if photos.contains(m) && known.insert(m) { each.push(m) } }
-    // Packing takes most of the time, so pictures, pages and fonts are packed on all cores. They are put in
-    // the file in order.
-    let packed = std.tasks.par_map_dynamic(each.view_of(), 1u64) { m => packed_photo(photos, m) }
+    // Packing takes most of the time, so pages and fonts are packed on all cores, as the pictures were. They
+    // are put in the file in order.
     for i in 0..each.len() {
         let f = photos.get_view(each[i]) ?? continue
-        let z: view (Vec<u8>, Vec<u8>) = packed[i]
         let size = "/Type /XObject /Subtype /Image /Width ${f.w} /Height ${f.h} /BitsPerComponent 8"
-        let mask = if !z.1.is_empty() { " /SMask ${out.packed("$size /ColorSpace /DeviceGray", z.1.view_of())} 0 R" } else { "" }
-        names.insert(each[i], out.packed("$size /ColorSpace /DeviceRGB$mask", z.0.view_of()))
+        let mask = if !f.alpha.is_empty() { " /SMask ${out.packed("$size /ColorSpace /DeviceGray", f.alpha.view_of())} 0 R" } else { "" }
+        names.insert(each[i], out.filtered("$size /ColorSpace /${if f.gray { "DeviceGray" } else { "DeviceRGB" }}$mask", if f.jpeg { "DCTDecode" } else { "FlateDecode" }, f.rgb.view_of()))
     }
     let clear: Vec<u32> = []
     // Pages, noting which glyphs they need.
@@ -215,7 +242,8 @@ priv fn draw_page(leaf: Leaf, book: font.Book, sources: Vec<Source>, names: Map<
                 if s.fill != ink { c.push_str("${tint(s.fill)} rg\n"); ink = s.fill }
                 let (x, y) = (s.x - leaf.left, s.y - leaf.top)
                 if s.border_w > 0.0 { c.push_str("${tint(s.border)} RG ${num(s.border_w)} w ") }
-                c.push_str("${num(x)} ${num(y)} ${num(s.w)} ${num(s.h)} re ${if s.border_w > 0.0 { "B" } else { "f" }}\n")
+                for n in [x, y, s.w, s.h] { put(mut c, n); c.push_byte(32u8) }
+                c.push_str(if s.border_w > 0.0 { "re B\n" } else { "re f\n" })
             }
             .Run(r) => {
                 let slot = if r.face == PLAIN { 0u64 } else { r.face.to_u64() }
@@ -238,16 +266,20 @@ priv fn draw_page(leaf: Leaf, book: font.Book, sources: Vec<Source>, names: Map<
                     c.push_str("EMC\n")
                     continue
                 }
-                let glyphs = ""
+                c.push_str(match r.turn { 1u32 => "0 1 1 0 ", 2u32 => "-1 0 0 1 ", 3u32 => "0 -1 -1 0 ", _ => "1 0 0 -1 " })
+                put(mut c, r.x - leaf.left)
+                c.push_byte(32u8)
+                put(mut c, r.base - leaf.top)
+                c.push_str(" Tm <")
                 for ch in leaf.ink.text[r.from..r.to].chars() {
                     let u: u32 = ch
                     let g = book.faces[slot].glyph(u)
-                    glyphs.push(hex4(g))
+                    put_hex4(mut c, g)
                     while used[slot].len() <= g.to_u64() { used[slot].push(false) }
                     used[slot][g.to_u64()] = true
                     chars[slot].insert(g, u)
                 }
-                c.push_str("${match r.turn { 1u32 => "0 1 1 0", 2u32 => "-1 0 0 1", 3u32 => "0 -1 -1 0", _ => "1 0 0 -1" }} ${num(r.x - leaf.left)} ${num(r.base - leaf.top)} Tm <$glyphs> Tj\n")
+                c.push_str("> Tj\n")
             }
         }
     }
@@ -255,12 +287,6 @@ priv fn draw_page(leaf: Leaf, book: font.Book, sources: Vec<Source>, names: Map<
     for a in layer.late { draw_art(mut c, a, leaf.left, leaf.top, mut clear); ink = std.u32.MAX }
     }
     Drawn { z: std.compress.deflate.deflate_zlib(c.view_of()), used: move used, chars: move chars, clear: move clear, lost }
-}
-
-priv fn packed_photo(photos: Map<u64, Photo>, m: u64) -> (Vec<u8>, Vec<u8>) {
-    let Some(f) = photos.get_view(m) else { return ([], []) }
-    let (rgb, alpha) = planes(f.pixels.view_of())
-    (std.compress.deflate.deflate_zlib(rgb.view_of()), if alpha.is_empty() { [] } else { std.compress.deflate.deflate_zlib(alpha.view_of()) })
 }
 
 /// The part of a font that is used, and the same packed.
