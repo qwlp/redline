@@ -170,11 +170,42 @@ fn show_layer(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer, n: 
 }
 
 fn show_ops(s: State, mut v: ui.View<Msg>, ink: paper.Ink, l: paper.Layer) {
+    let waves: Vec<paper.Shape> = []
     for op in l.ops {
         match op {
+            .Shape(r) if r.wave > 0.0 => waves.push(r)
             .Shape(r) => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x, r.y, r.w, r.h), fill: rgb(if r.alpha < 1.0 { r.fill } else { s.toned(r.fill) }).with_alpha(r.alpha), radius: r.radius, border_w: r.border_w, border_color: rgb(s.toned(r.border)) }) }
             .Run(r) => show_run(s, mut v, ink.text[r.from..r.to], r)
         }
+    }
+    // Last, as nothing a group paints itself shows after what it holds.
+    if !waves.is_empty() { show_waves(s, mut v, waves) }
+}
+
+/// Marks under words as smooth curves, each bow one of them.
+priv fn show_waves(s: State, mut v: ui.View<Msg>, all: Vec<paper.Shape>) {
+    let bows: Vec<(f32, f32, f32, f32, u32, f32)> = []
+    for r in all {
+        // A whole number of bows, so that it ends where the word does.
+        let n = std.num.clamp((r.w / r.wave).round(), 1.0, 2000.0)
+        let long = r.w / n
+        for i in 0..n.to_u64() {
+            let x = r.x + i.to_f64().to_f32() * long
+            if x > s.row.w || x + long < 0.0 || r.y > s.row.h || r.y + r.h < 0.0 { continue }
+            bows.push((x, long, r.y + r.h / 2.0, if i % 2u64 == 0u64 { 0.0 - r.h } else { r.h }, r.fill, r.border_w))
+        }
+    }
+    let size = ui.Size { w: std.num.max(s.row.w, 1.0), h: std.num.max(s.row.h, 1.0) }
+    let from = 0u64
+    while from < bows.len() {
+        let to = std.num.min(from + ui.canvas.CTX_STROKES, bows.len())
+        v.canvas_static("waves$from", size) { mut c =>
+            for i in from..to {
+                let b = bows[i]
+                c.quad_bezier(ui.canvas.Pt.new(b.0, b.2), ui.canvas.Pt.new(b.0 + b.1 / 2.0, b.2 + b.3), ui.canvas.Pt.new(b.0 + b.1, b.2), ui.canvas.StrokeStyle { width: b.5, caps: ui.CAP_ROUND, ink: rgb(b.4) })
+            }
+        }
+        from = to
     }
 }
 
@@ -420,15 +451,16 @@ pub fn paint_page(s: State, mut v: paper.Ink, paras: Vec<doc.Para>, l: layout.La
                 if live { if s.leads.lookup(para) is .Some(to) { v.hot.push(paper.Hot { object: 0u32, para: to, x: ox + ln.x * k, y: top, w: ln.width * k, h: ln.height * k }) } }
             }
             if li == 0u32 && !q.label.is_empty() && !(paras[para].text.is_empty() && s.e.d.is_deck()) { paint_label(s, mut v, paras[para], q, ox, top + ln.base * k, b) }
-            if live && s.window && s.e.spell.on && !b.far {
+            if live && s.window && !v.plain && s.e.spell.on && !b.far {
                 for m in s.e.marked(para) {
                     if m.1 <= ln.from || m.0 >= ln.to || m.1.to_u64() > paras[para].text.len() || (para == s.e.caret.para && !s.e.has_selection() && (m.1.to_u64() == s.e.caret.at || layout.khmer_fresh(paras[para].text, m.1.to_u64(), s.e.caret.at))) { continue }
                     let xa = l.x_at(s.e.d, s.e.book, para, li.to_u64(), std.num.max(m.0, ln.from).to_u64())
                     let xb = l.x_at(s.e.d, s.e.book, para, li.to_u64(), std.num.min(m.1, ln.to).to_u64())
                     let (x0, x1) = (ox + std.num.min(xa, xb) * k, ox + std.num.max(xa, xb) * k)
-                    let (x, up) = (x0, false)
-                    let step = std.num.max(1.5 * k, 1.5)
-                    while x < x1 { v.shape(paper.Shape { x, y: top + (ln.base + 1.8) * k + (if up { step * 0.6 } else { 0.0 }), w: std.num.min(step, x1 - x), h: std.num.max(0.7 * k, 1.0), fill: 0xe02020u32 }); x += step; up = !up }
+                    let dot = 1.0 / std.num.max(s.fine, 0.5)
+                    let thick = std.num.max(0.65 * k, 1.1 * dot)
+                    let high = std.num.max(1.5 * k, 2.0 * dot)
+                    v.shape(paper.Shape { x: x0, y: top + (ln.base + 2.5) * k - high / 2.0, w: x1 - x0, h: high, fill: 0xe02020u32, border_w: thick, wave: std.num.max(2.0 * k, 2.6 * dot) })
                 }
             }
             let slid = s.slid(paras[para], q, ln, b)

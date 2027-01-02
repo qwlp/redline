@@ -55,8 +55,10 @@ fn State.fit_tall(s: State, mut v: ui.View<Msg>, g: Group, level: u32) -> Part {
     let title = wide(mut v, name, 11.0) + (if s.hidden_in(name, level).is_empty() { 4.0 } else { 30.0 })
     if level >= 3u32 {
         let shown = s.shown_in(g)
-        let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" | "Alignment" => "para.alignLeft", "Number" => "sheet.format", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64].0 })
-        p.w = std.num.max(title, 56.0)
+        let face = s.find_command(match name { "Font" => "format.bold", "Paragraph" | "Alignment" => "para.alignLeft", "Number" => "sheet.format", "Styles" => "styles.apply", _ => "" }) ?? (if shown.is_empty() { 0u64 } else { shown[0u64].0 })
+        // Its name is on the button, as on the other large ones.
+        let (a, b) = halves(name)
+        p.w = std.num.max(std.num.max(wide(mut v, a, 12.5), wide(mut v, b, 12.5) + (if b.is_empty() { 0.0 } else { 16.0 })) + 12.0, 54.0)
         p.tools.push(Knob { ix: face, look: .Whole, x: 0.0, w: p.w, h: DEEP })
         return p
     }
@@ -114,8 +116,10 @@ fn tall_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: doc.Pa
     let b = v.open_stack("tools", ui.Box.fixed(p.w + GAPS, DEEP + 20.0))
     if !last { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.w + 8.0, -1.0, 1.0, DEEP + 19.0), fill: s.film(s.skin.ink, 0.24) }) }
     // The name is under the buttons, and in the corner what opens everything else the group has.
-    words(mut v, p.name, -6.0, DEEP + 1.5, p.w + 12.0 - (if p.more && p.w < 70.0 { 12.0 } else { 0.0 }), 16.0, 11.0, s.quiet(), THIN, .Center)
-    if p.name == "Styles" {
+    // A folded group says it on its button.
+    let folded = p.level >= 3u32
+    if !folded { words(mut v, p.name, -6.0, DEEP + 1.5, p.w + 12.0 - (if p.more && p.w < 70.0 { 12.0 } else { 0.0 }), 16.0, 11.0, s.quiet(), THIN, .Center) }
+    if p.name == "Styles" && !folded {
         let look = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(s.film(s.skin.ink, 0.18)) })
         let f = at(mut v, "frame", 0.0, TILE_TOP)
         let k = v.open_stack("b", ui.Box { style: look, ..ui.Box.fixed(p.w, TILE_H) })
@@ -150,9 +154,7 @@ fn tall_part(s: State, mut v: ui.View<Msg>, p: Part, c: doc.CharProps, q: doc.Pa
 fn tall_face(s: State, mut v: ui.View<Msg>, p: Part, t: Knob, ink: ui.Color, drops: bool) {
     let x: view engine.Command = s.commands[t.ix]
     s.glyph(mut v, s.icon_large(x.id), (t.w - 26.0) / 2.0, 4.0, 26.0, ink)
-    // A folded group has its name below it already.
-    if t.look is .Whole { s.glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 42.0, 12.0, s.quiet()); return }
-    let (a, d) = halves(short(x.id, x.label))
+    let (a, d) = halves(if t.look is .Whole { p.name.clone() } else { short(x.id, x.label) })
     words(mut v, a, 0.0, 37.0, t.w, 17.0, 12.5, ink, THIN, .Center)
     if d.is_empty() { if drops { s.glyph(mut v, s.icon("=down"), t.w / 2.0 - 6.0, 56.0, 12.0, s.quiet()) }; return }
     words(mut v, d, 0.0, 52.0, if drops { t.w - 14.0 } else { t.w }, 17.0, 12.5, ink, THIN, .Center)

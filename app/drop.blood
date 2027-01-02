@@ -131,7 +131,7 @@ pub fn drop_box(s: State, mut v: ui.View<Msg>) {
     // A group's list has two columns once it is long.
     let group = s.group_open()
     let two = (group is .Some(_) && all.len() > 6u64) || (!all.is_empty() && !all[0u64].art.is_empty() && all.len() > 14u64 && s.in_box() == 0u32)
-    let across = if two { std.num.min(across, 250.0) * 2.0 } else { across }
+    let across = if two { std.num.min(across, std.num.clamp(room / 2.0 - 12.0, 150.0, 340.0)) * 2.0 } else { across }
     let rows = if two { (all.len() + 1u64) / 2u64 } else { all.len() }
     let extra: f32 = if group is .Some(_) { 28.0 } else if cells { 8.0 * SWATCH + 30.0 } else if colors { 6.0 * SWATCH + 10.0 } else { 0.0 }
     let (x, y) = s.drop_from(mut v, room)

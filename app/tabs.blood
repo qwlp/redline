@@ -185,8 +185,7 @@ pub fn State.corners(s: State, mut v: ui.View<Msg>, room: f32, used: f32) -> Vec
     all.push(("file.timeline", "How it was before, and what changed", "Catch up", "=catchup", ""))
     if !s.cells.on { all.push(("review.commentsPane", "Comments", "Comments", "review.commentsPane", "")) }
     let wide_ones: Vec<f32> = []
-    let sum: f32 = 0.0
-    for c in all { let w = std.f32.round(wide(mut v, c.2, 13.0)) + (if c.0 == "file.share" || c.0 == "mode" { 58.0 } else { 41.0 }); wide_ones.push(w); sum += w + 9.0 }
+    for c in all { let w = std.f32.round(wide(mut v, c.2, 13.0)) + (if c.0 == "file.share" || c.0 == "mode" { 58.0 } else { 41.0 }); wide_ones.push(w) }
     let out: Vec<Corner> = []
     let x = room - CARD_X - 2.0
     // When hidden, the commands come back here.
@@ -194,8 +193,11 @@ pub fn State.corners(s: State, mut v: ui.View<Msg>, room: f32, used: f32) -> Vec
     let gone = 1.0 - std.num.min(s.bar_shown() / 45.0, 1.0)
     if gone > 0.0 { x -= 37.0 * gone }
     if gone > 0.7 { out.push(Corner { id: "=fold", say: "Show the commands", key: "Ctrl+F1", x: room - CARD_X - 32.0, w: 28.0, on: false, text: "", icon: "=down", drops: false }) }
-    let named = x - sum > used + 6.0
+    // Those at the right keep their names the longest.
+    let spare = x - used - 6.0 - all.len().to_f32() * 38.0
     for i in 0..all.len() {
+        let named = spare > wide_ones[i] - 29.0
+        if named { spare -= wide_ones[i] - 29.0 } else { spare = 0.0 }
         let w = if named { wide_ones[i] } else { 32.0 }
         x -= w
         if x < used + 6.0 { break }
